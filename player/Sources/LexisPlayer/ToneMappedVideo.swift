@@ -111,6 +111,9 @@ public final class ToneMappedVideo {
     /// frame allocates nothing for it. Under `handover`.
     private var due: [CMSampleBuffer] = []
     private var held: [(time: CMTime, sample: CMSampleBuffer)] = []
+    /// The time of the last picture the window let go of since the last
+    /// flush: none after it may be earlier. Under `lock`.
+    private var handedOver: CMTime?
     /// What each frame the decoder is holding is to be mapped with, and when
     /// it went in, oldest first. A list searched by presentation time rather
     /// than a table: it holds the decoder's few frames in flight, and a
@@ -694,11 +697,13 @@ public final class ToneMappedVideo {
         passes.wait()
         handover.lock()
         lock.lock()
-        let tail = held.sorted { $0.time < $1.time }.map(\.sample)
+        let sorted = held.sorted { $0.time < $1.time }
+        let tail = sorted.filter { picture in handedOver.map { picture.time >= $0 } ?? true }.map(\.sample)
         held.removeAll(keepingCapacity: true)
         inFlight.removeAll(keepingCapacity: true)
         lock.unlock()
         for sample in tail { enqueue(sample) }
+        for _ in tail.count..<sorted.count { onPictureFolded?() }
         handover.unlock()
     }
 
@@ -717,6 +722,7 @@ public final class ToneMappedVideo {
         generation += 1
         forgetsSettled = true
         held.removeAll(keepingCapacity: true)
+        handedOver = nil
         waiting.removeAll(keepingCapacity: true)
         inFlight.removeAll(keepingCapacity: true)
         picturesSinceFlush = 0
@@ -1017,15 +1023,9 @@ public final class ToneMappedVideo {
         }
     }
 
-    /// On a Metal callback thread, once one frame's pass has landed; nil where
-    /// it failed. That picture alone is dropped, the frames after it owe it
-    /// nothing, where a decode failure would skip to the next keyframe.
-    private func deliver(_ mapped: CVPixelBuffer?, at presentationTime: CMTime, generation: Int) {
-        guard let mapped else {
-            traceLine(String(format: "[lexis.pass] a GPU pass failed: picture at %.3f s dropped", presentationTime.seconds))
-            onPictureFolded?()
-            return
-        }
+    /// The sample `mapped` leaves in, described as the pictures before it
+    /// were where it matches them; nil where CoreMedia cannot make one.
+    private func handOverSample(of mapped: CVPixelBuffer, at presentationTime: CMTime) -> CMSampleBuffer? {
         if let pixelAspect {
             CVBufferSetAttachment(mapped, kCVImageBufferPixelAspectRatioKey, pixelAspect, .shouldPropagate)
         }
@@ -1039,12 +1039,12 @@ public final class ToneMappedVideo {
             guard CMVideoFormatDescriptionCreateForImageBuffer(
                 allocator: kCFAllocatorDefault, imageBuffer: mapped,
                 formatDescriptionOut: &description
-            ) == noErr else { return }
+            ) == noErr else { return nil }
             lock.lock()
             pictureDescription = description
             lock.unlock()
         }
-        guard let description else { return }
+        guard let description else { return nil }
         var timingInfo = CMSampleTimingInfo(
             duration: .invalid, presentationTimeStamp: presentationTime,
             decodeTimeStamp: .invalid
@@ -1054,7 +1054,23 @@ public final class ToneMappedVideo {
             allocator: kCFAllocatorDefault, imageBuffer: mapped, dataReady: true,
             makeDataReadyCallback: nil, refcon: nil, formatDescription: description,
             sampleTiming: &timingInfo, sampleBufferOut: &sample
-        ) == noErr, let sample else { return }
+        ) == noErr, let sample else { return nil }
+        return sample
+    }
+
+    /// On a Metal callback thread, once one frame's pass has landed; nil where
+    /// it failed. That picture alone is dropped, the frames after it owe it
+    /// nothing, where a decode failure would skip to the next keyframe.
+    private func deliver(_ mapped: CVPixelBuffer?, at presentationTime: CMTime, generation: Int) {
+        guard let mapped, let sample = handOverSample(of: mapped, at: presentationTime) else {
+            traceLine(String(format: "[lexis.pass] picture at %.3f s dropped: its pass failed", presentationTime.seconds))
+            // a flush since gave every slot back already
+            lock.lock()
+            let current = generation == self.generation
+            lock.unlock()
+            if current { onPictureFolded?() }
+            return
+        }
         // Taken before the reorder lock and held across the handover below,
         // so the order the window evicts in is the order the pictures leave
         // in; `lock` itself is let go of first, and the handover happens
@@ -1062,17 +1078,29 @@ public final class ToneMappedVideo {
         handover.lock()
         lock.lock()
         // A flush that landed while this frame was on the GPU
+        var late = 0
         if self.generation == generation {
             held.append((presentationTime, sample))
             // fields leave their pass in order already
             while held.count > (fields == nil ? window : 0) {
                 let next = held.indices.min { held[$0].time < held[$1].time }!
-                due.append(held.remove(at: next).sample)
+                let left = held.remove(at: next)
+                // Behind a picture already handed over: the decoder reordered
+                // deeper than the window holds, and the renderer was promised
+                // rising times. Dropped, a repeat rather than a step back.
+                if let handedOver, left.time < handedOver {
+                    late += 1
+                    continue
+                }
+                handedOver = left.time
+                due.append(left.sample)
             }
         }
         lock.unlock()
         for sample in due { enqueue(sample) }
         due.removeAll(keepingCapacity: true)
+        for _ in 0..<late { onPictureFolded?() }
+        if late > 0 { traceLine("[lexis.pass] \(late) picture(s) came back behind the reorder window: dropped") }
         handover.unlock()
     }
 }

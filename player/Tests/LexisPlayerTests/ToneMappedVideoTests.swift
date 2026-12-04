@@ -81,6 +81,41 @@ final class ToneMappedVideoTests: XCTestCase {
     /// BT.1886, is handed the grade's black as black: every code at or under
     /// the stated black leaves as zero, and the ones over it rise from there
     /// with no step to a floor.
+    func testAPictureBehindTheReorderWindowIsDroppedNotHandedOverBackwards() throws {
+        let picture = try makeSource(codes: Array(64..<96), rows: 8)
+        var described: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: nil, imageBuffer: picture, formatDescriptionOut: &described)
+        let format = try XCTUnwrap(described)
+        let lock = NSLock()
+        var times: [Int64] = []
+        let path = try ToneMappedVideo(
+            formatDescription: format, sourcePeakPQ: pqInverseEOTF(0.1), sourceBlackPQ: 0, videoDelay: 1,
+            capability: DisplayCapability(headroom: 1), budgetBytes: 1 << 30, decodesItself: false
+        ) { sample in
+            lock.lock()
+            times.append(CMSampleBufferGetPresentationTimeStamp(sample).value)
+            lock.unlock()
+        }
+        var folded = 0
+        path.onPictureFolded = { lock.lock(); folded += 1; lock.unlock() }
+        for frame: Int64 in [2, 3, 0] {
+            var timing = CMSampleTimingInfo(
+                duration: CMTime(value: 1, timescale: 24), presentationTimeStamp: CMTime(value: frame, timescale: 24),
+                decodeTimeStamp: .invalid)
+            var sample: CMSampleBuffer?
+            CMSampleBufferCreateReadyWithImageBuffer(
+                allocator: nil, imageBuffer: picture, formatDescription: format, sampleTiming: &timing,
+                sampleBufferOut: &sample)
+            try path.decode(try XCTUnwrap(sample), rpu: nil, picture: picture)
+        }
+        path.drain()
+        lock.lock()
+        defer { lock.unlock() }
+        XCTAssertEqual(times, [2, 3])
+        XCTAssertEqual(folded, 1)
+    }
+
     func testTheRelativeStoreLandsTheGradesBlackOnZero() throws {
         let rows = 8
         let picture = try makeSource(codes: Array(64..<96), rows: rows)
