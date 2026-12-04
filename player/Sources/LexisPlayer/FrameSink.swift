@@ -368,6 +368,10 @@ public final class DisplayLayerSink: FrameSink {
     /// otherwise leave `lastEnqueuedPTS` at the position a seek left, and a
     /// backward seek would read as a runway of the whole distance.
     private var videoFlushes = 0
+    /// Set by every flush of the video renderer, which has to start again on
+    /// a sync sample: what a flush left mid-GOP is dropped up to the next one.
+    /// Under `videoRequestLock`.
+    private var videoAwaitsSync = false
     /// What `setVideoRunwayLimit` asked for. Under `videoRequestLock`.
     private var videoRunwayLimit: Double?
     /// The host time the last frame was placed at by `placedOnRefresh`, nil
@@ -548,6 +552,7 @@ public final class DisplayLayerSink: FrameSink {
     /// with it: here the clock, the sound and the subtitles are all still
     /// right, and it is the picture alone that has to be let back in.
     private func resumeDecoding() {
+        traceLine("[lexis.render] the renderer took its decoder back: flushed, resuming at the next sync sample")
         videoReceiver.flush()
         forgetEnqueuedVideo()
         restatePresentationOrder()
@@ -593,6 +598,7 @@ public final class DisplayLayerSink: FrameSink {
         lastEnqueuedPTS = nil
         lastRefreshSlot = nil
         videoFlushes &+= 1
+        videoAwaitsSync = true
         videoRequestLock.unlock()
     }
 
@@ -1091,6 +1097,7 @@ public final class DisplayLayerSink: FrameSink {
                 await parkVideo(unless: wakeups)
                 continue
             }
+            if !startsAfterFlush(sample, unlessFlushedSince: flushes) { continue }
             // Noted as placed: a clock set running again lines up on the
             // times the renderer actually holds.
             let placed = placedOnRefresh(sample, unlessFlushedSince: flushes)
@@ -1145,6 +1152,18 @@ public final class DisplayLayerSink: FrameSink {
         defer { audioRequestLock.unlock() }
         guard let provider = audioProvider, let queue = audioQueue else { return nil }
         return (provider, queue, audioWakeups)
+    }
+
+    /// False for a sample the renderer cannot start on after a flush: one
+    /// marked not a sync sample. Decoded pictures carry no such mark.
+    private func startsAfterFlush(_ sample: CMSampleBuffer, unlessFlushedSince flushes: Int) -> Bool {
+        videoRequestLock.lock()
+        defer { videoRequestLock.unlock() }
+        guard videoAwaitsSync, videoFlushes == flushes else { return true }
+        let notSync = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+            as? [[String: Any]])?.first?[kCMSampleAttachmentKey_NotSync as String] as? Bool == true
+        if !notSync { videoAwaitsSync = false }
+        return !notSync
     }
 
     private func noteVideoEnqueued(_ sample: CMSampleBuffer, unlessFlushedSince flushes: Int) {

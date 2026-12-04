@@ -144,6 +144,56 @@ final class DisplayLayerSinkTests: XCTestCase {
     /// The renderer keeps every picture handed to it until it comes due, and
     /// the budget pays for only so many: past the limit the provider is not
     /// asked, and the clock running is what lets it be asked again.
+    /// After a flush the renderer is handed nothing before a sync sample:
+    /// what the flush left mid-GOP would decode against references it never
+    /// saw, which is what a renderer taking its decoder back mid-film leaves.
+    func testAfterAFlushTheRendererStartsOnASyncSample() throws {
+        let url = try makeVideoFixture(
+            directory: FileManager.default.temporaryDirectory, name: "sink-sync.mp4",
+            codec: .hevc, width: 320, height: 240, frameCount: 12, fps: 24, gopSize: 4
+        )
+        let demuxer = try Demuxer(url: url)
+        let stream = try XCTUnwrap(demuxer.streams.first { $0.kind == .video })
+        let formatDescription = try makeFormatDescription(for: stream)
+        var samples: [CMSampleBuffer] = []
+        while let packet = try demuxer.readPacket() {
+            guard packet.streamIndex == stream.index else { continue }
+            samples.append(try makeSampleBuffer(
+                packet: packet, formatDescription: formatDescription,
+                timeBaseNum: stream.timeBaseNum, timeBaseDen: stream.timeBaseDen
+            ))
+        }
+        let isSync = { (sample: CMSampleBuffer) -> Bool in
+            (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[String: Any]])?
+                .first?[kCMSampleAttachmentKey_NotSync as String] as? Bool != true
+        }
+        let nextSync = try XCTUnwrap(samples.indices.dropFirst().first { isSync(samples[$0]) })
+        XCTAssertGreaterThan(nextSync, 1)
+
+        let sink = DisplayLayerSink(layer: AVSampleBufferDisplayLayer())
+        sink.anchor(atPresentation: 0)
+        sink.flush(keepingImage: true)
+        let lock = NSLock()
+        var pending = Array(samples[1..<nextSync])
+        sink.requestVideo(on: DispatchQueue(label: "sync-test")) {
+            lock.lock(); defer { lock.unlock() }
+            return pending.isEmpty ? nil : pending.removeFirst()
+        }
+        func waitUntil(_ condition: () -> Bool) {
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while !condition(), Date() < deadline { usleep(10_000) }
+        }
+        waitUntil { lock.lock(); defer { lock.unlock() }; return pending.isEmpty }
+        usleep(50_000)
+        XCTAssertEqual(sink.videoRunwaySeconds, 0, "a sample short of a sync sample reached the renderer")
+
+        lock.lock(); pending = Array(samples[nextSync...]); lock.unlock()
+        sink.resumeVideoIfIdle()
+        waitUntil { sink.videoRunwaySeconds > 0 }
+        XCTAssertGreaterThan(sink.videoRunwaySeconds, 0)
+        sink.stopRequestingMedia()
+    }
+
     func testTheRunwayLimitHoldsTheProviderUntilTheClockMoves() throws {
         try skipUnlessRealtimeTests()
         let url = try makeVideoFixture(
