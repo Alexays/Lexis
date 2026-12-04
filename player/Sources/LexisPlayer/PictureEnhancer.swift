@@ -83,14 +83,14 @@ public final class PictureEnhancer {
     /// VideoToolbox hands back for an SDR stream when asked for its own
     /// depth. Encodes and commits without waiting, as the tone mapper does;
     /// `completion` runs on a Metal callback thread with the stored
-    /// picture, tagged as the source was. With `field`, the picture is built
+    /// picture, tagged as the source was, or nil where the pass failed. With `field`, the picture is built
     /// from an interlaced frame that way, tagged progressive. `appending`
     /// encodes what follows into the same command buffer and answers the
     /// picture `completion` is handed instead.
     public func enhance(
         _ frame: CVPixelBuffer, field: FieldBuild? = nil,
         appending: ((MTLCommandBuffer, CVPixelBuffer) throws -> CVPixelBuffer)? = nil,
-        completion: @escaping (CVPixelBuffer) -> Void
+        completion: @escaping (CVPixelBuffer?) -> Void
     ) throws {
         let format = CVPixelBufferGetPixelFormatType(frame)
         let tenBit: Bool
@@ -181,7 +181,7 @@ public final class PictureEnhancer {
         let pool = self.pool
         command.addCompletedHandler { [wrapped, cacheQueue, gpuTiming] buffer in
             gpuTiming.record((buffer.gpuEndTime - buffer.gpuStartTime) * 1000, beyondPool: pool?.allocatedBeyond ?? 0)
-            completion(delivered)
+            completion(buffer.status == .completed ? delivered : nil)
             cacheQueue.async { wrapped.release() }
         }
         command.commit()

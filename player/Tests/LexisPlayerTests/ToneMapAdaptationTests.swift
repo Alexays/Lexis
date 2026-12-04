@@ -97,21 +97,32 @@ final class ToneMapAdaptationTests: XCTestCase {
         XCTAssertGreaterThan(rowShown, shown * 2)
     }
 
-    /// A flash within a shot does not raise the peak at once: the mean
-    /// hardly moves, so it is no cut, and the peak climbs at the
-    /// smoothing's rate like any drift.
-    func testAFlashDoesNotRaiseThePeakAtOnce() throws {
+    /// A flash within a shot raises the peak at once, though the mean hardly
+    /// moves and it is no cut: under the peak before it, the flash's
+    /// highlights would clip to the display's white.
+    func testAFlashRaisesThePeakAtOnce() throws {
         let mapper = try ToneMapper()
-        let first = filedPeak(code: 594)
-        let flash = filedPeak(code: 606)
-        XCTAssertLessThan(flash, display)
-        _ = try mapper.mapped(try patched(594), parameters: parameters(peak: 1), adaptation: follows)
-        let shown = patchRed(try mapper.mapped(try patched(606), parameters: parameters(peak: 1), adaptation: follows))
-        let followed = first + (flash - first) * rate
-        let expected = patchRed(try mapper.mapped(try patched(606), parameters: parameters(peak: followed)))
-        let atOnce = patchRed(try mapper.mapped(try patched(606), parameters: parameters(peak: flash)))
-        XCTAssertEqual(shown, expected, accuracy: expected * 0.005)
-        XCTAssertNotEqual(shown, atOnce, accuracy: atOnce * 0.02)
+        let first = filedPeak(code: 790)
+        let flash = filedPeak(code: 900)
+        XCTAssertGreaterThan(first, display)
+        _ = try mapper.mapped(try patched(790, base: 560), parameters: parameters(peak: 1), adaptation: follows)
+        let shown = baseRed(try mapper.mapped(try patched(900, base: 560), parameters: parameters(peak: 1), adaptation: follows))
+        let atOnce = baseRed(try mapper.mapped(try patched(900, base: 560), parameters: parameters(peak: flash)))
+        let clipped = baseRed(try mapper.mapped(try patched(900, base: 560), parameters: parameters(peak: first)))
+        XCTAssertEqual(shown, atOnce, accuracy: atOnce * 0.005)
+        XCTAssertNotEqual(shown, clipped, accuracy: clipped * 0.02)
+    }
+
+    /// The first frame after a seek is read as the first of the film: a
+    /// drift the frames before would have smoothed is taken as it is.
+    func testAFrameThatForgetsIsMappedAsTheFirst() throws {
+        let mapper = try ToneMapper()
+        _ = try mapper.mapped(try patched(820, base: 560), parameters: parameters(peak: 1), adaptation: follows)
+        var forgets = follows
+        forgets.forgets = 1
+        let shown = baseRed(try mapper.mapped(try patched(790, base: 560), parameters: parameters(peak: 1), adaptation: forgets))
+        let alone = baseRed(try ToneMapper().mapped(try patched(790, base: 560), parameters: parameters(peak: 1), adaptation: follows))
+        XCTAssertEqual(shown, alone)
     }
 
     /// A picture mostly black is no cut however far its few lit pixels

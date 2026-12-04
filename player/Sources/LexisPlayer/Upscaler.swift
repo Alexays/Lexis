@@ -836,14 +836,14 @@ public final class Upscaler {
     }
 
     /// Scales `frame` in a command buffer of its own, and hands the picture
-    /// to `completion` once it has landed.
-    func scale(_ frame: CVPixelBuffer, completion: @escaping (CVPixelBuffer) -> Void) throws {
+    /// to `completion` once it has landed, or nil where a pass failed.
+    func scale(_ frame: CVPixelBuffer, completion: @escaping (CVPixelBuffer?) -> Void) throws {
         guard let command = queue.makeCommandBuffer() else { throw UpscaleError.noDevice }
         guard let network = activeNetwork else {
             let output = try encode(frame, into: command)
             command.addCompletedHandler { [gpuTiming, pool] buffer in
                 gpuTiming.record((buffer.gpuEndTime - buffer.gpuStartTime) * 1000, beyondPool: pool.allocatedBeyond)
-                completion(output)
+                completion(buffer.status == .completed ? output : nil)
             }
             command.commit()
             return
@@ -877,17 +877,22 @@ public final class Upscaler {
                 if let second { doubleByFilters(staged.luma, into: staged.outLuma, on: second, parameters) }
             }
             if second == nil { second = queue.makeCommandBuffer() }
-            if let doubled, let encoder = second?.makeComputeCommandEncoder() {
+            guard let second else {
+                cacheQueue.async { staged.wrapped.release() }
+                completion(nil)
+                return
+            }
+            if let doubled, let encoder = second.makeComputeCommandEncoder() {
                 encodeFinish(doubled, into: staged.planes, on: encoder)
             }
-            second?.addCompletedHandler { [gpuTiming, pool, cacheQueue] buffer in
+            second.addCompletedHandler { [gpuTiming, pool, cacheQueue] buffer in
                 gpuTiming.record(
                     (command.gpuEndTime - command.gpuStartTime + buffer.gpuEndTime - buffer.gpuStartTime) * 1000,
                     beyondPool: pool.allocatedBeyond)
                 cacheQueue.async { staged.wrapped.release() }
-                completion(staged.output)
+                completion(command.status == .completed && buffer.status == .completed ? staged.output : nil)
             }
-            second?.commit()
+            second.commit()
             network.reading = second
         }
     }

@@ -124,8 +124,9 @@ public final class ToneMappedVideo {
     /// Bumped by every flush, and read across the tone map pass: a frame still
     /// on the GPU when a seek lands belongs to the position it left.
     private var generation = 0
-    /// Set by a flush for the next interlaced frame to forget the frame and
-    /// the cadence it was built against before the jump. Under `lock`.
+    /// Set by a flush for the next frame to forget what came before the jump:
+    /// an interlaced frame its neighbour and cadence, a tone mapped one the
+    /// curve's reading. Under `lock`.
     private var forgetsSettled = false
     /// What the last picture was handed over with, reused for as long as the
     /// pictures match it: a new description per picture is validation work
@@ -193,11 +194,11 @@ public final class ToneMappedVideo {
     /// A frame fed before a flush is not reported: the flush already gave
     /// every slot back.
     public var onPictureLost: ((Error) -> Void)?
-    /// Runs, under the pass lock, for each picture a frame was counted for
-    /// that is folded away rather than lost: a film frame shown once where
-    /// its frame of fields was counted as two pictures, or a film frame the
-    /// frame before already showed. The submitter's slot is given back, and
-    /// nothing failed.
+    /// Runs for each picture a frame was counted for that never reaches
+    /// `enqueue` with no decode at fault: a film frame shown once where its
+    /// frame of fields was counted as two pictures, a film frame the frame
+    /// before already showed, or a picture whose GPU pass failed. The
+    /// submitter's slot is given back, and decoding carries on.
     public var onPictureFolded: (() -> Void)?
 
     /// Hands back the processed pictures the pool is only keeping for reuse.
@@ -836,8 +837,17 @@ public final class ToneMappedVideo {
         do {
             switch processor {
             case .toneMap(let mapper):
+                // The first frame mapped since a flush, under `mapping`, so in
+                // the order the GPU reads the curve's state.
+                var adaptation = entry.adaptation
+                lock.lock()
+                if forgetsSettled, generation == self.generation {
+                    forgetsSettled = false
+                    adaptation.forgets = 1
+                }
+                lock.unlock()
                 try mapper.map(
-                    frame.imageBuffer, parameters: entry.parameters, adaptation: entry.adaptation, dovi: entry.dovi
+                    frame.imageBuffer, parameters: entry.parameters, adaptation: adaptation, dovi: entry.dovi
                 ) { [weak self] mapped in
                     self?.deliver(mapped, at: frame.presentationTime, generation: generation)
                     self?.passes.leave()
@@ -988,7 +998,12 @@ public final class ToneMappedVideo {
     /// The scaling pass of a chained path, from the first pass's completion.
     /// Under `mapping`, as `present` encodes: the scaler's textures are set
     /// on it for each encode, so two encodes at once would cross.
-    private func scale(_ picture: CVPixelBuffer, with upscaler: Upscaler, at time: CMTime, generation: Int) {
+    private func scale(_ picture: CVPixelBuffer?, with upscaler: Upscaler, at time: CMTime, generation: Int) {
+        guard let picture else {
+            deliver(nil, at: time, generation: generation)
+            passes.leave()
+            return
+        }
         mapping.lock()
         defer { mapping.unlock() }
         do {
@@ -1002,8 +1017,15 @@ public final class ToneMappedVideo {
         }
     }
 
-    /// On a Metal callback thread, once one frame's pass has landed.
-    private func deliver(_ mapped: CVPixelBuffer, at presentationTime: CMTime, generation: Int) {
+    /// On a Metal callback thread, once one frame's pass has landed; nil where
+    /// it failed. That picture alone is dropped, the frames after it owe it
+    /// nothing, where a decode failure would skip to the next keyframe.
+    private func deliver(_ mapped: CVPixelBuffer?, at presentationTime: CMTime, generation: Int) {
+        guard let mapped else {
+            traceLine(String(format: "[lexis.pass] a GPU pass failed: picture at %.3f s dropped", presentationTime.seconds))
+            onPictureFolded?()
+            return
+        }
         if let pixelAspect {
             CVBufferSetAttachment(mapped, kCVImageBufferPixelAspectRatioKey, pixelAspect, .shouldPropagate)
         }

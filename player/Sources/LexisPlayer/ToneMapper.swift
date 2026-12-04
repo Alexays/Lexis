@@ -149,6 +149,9 @@ public final class ToneMapper {
         /// moved since the last frame built it: it is built again only if
         /// the curve has.
         public var keepsLUT: UInt32 = 0
+        /// 1 drops what the frames before were read to hold: the first frame
+        /// mapped after a seek, which nothing before it describes.
+        public var forgets: UInt32 = 0
 
         public init(reading: UInt32, seconds: Float = 1.0 / 24) {
             self.reading = reading
@@ -398,7 +401,8 @@ public final class ToneMapper {
     ///
     /// Encodes and commits, and never waits: `completion` runs on a Metal
     /// callback thread once the pass has actually landed, and the picture is
-    /// only handed on from there. Waiting here instead put the whole GPU pass
+    /// only handed on from there, nil where the pass failed: its picture
+    /// holds whatever the pool's buffer held before. Waiting here instead put the whole GPU pass
     /// in the critical path of every frame, on the decode thread, with no
     /// overlap possible between one frame's pass and the next one's.
     /// Where a profile 5 frame's reshaping sits in the floats `map` hands
@@ -460,7 +464,7 @@ public final class ToneMapper {
 
     public func map(
         _ frame: CVPixelBuffer, parameters: ToneMapParameters, adaptation: Adaptation = .none,
-        dovi: [Float]? = nil, completion: @escaping (CVPixelBuffer) -> Void
+        dovi: [Float]? = nil, completion: @escaping (CVPixelBuffer?) -> Void
     ) throws {
         // Video range only. The only constants that ship are the limited-range
         // ones and both parameters default to them, so a full-range buffer
@@ -646,7 +650,7 @@ public final class ToneMapper {
         command.addCompletedHandler { [wrapped, cacheQueue, gpuTiming, passTimer] buffer in
             passTimer?.record(buffer, slot: slot, encoded: timed)
             gpuTiming.record((buffer.gpuEndTime - buffer.gpuStartTime) * 1000, beyondPool: pool?.allocatedBeyond ?? 0)
-            completion(output)
+            completion(buffer.status == .completed ? output : nil)
             cacheQueue.async { wrapped.release() }
         }
         command.commit()
@@ -781,6 +785,7 @@ public final class ToneMapper {
         uint reading;
         float seconds;
         uint keepsLUT;
+        uint forgets;
     };
 
     // What the smoothing carries from one frame to the next, as PQ codes.
@@ -1154,12 +1159,14 @@ public final class ToneMapper {
     // the bins, each a run of them, and the sums go down a tree; the rest is
     // the first thread's.
     //
-    // The reading is smoothed over 20 frames of a 24 frame film, peak and
-    // mean alike, in seconds whatever the rate, so a
-    // flash or a drift within a shot never makes the screen breathe; a jump
-    // of the mean, weighed by the part of the frame it lights, is a cut and
-    // is taken at once, so a new shot is mapped for itself from its first
-    // picture and a fade on black is not.
+    // The reading is smoothed over 20 frames of a 24 frame film, in seconds
+    // whatever the rate, so a drift within a shot never makes the screen
+    // breathe, except a climbing peak, taken at once: under a lagging peak
+    // a flash's highlights clip to a flat white. A jump of the mean, weighed
+    // by the part of the frame it lights, is a cut and is taken at once, so
+    // a new shot is mapped for itself from its first picture and a fade on
+    // black is not. A frame flagged `forgets`, the first after a seek, is
+    // read as the first of the film.
     //
     // A stated peak may only be narrowed. It is the file's own ceiling,
     // and a curve built for 4000 nits on a film that never passes 400
@@ -1223,10 +1230,7 @@ public final class ToneMapper {
                                               run, cutoff) + 1) / float(histogramBins);
             float average = weighted[0] / float(total);
             float lit = float(total) / float(total + darkCounts[0]);
-            if (state.valid) {
-                float rate = 1.0f - exp(-adaptation.seconds / smoothingSeconds);
-                state.peak += (peak - state.peak) * rate;
-                state.average += (average - state.average) * rate;
+            if (state.valid && adaptation.forgets == 0) {
                 // how far this frame is a cut: 1 takes every reading as it is
                 float cut = ramp(cutLowPQ, cutHighPQ, abs(average - state.average) * lit);
                 // A cut the mean does not show, a dark room to a lit face at
@@ -1244,8 +1248,11 @@ public final class ToneMapper {
                     }
                     cut = max(cut, ramp(cutLowShare, cutHighShare, 0.5f * moved));
                 }
-                state.peak = cut >= 1.0f ? peak : mix(state.peak, peak, cut);
-                state.average = cut >= 1.0f ? average : mix(state.average, average, cut);
+                float rate = 1.0f - (1.0f - cut) * exp(-adaptation.seconds / smoothingSeconds);
+                // A climbing peak is taken at once: a curve built for a lower
+                // peak clips everything above it to the display's white.
+                state.peak = cut >= 1.0f || peak > state.peak ? peak : mix(state.peak, peak, rate);
+                state.average = cut >= 1.0f ? average : mix(state.average, average, rate);
             } else {
                 state.peak = peak;
                 state.average = average;
