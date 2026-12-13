@@ -48,7 +48,7 @@ struct PlaneRows {
 /// stream the frame stands in for its missing neighbour.
 ///
 /// One byte a sample, on a planar plane: 8 bit planes only, which the
-/// caller guards. `PictureEnhancer`'s GPU pass applies the same rule and has
+/// caller guards. `FieldBuilder`'s GPU pass applies the same rule and has
 /// to stay equal to it.
 enum Deinterlacer {
     /// Writes `field` of `current` out as a full-height plane, `second` when

@@ -200,25 +200,12 @@ where the record is read whichever side of the layer it runs, and the
 pictures it hands back carry the per-frame RPU data, the compatibility id
 and any HDR10+ payload as attachments, which the layer's own Dolby Vision
 processing reads. Profile 5, whose base layer is no picture without the
-record, stays with the display layer. The decoded path also carries the
-enhanced rendering (`setRendering(.enhanced(peakNits:))`, the player's one
-rendering switch, faithful by default): libplacebo's single pivot spline,
-pivoted on the scene's average and aimed at the display's real peak rather
-than the grade's, and stored
-back as ten bit PQ YCbCr with static metadata for that peak, so the display
-shows it as it is instead of fitting a 4000 nit grade onto 300 nits with its
-own curve. The record is left off on that path, the film goes as HDR10.
+record, stays with the display layer.
 
-The same switch takes an SDR film the screen would show as it is down a
-fourth path, `enhanced`: decoded here at its own depth, the bands of the luma
-and the chroma smoothed at a distance drawn per pixel, the luma then
-sharpened by AMD's contrast adaptive sharpening in near linear light, less on
-a pixel that stands alone, and stored as ten bit under two codes of blue
-noise grain, in the stream's own colour (`PictureEnhancer`). A small SDR film
-still goes up the upscaler when that switch is on; where the system's scaler
-takes it, Enhanced debands and grains it at its own size first, without
-sharpening, which the scaler does, stored at the eight bits the scaler takes,
-the grain being exactly the half code of dither that store needs.
+An interlaced film is decoded here at its own depth and its fields built up
+on the GPU by `FieldBuilder`, FFmpeg's bwdif rule, or a telecined film's
+frames woven back, stored as ten bit in the stream's own colour; a small one
+then goes through the upscaler in the same command buffer.
 
 What the dynamic curve is built from, per frame: on a Dolby Vision stream the
 level 1 block of the frame's RPU (its peak and mean, forgotten where the
@@ -272,7 +259,7 @@ down for the screen. `potentialEDRHeadroom`, the one number that decides the
 path for every file, has only ever been read on a simulator, where it answers
 1.0; on tvOS the path is decided by `eligibleForHDR` instead.
 
-What the tone map and the enhancer cost is read off each pass's own
+What the tone map and the field builder cost is read off each pass's own
 command buffer: `PlaybackStats` carries the mean and the worst per picture,
 and a `[lexis.gpu]` line traces them every 240 passes on the device.
 

@@ -11,7 +11,7 @@ final class ShaderCompileTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        for (name, source) in [("tonemap", ToneMapper.shader), ("enhance", PictureEnhancer.shader)] {
+        for (name, source) in [("tonemap", ToneMapper.shader), ("fields", FieldBuilder.shader)] {
             let file = directory.appendingPathComponent("\(name).metal")
             try source.write(to: file, atomically: true, encoding: .utf8)
             let compile = Process()

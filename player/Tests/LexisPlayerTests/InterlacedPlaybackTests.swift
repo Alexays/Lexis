@@ -56,10 +56,10 @@ final class InterlacedPlaybackTests: XCTestCase {
     }
 
     /// An interlaced H.264 track, what a 1080i broadcast is, decoded by
-    /// VideoToolbox on the Enhanced rendering: each woven frame leaves as its
+    /// VideoToolbox through the field builder: each woven frame leaves as its
     /// two fields, flat rather than combed, in the order they were shot and
     /// half a frame apart.
-    func testTheEnhancedPathSplitsEachFrameIntoItsFields() throws {
+    func testTheFieldBuilderSplitsEachFrameIntoItsFields() throws {
         let url: URL
         do {
             url = try makeInterlacedFixture(
@@ -75,7 +75,7 @@ final class InterlacedPlaybackTests: XCTestCase {
         let lock = NSLock()
         var pictures: [(time: Double, low: Int, high: Int)] = []
         let path = try ToneMappedVideo(
-            enhancing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
+            deinterlacing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
             budgetBytes: 1 << 28, fields: fields
         ) { sample in
             guard let picture = CMSampleBufferGetImageBuffer(sample) else { return }
@@ -196,7 +196,7 @@ final class InterlacedPlaybackTests: XCTestCase {
     }
 
     /// The luma of a picture either path hands over, as eight bit codes:
-    /// the software decoder's own planar ones, or the enhancer's ten bit.
+    /// the software decoder's own planar ones, or the field builder's ten bit.
     private func luma(of sample: CMSampleBuffer) throws -> [UInt8] {
         let buffer = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample) as CVPixelBuffer?)
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
@@ -290,7 +290,7 @@ final class InterlacedPlaybackTests: XCTestCase {
         var samples: [CMSampleBuffer] = []
         var folded = 0
         let path = try ToneMappedVideo(
-            enhancing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
+            deinterlacing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
             budgetBytes: 1 << 28, fields: FieldOrder(of: stream)
         ) { sample in
             lock.lock()
@@ -379,7 +379,7 @@ final class InterlacedPlaybackTests: XCTestCase {
         var offCode = 0
         var aspects: Set<String> = []
         let path = try ToneMappedVideo(
-            enhancing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
+            deinterlacing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
             budgetBytes: 1 << 28, fields: FieldOrder(of: stream)
         ) { sample in
             guard let picture = CMSampleBufferGetImageBuffer(sample) else { return }

@@ -7,7 +7,7 @@ import Metal
 /// back, and stored as ten bit YCbCr with the source's own codes and tags, so
 /// the display shows it as the SDR picture it was. A frame with no field to
 /// build is stored as it came.
-public final class PictureEnhancer {
+public final class FieldBuilder {
     public static let outputFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
 
     /// How a picture is built from an interlaced frame.
@@ -24,7 +24,7 @@ public final class PictureEnhancer {
     }
 
     /// What each picture's pass costs the GPU.
-    let gpuTiming = GPUTiming(label: "enhance")
+    let gpuTiming = GPUTiming(label: "fields")
     private let queue: MTLCommandQueue
     private let storePipeline: MTLComputePipelineState
     private let deinterlacePipeline: MTLComputePipelineState
@@ -33,7 +33,7 @@ public final class PictureEnhancer {
     /// queue runs its passes in order, so one set serves.
     private var fieldTextures: (luma: MTLTexture, chroma: MTLTexture)?
     private let textureCache: CVMetalTextureCache
-    private let cacheQueue = DispatchQueue(label: "org.lexis.cvmetal.enhance")
+    private let cacheQueue = DispatchQueue(label: "org.lexis.cvmetal.fields")
     private var pool: PixelBufferPool?
     private var poolWidth = 0
     private var poolHeight = 0
@@ -54,7 +54,7 @@ public final class PictureEnhancer {
         defer { kernelLock.unlock() }
         if let kernel { return kernel }
         guard let device = MTLCreateSystemDefaultDevice() else { throw ToneMapError.noDevice }
-        let library = try device.makeLibrary(source: PictureEnhancer.shader, options: nil)
+        let library = try device.makeLibrary(source: FieldBuilder.shader, options: nil)
         func pipeline(_ name: String) throws -> MTLComputePipelineState {
             guard let function = library.makeFunction(name: name) else { throw ToneMapError.noDevice }
             return try device.makeComputePipelineState(function: function)
@@ -68,7 +68,7 @@ public final class PictureEnhancer {
     public init(poolCeilingBytes: Int = 1024 * 1024 * 1024, rendererAttributes: [String: Any] = [:]) throws {
         self.poolCeilingBytes = poolCeilingBytes
         self.rendererAttributes = rendererAttributes
-        let kernel = try PictureEnhancer.compiledKernel()
+        let kernel = try FieldBuilder.compiledKernel()
         guard let queue = kernel.device.makeCommandQueue() else { throw ToneMapError.noDevice }
         self.queue = queue
         storePipeline = kernel.store
@@ -87,7 +87,7 @@ public final class PictureEnhancer {
     /// from an interlaced frame that way, tagged progressive. `appending`
     /// encodes what follows into the same command buffer and answers the
     /// picture `completion` is handed instead.
-    public func enhance(
+    public func build(
         _ frame: CVPixelBuffer, field: FieldBuild? = nil,
         appending: ((MTLCommandBuffer, CVPixelBuffer) throws -> CVPixelBuffer)? = nil,
         completion: @escaping (CVPixelBuffer?) -> Void
@@ -231,7 +231,7 @@ public final class PictureEnhancer {
     private func makeOutput(width: Int, height: Int, like source: CVPixelBuffer) throws -> CVPixelBuffer {
         if pool == nil || poolWidth != width || poolHeight != height {
             guard let created = try? PixelBufferPool(
-                width: Int32(width), height: Int32(height), pixelFormat: PictureEnhancer.outputFormat,
+                width: Int32(width), height: Int32(height), pixelFormat: FieldBuilder.outputFormat,
                 warmCount: 2, ceilingBytes: poolCeilingBytes, rendererAttributes: rendererAttributes)
             else { throw ToneMapError.bufferFailed(kCVReturnAllocationFailed) }
             pool = created

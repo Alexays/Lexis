@@ -7,7 +7,7 @@ import XCTest
 /// An interlaced file through the path its codec takes, every picture
 /// written out to be measured against the progressive frames it was made
 /// from: MPEG-2 through the software decoder, H.264 through VideoToolbox and
-/// the enhancer's field builder. Runs only under LEXIS_BENCH=1, on the file
+/// the GPU field builder. Runs only under LEXIS_BENCH=1, on the file
 /// LEXIS_BENCH_INTERLACED names; LEXIS_BENCH_OUT receives `pictures.yuv`,
 /// eight bit planar 4:2:0 pictures back to back, and `times.txt`, each
 /// picture's time in seconds.
@@ -38,7 +38,7 @@ final class InterlacedBench: XCTestCase {
         } else {
             let format = try makeFormatDescription(for: stream)
             let path = try ToneMappedVideo(
-                enhancing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
+                deinterlacing: format, sourceBitDepth: stream.bitDepth, videoDelay: stream.videoDelay,
                 budgetBytes: 1 << 28, fields: FieldOrder(of: stream)
             ) { sample in
                 lock.lock()

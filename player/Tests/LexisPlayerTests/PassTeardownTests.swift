@@ -22,14 +22,14 @@ final class PassTeardownTests: XCTestCase {
         XCTAssertEqual(landed.wait(timeout: .now() + 60), .success)
     }
 
-    func testAnEnhancerLetGoWithPassesInFlightTakesItsPoolWithTheLastOfThem() throws {
+    func testAFieldBuilderLetGoWithPassesInFlightTakesItsPoolWithTheLastOfThem() throws {
         let source = try makeSource(codes: Array(repeating: 500, count: 64), rows: 64)
         let landed = DispatchGroup()
         for _ in 0..<400 {
-            let enhancer = try PictureEnhancer()
+            let builder = try FieldBuilder()
             for _ in 0..<3 {
                 landed.enter()
-                try enhancer.enhance(source) { _ in landed.leave() }
+                try builder.build(source) { _ in landed.leave() }
             }
         }
         XCTAssertEqual(landed.wait(timeout: .now() + 60), .success)

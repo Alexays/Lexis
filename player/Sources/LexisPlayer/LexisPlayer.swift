@@ -148,7 +148,7 @@ public struct PlaybackStats: Sendable, Equatable {
     /// this is what a caller reads to tell "unmeasured" apart from "measured
     /// at zero".
     public var decodeSampleCount = 0
-    /// What the tone map's or the enhancer's GPU passes cost, per picture:
+    /// What the tone map's or the field builder's GPU passes cost, per picture:
     /// how many ran, and their mean and worst. 0 on a path with none.
     public var gpuPasses = 0
     public var gpuMillisecondsMean = 0.0
@@ -797,7 +797,7 @@ public final class LexisPlayer: LexisPlayerAPI {
         let fields = FieldOrder(of: video)
         if toneMapped == nil, path == .deinterlaced || (path == .upscaled && fields != nil) {
             toneMapped = try? ToneMappedVideo(
-                enhancing: format,
+                deinterlacing: format,
                 sourceBitDepth: video.bitDepth,
                 videoDelay: video.videoDelay,
                 budgetBytes: budget.pictureReserveBytes,
@@ -1929,7 +1929,7 @@ public final class LexisPlayer: LexisPlayerAPI {
         let fields = FieldOrder(of: video)
         if mapped == nil, path == .deinterlaced || (path == .upscaled && fields != nil) {
             mapped = try? ToneMappedVideo(
-                enhancing: format,
+                deinterlacing: format,
                 sourceBitDepth: video.bitDepth,
                 videoDelay: video.videoDelay,
                 budgetBytes: budget.pictureReserveBytes,
