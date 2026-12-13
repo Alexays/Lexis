@@ -815,7 +815,8 @@ final class PlayerEngine {
         // The paths that decode here hand pictures over in presentation
         // order; passthrough hands compressed samples over in decode order.
         sink.setPresentationOrderIsMonotonic(toneMapped != nil || softwareDecoder != nil)
-        sink.setFramePeriod(videoFrameDuration.map(\.seconds))
+        // the pictures handed over: an interlaced film's are its fields
+        sink.setFramePeriod(tracks.video.outputFrameRate.map { 1 / $0 })
         sink.requestVideo(on: videoPullQueue) { [weak self] in self?.provideVideo() }
         if tracks.audio != nil {
             sink.requestAudio(on: audioPullQueue) { [weak self] in self?.provideAudio() }
