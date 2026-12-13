@@ -283,7 +283,15 @@ final class SampleQueue {
         let sample = node.sample
         bytes -= node.bytes
         releaseNode(node)
-        condition.broadcast()
+        // A parked producer is let go once a sixteenth of either bound is
+        // free, or the queue is empty: woken per pop, it lands one sample and
+        // parks again, a context switch a packet on a passthrough TrueHD track.
+        if !producerIsParked || head == nil
+            || (bufferedSecondsLocked() <= targetSeconds - targetSeconds / 16
+                && bytes <= capacityBytes - capacityBytes / 16)
+        {
+            condition.broadcast()
+        }
         return sample
     }
 

@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import LexisTestSupport
+import Synchronization
 import XCTest
 @testable import LexisPlayer
 
@@ -89,6 +90,32 @@ final class SampleQueueTests: XCTestCase {
         }
         popper.start()
         wait(for: [filled, drained], timeout: 3)
+    }
+
+    /// A parked producer is let go once there is room for a run of samples,
+    /// not for each one: on a track of a thousand packets a second, a wake per
+    /// pop is a context switch per packet.
+    func testAParkedPushWaitsForRoomForARunNotForOneSample() throws {
+        try skipUnlessRealtimeTests()
+        let samples = try realSamples(count: 40)
+        let queue = SampleQueue(targetSeconds: 0.8, capacityBytes: 1 << 30)
+        let pushed = Mutex(0)
+        let pusher = Thread {
+            for sample in samples where queue.push(sample) { pushed.withLock { $0 += 1 } }
+        }
+        pusher.start()
+        defer { queue.close() }
+        pollUntil("the pusher parked at the target") { queue.isHoldingItsProducer }
+        let parked = pushed.withLock { $0 }
+
+        // just under the target: room for one sample, not for a run
+        while queue.bufferedSeconds >= 0.8 { _ = queue.pop() }
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertEqual(pushed.withLock { $0 }, parked, "room for one sample let the pusher go")
+
+        _ = queue.pop()
+        _ = queue.pop()
+        pollUntil("the pusher let go") { pushed.withLock { $0 } > parked }
     }
 
     /// The pair a producer that cannot park uses instead: it waits for room
