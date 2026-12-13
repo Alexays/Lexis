@@ -857,34 +857,30 @@ public final class Upscaler {
         network.queue.async { [self] in
             command.commit()
             command.waitUntilCompleted()
-            var second = queue.makeCommandBuffer()
-            do {
-                network.reading?.waitUntilCompleted()
-                try network.predict()
-                let encoder = second?.makeComputeCommandEncoder()
-                encoder?.setComputePipelineState(network.fromNetwork)
-                encoder?.setTexture(network.output, index: 0)
-                encoder?.setTexture(staged.outLuma, index: 1)
-                var gain = network.gain
-                encoder?.setBytes(&gain, length: MemoryLayout<Float>.size, index: 0)
-                encoder?.dispatchThreadgroups(
-                    MTLSize(width: (staged.outLuma.width + 15) / 16, height: (staged.outLuma.height + 15) / 16, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-                encoder?.endEncoding()
-            } catch {
-                // a prediction refused leaves the luma to the filters
-                traceLine("[lexis.pass] network refused a picture: \(error)")
-                if let second { doubleByFilters(staged.luma, into: staged.outLuma, on: second, parameters) }
-            }
-            if second == nil { second = queue.makeCommandBuffer() }
-            guard let second else {
+            // serial: each pass reads what the one before wrote
+            guard let second = queue.makeCommandBuffer(), let encoder = second.makeComputeCommandEncoder() else {
                 cacheQueue.async { staged.wrapped.release() }
                 completion(nil)
                 return
             }
-            if let doubled, let encoder = second.makeComputeCommandEncoder() {
-                encodeFinish(doubled, into: staged.planes, on: encoder)
+            do {
+                network.reading?.waitUntilCompleted()
+                try network.predict()
+                encoder.setComputePipelineState(network.fromNetwork)
+                encoder.setTexture(network.output, index: 0)
+                encoder.setTexture(staged.outLuma, index: 1)
+                var gain = network.gain
+                encoder.setBytes(&gain, length: MemoryLayout<Float>.size, index: 0)
+                encoder.dispatchThreadgroups(
+                    MTLSize(width: (staged.outLuma.width + 15) / 16, height: (staged.outLuma.height + 15) / 16, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+            } catch {
+                // a prediction refused leaves the luma to the filters
+                traceLine("[lexis.pass] network refused a picture: \(error)")
+                doubleByFilters(staged.luma, into: staged.outLuma, on: encoder, parameters)
             }
+            if let doubled { encodeFinish(doubled, into: staged.planes, on: encoder) }
+            encoder.endEncoding()
             second.addCompletedHandler { [gpuTiming, pool, cacheQueue] buffer in
                 gpuTiming.record(
                     (command.gpuEndTime - command.gpuStartTime + buffer.gpuEndTime - buffer.gpuStartTime) * 1000,
@@ -898,12 +894,11 @@ public final class Upscaler {
     }
 
     /// The filters' two passes on the luma, untimed, for a picture the
-    /// network refused.
-    private func doubleByFilters(_ luma: MTLTexture, into outLuma: MTLTexture, on command: MTLCommandBuffer,
+    /// network refused, on a serial encoder.
+    private func doubleByFilters(_ luma: MTLTexture, into outLuma: MTLTexture, on encoder: MTLComputeCommandEncoder,
                                  _ parameters: Parameters) {
         var parameters = parameters
         for (pipeline, target, grid) in [(classify, kinds, kinds), (learned, outLuma, luma)] {
-            guard let encoder = command.makeComputeCommandEncoder() else { return }
             encoder.setComputePipelineState(pipeline)
             encoder.setBytes(&parameters, length: MemoryLayout<Parameters>.size, index: 0)
             encoder.setBuffer(curves, offset: 0, index: 2)
@@ -915,7 +910,6 @@ public final class Upscaler {
             encoder.dispatchThreadgroups(
                 MTLSize(width: (grid.width + 15) / 16, height: (grid.height + 15) / 16, depth: 1),
                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-            encoder.endEncoding()
         }
     }
 
@@ -974,7 +968,6 @@ public final class Upscaler {
                 MTLSize(width: (to.width + 15) / 16, height: (to.height + 15) / 16, depth: 1),
                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
-        encoder.endEncoding()
     }
 
     /// Every pass of the scale into `command`, but that with `network` the
@@ -1019,54 +1012,45 @@ public final class Upscaler {
         let (outLuma, outChroma) = doubled ?? own
         let slot = passTimer?.slot() ?? 0
         var timed: [Int] = []
-        let group = MTLSize(width: 16, height: 16, depth: 1)
-        // each pass its own encoder, timed under a trace
-        func run(_ pass: Int, _ pipeline: MTLComputePipelineState, _ from: MTLTexture, _ to: MTLTexture,
-                 over grid: MTLTexture) throws {
+        // One serial encoder for every pass, or under a trace an encoder per
+        // pass, which is what the GPU's counters time.
+        var shared: MTLComputeCommandEncoder?
+        func encoder(_ pass: Int) throws -> MTLComputeCommandEncoder {
             timed.append(pass)
-            guard let encoder = passTimer?.encoder(pass, slot: slot, on: command) ?? command.makeComputeCommandEncoder()
-            else { throw UpscaleError.noDevice }
+            if let passTimer {
+                shared?.endEncoding()
+                shared = passTimer.encoder(pass, slot: slot, on: command)
+            } else if shared == nil {
+                shared = command.makeComputeCommandEncoder()
+            }
+            guard let shared else { throw UpscaleError.noDevice }
+            return shared
+        }
+        func dispatch(
+            _ pass: Int, _ pipeline: MTLComputePipelineState, _ bound: [MTLTexture], over grid: MTLTexture
+        ) throws {
+            let encoder = try encoder(pass)
             encoder.setComputePipelineState(pipeline)
             encoder.setBytes(&parameters, length: MemoryLayout<Parameters>.size, index: 0)
             encoder.setBuffer(curves, offset: 0, index: 2)
             encoder.setBuffer(sums, offset: 0, index: 3)
-            encoder.setTexture(from, index: 0)
-            encoder.setTexture(to, index: 1)
-            encoder.setTexture(kinds, index: 2)
-            encoder.setTexture(filters, index: 3)
-            encoder.dispatchThreadgroups(
-                MTLSize(width: (grid.width + 15) / 16, height: (grid.height + 15) / 16, depth: 1),
-                threadsPerThreadgroup: group)
-            encoder.endEncoding()
-        }
-        func pass(_ index: Int, _ pipeline: MTLComputePipelineState, _ bound: [MTLTexture], over grid: MTLTexture) throws {
-            timed.append(index)
-            guard let encoder = passTimer?.encoder(index, slot: slot, on: command) ?? command.makeComputeCommandEncoder()
-            else { throw UpscaleError.noDevice }
-            encoder.setComputePipelineState(pipeline)
-            encoder.setBytes(&parameters, length: MemoryLayout<Parameters>.size, index: 0)
             for (index, texture) in bound.enumerated() { encoder.setTexture(texture, index: index) }
             encoder.dispatchThreadgroups(
                 MTLSize(width: (grid.width + 15) / 16, height: (grid.height + 15) / 16, depth: 1),
-                threadsPerThreadgroup: group)
-            encoder.endEncoding()
+                threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         }
         let luma = textures[0]
-        if let network {
-            try pass(4, network.toNetwork, [luma, network.input], over: network.input)
-        } else {
-            try run(0, classify, luma, kinds, over: kinds)
-            try run(1, learned, luma, outLuma, over: luma)
-        }
         let chromaIn = textures[1]
-        try pass(2, chromaSlope, [luma, chromaIn, chromaGuide], over: chromaGuide)
-        try pass(3, chroma, [chromaIn, outChroma, luma, chromaGuide], over: outChroma)
-        if network == nil, let doubled {
-            timed.append(5)
-            guard let encoder = passTimer?.encoder(5, slot: slot, on: command) ?? command.makeComputeCommandEncoder()
-            else { throw UpscaleError.noDevice }
-            encodeFinish(doubled, into: own, on: encoder)
+        if let network {
+            try dispatch(4, network.toNetwork, [luma, network.input], over: network.input)
+        } else {
+            try dispatch(0, classify, [luma, kinds, kinds, filters], over: kinds)
+            try dispatch(1, learned, [luma, outLuma, kinds, filters], over: luma)
         }
+        try dispatch(2, chromaSlope, [luma, chromaIn, chromaGuide], over: chromaGuide)
+        try dispatch(3, chroma, [chromaIn, outChroma, luma, chromaGuide], over: outChroma)
+        if network == nil, let doubled { encodeFinish(doubled, into: own, on: try encoder(5)) }
+        shared?.endEncoding()
         command.addCompletedHandler { [passTimer] buffer in
             passTimer?.record(buffer, slot: slot, encoded: timed)
         }
