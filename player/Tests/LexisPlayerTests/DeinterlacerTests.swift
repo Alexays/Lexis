@@ -155,10 +155,10 @@ final class DeinterlacerTests: XCTestCase {
                 let rows = PlaneRows(base: still.baseAddress!, stride: 32)
                 let combed = PlaneRows(base: stripe.baseAddress!, stride: 32)
                 XCTAssertEqual(Deinterlacer.combing(current: rows, other: rows, widthBytes: 32, height: 8, field: .top), 0)
-                // rows 1, 3 and 5 of black between white ones
+                // row 1 of black between white ones, read for itself and the three rows of its field after it
                 XCTAssertEqual(
                     Deinterlacer.combing(current: combed, other: combed, widthBytes: 32, height: 8, field: .top),
-                    3 * 32 * (235 - 16))
+                    4 * 32 * (235 - 16))
             }
         }
     }

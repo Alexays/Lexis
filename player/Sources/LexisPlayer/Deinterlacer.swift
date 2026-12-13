@@ -95,6 +95,8 @@ enum Deinterlacer {
     /// other field stands outside the two rows either side of it, summed. A
     /// still picture or a matched pair leaves only what an edge's own
     /// overshoot does; two moments woven leave a stripe on every moving edge.
+    /// Read on every fourth of those rows, counted four times: a comb is on
+    /// every row of a moving edge, and the scan runs on every frame.
     static func combing(current: PlaneRows, other: PlaneRows, widthBytes: Int, height: Int, field: VideoField) -> Int {
         typealias Wide = SIMD16<UInt16>
         func load(_ rows: PlaneRows, _ row: Int, _ at: Int) -> Wide {
@@ -116,9 +118,9 @@ enum Deinterlacer {
                 x += 16
             }
             total += Int(sum.wrappedSum())
-            row += 2
+            row += 8
         }
-        return total
+        return total * 4
     }
 }
 
