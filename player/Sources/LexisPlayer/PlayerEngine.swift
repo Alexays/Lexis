@@ -359,6 +359,8 @@ final class PlayerEngine {
     /// read to decide when the stream has truly ended.
     private let lock = NSLock()
     private var pendingSeek: (target: Double, completion: (Double) -> Void)?
+    /// Written under `retainedLock` too, so the demux thread reads it under
+    /// that lock alone, once a packet.
     private var audioStream: MediaStream?
     private var audioPipeline: AudioPipeline?
     /// Told, on the audio thread, the format a route refused, the track it
@@ -1240,10 +1242,8 @@ final class PlayerEngine {
             // window under: a packet is in the window that swap replays, or is
             // read after it under the swap's own generation, never both.
             retainedLock.lock()
-            lock.lock()
             let playing = audioStream?.index == index
             let matchedGeneration = audioFlushGeneration.load(ordering: .acquiring)
-            lock.unlock()
             if playing, let pts = packet.pts ?? packet.dts {
                 readEnd = max(readEnd, Double(pts + packet.duration) * timeBase)
             }
