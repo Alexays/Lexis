@@ -1482,7 +1482,6 @@ final class PlayerEngine {
         audioSampleQueue?.wake()
         if case .decoded(let audioDecoder) = pipeline { audioDecoder.flush() }
         toneMapped?.flush()
-        softwareDecoder?.flush()
         videoPacketQueue.flush()
         audioPacketQueue?.flush()
         picturesCondition.lock()
@@ -1622,6 +1621,10 @@ final class PlayerEngine {
 
     private func runVideo() {
         var gaveUp = false
+        // The generation the software decoder's references belong to. This
+        // thread flushes it when a packet of a newer one arrives, so a seek
+        // never waits out a picture mid-decode and reads its landing meanwhile.
+        var decoderGeneration = flushGeneration.load(ordering: .acquiring)
         defer {
             // A stop drops what the mapped path holds rather than mapping
             // pictures nobody will see; the drain then only waits out the decoder.
@@ -1631,6 +1634,7 @@ final class PlayerEngine {
             // A playback already over does not ask the decoder for what it
             // still holds.
             if let softwareDecoder, !gaveUp, !stopped {
+                if decoderGeneration != flushGeneration.load(ordering: .acquiring) { softwareDecoder.flush() }
                 do {
                     for sample in try softwareDecoder.drainAtEndOfStream() {
                         if let toneMapped {
@@ -1672,6 +1676,11 @@ final class PlayerEngine {
         // for (VP9, AV1, ...), exactly the codecs this path exists for.
         if let softwareDecoder {
             while let (packet, generationAtPop) = nextVideoPacket() {
+                guard generationAtPop == flushGeneration.load(ordering: .acquiring) else { continue }
+                if generationAtPop != decoderGeneration {
+                    softwareDecoder.flush()
+                    decoderGeneration = generationAtPop
+                }
                 switch fate(of: packet, generation: generationAtPop) {
                 case .decode: break
                 case .skip: continue
