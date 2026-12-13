@@ -179,6 +179,20 @@ final class InterlacedPlaybackTests: XCTestCase {
         }
     }
 
+    /// The sink places each picture on the refreshes it is due for, so the
+    /// period it is told is the one between the fields it is handed.
+    func testTheSinkIsToldThePeriodOfTheFieldsNotOfTheFrames() throws {
+        let (demuxer, stream) = try interlacedStream(name: "interlaced-period.mkv")
+        let sink = CountingSink()
+        let engine = PlayerEngine(
+            demuxer: demuxer, tracks: .init(video: stream, audio: nil, subtitle: nil),
+            sink: sink, toneMapped: nil, interrupt: InterruptFlag()
+        )
+        engine.start(paused: true)
+        defer { engine.stop(join: true) }
+        XCTAssertEqual(try XCTUnwrap(sink.framePeriod), 1.0 / Double(Self.fps * 2), accuracy: 1e-9)
+    }
+
     /// MPEG-PS leaves the pts off some frames. Every picture still carries a
     /// time, half a frame after the one before it.
     func testAProgramStreamFrameWithNoPtsKeepsItsPlace() throws {

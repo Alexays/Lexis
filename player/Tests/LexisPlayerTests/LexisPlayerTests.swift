@@ -66,6 +66,7 @@ final class CountingSink: FrameSink {
     private var clockEverStarted = false
     private var videoTimer: DispatchSourceTimer?
     private var audioTimer: DispatchSourceTimer?
+    private var recordedFramePeriod: Double?
 
     var isReadyForMoreFrames: Bool { true }
 
@@ -230,6 +231,15 @@ final class CountingSink: FrameSink {
 
     func setEnqueueDelay(_ seconds: TimeInterval) {
         lock.lock(); enqueueDelay = seconds; lock.unlock()
+    }
+
+    func setFramePeriod(_ seconds: Double?) {
+        lock.lock(); recordedFramePeriod = seconds; lock.unlock()
+    }
+
+    var framePeriod: Double? {
+        lock.lock(); defer { lock.unlock() }
+        return recordedFramePeriod
     }
 
     func setStopsPullingWhilePaused(_ value: Bool) {

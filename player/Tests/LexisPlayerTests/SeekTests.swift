@@ -657,6 +657,7 @@ final class SeekTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sink.count, 3, "playback must be under way before seeking")
 
         let targets: [Double] = [4.0, 1.0, 7.0, 2.0, 8.0, 0.5, 6.0, 3.0, 9.0, 1.5]
+        var latencies: [Double] = []
         for target in targets {
             let countBeforeSeek = sink.count
             let landed = SeekLandedBox()
@@ -664,6 +665,7 @@ final class SeekTests: XCTestCase {
             let landDeadline = Date(timeIntervalSinceNow: 10)
             while landed.value == nil, Date() < landDeadline { usleep(10_000) }
             XCTAssertNotNil(landed.value, "the seek to \(target) never landed a frame")
+            latencies.append(engine.statistics.lastSeekLatencySeconds)
 
             let arrivalDeadline = Date(timeIntervalSinceNow: 10)
             while sink.count <= countBeforeSeek, Date() < arrivalDeadline { usleep(10_000) }
@@ -672,6 +674,7 @@ final class SeekTests: XCTestCase {
                 "no frame arrived after seeking to \(target) - the software decoder may have gone silent"
             )
         }
+        print(String(format: "MEASURE software seek latency: median %.1f ms", latencies.sorted()[latencies.count / 2] * 1000))
     }
 
     /// The two paths above at once: a codec with no hardware decoder, its

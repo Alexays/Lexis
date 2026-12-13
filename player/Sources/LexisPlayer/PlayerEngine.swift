@@ -142,7 +142,8 @@ enum AdaptiveReadAhead {
         let margin = sustainedBitsPerSecond / streamBitsPerSecond
         if margin >= 2.5 { return policy.highWatermarkSeconds }
         if margin >= 1.2 { return policy.highWatermarkSeconds * 2 }
-        return policy.highWatermarkSeconds * 3
+        // the deepest the packet queues' byte ceilings are sized to hold
+        return policy.highWatermarkSeconds * Double(PipelineBudget.packetPeakOverMean)
     }
 }
 
@@ -358,6 +359,8 @@ final class PlayerEngine {
     /// read to decide when the stream has truly ended.
     private let lock = NSLock()
     private var pendingSeek: (target: Double, completion: (Double) -> Void)?
+    /// Written under `retainedLock` too, so the demux thread reads it under
+    /// that lock alone, once a packet.
     private var audioStream: MediaStream?
     private var audioPipeline: AudioPipeline?
     /// Told, on the audio thread, the format a route refused, the track it
@@ -815,7 +818,8 @@ final class PlayerEngine {
         // The paths that decode here hand pictures over in presentation
         // order; passthrough hands compressed samples over in decode order.
         sink.setPresentationOrderIsMonotonic(toneMapped != nil || softwareDecoder != nil)
-        sink.setFramePeriod(videoFrameDuration.map(\.seconds))
+        // the pictures handed over: an interlaced film's are its fields
+        sink.setFramePeriod(tracks.video.outputFrameRate.map { 1 / $0 })
         sink.requestVideo(on: videoPullQueue) { [weak self] in self?.provideVideo() }
         if tracks.audio != nil {
             sink.requestAudio(on: audioPullQueue) { [weak self] in self?.provideAudio() }
@@ -1238,10 +1242,8 @@ final class PlayerEngine {
             // window under: a packet is in the window that swap replays, or is
             // read after it under the swap's own generation, never both.
             retainedLock.lock()
-            lock.lock()
             let playing = audioStream?.index == index
             let matchedGeneration = audioFlushGeneration.load(ordering: .acquiring)
-            lock.unlock()
             if playing, let pts = packet.pts ?? packet.dts {
                 readEnd = max(readEnd, Double(pts + packet.duration) * timeBase)
             }
@@ -1480,7 +1482,6 @@ final class PlayerEngine {
         audioSampleQueue?.wake()
         if case .decoded(let audioDecoder) = pipeline { audioDecoder.flush() }
         toneMapped?.flush()
-        softwareDecoder?.flush()
         videoPacketQueue.flush()
         audioPacketQueue?.flush()
         picturesCondition.lock()
@@ -1620,6 +1621,10 @@ final class PlayerEngine {
 
     private func runVideo() {
         var gaveUp = false
+        // The generation the software decoder's references belong to. This
+        // thread flushes it when a packet of a newer one arrives, so a seek
+        // never waits out a picture mid-decode and reads its landing meanwhile.
+        var decoderGeneration = flushGeneration.load(ordering: .acquiring)
         defer {
             // A stop drops what the mapped path holds rather than mapping
             // pictures nobody will see; the drain then only waits out the decoder.
@@ -1629,6 +1634,7 @@ final class PlayerEngine {
             // A playback already over does not ask the decoder for what it
             // still holds.
             if let softwareDecoder, !gaveUp, !stopped {
+                if decoderGeneration != flushGeneration.load(ordering: .acquiring) { softwareDecoder.flush() }
                 do {
                     for sample in try softwareDecoder.drainAtEndOfStream() {
                         if let toneMapped {
@@ -1670,6 +1676,11 @@ final class PlayerEngine {
         // for (VP9, AV1, ...), exactly the codecs this path exists for.
         if let softwareDecoder {
             while let (packet, generationAtPop) = nextVideoPacket() {
+                guard generationAtPop == flushGeneration.load(ordering: .acquiring) else { continue }
+                if generationAtPop != decoderGeneration {
+                    softwareDecoder.flush()
+                    decoderGeneration = generationAtPop
+                }
                 switch fate(of: packet, generation: generationAtPop) {
                 case .decode: break
                 case .skip: continue

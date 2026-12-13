@@ -138,6 +138,9 @@ final class PlayerModel {
     @ObservationIgnored private var detectedCredits: Double?
     @ObservationIgnored private var creditsDetector: CreditsDetector?
     @ObservationIgnored private var creditsTask: Task<Void, Never>?
+    /// The film's read-ahead at or past its low watermark: the credits scan
+    /// shares its link, so it reads only then.
+    @ObservationIgnored private var readAheadHealthy = false
     /// What a scan found per file, nothing included, so a reopen scans nothing.
     private static var creditsFound: [Int64: Double?] = [:]
     @ObservationIgnored private var isEpisode = false
@@ -426,7 +429,10 @@ final class PlayerModel {
         case .buffering: bufferedSeconds = buffered
         default: break
         }
-        creditsDetector?.setSuspended(now == .buffering)
+        if now == .buffering {
+            readAheadHealthy = false
+            creditsDetector?.setSuspended(true)
+        }
         ended = now == .ended ? fileId : nil
         endedChanged()
         if now != .playing { showOverlay() }
@@ -442,6 +448,11 @@ final class PlayerModel {
             nowPlaying?.publish(playing: status == .playing, position: positionRef, duration: durationRef)
         }
         checkMarks()
+        let healthy = status != .buffering && tick.bufferedSeconds >= BufferPolicy.standard.lowWatermarkSeconds
+        if healthy != readAheadHealthy {
+            readAheadHealthy = healthy
+            creditsDetector?.setSuspended(!healthy)
+        }
         guard overlayDrawn else { return }
         // Every write invalidates whatever reads it, equal or not: only what
         // moved is written, and the whole reading only for the tab drawing it.
@@ -1201,8 +1212,8 @@ final class PlayerModel {
     }
 
     /// The credits of a file nothing times, read off its last pictures on a
-    /// stream of its own. It starts once the film has filled its buffer, since
-    /// its reads share the link: a few dozen keyframes, never the whole end.
+    /// stream of its own. It reads only while the film's read-ahead is healthy,
+    /// since its reads share the link: a few dozen keyframes, never the whole end.
     private func findCredits() {
         let fileId = self.fileId
         if let known = PlayerModel.creditsFound[fileId] {
@@ -1211,6 +1222,7 @@ final class PlayerModel {
         }
         creditsTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
+            while self?.readAheadHealthy == false, !Task.isCancelled { try? await Task.sleep(for: .seconds(1)) }
             guard let self, !Task.isCancelled, durationRef > 120, isEpisode || playing.landOn?.kind == .movie,
                 !(marks + chapterMarks).contains(where: { $0.kind == .credits }),
                 let handle = try? await CoreClient.shared.openStream(fileId: fileId)
@@ -1221,6 +1233,7 @@ final class PlayerModel {
             guard let detector = await CoreClient.run(on: CoreClient.slow, {
                 try? CreditsDetector(stream: stream, analysis: stream.cachedAnalysis())
             }), !left else { return }
+            detector.setSuspended(!readAheadHealthy)
             creditsDetector = detector
             let duration = durationRef
             // a film's roll runs minutes, an episode's rarely more than one
