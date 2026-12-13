@@ -142,7 +142,8 @@ enum AdaptiveReadAhead {
         let margin = sustainedBitsPerSecond / streamBitsPerSecond
         if margin >= 2.5 { return policy.highWatermarkSeconds }
         if margin >= 1.2 { return policy.highWatermarkSeconds * 2 }
-        return policy.highWatermarkSeconds * 3
+        // the deepest the packet queues' byte ceilings are sized to hold
+        return policy.highWatermarkSeconds * Double(PipelineBudget.packetPeakOverMean)
     }
 }
 

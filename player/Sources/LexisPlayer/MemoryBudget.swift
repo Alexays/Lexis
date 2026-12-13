@@ -286,8 +286,8 @@ struct PipelineBudget {
         // the pipeline holds whether or not the budget agrees, and what
         // survives goes to the two elastic queues.
         audioSampleBytes = audioSampleWant
-        audioPacketBytes = min(audioPacketWant, allowance - required + floorAudioPackets)
-        var left = allowance - pictureReserveBytes - audioSampleBytes - audioPacketBytes
+        let meanAudioPackets = min(audioPacketWant, allowance - required + floorAudioPackets)
+        var left = allowance - pictureReserveBytes - audioSampleBytes - meanAudioPackets
 
         // Read-ahead before depth: seconds of read-ahead are what a network
         // source spends to absorb a stall, where depth in the picture queue
@@ -319,7 +319,13 @@ struct PipelineBudget {
             floorPictures, min(videoSampleWant ?? left, left, shareCeiling))
         left -= videoSampleBytes
 
-        // The room for a busy scene comes last, out of what nothing else took.
+        // The room for a busy scene and for the deeper read-ahead a narrow
+        // link buys comes last, out of what nothing else took. The audio's
+        // first: one demux thread feeds both, so a full audio queue holds
+        // the video at its seconds too.
+        let audioRoom = max(0, min(audioPacketWant * (PipelineBudget.packetPeakOverMean - 1), left))
+        audioPacketBytes = meanAudioPackets + audioRoom
+        left -= audioRoom
         let peakRoom = (videoPacketWant ?? 0) * (PipelineBudget.packetPeakOverMean - 1)
         videoPacketBytes = meanPackets + max(0, min(peakRoom, left))
     }

@@ -1,3 +1,6 @@
+import CLexisStream
+import LexisCoreStream
+import LexisTestSupport
 import XCTest
 @testable import LexisPlayer
 
@@ -72,5 +75,43 @@ final class AdaptiveReadAheadTests: XCTestCase {
         XCTAssertEqual(
             ByteCache.nextSpanSize(current: 512 * 1024, fetchedBytes: 0, fetchSeconds: 0.1),
             512 * 1024)
+    }
+
+    /// A link one and a half times the film's rate buys twice the policy's
+    /// seconds, and every track has the bytes to hold them: one demux thread
+    /// feeds both, so an audio queue sized for the policy's seconds parks the
+    /// video at them too.
+    func testANarrowLinkBuffersPastThePolicysSecondsOnEveryTrack() throws {
+        try skipUnlessRealtimeTests()
+        let seconds = 30
+        let url = try makeVideoFixture(
+            directory: FileManager.default.temporaryDirectory, name: "adaptive-read-ahead.mp4",
+            codec: .h264, width: 640, height: 360, frameCount: seconds * 24, fps: 24, noisy: true,
+            audio: true, bitrate: 4_000_000
+        )
+        let body = try Data(contentsOf: url)
+        var profile = MeasuredStreamProfile()
+        profile.coldPerRequestBitsPerSecond = Double(body.count) * 8 / Double(seconds) * 1.6
+        profile.reusedBitsPerSecond = profile.coldPerRequestBitsPerSecond
+        let server = try RangeHTTPServer(body: body)
+        defer { server.stop() }
+        server.serveMeasuredProfile(profile, coldFirstConnection: false)
+        let handle = try XCTUnwrap(lexis_stream_open_http_range("\(server.baseURL)/clip.mp4", "", "", nil))
+        let demuxer = try Demuxer(stream: coreStream(handle: handle), interrupt: nil)
+        let video = try XCTUnwrap(demuxer.streams.first { $0.kind == .video })
+        let audio = try XCTUnwrap(demuxer.streams.first { $0.kind == .audio })
+        let sink = CountingSink()
+        sink.setStopsPullingVideo(true)
+        sink.setStopsPullingAudio(true)
+        let engine = PlayerEngine(
+            demuxer: demuxer, tracks: .init(video: video, audio: audio, subtitle: nil),
+            sink: sink, toneMapped: nil, interrupt: InterruptFlag()
+        )
+        engine.selectAudio(audio, pipeline: .decoded(try AudioDecoder(stream: audio)))
+        engine.start(paused: true)
+        defer { engine.stop(join: true) }
+
+        let past = policy.highWatermarkSeconds * 1.5
+        pollUntil("the buffer past \(past) s", timeout: 40) { engine.statistics.bufferedSeconds > past }
     }
 }
