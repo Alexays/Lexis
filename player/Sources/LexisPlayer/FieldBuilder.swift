@@ -26,12 +26,7 @@ public final class FieldBuilder {
     /// What each picture's pass costs the GPU.
     let gpuTiming = GPUTiming(label: "fields")
     private let queue: MTLCommandQueue
-    private let storePipeline: MTLComputePipelineState
-    private let deinterlacePipeline: MTLComputePipelineState
-    /// One field built up to a full picture, the store's input in place of
-    /// the frame: private, sized with the frame, kept across frames. The
-    /// queue runs its passes in order, so one set serves.
-    private var fieldTextures: (luma: MTLTexture, chroma: MTLTexture)?
+    private let pipeline: MTLComputePipelineState
     private let textureCache: CVMetalTextureCache
     private let cacheQueue = DispatchQueue(label: "org.lexis.cvmetal.fields")
     private var pool: PixelBufferPool?
@@ -42,8 +37,7 @@ public final class FieldBuilder {
 
     private struct Kernel {
         let device: MTLDevice
-        let store: MTLComputePipelineState
-        let deinterlace: MTLComputePipelineState
+        let pipeline: MTLComputePipelineState
     }
 
     private static let kernelLock = NSLock()
@@ -55,12 +49,8 @@ public final class FieldBuilder {
         if let kernel { return kernel }
         guard let device = MTLCreateSystemDefaultDevice() else { throw ToneMapError.noDevice }
         let library = try device.makeLibrary(source: FieldBuilder.shader, options: nil)
-        func pipeline(_ name: String) throws -> MTLComputePipelineState {
-            guard let function = library.makeFunction(name: name) else { throw ToneMapError.noDevice }
-            return try device.makeComputePipelineState(function: function)
-        }
-        let built = Kernel(
-            device: device, store: try pipeline("lexis_store"), deinterlace: try pipeline("lexis_deinterlace"))
+        guard let function = library.makeFunction(name: "lexis_build_fields") else { throw ToneMapError.noDevice }
+        let built = Kernel(device: device, pipeline: try device.makeComputePipelineState(function: function))
         kernel = built
         return built
     }
@@ -71,8 +61,7 @@ public final class FieldBuilder {
         let kernel = try FieldBuilder.compiledKernel()
         guard let queue = kernel.device.makeCommandQueue() else { throw ToneMapError.noDevice }
         self.queue = queue
-        storePipeline = kernel.store
-        deinterlacePipeline = kernel.deinterlace
+        pipeline = kernel.pipeline
         var cache: CVMetalTextureCache?
         let status = CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, kernel.device, nil, &cache)
         guard status == kCVReturnSuccess, let cache else { throw ToneMapError.textureFailed(status) }
@@ -128,54 +117,34 @@ public final class FieldBuilder {
                     try texture(output, plane: 1, format: .rg16Unorm, width: chromaWidth, height: chromaHeight),
                 ], cache: textureCache, pool: pool)
         }
-        let textures = wrapped.wrappers.map(CVMetalTextureGetTexture)
-        guard let command = queue.makeCommandBuffer(),
+        let textures = wrapped.wrappers.compactMap(CVMetalTextureGetTexture)
+        guard textures.count == wrapped.wrappers.count, let command = queue.makeCommandBuffer(),
             let encoder = command.makeComputeCommandEncoder()
         else { throw ToneMapError.noDevice }
-        func dispatch(_ width: Int, _ height: Int) {
-            encoder.dispatchThreadgroups(
-                MTLSize(width: (width + 31) / 32, height: (height + 7) / 8, depth: 1),
-                threadsPerThreadgroup: MTLSize(width: 32, height: 8, depth: 1))
-        }
-        let outputs = (luma: textures[textures.count - 2], chroma: textures[textures.count - 1])
-        var input: (luma: MTLTexture?, chroma: MTLTexture?) = (
-            textures[0], textures[1])
-        var deinterlace: (parity: UInt32, second: UInt32, weaves: UInt32, codes: Float)?
+        // Every row the field holds is the frame's; each row between is built,
+        // or woven from `previous`. With no field, the frame is woven with
+        // itself: the picture as it came.
+        var build: (parity: UInt32, second: UInt32, weaves: UInt32, tenBit: UInt32) = (0, 0, 1, tenBit ? 1 : 0)
         switch field {
-        case .field(let field, let second, _, _):
-            deinterlace = (UInt32(field.firstRow), second ? 1 : 0, 0, Float(tenBit ? 65535 : 255))
-        case .film(let field, _?):
-            deinterlace = (UInt32(field.firstRow), 0, 1, Float(tenBit ? 65535 : 255))
+        case .field(let field, let second, _, _): build = (UInt32(field.firstRow), second ? 1 : 0, 0, build.tenBit)
+        case .film(let field, _?): build.parity = UInt32(field.firstRow)
         default: break
         }
-        if var deinterlace {
-            let built = try privateTextures(
-                &fieldTextures, luma: tenBit ? .r16Unorm : .r8Unorm, chroma: tenBit ? .rg16Unorm : .rg8Unorm,
-                width: width, height: height, chromaWidth: chromaWidth, chromaHeight: chromaHeight)
-            encoder.setComputePipelineState(deinterlacePipeline)
-            encoder.setBytes(&deinterlace, length: MemoryLayout.size(ofValue: deinterlace), index: 0)
-            // a woven frame reads its previous frame alone: the frame stands in for the next
-            let nextPlanes = neighbours.count > 1 ? 4 : 0
-            for (plane, to) in [built.luma, built.chroma].enumerated() {
-                encoder.setTexture(textures[2 + plane], index: 0)
-                encoder.setTexture(textures[plane], index: 1)
-                encoder.setTexture(textures[nextPlanes + plane], index: 2)
-                encoder.setTexture(to, index: 3)
-                dispatch(to.width, to.height)
-            }
-            input.luma = built.luma
-            input.chroma = built.chroma
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBytes(&build, length: MemoryLayout.size(ofValue: build), index: 0)
+        // a woven frame reads its previous frame alone: the frame stands in for the next
+        let previousPlanes = neighbours.isEmpty ? 0 : 2
+        let nextPlanes = neighbours.count > 1 ? 4 : 0
+        for plane in 0..<2 {
+            let to = textures[textures.count - 2 + plane]
+            encoder.setTexture(textures[previousPlanes + plane], index: 0)
+            encoder.setTexture(textures[plane], index: 1)
+            encoder.setTexture(textures[nextPlanes + plane], index: 2)
+            encoder.setTexture(to, index: 3)
+            encoder.dispatchThreadgroups(
+                MTLSize(width: (to.width + 31) / 32, height: (to.height + 7) / 8, depth: 1),
+                threadsPerThreadgroup: MTLSize(width: 32, height: 8, depth: 1))
         }
-        // ten bit codes per unit of the normalized input sample
-        var codesPerUnit: Float = tenBit ? 65535.0 / 64 : 255 * 4
-        encoder.setComputePipelineState(storePipeline)
-        encoder.setTexture(input.luma, index: 0)
-        encoder.setTexture(input.chroma, index: 1)
-        encoder.setTexture(outputs.luma, index: 2)
-        encoder.setTexture(outputs.chroma, index: 3)
-        encoder.setBytes(&codesPerUnit, length: MemoryLayout<Float>.size, index: 0)
-        // one thread per chroma sample
-        dispatch(chromaWidth, chromaHeight)
         encoder.endEncoding()
         let delivered = try appending?(command, output) ?? output
         let pool = self.pool
@@ -204,28 +173,6 @@ public final class FieldBuilder {
             kCFAllocatorDefault, textureCache, buffer, writableTexture, format, width, height, plane, &texture)
         guard status == kCVReturnSuccess, let texture else { throw ToneMapError.textureFailed(status) }
         return texture
-    }
-
-    /// A pair of private planes kept in `kept` across frames, made again
-    /// only when the picture's size or depth moves.
-    private func privateTextures(
-        _ kept: inout (luma: MTLTexture, chroma: MTLTexture)?, luma lumaFormat: MTLPixelFormat,
-        chroma chromaFormat: MTLPixelFormat, width: Int, height: Int, chromaWidth: Int, chromaHeight: Int
-    ) throws -> (luma: MTLTexture, chroma: MTLTexture) {
-        if let kept, kept.luma.pixelFormat == lumaFormat, kept.luma.width == width, kept.luma.height == height {
-            return kept
-        }
-        func make(_ format: MTLPixelFormat, _ width: Int, _ height: Int) throws -> MTLTexture {
-            let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: format, width: width, height: height, mipmapped: false)
-            descriptor.usage = [.shaderRead, .shaderWrite]
-            descriptor.storageMode = .private
-            guard let texture = queue.device.makeTexture(descriptor: descriptor) else { throw ToneMapError.noDevice }
-            return texture
-        }
-        let made = (try make(lumaFormat, width, height), try make(chromaFormat, chromaWidth, chromaHeight))
-        kept = made
-        return made
     }
 
     private func makeOutput(width: Int, height: Int, like source: CVPixelBuffer) throws -> CVPixelBuffer {
@@ -267,13 +214,12 @@ public final class FieldBuilder {
     // rows alternate between the fields as the luma's do, so both planes run
     // through it, a chroma pair's two codes each on their own. With
     // `weaves`, the rows between are the previous frame's own: a film frame
-    // woven back from its two fields.
-    struct Deinterlace {
+    // woven back from its two fields. Stored as the ten bit codes they are.
+    struct Build {
         uint parity;
         uint second;
         uint weaves;
-        // codes per unit of the texture's normalized sample
-        float codes;
+        uint tenBit;
     };
 
     static inline int2 codes_at(texture2d<float, access::read> plane, uint x, int row, float codes) {
@@ -325,49 +271,29 @@ public final class FieldBuilder {
         return select(built, d, moved == 0);
     }
 
-    kernel void lexis_deinterlace(texture2d<float, access::read> previous [[texture(0)]],
-                                  texture2d<float, access::read> current [[texture(1)]],
-                                  texture2d<float, access::read> next [[texture(2)]],
-                                  texture2d<float, access::write> out [[texture(3)]],
-                                  constant Deinterlace &p [[buffer(0)]],
-                                  uint2 gid [[thread_position_in_grid]]) {
+    kernel void lexis_build_fields(texture2d<float, access::read> previous [[texture(0)]],
+                                   texture2d<float, access::read> current [[texture(1)]],
+                                   texture2d<float, access::read> next [[texture(2)]],
+                                   texture2d<float, access::write> out [[texture(3)]],
+                                   constant Build &p [[buffer(0)]],
+                                   uint2 gid [[thread_position_in_grid]]) {
         int height = int(current.get_height());
         if (gid.x >= current.get_width() || int(gid.y) >= height) return;
+        float codes = p.tenBit != 0u ? 65535.0f : 255.0f;
+        int2 built;
         // a plane of one row has no row of the other field to read
         if ((gid.y & 1u) == p.parity || height < 2) {
-            out.write(current.read(gid), gid);
-            return;
+            built = codes_at(current, gid.x, int(gid.y), codes);
+        } else if (p.weaves != 0u) {
+            built = codes_at(previous, gid.x, int(gid.y), codes);
+        } else if (p.second != 0u) {
+            built = bwdif(previous, current, next, current, next, gid.x, int(gid.y), height, codes);
+        } else {
+            built = bwdif(previous, current, next, previous, current, gid.x, int(gid.y), height, codes);
         }
-        if (p.weaves != 0u) {
-            out.write(previous.read(gid), gid);
-            return;
-        }
-        int2 built = p.second != 0u
-            ? bwdif(previous, current, next, current, next, gid.x, int(gid.y), height, p.codes)
-            : bwdif(previous, current, next, previous, current, gid.x, int(gid.y), height, p.codes);
-        out.write(float4(float2(built) / p.codes, 0.0f, 1.0f), gid);
-    }
-
-    // One thread per chroma sample: the four luma codes of its block and its
-    // chroma pair, stored as the ten bit codes they are.
-    kernel void lexis_store(texture2d<float, access::read> luma [[texture(0)]],
-                            texture2d<float, access::read> chroma [[texture(1)]],
-                            texture2d<float, access::write> outLuma [[texture(2)]],
-                            texture2d<float, access::write> outChroma [[texture(3)]],
-                            constant float &codesPerUnit [[buffer(0)]],
-                            uint2 gid [[thread_position_in_grid]]) {
-        if (gid.x >= outChroma.get_width() || gid.y >= outChroma.get_height()) return;
-        uint2 size = uint2(outLuma.get_width(), outLuma.get_height());
-        for (uint dy = 0; dy < 2; dy++) {
-            for (uint dx = 0; dx < 2; dx++) {
-                uint2 at = gid * 2 + uint2(dx, dy);
-                if (at.x >= size.x || at.y >= size.y) continue;
-                float stored = clamp(round(luma.read(at).r * codesPerUnit), 0.0f, 1023.0f);
-                outLuma.write(float4(stored * tenBitUnit, 0.0f, 0.0f, 1.0f), at);
-            }
-        }
-        float2 stored = clamp(round(chroma.read(gid).rg * codesPerUnit), 0.0f, 1023.0f);
-        outChroma.write(float4(stored * tenBitUnit, 0.0f, 1.0f), gid);
+        // a ten bit code sits in the top bits of the sixteen bit sample
+        int2 stored = clamp(p.tenBit != 0u ? (built + 32) >> 6 : built << 2, int2(0), int2(1023));
+        out.write(float4(float2(stored) * tenBitUnit, 0.0f, 1.0f), gid);
     }
     """
 }

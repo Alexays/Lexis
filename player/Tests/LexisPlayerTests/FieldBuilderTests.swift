@@ -245,6 +245,21 @@ final class FieldBuilderTests: XCTestCase {
         XCTAssertEqual(columnMeans(output, plane: 1, components: 2, component: 1), Array(repeating: 640, count: 32))
     }
 
+    /// A ten bit source keeps its codes, a built field's among them.
+    func testATenBitPictureLeavesWithItsOwnCodes() throws {
+        func code(_ x: Int, _ y: Int) -> Int { 64 + (x * 37 + y * 11) % 876 }
+        let frame = try makePicture(width: 32, height: 16, tenBit: true, luma: code)
+        let builder = try FieldBuilder()
+        for field: FieldBuilder.FieldBuild? in [nil, .field(.top, second: false, previous: frame, next: frame)] {
+            var result: CVPixelBuffer?
+            let landed = DispatchSemaphore(value: 0)
+            try builder.build(frame, field: field) { result = $0; landed.signal() }
+            landed.wait()
+            let output = try XCTUnwrap(result)
+            for y in 0..<16 { XCTAssertEqual(lumaRow(output, y: y), (0..<32).map { code($0, y) }, "row \(y)") }
+        }
+    }
+
     func testAFullRangeOrPackedPictureIsRefused() throws {
         var created: CVPixelBuffer?
         CVPixelBufferCreate(kCFAllocatorDefault, 16, 8, kCVPixelFormatType_32BGRA,
