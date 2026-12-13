@@ -69,7 +69,6 @@ final class NowPlaying {
         }
         handle(center.skipBackwardCommand) { model, event in
             guard model.durationRef > 0, let event = event as? MPSkipIntervalCommandEvent else { return .commandFailed }
-            model.replayWithSubtitles(until: model.positionRef)
             model.seek(to: model.positionRef - event.interval)
             return .success
         }

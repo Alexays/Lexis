@@ -121,9 +121,6 @@ final class PlayerModel {
     @ObservationIgnored private var preferredAudio = ""
     /// A language, "off", or empty for the automatic choice.
     @ObservationIgnored private(set) var preferredSubtitle = ""
-    /// While a skip back replays a stretch with subtitles: where it ends, and
-    /// the track to go back to then.
-    @ObservationIgnored private var replay: (until: Double, restore: Int32)?
     /// Milliseconds the sound plays after the picture on this output.
     private(set) var audioDelayMs = 0
     @ObservationIgnored private var audioDelayKey = ""
@@ -439,10 +436,6 @@ final class PlayerModel {
 
     private func statsTick(_ playback: PlaybackStats, _ tick: PlayerStats) {
         positionRef = playback.position
-        if let replay, positionRef >= replay.until {
-            self.replay = nil
-            host?.bridge.selectSubtitleTrack(index: replay.restore)
-        }
         if playback.duration != durationRef {
             durationRef = playback.duration
             mergedMarks = nil
@@ -541,7 +534,6 @@ final class PlayerModel {
         } else {
             subtitle = MediaTrack.bestSubtitle(subtitleTracks, language: language) ?? forced
         }
-        replay = nil
         if let subtitle {
             if !subtitle.selected { host?.bridge.selectSubtitleTrack(index: subtitle.index) }
         } else if subtitleTracks.contains(where: \.selected) {
@@ -633,7 +625,6 @@ final class PlayerModel {
     func selectSubtitle(_ track: MediaTrack?) {
         preferredSubtitle = track.map { $0.spoken } ?? "off"
         if let track {
-            replay = nil
             host?.bridge.selectSubtitleTrack(index: track.index)
         } else {
             applySubtitleRule(heard: selectedAudio?.spoken ?? "")
@@ -645,18 +636,6 @@ final class PlayerModel {
     func selectSubtitlesAuto() {
         preferredSubtitle = ""
         applySubtitleRule(heard: selectedAudio?.spoken ?? "")
-    }
-
-    /// A skip back with no dialogue on screen replays the stretch with it, as
-    /// the native player does, until the film is back where the skip left.
-    /// Never once the viewer has turned subtitles off.
-    func replayWithSubtitles(until position: Double) {
-        guard replay == nil, preferredSubtitle != "off", !subtitleTracks.contains(where: { $0.selected && !$0.forced }),
-            let track = MediaTrack.bestSubtitle(subtitleTracks, language: I18n.shared.current.rawValue)
-                ?? subtitleTracks.first(where: { !$0.forced })
-        else { return }
-        replay = (position, subtitleTracks.first(where: \.selected)?.index ?? -1)
-        host?.bridge.selectSubtitleTrack(index: track.index)
     }
 
     /// One level at a time, innermost first; false when nothing is left to
@@ -854,7 +833,6 @@ final class PlayerModel {
         }
         guard scrub == nil || tapSettleTask != nil else { return }
         if overlay == .hidden { present(.barOnly) }
-        if back, scrub == nil { replayWithSubtitles(until: positionRef) }
         indicator = back ? .skipBack : .skipForward
         moveScrub((scrub ?? positionRef) + step)
         tapSettleTask?.cancel()
