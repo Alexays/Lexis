@@ -103,28 +103,50 @@ public final class Upscaler {
     /// filters on the GPU, trained by `Tools/prisme` against the same true
     /// 4K: the picture handed over in half precision on a canvas of the
     /// network's size, and its output read back into the plane. The GPU keeps
-    /// the chroma. The canvases are the network's own, so the pictures go
-    /// through them one at a time.
+    /// the chroma. Two pairs of canvases, taken in turn, so a picture is set
+    /// on one while the network still reads the other.
     private final class Network {
         static let width = 1920
         static let height = 1088
         let model: MLModel
-        let inputs: MLFeatureProvider
-        let options: MLPredictionOptions
-        /// The canvases as the GPU sees them, over the same memory.
-        let input: MTLTexture
-        let output: MTLTexture
+        /// One picture's way through the network.
+        final class Canvases {
+            let inputs: MLFeatureProvider
+            let options: MLPredictionOptions
+            /// The canvases as the GPU sees them, over the same memory.
+            let input: MTLTexture
+            let output: MTLTexture
+            /// Signalled once the prediction has read `input`, which the
+            /// next picture on these canvases waits for ahead of its fill.
+            let read = DispatchSemaphore(value: 1)
+            /// The last picture's read off `output`, waited for ahead of the
+            /// next prediction, which overwrites it. On `queue` alone.
+            var reading: MTLCommandBuffer?
+
+            init(inputs: MLFeatureProvider, options: MLPredictionOptions, input: MTLTexture, output: MTLTexture) {
+                self.inputs = inputs
+                self.options = options
+                self.input = input
+                self.output = output
+            }
+        }
+        let canvases: [Canvases]
+        /// The canvases the next picture takes. The caller serializes `scale`.
+        private var turn = 0
+        func nextCanvases() -> Canvases {
+            turn ^= 1
+            return canvases[turn]
+        }
         let toNetwork: MTLComputePipelineState
         let fromNetwork: MTLComputePipelineState
         /// How much the network's finest detail is raised: a fifth, and half
         /// again at the widest starvation. More scores higher against
         /// true 4K and scintillates on a still shot.
         let gain: Float
+        /// The fills, in order, each committed once its input canvas is
+        /// free, and the predictions after them, in order.
+        let fills = DispatchQueue(label: "org.lexis.upscaler.fill")
         let queue = DispatchQueue(label: "org.lexis.upscaler.network")
-        /// The last picture's read off the output canvas, waited for only
-        /// ahead of the next prediction, which overwrites the canvas. On
-        /// `queue` alone.
-        var reading: MTLCommandBuffer?
         /// The Neural Engine's time a picture, traced every 240.
         private var total = 0.0
         private var count = 0
@@ -171,21 +193,24 @@ public final class Upscaler {
                 }
                 return (made, texture)
             }
-            let small = try canvas(Network.width, Network.height)
-            let large = try canvas(2 * Network.width, 2 * Network.height)
-            input = small.texture
-            output = large.texture
             let strength = try MLMultiArray(shape: [1, 1, 1, 1], dataType: .float16)
             strength[0] = NSNumber(value: starvation - 1)
-            inputs = try MLDictionaryFeatureProvider(dictionary: [
-                "luma": MLMultiArray(pixelBuffer: small.buffer, shape: [1, 1, Network.height, Network.width].map { NSNumber(value: $0) }),
-                "strength": strength,
-            ])
-            options = MLPredictionOptions()
-            options.outputBackings = [
-                "scaled": MLMultiArray(
-                    pixelBuffer: large.buffer, shape: [1, 1, 2 * Network.height, 2 * Network.width].map { NSNumber(value: $0) }),
-            ]
+            canvases = try (0..<2).map { _ in
+                let small = try canvas(Network.width, Network.height)
+                let large = try canvas(2 * Network.width, 2 * Network.height)
+                let options = MLPredictionOptions()
+                options.outputBackings = [
+                    "scaled": MLMultiArray(
+                        pixelBuffer: large.buffer, shape: [1, 1, 2 * Network.height, 2 * Network.width].map { NSNumber(value: $0) }),
+                ]
+                return Canvases(
+                    inputs: try MLDictionaryFeatureProvider(dictionary: [
+                        "luma": MLMultiArray(
+                            pixelBuffer: small.buffer, shape: [1, 1, Network.height, Network.width].map { NSNumber(value: $0) }),
+                        "strength": strength,
+                    ]),
+                    options: options, input: small.texture, output: large.texture)
+            }
             func pipeline(_ name: String) throws -> MTLComputePipelineState {
                 guard let function = library.makeFunction(name: name) else { throw UpscaleError.noDevice }
                 return try device.makeComputePipelineState(function: function)
@@ -195,14 +220,16 @@ public final class Upscaler {
             // the first prediction readies the Neural Engine for the model,
             // which costs a picture's worth of time and more: spent here,
             // ahead of the film's first picture
-            queue.async { [model, inputs, options] in _ = try? model.prediction(from: inputs, options: options) }
+            queue.async { [model, canvases] in
+                _ = try? model.prediction(from: canvases[0].inputs, options: canvases[0].options)
+            }
             gain = 0.2 + 0.5 * min(max(starvation - 1, 0), 1)
         }
 
         /// The network over what is on the input canvas, into the output one.
-        func predict() throws {
+        func predict(_ canvases: Canvases) throws {
             let started = DispatchTime.now().uptimeNanoseconds
-            _ = try model.prediction(from: inputs, options: options)
+            _ = try model.prediction(from: canvases.inputs, options: canvases.options)
             let taken = Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6
             total += taken
             count += 1
@@ -848,48 +875,56 @@ public final class Upscaler {
             command.commit()
             return
         }
-        let staged = try stage(frame, into: command, network: network)
+        let canvases = network.nextCanvases()
+        let staged = try stage(frame, into: command, network: network, canvases: canvases)
         let parameters = parameters
-        // One picture at a time through the canvases, in order, without
-        // holding up the caller: the pass that fills the input canvas is only
-        // committed once the prediction before has read it, and a prediction
-        // only runs once the picture before has been read off the output.
-        network.queue.async { [self] in
+        // Each picture in order without holding up the caller: its fill is
+        // committed once the prediction two pictures back has read its input
+        // canvas, and its prediction runs once the picture two back has been
+        // read off its output canvas, so one picture fills while the one
+        // before is predicted.
+        network.fills.async { [self] in
+            canvases.read.wait()
             command.commit()
             command.waitUntilCompleted()
-            // serial: each pass reads what the one before wrote
-            guard let second = queue.makeCommandBuffer(), let encoder = second.makeComputeCommandEncoder() else {
-                cacheQueue.async { staged.wrapped.release() }
-                completion(nil)
-                return
+            network.queue.async { [self] in
+                // serial: each pass reads what the one before wrote
+                guard let second = queue.makeCommandBuffer(), let encoder = second.makeComputeCommandEncoder() else {
+                    canvases.read.signal()
+                    cacheQueue.async { staged.wrapped.release() }
+                    completion(nil)
+                    return
+                }
+                do {
+                    canvases.reading?.waitUntilCompleted()
+                    try network.predict(canvases)
+                    canvases.read.signal()
+                    encoder.setComputePipelineState(network.fromNetwork)
+                    encoder.setTexture(canvases.output, index: 0)
+                    encoder.setTexture(staged.outLuma, index: 1)
+                    var gain = network.gain
+                    encoder.setBytes(&gain, length: MemoryLayout<Float>.size, index: 0)
+                    encoder.dispatchThreadgroups(
+                        MTLSize(width: (staged.outLuma.width + 15) / 16, height: (staged.outLuma.height + 15) / 16, depth: 1),
+                        threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+                } catch {
+                    canvases.read.signal()
+                    // a prediction refused leaves the luma to the filters
+                    traceLine("[lexis.pass] network refused a picture: \(error)")
+                    doubleByFilters(staged.luma, into: staged.outLuma, on: encoder, parameters)
+                }
+                if let doubled { encodeFinish(doubled, into: staged.planes, planes: 0..<1, on: encoder) }
+                encoder.endEncoding()
+                second.addCompletedHandler { [gpuTiming, pool, cacheQueue] buffer in
+                    gpuTiming.record(
+                        (command.gpuEndTime - command.gpuStartTime + buffer.gpuEndTime - buffer.gpuStartTime) * 1000,
+                        beyondPool: pool.allocatedBeyond)
+                    cacheQueue.async { staged.wrapped.release() }
+                    completion(command.status == .completed && buffer.status == .completed ? staged.output : nil)
+                }
+                second.commit()
+                canvases.reading = second
             }
-            do {
-                network.reading?.waitUntilCompleted()
-                try network.predict()
-                encoder.setComputePipelineState(network.fromNetwork)
-                encoder.setTexture(network.output, index: 0)
-                encoder.setTexture(staged.outLuma, index: 1)
-                var gain = network.gain
-                encoder.setBytes(&gain, length: MemoryLayout<Float>.size, index: 0)
-                encoder.dispatchThreadgroups(
-                    MTLSize(width: (staged.outLuma.width + 15) / 16, height: (staged.outLuma.height + 15) / 16, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-            } catch {
-                // a prediction refused leaves the luma to the filters
-                traceLine("[lexis.pass] network refused a picture: \(error)")
-                doubleByFilters(staged.luma, into: staged.outLuma, on: encoder, parameters)
-            }
-            if let doubled { encodeFinish(doubled, into: staged.planes, on: encoder) }
-            encoder.endEncoding()
-            second.addCompletedHandler { [gpuTiming, pool, cacheQueue] buffer in
-                gpuTiming.record(
-                    (command.gpuEndTime - command.gpuStartTime + buffer.gpuEndTime - buffer.gpuStartTime) * 1000,
-                    beyondPool: pool.allocatedBeyond)
-                cacheQueue.async { staged.wrapped.release() }
-                completion(command.status == .completed && buffer.status == .completed ? staged.output : nil)
-            }
-            second.commit()
-            network.reading = second
         }
     }
 
@@ -942,10 +977,11 @@ public final class Upscaler {
         let planes: (luma: MTLTexture, chroma: MTLTexture)
     }
 
-    /// The doubled planes resampled into the picture's own.
+    /// The doubled planes resampled into the picture's own, of `planes`
+    /// the luma (0) and the chroma (1).
     private func encodeFinish(
         _ doubled: (luma: MTLTexture, chroma: MTLTexture), into planes: (luma: MTLTexture, chroma: MTLTexture),
-        on encoder: MTLComputeCommandEncoder
+        planes which: Range<Int> = 0..<2, on encoder: MTLComputeCommandEncoder
     ) {
         struct Finish {
             var scale: SIMD2<Float>
@@ -959,7 +995,7 @@ public final class Upscaler {
         for (from, to, start) in [
             (doubled.luma, planes.luma, 0.5 * scale - 0.5),
             (doubled.chroma, planes.chroma, ((siting + 0.5) * scale - 0.5 - siting) / 2),
-        ] {
+        ][which] {
             var parameters = Finish(scale: scale, start: start)
             encoder.setBytes(&parameters, length: MemoryLayout<Finish>.stride, index: 0)
             encoder.setTexture(from, index: 0)
@@ -971,8 +1007,11 @@ public final class Upscaler {
     }
 
     /// Every pass of the scale into `command`, but that with `network` the
-    /// luma is only set on its canvas.
-    private func stage(_ frame: CVPixelBuffer, into command: MTLCommandBuffer, network: Network? = nil) throws -> Staged {
+    /// luma is only set on `canvases`, its finish left to the pass after.
+    private func stage(
+        _ frame: CVPixelBuffer, into command: MTLCommandBuffer, network: Network? = nil,
+        canvases: Network.Canvases? = nil
+    ) throws -> Staged {
         let format = CVPixelBufferGetPixelFormatType(frame)
         let planes: [MTLPixelFormat]
         switch format {
@@ -1041,15 +1080,19 @@ public final class Upscaler {
         }
         let luma = textures[0]
         let chromaIn = textures[1]
-        if let network {
-            try dispatch(4, network.toNetwork, [luma, network.input], over: network.input)
+        if let network, let canvases {
+            try dispatch(4, network.toNetwork, [luma, canvases.input], over: canvases.input)
         } else {
             try dispatch(0, classify, [luma, kinds, kinds, filters], over: kinds)
             try dispatch(1, learned, [luma, outLuma, kinds, filters], over: luma)
         }
         try dispatch(2, chromaSlope, [luma, chromaIn, chromaGuide], over: chromaGuide)
         try dispatch(3, chroma, [chromaIn, outChroma, luma, chromaGuide], over: outChroma)
-        if network == nil, let doubled { encodeFinish(doubled, into: own, on: try encoder(5)) }
+        // the chroma's finish here even with a network: the doubled chroma is
+        // shared, and the next picture's fill may run ahead of this one's read-back
+        if let doubled {
+            encodeFinish(doubled, into: own, planes: network == nil ? 0..<2 : 1..<2, on: try encoder(5))
+        }
         shared?.endEncoding()
         command.addCompletedHandler { [passTimer] buffer in
             passTimer?.record(buffer, slot: slot, encoded: timed)
