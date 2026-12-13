@@ -2,7 +2,7 @@ import CoreVideo
 import XCTest
 @testable import LexisPlayer
 
-final class PictureEnhancerTests: XCTestCase {
+final class FieldBuilderTests: XCTestCase {
     /// A biplanar picture at eight or ten bits, every luma code by its
     /// column and row, one chroma pair throughout.
     func makePicture(
@@ -56,11 +56,11 @@ final class PictureEnhancerTests: XCTestCase {
         return buffer
     }
 
-    func enhanced(_ frame: CVPixelBuffer) throws -> CVPixelBuffer {
-        let enhancer = try PictureEnhancer()
+    func built(_ frame: CVPixelBuffer) throws -> CVPixelBuffer {
+        let builder = try FieldBuilder()
         var result: CVPixelBuffer?
         let landed = DispatchSemaphore(value: 0)
-        try enhancer.enhance(frame) { result = $0; landed.signal() }
+        try builder.build(frame) { result = $0; landed.signal() }
         landed.wait()
         return result!
     }
@@ -92,8 +92,8 @@ final class PictureEnhancerTests: XCTestCase {
     /// chroma copied, its tags kept.
     func testAnEightBitPictureLeavesAsTenBitWithItsTags() throws {
         let source = try makePicture(width: 64, height: 64, tenBit: false, chroma: (100, 160)) { _, _ in 120 }
-        let output = try enhanced(source)
-        XCTAssertEqual(CVPixelBufferGetPixelFormatType(output), PictureEnhancer.outputFormat)
+        let output = try built(source)
+        XCTAssertEqual(CVPixelBufferGetPixelFormatType(output), FieldBuilder.outputFormat)
         XCTAssertEqual(
             CVBufferCopyAttachment(output, kCVImageBufferColorPrimariesKey, nil) as? String,
             kCVImageBufferColorPrimaries_ITU_R_709_2 as String)
@@ -145,11 +145,11 @@ final class PictureEnhancerTests: XCTestCase {
     func testAFieldIsBuiltUpAsTheCPUDeinterlacerBuildsIt() throws {
         let width = 64, height = 23
         let (frames, planes) = try movingFrames(width: width, height: height)
-        let enhancer = try PictureEnhancer()
+        let builder = try FieldBuilder()
         for (field, second) in [(VideoField.top, false), (.bottom, true), (.bottom, false), (.top, true)] {
             var result: CVPixelBuffer?
             let landed = DispatchSemaphore(value: 0)
-            try enhancer.enhance(frames[1], field: .field(field, second: second, previous: frames[0], next: frames[2])) {
+            try builder.build(frames[1], field: .field(field, second: second, previous: frames[0], next: frames[2])) {
                 result = $0
                 landed.signal()
             }
@@ -187,10 +187,10 @@ final class PictureEnhancerTests: XCTestCase {
     func testAFilmFrameIsWovenFromTheFrameBefore() throws {
         let width = 64, height = 24
         let (frames, planes) = try movingFrames(width: width, height: height)
-        let enhancer = try PictureEnhancer()
+        let builder = try FieldBuilder()
         var result: CVPixelBuffer?
         let landed = DispatchSemaphore(value: 0)
-        try enhancer.enhance(frames[1], field: .film(.bottom, previous: frames[0])) {
+        try builder.build(frames[1], field: .film(.bottom, previous: frames[0])) {
             result = $0
             landed.signal()
         }
@@ -213,18 +213,18 @@ final class PictureEnhancerTests: XCTestCase {
     /// Black stays black.
     func testBlackStaysBlack() throws {
         let source = try makePicture(width: 64, height: 64, tenBit: false) { _, _ in 16 }
-        let output = try enhanced(source)
+        let output = try built(source)
         XCTAssertEqual(Set((0..<64).flatMap { lumaRow(output, y: $0) }), [64])
     }
 
     /// Every picture reports what its pass costs the GPU.
     func testEveryPictureIsTimedOnTheGPU() throws {
-        let enhancer = try PictureEnhancer()
+        let builder = try FieldBuilder()
         let landed = DispatchSemaphore(value: 0)
-        try enhancer.enhance(try makePicture(width: 32, height: 8, tenBit: false) { _, _ in 120 }) { _ in landed.signal() }
+        try builder.build(try makePicture(width: 32, height: 8, tenBit: false) { _, _ in 120 }) { _ in landed.signal() }
         landed.wait()
-        XCTAssertEqual(enhancer.gpuTiming.current.passes, 1)
-        XCTAssertGreaterThan(enhancer.gpuTiming.current.meanMilliseconds, 0)
+        XCTAssertEqual(builder.gpuTiming.current.passes, 1)
+        XCTAssertGreaterThan(builder.gpuTiming.current.meanMilliseconds, 0)
     }
 
     /// The picture leaves with its own codes: an eight bit source at four
@@ -232,10 +232,10 @@ final class PictureEnhancerTests: XCTestCase {
     func testAPlainPictureLeavesWithItsOwnCodes() throws {
         func code(_ x: Int, _ y: Int) -> Int { 70 + x / 8 + (x * 7 + y * 13) % 5 }
         let source = try makePicture(width: 64, height: 32, tenBit: false, chroma: (100, 160), luma: code)
-        let enhancer = try PictureEnhancer()
+        let builder = try FieldBuilder()
         var result: CVPixelBuffer?
         let landed = DispatchSemaphore(value: 0)
-        try enhancer.enhance(source) { result = $0; landed.signal() }
+        try builder.build(source) { result = $0; landed.signal() }
         landed.wait()
         let output = try XCTUnwrap(result)
         for y in 0..<32 {
@@ -245,10 +245,25 @@ final class PictureEnhancerTests: XCTestCase {
         XCTAssertEqual(columnMeans(output, plane: 1, components: 2, component: 1), Array(repeating: 640, count: 32))
     }
 
+    /// A ten bit source keeps its codes, a built field's among them.
+    func testATenBitPictureLeavesWithItsOwnCodes() throws {
+        func code(_ x: Int, _ y: Int) -> Int { 64 + (x * 37 + y * 11) % 876 }
+        let frame = try makePicture(width: 32, height: 16, tenBit: true, luma: code)
+        let builder = try FieldBuilder()
+        for field: FieldBuilder.FieldBuild? in [nil, .field(.top, second: false, previous: frame, next: frame)] {
+            var result: CVPixelBuffer?
+            let landed = DispatchSemaphore(value: 0)
+            try builder.build(frame, field: field) { result = $0; landed.signal() }
+            landed.wait()
+            let output = try XCTUnwrap(result)
+            for y in 0..<16 { XCTAssertEqual(lumaRow(output, y: y), (0..<32).map { code($0, y) }, "row \(y)") }
+        }
+    }
+
     func testAFullRangeOrPackedPictureIsRefused() throws {
         var created: CVPixelBuffer?
         CVPixelBufferCreate(kCFAllocatorDefault, 16, 8, kCVPixelFormatType_32BGRA,
                             [kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &created)
-        XCTAssertThrowsError(try enhanced(try XCTUnwrap(created)))
+        XCTAssertThrowsError(try built(try XCTUnwrap(created)))
     }
 }

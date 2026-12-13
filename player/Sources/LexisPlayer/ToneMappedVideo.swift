@@ -25,9 +25,9 @@ public final class ToneMappedVideo {
         /// A small SDR film, faithfully: the decoder's own picture scaled.
         case upscale(Upscaler)
         /// An interlaced film: its fields built up at its own size.
-        case enhance(PictureEnhancer)
+        case buildFields(FieldBuilder)
         /// A small interlaced film: its fields built up, then scaled.
-        case enhanceThenUpscale(PictureEnhancer, Upscaler)
+        case buildFieldsThenUpscale(FieldBuilder, Upscaler)
         /// No pass at all: the decoder's own picture is what goes up, with
         /// the stream's HDR metadata attached where the decoder left it off.
         case untouched(hdrAttachments: [(key: CFString, value: CFTypeRef)])
@@ -42,7 +42,7 @@ public final class ToneMappedVideo {
     public let upscaledSize: (width: Int32, height: Int32)?
     /// Set, each frame the decoder hands back is split into its two fields,
     /// two pictures half a frame apart, or folded back into the film frame
-    /// a 3:2 pulldown carries. Only the enhancer builds a field up.
+    /// a 3:2 pulldown carries. Only the field builder builds a field up.
     private let fields: FieldOrder?
 
     /// The GPU passes each picture goes through before it is handed on,
@@ -50,8 +50,8 @@ public final class ToneMappedVideo {
     public var passesPerPicture: Int {
         switch processor {
         case .untouched: 0
-        case .enhance: fields == nil ? 1 : 2
-        case .enhanceThenUpscale: fields == nil ? 2 : 4
+        case .buildFields: fields == nil ? 1 : 2
+        case .buildFieldsThenUpscale: fields == nil ? 2 : 4
         case .toneMap, .upscale: 1
         }
     }
@@ -61,7 +61,7 @@ public final class ToneMappedVideo {
     public var picturesPerFrame: Int { fields == nil ? 1 : 2 }
 
     /// An interlaced stream's frames waiting for their turn through the
-    /// enhancer, in no order. A field is built between the frames either
+    /// field builder, in no order. A field is built between the frames either
     /// side of it and a 3:2 cadence read across them, which needs the frames
     /// in the order they are shown, and VideoToolbox hands them back in the
     /// order they were decoded: each frame waits, ahead of its pass, for
@@ -154,7 +154,7 @@ public final class ToneMappedVideo {
         public var sampleCount = 0
         public var meanMilliseconds = 0.0
         public var worstMilliseconds = 0.0
-        /// The GPU's share: how many passes the tone map, the enhancer or
+        /// The GPU's share: how many passes the tone map, the field builder or
         /// the scaler ran, and what one took on average and at worst. 0 on the
         /// path with no pass at all.
         public var gpuPasses = 0
@@ -177,8 +177,8 @@ public final class ToneMappedVideo {
         switch processor {
         case .toneMap(let mapper):
             gpu = mapper.gpuTiming.current
-        case .enhance(let enhancer), .enhanceThenUpscale(let enhancer, _):
-            gpu = enhancer.gpuTiming.current
+        case .buildFields(let builder), .buildFieldsThenUpscale(let builder, _):
+            gpu = builder.gpuTiming.current
         case .upscale(let upscaler): gpu = upscaler.gpuTiming.current
         case .untouched: gpu = GPUTiming.Reading()
         }
@@ -212,9 +212,9 @@ public final class ToneMappedVideo {
         switch processor {
         case .toneMap(let mapper): mapper.releaseSpareBuffers()
         case .upscale(let upscaler): upscaler.releaseSpareBuffers()
-        case .enhance(let enhancer): enhancer.releaseSpareBuffers()
-        case .enhanceThenUpscale(let enhancer, let upscaler):
-            enhancer.releaseSpareBuffers()
+        case .buildFields(let builder): builder.releaseSpareBuffers()
+        case .buildFieldsThenUpscale(let builder, let upscaler):
+            builder.releaseSpareBuffers()
             upscaler.releaseSpareBuffers()
         case .untouched: break
         }
@@ -225,7 +225,7 @@ public final class ToneMappedVideo {
     /// the stream decoded at its own depth, its fields built up and its codes
     /// left as they came. Same window, same enqueue contract.
     public init(
-        enhancing formatDescription: CMVideoFormatDescription,
+        deinterlacing formatDescription: CMVideoFormatDescription,
         sourceBitDepth: Int32,
         videoDelay: Int32,
         budgetBytes: Int,
@@ -234,7 +234,7 @@ public final class ToneMappedVideo {
         fields: FieldOrder? = nil,
         enqueue: @escaping (CMSampleBuffer) -> Void
     ) throws {
-        pixelFormat = PictureEnhancer.outputFormat
+        pixelFormat = FieldBuilder.outputFormat
         extendedRange = false
         self.fields = fields
         pixelAspect = CMFormatDescriptionGetExtension(
@@ -250,10 +250,10 @@ public final class ToneMappedVideo {
         window = fields == nil
             ? min(delay, max(budgetBytes / bytesPerFrame, 1))
             : min(Int(max(videoDelay, 0)), max(budgetBytes / bytesPerFrame, 1)) + 1
-        let enhancer = try PictureEnhancer(
+        let builder = try FieldBuilder(
             poolCeilingBytes: budgetBytes + queueBytes + (window + delay + 3 + 4) * bytesPerFrame,
             rendererAttributes: rendererAttributes)
-        processor = .enhance(enhancer)
+        processor = .buildFields(builder)
         upscaledSize = nil
         self.enqueue = enqueue
         peakStated = false
@@ -477,7 +477,7 @@ public final class ToneMappedVideo {
         /// From `Deband.strength`, for the stream's own bits.
         debandStrength: Float = 1,
         /// Set, the stream is interlaced: its fields are built up by the
-        /// enhancer ahead of the scaler.
+        /// field builder ahead of the scaler.
         fields: FieldOrder? = nil,
         enqueue: @escaping (CMSampleBuffer) -> Void
     ) throws {
@@ -513,12 +513,12 @@ public final class ToneMappedVideo {
         let beforeScaler = footprintBytes()
         // The field builder ahead of a scaler, its pictures at the film's own
         // size and its pool weighed there.
-        func enhancer(rendererAttributes: [String: Any]) throws -> PictureEnhancer {
+        func fieldBuilder(rendererAttributes: [String: Any]) throws -> FieldBuilder {
             let bytes = max(
                 decodedPictureBytes(
                     width: Int(dimensions.width), height: Int(dimensions.height),
-                    pixelFormat: PictureEnhancer.outputFormat), 1)
-            return try PictureEnhancer(
+                    pixelFormat: FieldBuilder.outputFormat), 1)
+            return try FieldBuilder(
                 poolCeilingBytes: (held + delay + 3 + 4) * bytes, rendererAttributes: rendererAttributes)
         }
         let upscaler = try Upscaler(
@@ -539,10 +539,10 @@ public final class ToneMappedVideo {
         let decoderAttributes: [String: Any]
         let backend: String
         if fields != nil {
-            let enhancer = try enhancer(rendererAttributes: upscaler.inputAttributes)
-            processor = .enhanceThenUpscale(enhancer, upscaler)
+            let builder = try fieldBuilder(rendererAttributes: upscaler.inputAttributes)
+            processor = .buildFieldsThenUpscale(builder, upscaler)
             decoderAttributes = [:]
-            backend = upscaler.isNeural ? "enhancer and network" : "enhancer and prisme"
+            backend = upscaler.isNeural ? "fields and network" : "fields and prisme"
         } else {
             processor = .upscale(upscaler)
             decoderAttributes = upscaler.inputAttributes
@@ -688,7 +688,7 @@ public final class ToneMappedVideo {
             let generation = self.generation
             lock.unlock()
             for (index, frame) in rest.enumerated() {
-                enhanceFields(
+                buildFields(
                     of: frame, fields, next: index + 1 < rest.count ? rest[index + 1].imageBuffer : nil,
                     generation: generation)
             }
@@ -780,8 +780,8 @@ public final class ToneMappedVideo {
         // player has left, and mapping it would only cost a pass.
         guard let entry else { return }
         switch processor {
-        case .enhance, .enhanceThenUpscale:
-            enhanceInTurn(frame, generation: generation)
+        case .buildFields, .buildFieldsThenUpscale:
+            buildInTurn(frame, generation: generation)
             return
         default: break
         }
@@ -863,7 +863,7 @@ public final class ToneMappedVideo {
                     self?.deliver(scaled, at: frame.presentationTime, generation: generation)
                     self?.passes.leave()
                 }
-            case .enhance, .enhanceThenUpscale:
+            case .buildFields, .buildFieldsThenUpscale:
                 // handed on above
                 break
             case .untouched:
@@ -876,14 +876,14 @@ public final class ToneMappedVideo {
         }
     }
 
-    /// The enhancer's share of `present`: a progressive frame goes through
+    /// The field builder's share of `present`: a progressive frame goes through
     /// at once, an interlaced one waits for its turn, which then goes to the
     /// earliest frame waiting.
-    private func enhanceInTurn(_ frame: DecodedFrame, generation: Int) {
+    private func buildInTurn(_ frame: DecodedFrame, generation: Int) {
         mapping.lock()
         defer { mapping.unlock() }
         guard let fields else {
-            enhance(frame.imageBuffer, [(nil, frame.presentationTime)], generation: generation)
+            build(frame.imageBuffer, [(nil, frame.presentationTime)], generation: generation)
             return
         }
         lock.lock()
@@ -905,7 +905,7 @@ public final class ToneMappedVideo {
             previousFrame = nil
             telecine.reset()
         }
-        if let due { enhanceFields(of: due, fields, next: next?.imageBuffer, generation: generation) }
+        if let due { buildFields(of: due, fields, next: next?.imageBuffer, generation: generation) }
     }
 
     /// One interlaced frame's pictures, in presentation order, under
@@ -913,7 +913,7 @@ public final class ToneMappedVideo {
     /// fields built up between its neighbours half a frame apart, or the
     /// film frame it carries. The stream's field order, not the frame's
     /// tags: VideoToolbox marks a woven frame as one field.
-    private func enhanceFields(of frame: DecodedFrame, _ fields: FieldOrder, next: CVPixelBuffer?, generation: Int) {
+    private func buildFields(of frame: DecodedFrame, _ fields: FieldOrder, next: CVPixelBuffer?, generation: Int) {
         let current = frame.imageBuffer
         let previous = previousFrame ?? current
         previousFrame = current
@@ -944,7 +944,7 @@ public final class ToneMappedVideo {
         switch picture {
         case .fields:
             let after = next ?? current
-            enhance(current, [
+            build(current, [
                 (.field(first, second: false, previous: previous, next: after), frame.presentationTime),
                 (.field(first == .top ? .bottom : .top, second: true, previous: previous, next: after),
                  frame.presentationTime + fields.duration),
@@ -952,7 +952,7 @@ public final class ToneMappedVideo {
         case .film(let weavesPrevious, let early):
             // a frame of fields is counted as two pictures
             onPictureFolded?()
-            enhance(current, [(
+            build(current, [(
                 .film(first, previous: weavesPrevious ? previous : nil),
                 early ? frame.presentationTime - fields.duration : frame.presentationTime
             )], generation: generation)
@@ -962,31 +962,31 @@ public final class ToneMappedVideo {
         }
     }
 
-    /// The enhancer's pictures of one decoded frame, each built as `field`
+    /// The field builder's pictures of one decoded frame, each built as `field`
     /// says and shown at its `time`, under `mapping`. A pass is entered per
     /// picture before its own encode, so a throw leaves exactly what it
     /// entered.
-    private func enhance(
-        _ frame: CVPixelBuffer, _ pictures: [(field: PictureEnhancer.FieldBuild?, time: CMTime)], generation: Int
+    private func build(
+        _ frame: CVPixelBuffer, _ pictures: [(field: FieldBuilder.FieldBuild?, time: CMTime)], generation: Int
     ) {
         for picture in pictures {
             passes.enter()
             do {
                 switch processor {
-                case .enhance(let enhancer):
-                    try enhancer.enhance(frame, field: picture.field) { [weak self] enhanced in
-                        self?.deliver(enhanced, at: picture.time, generation: generation)
+                case .buildFields(let builder):
+                    try builder.build(frame, field: picture.field) { [weak self] built in
+                        self?.deliver(built, at: picture.time, generation: generation)
                         self?.passes.leave()
                     }
-                case .enhanceThenUpscale(let enhancer, let upscaler) where upscaler.isNeural:
-                    try enhancer.enhance(frame, field: picture.field) { [weak self] enhanced in
-                        self?.scale(enhanced, with: upscaler, at: picture.time, generation: generation)
+                case .buildFieldsThenUpscale(let builder, let upscaler) where upscaler.isNeural:
+                    try builder.build(frame, field: picture.field) { [weak self] built in
+                        self?.scale(built, with: upscaler, at: picture.time, generation: generation)
                     }
-                case .enhanceThenUpscale(let enhancer, let upscaler):
+                case .buildFieldsThenUpscale(let builder, let upscaler):
                     // one command buffer for both, as the mapped path has
-                    try enhancer.enhance(
+                    try builder.build(
                         frame, field: picture.field,
-                        appending: { command, enhanced in try upscaler.encode(enhanced, into: command) }
+                        appending: { command, built in try upscaler.encode(built, into: command) }
                     ) { [weak self] scaled in
                         self?.deliver(scaled, at: picture.time, generation: generation)
                         self?.passes.leave()
