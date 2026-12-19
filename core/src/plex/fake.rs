@@ -98,9 +98,11 @@ fn warm_connection_pool(addr: &SocketAddr, workers: usize) {
 /// One request as the server saw it.
 #[derive(Clone, Debug)]
 pub struct Req {
+    pub method: String,
     /// Path plus query string, exactly as sent.
     pub url: String,
     pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 impl Req {
@@ -169,7 +171,7 @@ impl FakeServer {
             let requests = requests.clone();
             let handler = handler.clone();
             std::thread::spawn(move || {
-                for rq in server.incoming_requests() {
+                for mut rq in server.incoming_requests() {
                     // answered above the recorder and the handler both: a
                     // warm-up must not show up in a test's request log or
                     // move a handler's own counters
@@ -177,7 +179,10 @@ impl FakeServer {
                         let _ = rq.respond(tiny_http::Response::empty(200));
                         continue;
                     }
+                    let mut body = Vec::new();
+                    let _ = std::io::Read::read_to_end(rq.as_reader(), &mut body);
                     let req = Req {
+                        method: rq.method().as_str().to_string(),
                         url: rq.url().to_string(),
                         headers: rq
                             .headers()
@@ -189,6 +194,7 @@ impl FakeServer {
                                 )
                             })
                             .collect(),
+                        body,
                     };
                     requests.lock().push(req.clone());
                     let reply = handler(&req);

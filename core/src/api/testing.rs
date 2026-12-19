@@ -15,7 +15,7 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 #[derive(Default)]
-pub(super) struct MemStore {
+pub(crate) struct MemStore {
     pub(super) data: Mutex<HashMap<String, Vec<u8>>>,
     /// Counted, not just recorded: a report on every tick must not grow it.
     pub(super) writes: AtomicU32,
