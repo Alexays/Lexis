@@ -19,6 +19,7 @@ import type {
   LibrarySort,
   PersonDetail,
   PlayResponse,
+  PlayStatsResponse,
   PlexPollResponse,
   RecoStats,
   SearchResults,
@@ -402,6 +403,8 @@ export function createApiClient(config: ApiClientConfig) {
         file_id: params.fileId,
         media_part_index: params.mediaPartIndex,
       }),
+    playStats: (sessionId: string) =>
+      request<PlayStatsResponse>('GET', `/api/play/${encodeURIComponent(sessionId)}/stats`),
     stop: (params: {
       sessionId?: string;
       fileId?: number;
