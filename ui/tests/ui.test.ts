@@ -139,6 +139,42 @@ describe('API client token handling & URL builders', () => {
     );
     assert.equal(seenAuth, 'Bearer secret_tok');
   });
+
+  it('posts Jellyfin credentials to /api/sources/jellyfin with auth header', async () => {
+    let seenUrl = '';
+    let seenBody = '';
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      seenUrl = String(input);
+      seenBody = String(init?.body ?? '');
+      return new Response(
+        JSON.stringify({ id: 'jellyfin', sources: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    const client = createApiClient({ token: 'tok123', fetchImpl: mockFetch });
+    const res = await client.addJellyfinSource({
+      serverUrl: 'https://media.example.com:8920',
+      username: 'viewer',
+      password: 'pw',
+    });
+    assert.equal(res.id, 'jellyfin');
+    assert.equal(seenUrl, '/api/sources/jellyfin');
+    assert.deepEqual(JSON.parse(seenBody), {
+      server_url: 'https://media.example.com:8920',
+      username: 'viewer',
+      password: 'pw',
+      scan: true,
+    });
+
+    await client.addJellyfinSource({
+      serverUrl: 'https://media.example.com',
+      username: 'viewer',
+      password: '',
+      apiKey: 'key-1',
+    });
+    assert.equal(JSON.parse(seenBody).api_key, 'key-1');
+  });
 });
 
 describe('format helpers', () => {

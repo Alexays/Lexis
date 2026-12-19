@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock, Weak};
 
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 pub mod artwork;
 pub mod ask;

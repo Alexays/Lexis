@@ -1,6 +1,7 @@
 use std::io::{Read, Seek};
 use std::sync::Arc;
 
+pub mod jellyfin;
 pub mod local;
 pub mod module;
 pub mod plex;
@@ -154,6 +155,10 @@ pub trait Catalogue: Send + Sync {
     fn art_width(&self, kind: ArtKind) -> u32;
     fn agent(&self) -> ureq::Agent;
     fn token(&self) -> &str;
+    /// The header `token()` travels in: Plex's, unless the catalogue says otherwise.
+    fn token_header(&self) -> &'static str {
+        "X-Plex-Token"
+    }
     /// The people credited on the item a file's `rating_key` names, each
     /// with the address of a photograph of them, for a title nothing else
     /// has faces for. Empty where the catalogue keeps none.
@@ -241,8 +246,11 @@ pub trait Source: Send + Sync {
 /// not a local path.
 pub fn modules() -> Vec<Arc<dyn SourceModule>> {
     #[allow(unused_mut)]
-    let mut m: Vec<Arc<dyn SourceModule>> =
-        vec![Arc::new(plex::PlexModule), Arc::new(local::LocalModule)];
+    let mut m: Vec<Arc<dyn SourceModule>> = vec![
+        Arc::new(plex::PlexModule),
+        Arc::new(local::LocalModule),
+        Arc::new(jellyfin::JellyfinModule),
+    ];
     #[cfg(test)]
     m.extend(testkit::fixtures());
     m
@@ -260,6 +268,7 @@ mod tests {
     fn local_and_plex_resolve_by_id_through_the_registry() {
         assert!(module("local").is_some());
         assert!(module("plex").is_some());
+        assert!(module("jellyfin").is_some());
     }
 
     /// The add-source screen draws its pills in this order, undecided by the

@@ -34,6 +34,14 @@
   let plexState = $state<'idle' | 'waiting' | 'probing' | 'choices' | 'expired'>('idle');
   let plexChoices = $state<PlexChoice[]>([]);
 
+  // Jellyfin / Emby
+  let jfUrl = $state('');
+  let jfUsername = $state('');
+  let jfPassword = $state('');
+  let jfApiKey = $state('');
+  let jfError = $state('');
+  let jfConnecting = $state(false);
+
   // TMDB & Recommendations
   let tmdbInput = $state('');
   let tmdbSaved = $state(false);
@@ -61,6 +69,34 @@
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
       busy = false;
+    }
+  }
+
+  async function addJellyfin(e: Event) {
+    e.preventDefault();
+    const serverUrl = jfUrl.trim();
+    const username = jfUsername.trim();
+    if (!serverUrl || !username) return;
+    jfConnecting = true;
+    jfError = '';
+    actionError = '';
+    try {
+      await api.addJellyfinSource({
+        serverUrl,
+        username,
+        password: jfPassword,
+        apiKey: jfApiKey.trim(),
+      });
+      jfUrl = '';
+      jfUsername = '';
+      jfPassword = '';
+      jfApiKey = '';
+      await loadSources();
+      await onRefreshBootstrap();
+    } catch (err) {
+      jfError = err instanceof Error ? err.message : String(err);
+    } finally {
+      jfConnecting = false;
     }
   }
 
@@ -366,6 +402,60 @@
           <button type="submit" class="btn btn-primary" disabled={busy || !localPath.trim()}>
             {translate(lang, 'settings.add')}
           </button>
+        </form>
+      </div>
+
+      <!-- Add Jellyfin / Emby server -->
+      <div class="panel glass-panel">
+        <h3 class="t-row-title">{translate(lang, 'settings.addJellyfin')}</h3>
+        <p class="muted">{translate(lang, 'settings.jellyfinHint')}</p>
+        {#if jfError}
+          <p class="err-inline" role="alert">{jfError}</p>
+        {/if}
+        <form class="jf-form" onsubmit={addJellyfin}>
+          <input
+            class="field"
+            type="url"
+            bind:value={jfUrl}
+            aria-label={translate(lang, 'settings.jellyfinUrl')}
+            placeholder={translate(lang, 'settings.jellyfinUrlPlaceholder')}
+            autocomplete="url"
+          />
+          <div class="jf-creds">
+            <input
+              class="field"
+              type="text"
+              bind:value={jfUsername}
+              aria-label={translate(lang, 'settings.jellyfinUser')}
+              placeholder={translate(lang, 'settings.jellyfinUser')}
+              autocomplete="username"
+            />
+            <input
+              class="field"
+              type="password"
+              bind:value={jfPassword}
+              aria-label={translate(lang, 'settings.jellyfinPassword')}
+              placeholder={translate(lang, 'settings.jellyfinPasswordPlaceholder')}
+              autocomplete="current-password"
+            />
+            <input
+              class="field"
+              type="password"
+              bind:value={jfApiKey}
+              aria-label={translate(lang, 'settings.jellyfinApiKey')}
+              placeholder={translate(lang, 'settings.jellyfinApiKey')}
+              autocomplete="off"
+            />
+            <button
+              type="submit"
+              class="btn btn-primary"
+              disabled={busy || jfConnecting || !jfUrl.trim() || !jfUsername.trim()}
+            >
+              {jfConnecting
+                ? translate(lang, 'settings.jellyfinConnecting')
+                : translate(lang, 'settings.jellyfinConnect')}
+            </button>
+          </div>
         </form>
       </div>
 
@@ -710,6 +800,22 @@
     flex-direction: column;
     gap: 3px;
     min-width: 0;
+  }
+
+  .jf-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .jf-creds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .jf-creds .field {
+    flex: 1 1 180px;
   }
 
   .detail,

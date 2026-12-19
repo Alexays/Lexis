@@ -416,6 +416,47 @@ impl LexisCore {
     pub fn link_choices_poll(&self, handle: &str) -> Result<ChoicesState, CoreError> {
         self.link_choices_once(handle)
     }
+
+    /// Signs in to a Jellyfin or Emby server with a password, or with an API
+    /// key and the user whose library to read, and stores the source. The
+    /// token lands in the source's secret values and never in an answer.
+    pub fn add_jellyfin_source(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        api_key: Option<String>,
+        name: Option<String>,
+    ) -> Result<String, CoreError> {
+        use crate::source::jellyfin;
+        let base_url = jellyfin::validate_server_url(&server_url)?;
+        let signed = jellyfin::sign_in(
+            &base_url,
+            &username,
+            &password,
+            api_key.as_deref(),
+            &self.install_id,
+        )?;
+        let name = name
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .or_else(|| (!signed.server_name.is_empty()).then_some(signed.server_name));
+        let mut configs = self.configs.lock();
+        let id = fresh_id("jellyfin", &configs);
+        configs.push(SourceConfig {
+            module: "jellyfin".to_string(),
+            id: id.clone(),
+            name,
+            values: [
+                ("base_url".to_string(), base_url),
+                ("user_id".to_string(), signed.user_id),
+                ("token".to_string(), signed.token),
+            ]
+            .into(),
+        });
+        self.persist(&configs)?;
+        Ok(id)
+    }
 }
 
 impl LexisCore {

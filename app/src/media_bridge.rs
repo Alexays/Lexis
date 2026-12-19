@@ -668,7 +668,7 @@ pub fn srt_to_webvtt(input: &str) -> String {
             lines.next();
         }
         let mut block: Vec<&str> = Vec::new();
-        while let Some(line) = lines.next() {
+        for line in lines.by_ref() {
             if line.trim().is_empty() {
                 break;
             }

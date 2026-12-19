@@ -12,10 +12,6 @@ use std::cmp::Ordering;
 /// the path, as it is for the poster and the backdrop.
 pub const TMDB_LOGO_BASE: &str = "https://image.tmdb.org/t/p/w500";
 
-/// How a logo path a source stored reads apart from TMDB's, which is a bare
-/// file name at the root: a Plex server's is under its library tree.
-pub const SOURCE_LOGO_PREFIX: &str = "/library/";
-
 /// The width over height of a PNG, read off its header; None for anything
 /// that is not one.
 pub fn png_aspect(head: &[u8]) -> Option<f32> {
