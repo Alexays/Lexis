@@ -1,0 +1,26 @@
+[package]
+name = "lexis-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "lexis"
+path = "src/main.rs"
+
+[features]
+default = ["stitch"]
+stitch = ["dep:stitch-sdk", "dep:stitch-embed"]
+
+[dependencies]
+lexis-core = { path = "../core" }
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+stitch-sdk = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sdk", optional = true }
+stitch-embed = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+ureq = { version = "2.12", features = ["json"] }

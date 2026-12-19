@@ -1,0 +1,419 @@
+use lexis_app::api::AppContext;
+use lexis_app::media_bridge::{MediaRegistry, MediaSession};
+use lexis_app::server::{LoopbackServer, ServerConfig};
+use lexis_app::store::FileHostStore;
+use lexis_core::api::LexisCore;
+use lexis_core::ffi::LexisStream;
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{Cursor, Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+struct TestHarness {
+    _data_dir: tempfile::TempDir,
+    media_dir: tempfile::TempDir,
+    server: LoopbackServer,
+    agent: ureq::Agent,
+}
+
+impl TestHarness {
+    fn new() -> Self {
+        let data_dir = tempfile::tempdir().expect("temp data dir");
+        let media_dir = tempfile::tempdir().expect("temp media dir");
+
+        // Synthetic media fixtures (no real user data).
+        fs::create_dir_all(media_dir.path().join("Movies")).unwrap();
+        fs::create_dir_all(media_dir.path().join("Shows/Signal Line/Season 01")).unwrap();
+        let movie_bytes: Vec<u8> = (0..16_384u32).map(|i| ((i * 31) % 251) as u8).collect();
+        fs::write(
+            media_dir.path().join("Movies/Orbit Drift (2024).mkv"),
+            &movie_bytes,
+        )
+        .unwrap();
+        fs::write(
+            media_dir
+                .path()
+                .join("Shows/Signal Line/Season 01/Signal Line - S01E01.mp4"),
+            b"synthetic-episode-one-bytes-0123456789",
+        )
+        .unwrap();
+        fs::write(
+            media_dir
+                .path()
+                .join("Shows/Signal Line/Season 01/Signal Line - S01E02.mp4"),
+            b"synthetic-episode-two-bytes-9876543210",
+        )
+        .unwrap();
+
+        let store = Arc::new(FileHostStore::open(data_dir.path()).unwrap());
+        let cache = data_dir.path().join("cache");
+        let core = LexisCore::new(cache.to_string_lossy().into_owned(), store.clone()).unwrap();
+        let media = Arc::new(MediaRegistry::new());
+        let ctx = Arc::new(AppContext {
+            core,
+            store,
+            media,
+            jitless: true,
+        });
+
+        let server = LoopbackServer::start(
+            ctx,
+            ServerConfig {
+                port: 0,
+                ui_dir: None,
+                dev_origin: None,
+            },
+        )
+        .expect("start loopback server");
+
+        let agent = ureq::AgentBuilder::new().build();
+        Self {
+            _data_dir: data_dir,
+            media_dir,
+            server,
+            agent,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.server.origin, path)
+    }
+
+    fn get_json(&self, path: &str) -> Value {
+        let resp = self
+            .agent
+            .get(&self.url(path))
+            .set("Authorization", &format!("Bearer {}", self.server.token))
+            .call()
+            .expect("GET request failed");
+        assert_eq!(resp.status(), 200);
+        resp.into_json().expect("valid JSON response")
+    }
+
+    fn post_json(&self, path: &str, body: Value) -> Value {
+        let resp = self
+            .agent
+            .post(&self.url(path))
+            .set("X-Lexis-Token", &self.server.token)
+            .send_json(body)
+            .expect("POST request failed");
+        assert_eq!(resp.status(), 200);
+        resp.into_json().expect("valid JSON response")
+    }
+}
+
+#[test]
+fn unauthorized_and_foreign_origin_requests_are_rejected() {
+    let h = TestHarness::new();
+
+    // Missing token -> 401
+    let err = h.agent.get(&h.url("/api/bootstrap")).call().unwrap_err();
+    assert_eq!(err.into_response().unwrap().status(), 401);
+
+    // Wrong token -> 401
+    let err = h
+        .agent
+        .get(&h.url("/api/home"))
+        .set("Authorization", "Bearer 00000000000000000000000000000000")
+        .call()
+        .unwrap_err();
+    assert_eq!(err.into_response().unwrap().status(), 401);
+
+    // Foreign Origin -> 403 (even with a valid token!)
+    let err = h
+        .agent
+        .get(&h.url("/api/bootstrap"))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .set("Origin", "https://evil.example")
+        .call()
+        .unwrap_err();
+    assert_eq!(err.into_response().unwrap().status(), 403);
+
+    // Spoofed Host header (DNS rebinding) -> 403
+    let mut sock = TcpStream::connect(("127.0.0.1", h.server.port)).unwrap();
+    write!(
+        sock,
+        "GET /api/bootstrap HTTP/1.1\r\nHost: evil.example:{}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+        h.server.port, h.server.token
+    )
+    .unwrap();
+    let mut raw = String::new();
+    sock.read_to_string(&mut raw).unwrap();
+    assert!(
+        raw.starts_with("HTTP/1.1 403 "),
+        "expected 403 for spoofed Host, got: {raw}"
+    );
+
+    // Query token works for image/media URLs
+    let resp = h
+        .agent
+        .get(&h.url(&format!("/api/bootstrap?token={}", h.server.token)))
+        .call()
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // Fallback UI page loads without token on `/`
+    let html_resp = h.agent.get(&h.url("/")).call().unwrap();
+    assert_eq!(html_resp.status(), 200);
+    let html = html_resp.into_string().unwrap();
+    assert!(html.contains("#0B0B0F") && html.contains("Lexis"));
+}
+
+#[test]
+fn full_api_lifecycle_with_local_media_scan_and_playback() {
+    let h = TestHarness::new();
+
+    // 1. Bootstrap & prefs
+    let boot = h.get_json("/api/bootstrap");
+    assert_eq!(boot["health"]["ok"], json!(true));
+    assert_eq!(boot["capabilities"]["jitless"], json!(true));
+    assert_eq!(boot["language"], json!("en"));
+
+    let prefs = h.post_json(
+        "/api/prefs",
+        json!({ "language": "fr", "tonight_passes": 5, "skip_intro": false }),
+    );
+    assert_eq!(prefs["prefs"]["language"], json!("fr"));
+    assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
+    assert_eq!(prefs["tonight_passes"], json!(5));
+
+    // 2. Add local folder source & scan synchronously
+    let added = h.post_json(
+        "/api/sources/local",
+        json!({ "root": h.media_dir.path().to_string_lossy() }),
+    );
+    let source_id = added["id"].as_str().expect("source id").to_string();
+    assert_eq!(added["sources"].as_array().unwrap().len(), 1);
+
+    let scan = h.post_json("/api/sources/scan", json!({ "full": true, "sync": true }));
+    assert_eq!(scan["report"]["files_seen"], json!(3));
+
+    // 3. Query library (movies + shows)
+    let movies = h.get_json("/api/library?kind=movie&sort=name&offset=0&limit=20");
+    assert_eq!(movies["total"], json!(1));
+    let movie = &movies["items"][0];
+    assert_eq!(movie["name"], json!("Orbit Drift"));
+    assert_eq!(movie["year"], json!(2024));
+    let movie_id = movie["id"].as_i64().unwrap();
+    let movie_file_id = movie["first_file_id"].as_i64().unwrap();
+
+    let shows = h.get_json("/api/library?kind=show&sort=name&offset=0&limit=20");
+    assert_eq!(shows["total"], json!(1));
+    let show_id = shows["items"][0]["id"].as_i64().unwrap();
+
+    // 4. Home, detail, episodes, search, ask
+    let home = h.get_json("/api/home?tz=0");
+    assert!(home["rows"].is_array());
+    assert!(home["queue"].is_array());
+
+    let detail = h.get_json(&format!("/api/detail/{movie_id}"));
+    assert_eq!(detail["item"]["name"], json!("Orbit Drift"));
+    assert_eq!(detail["detail"]["watched"], json!(false));
+
+    let episodes = h.get_json(&format!("/api/episodes/{show_id}"));
+    assert_eq!(episodes["episodes"].as_array().unwrap().len(), 2);
+
+    let search = h.get_json("/api/search?q=Orbit");
+    assert_eq!(search["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(search["hits"][0]["item"]["id"], json!(movie_id));
+
+    let ask = h.post_json("/api/ask", json!({ "query": "unseen movie" }));
+    assert!(ask["filters"]["unseen"].as_bool().unwrap());
+    assert!(ask["items"].is_array());
+
+    // 5. Watch position, watchlist, verdict, stats, taste, duo
+    h.post_json(
+        "/api/watch",
+        json!({
+            "action": "report",
+            "file_id": movie_file_id,
+            "position_secs": 120.0,
+            "duration_secs": 3600.0,
+            "state": "playing"
+        }),
+    );
+    let detail_after_watch = h.get_json(&format!("/api/detail/{movie_id}"));
+    assert_eq!(detail_after_watch["detail"]["resume_file_id"], json!(movie_file_id));
+    assert_eq!(detail_after_watch["detail"]["resume_position_secs"], json!(120.0));
+
+    h.post_json(
+        "/api/watch",
+        json!({ "action": "watchlist", "title_id": movie_id, "on": true }),
+    );
+    h.post_json(
+        "/api/verdict",
+        json!({ "title_id": movie_id, "verdict": "loved" }),
+    );
+    let detail_after_verdict = h.get_json(&format!("/api/detail/{movie_id}"));
+    assert_eq!(detail_after_verdict["detail"]["in_watchlist"], json!(true));
+    assert_eq!(detail_after_verdict["detail"]["verdict"], json!("loved"));
+
+    let taste = h.get_json("/api/taste");
+    assert!(taste["profile"]["facets"].is_array());
+
+    let stats = h.get_json("/api/stats?days=30&tz=0");
+    assert!(stats["launches"].is_number());
+
+    let guest = h.post_json("/api/duo", json!({ "action": "add_guest", "name": "Sam" }));
+    let guest_id = guest["id"].as_i64().unwrap();
+    let duo = h.get_json(&format!("/api/duo?guest_id={guest_id}"));
+    assert_eq!(duo["guests"].as_array().unwrap().len(), 1);
+    h.post_json(
+        "/api/duo",
+        json!({ "action": "remove_guest", "id": guest_id }),
+    );
+
+    // 6. Playback via /api/play -> byte range read -> /api/stop
+    let play = h.post_json("/api/play", json!({ "item_id": movie_id }));
+    let play_url = play["url"].as_str().unwrap().to_string();
+    let session_id = play["session_id"].as_str().unwrap().to_string();
+    assert_eq!(play["title"], json!("Orbit Drift"));
+    assert_eq!(play["file_size"], json!(16_384));
+    assert_eq!(play["resume_ms"], json!(120_000));
+    // Filesystem path must never leak in the playback response.
+    let play_text = serde_json::to_string(&play).unwrap();
+    assert!(!play_text.contains("Orbit Drift (2024).mkv"));
+
+    // Verify exact byte range served over the active playback session.
+    let range_resp = h
+        .agent
+        .get(&h.url(&play_url))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .set("Range", "bytes=100-131")
+        .call()
+        .unwrap();
+    assert_eq!(range_resp.status(), 206);
+    assert_eq!(
+        range_resp.header("Content-Range"),
+        Some("bytes 100-131/16384")
+    );
+    let mut got = Vec::new();
+    range_resp.into_reader().read_to_end(&mut got).unwrap();
+    let expected: Vec<u8> = (100..=131u32).map(|i| ((i * 31) % 251) as u8).collect();
+    assert_eq!(got, expected);
+
+    // Stop unregisters and closes the stream cleanly.
+    let stop = h.post_json("/api/stop", json!({ "session_id": session_id }));
+    assert_eq!(stop["stopped"], json!(true));
+    let gone = h
+        .agent
+        .get(&h.url(&play_url))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap_err();
+    assert_eq!(gone.into_response().unwrap().status(), 404);
+
+    // 7. Delete source cleanly
+    let del = h
+        .agent
+        .delete(&h.url(&format!("/api/sources/{source_id}")))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap();
+    assert_eq!(del.status(), 200);
+    let del_json: Value = del.into_json().unwrap();
+    assert_eq!(del_json["removed"], json!(true));
+    assert!(del_json["sources"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
+    let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+    let stream = LexisStream::from_reader(Box::new(Cursor::new(payload.clone())));
+    let session = MediaSession::new("sess-1".into(), 1, 1, stream).unwrap();
+
+    assert_eq!(session.size(), 10_000);
+    assert!(!session.is_closed());
+
+    // Start, middle, and straddling EOF
+    assert_eq!(session.read_at(0, 16).unwrap(), payload[..16]);
+    assert_eq!(session.read_at(4096, 64).unwrap(), payload[4096..4160]);
+    assert_eq!(session.read_at(9990, 64).unwrap(), payload[9990..]);
+
+    // Exact EOF, past EOF, and zero-length reads
+    assert!(session.read_at(10_000, 64).unwrap().is_empty());
+    assert!(session.read_at(50_000, 64).unwrap().is_empty());
+    assert!(session.read_at(100, 0).unwrap().is_empty());
+
+    // Close releases stream and rejects further reads cleanly without leaking
+    session.close();
+    assert!(session.is_closed());
+    assert!(session.read_at(0, 16).unwrap().is_empty());
+}
+
+#[test]
+fn media_registry_replaces_previous_session_so_handles_stay_bounded() {
+    let reg = MediaRegistry::new();
+    let s1 = LexisStream::from_reader(Box::new(Cursor::new(b"first-stream".to_vec())));
+    let o1 = reg.open(1, 10, s1).unwrap();
+    let sess1 = reg.get_session(&o1.session_id).unwrap();
+    assert!(!sess1.is_closed());
+
+    // Opening a second stream must close the first immediately.
+    let s2 = LexisStream::from_reader(Box::new(Cursor::new(b"second-stream".to_vec())));
+    let o2 = reg.open(2, 20, s2).unwrap();
+    assert!(sess1.is_closed());
+    assert!(reg.get_session(&o1.session_id).is_none());
+
+    let sess2 = reg.get_session(&o2.session_id).unwrap();
+    assert_eq!(sess2.read_at(0, 64).unwrap(), b"second-stream");
+    assert!(reg.stop(Some(&o2.session_id)));
+    assert!(sess2.is_closed());
+    assert!(!reg.has_active());
+}
+
+#[cfg(feature = "stitch")]
+#[test]
+fn stitch_app_source_registers_and_unregisters_on_live_profile() {
+    use stitch_sdk::{
+        DispatchMode, EngineConfig, EngineHandle, ProfileConfig, ProfileHandle, ProfileOptions,
+    };
+
+    let exe = std::env::current_exe().expect("current_exe");
+    // Use MainQueue dispatch (matching the native host) so Stitch's engine thread
+    // never runs `deliver()` re-entrantly under its `SESSIONS` mutex.
+    let engine_cfg = EngineConfig::new(&exe, &exe, &exe, &exe).dispatch(DispatchMode::MainQueue);
+    let engine = EngineHandle::create(&engine_cfg).expect("create Stitch EngineHandle");
+    let (profile, _rx) = ProfileHandle::create(
+        &engine,
+        &ProfileConfig {
+            directory: None,
+            options: ProfileOptions::default(),
+            cookie_key: &[],
+            languages: &["en-US"],
+        },
+    )
+    .expect("create Stitch ProfileHandle");
+
+    let reg = MediaRegistry::new();
+    reg.attach_stitch_profile(profile.handle().raw(), "http://127.0.0.1:41234".into());
+
+    let data: Vec<u8> = (0..2048u32).map(|i| (i % 251) as u8).collect();
+    let opened1 = reg
+        .open(1, 100, LexisStream::from_reader(Box::new(Cursor::new(data.clone()))))
+        .expect("register first Stitch AppSource");
+    assert!(opened1.is_stitch_source);
+    assert!(
+        opened1.url.starts_with("stitch-source:"),
+        "expected stitch-source URL, got {}",
+        opened1.url
+    );
+    let (base, suffix) = opened1.url.split_once('/').expect("base/session_id");
+    assert_eq!(base.len(), stitch_embed::STITCH_MEDIA_SOURCE_URL);
+    assert_eq!(suffix, opened1.session_id);
+
+    // Replacing with a second playback session cleanly unregisters the first.
+    let opened2 = reg
+        .open(2, 200, LexisStream::from_reader(Box::new(Cursor::new(data))))
+        .expect("register second Stitch AppSource");
+    assert!(opened2.is_stitch_source);
+    assert_ne!(opened1.url, opened2.url);
+
+    assert!(reg.stop(Some(&opened2.session_id)));
+    assert!(!reg.has_active());
+
+    reg.detach_stitch_profile();
+    drop(profile);
+    drop(engine);
+}

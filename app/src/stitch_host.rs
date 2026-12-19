@@ -1,0 +1,215 @@
+//! Pure-Rust native macOS Stitch window host (`stitch-sdk`).
+//!
+//! Launches a resizable dark window (`1280x720`), initializes `EngineHandle`
+//! (honoring `--jitless` / `STITCH_ENGINE_JITLESS`) and `ProfileHandle`, binds
+//! the loopback `MediaRegistry` so `POST /api/play` registers opaque Stitch
+//! `AppSource` streams directly on the active profile, mounts the `ViewHandle`
+//! navigated to the authenticated loopback UI, and drives the native AppKit run
+//! loop until close.
+
+use crate::media_bridge::MediaRegistry;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use stitch_sdk::window::{
+    ActivationPolicy, Rect, TitlebarStyle, Vibrancy, Window, WindowApp, WindowConfig, WindowEvent,
+};
+use stitch_sdk::{
+    DispatchMode, EngineConfig, EngineHandle, Environment, ProfileConfig, ProfileHandle,
+    ProfileOptions, ViewConfig, ViewHandle, ViewState,
+};
+
+pub struct StitchLaunchConfig {
+    pub launch_url: String,
+    pub origin: String,
+    pub profile_dir: PathBuf,
+    pub stitch_bin_dir: Option<PathBuf>,
+    pub jitless: bool,
+    pub media: Arc<MediaRegistry>,
+}
+
+/// Discovered paths for the four Stitch sandboxed helper executables.
+#[derive(Debug, Clone)]
+pub struct HelperBinaries {
+    pub helper: PathBuf,
+    pub media: PathBuf,
+    pub rtc: PathBuf,
+    pub gpu: PathBuf,
+}
+
+/// Resolves `stitch-helper`, `stitch-media`, `stitch-rtc`, and `stitch-gpu`
+/// from `--stitch-bin-dir`, `STITCH_BIN_DIR`, beside the current executable, or
+/// local Stitch build directories.
+pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = explicit_dir {
+        candidates.push(dir.to_path_buf());
+    }
+    if let Some(env_dir) = std::env::var_os("STITCH_BIN_DIR") {
+        candidates.push(PathBuf::from(env_dir));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        candidates.push(parent.to_path_buf());
+    }
+    // Check common Stitch developer target directories on PSSD if present.
+    if let Ok(entries) = std::fs::read_dir("/Volumes/PSSD/stitch.noindex") {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if s.starts_with("target-Stitch-") {
+                candidates.push(entry.path().join("release"));
+                candidates.push(entry.path().join("debug"));
+            }
+        }
+    }
+
+    for dir in &candidates {
+        let helper = dir.join("stitch-helper");
+        let media = dir.join("stitch-media");
+        let rtc = dir.join("stitch-rtc");
+        let gpu = dir.join("stitch-gpu");
+        if helper.is_file() && media.is_file() && rtc.is_file() && gpu.is_file() {
+            return Ok(HelperBinaries {
+                helper,
+                media,
+                rtc,
+                gpu,
+            });
+        }
+    }
+
+    Err(format!(
+        "could not locate Stitch helpers (stitch-helper, stitch-media, stitch-rtc, stitch-gpu); \
+         pass --stitch-bin-dir or set STITCH_BIN_DIR (searched {} locations)",
+        candidates.len()
+    ))
+}
+
+/// Returns whether JITless V8 mode is requested via CLI flag or `STITCH_ENGINE_JITLESS`.
+pub fn is_jitless_enabled(cli_jitless: bool) -> bool {
+    if cli_jitless {
+        return true;
+    }
+    matches!(
+        std::env::var("STITCH_ENGINE_JITLESS").as_deref(),
+        Ok("1" | "true" | "TRUE" | "yes")
+    )
+}
+
+/// Runs the native Stitch macOS window on the main thread until the user quits
+/// or closes the window.
+pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
+    let helpers = locate_helpers(cfg.stitch_bin_dir.as_deref())?;
+    let jitless = is_jitless_enabled(cfg.jitless);
+
+    let app = Rc::new(
+        WindowApp::new(ActivationPolicy::Regular)
+            .map_err(|e| format!("failed to initialize macOS WindowApp: {e}"))?,
+    );
+    app.install_standard_menu_bar();
+
+    let window = Rc::new(
+        Window::new(&WindowConfig {
+            title: "Lexis".to_string(),
+            width: 1280.0,
+            height: 720.0,
+            min_size: Some((960.0, 540.0)),
+            titlebar: TitlebarStyle::Hidden,
+            vibrancy: Vibrancy::None,
+            resizable: true,
+            closable: true,
+            miniaturizable: true,
+        })
+        .map_err(|e| format!("failed to create Lexis window: {e}"))?,
+    );
+
+    let mut engine_cfg = EngineConfig::new(
+        &helpers.helper,
+        &helpers.media,
+        &helpers.rtc,
+        &helpers.gpu,
+    )
+    .dispatch(DispatchMode::MainQueue);
+    engine_cfg.jitless = jitless;
+
+    let engine = EngineHandle::create(&engine_cfg)
+        .map_err(|e| format!("failed to start Stitch engine: {e}"))?;
+    let _ = engine.set_environment(&Environment {
+        dark: true,
+        reduced_motion: false,
+        increased_contrast: false,
+        low_power: jitless,
+        accent_rgba: 0,
+        highlight_rgba: 0,
+        inactive_highlight_rgba: 0,
+        time_zone: "UTC",
+    });
+
+    std::fs::create_dir_all(&cfg.profile_dir)
+        .map_err(|e| format!("failed to create Stitch profile directory: {e}"))?;
+
+    let (profile, _profile_rx) = ProfileHandle::create(
+        &engine,
+        &ProfileConfig {
+            directory: Some(cfg.profile_dir.as_path()),
+            options: ProfileOptions::default(),
+            cookie_key: &[],
+            languages: &["en-US", "fr-FR"],
+        },
+    )
+    .map_err(|e| format!("failed to create Stitch profile: {e}"))?;
+
+    // Wire `POST /api/play` -> `stitch_profile_add_media_source` on this live profile.
+    cfg.media
+        .attach_stitch_profile(profile.handle().raw(), cfg.origin.clone());
+
+    let (cw, ch) = window.content_size();
+    let initial_state = ViewState::new(cw as f32, ch as f32, window.backing_scale() as f32);
+    let (view, _view_rx) = ViewHandle::create_owned(&ViewConfig::new(
+        profile.handle(),
+        &cfg.launch_url,
+        initial_state,
+    ))
+    .map_err(|e| format!("failed to create Stitch view: {e}"))?;
+
+    let child = window
+        .mount_view(&view.handle(), Rect::new(0.0, 0.0, cw, ch))
+        .map_err(|e| format!("failed to mount Stitch view in window: {e}"))?;
+
+    let win_weak = Rc::downgrade(&window);
+    let app_weak = Rc::downgrade(&app);
+    window.on_event(move |ev| match ev {
+        WindowEvent::Resize { width, height } => {
+            if let Some(w) = win_weak.upgrade() {
+                let _ = w.set_child_frame(child, Rect::new(0.0, 0.0, width, height));
+            }
+        }
+        WindowEvent::CloseRequested => {
+            if let Some(a) = app_weak.upgrade() {
+                a.stop();
+            }
+        }
+        WindowEvent::Focus(_) | WindowEvent::Fullscreen(_) => {}
+    });
+
+    let app_term = Rc::downgrade(&app);
+    app.on_terminate(move || {
+        if let Some(a) = app_term.upgrade() {
+            a.stop();
+        }
+    });
+
+    window.focus();
+    app.run();
+
+    // Clean teardown order: detach media streams, drop view, profile, engine, window.
+    cfg.media.detach_stitch_profile();
+    let _ = window.unmount(child);
+    drop(view);
+    drop(profile);
+    drop(engine);
+    window.close();
+    Ok(())
+}
