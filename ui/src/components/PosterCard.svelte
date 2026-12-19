@@ -140,11 +140,12 @@
   .card-wrap {
     position: relative;
     flex: 0 0 auto;
-    width: var(--poster-w);
+    --card-w: var(--poster-w);
+    width: var(--card-w);
   }
 
   .card-wrap.landscape {
-    width: var(--landscape-w);
+    --card-w: var(--landscape-w);
   }
 
   .card {
@@ -257,7 +258,6 @@
 
   /* Reserved whether shown or not: a focus moves nothing below it. */
   .caption {
-    container-type: inline-size;
     height: var(--poster-caption-h);
     padding-top: var(--s16);
     display: flex;
@@ -273,7 +273,7 @@
 
   /* a name steps down to fit its one line, as tvOS fits it: about half an em a letter */
   .title {
-    font-size: clamp(var(--type-caption-compact), 200cqi / var(--len), var(--type-caption));
+    font-size: clamp(var(--type-caption-compact), var(--card-w) * 2 / var(--len), var(--type-caption));
     line-height: 1.2;
     color: var(--text);
     white-space: nowrap;
