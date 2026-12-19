@@ -98,10 +98,15 @@ function rememberInSection(e: FocusEvent): void {
   if (section) sectionMemory.set(section, target);
 }
 
-/** Where a move landing on `next` really goes: entering a section from outside lands on what it last held, else its head. */
+/**
+ * Where a move landing on `next` really goes: entering a section from outside lands on the item it marks
+ * current (the open tab, the season shown), else on what it last held, else on its head.
+ */
 function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   const section = next.closest('[data-focus-section]');
   if (!section || section.contains(active)) return next;
+  const current = section.querySelector<HTMLElement>('[aria-current]:not([aria-current="false"]), [aria-selected="true"]');
+  if (current) return current;
   const held = sectionMemory.get(section);
   if (held && held.isConnected && section.contains(held)) return held;
   return section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next;

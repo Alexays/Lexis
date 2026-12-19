@@ -173,5 +173,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(top >= 0 && top < 1080, `the title jumped to is on screen (top ${top})`);
     await page.close();
   });
-});
+
+  it('enters the bar on the open tab, not the one last focused', async () => {
+    const page = await open('bar');
+    await page.until(`!!document.querySelector('.tab')`);
+    await page.run(`document.querySelectorAll('.tab')[1].focus(); document.getElementById('below').focus()`);
+    await page.press('ArrowUp');
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+    await page.close();
+  });
 });
