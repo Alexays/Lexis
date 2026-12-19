@@ -811,8 +811,19 @@
             seekBy(e.key === 'ArrowLeft' ? -10 : 10);
           } else if (!shown || !containerEl?.contains(active)) {
             barEl?.focus();
+          } else if (e.key === 'ArrowUp' && active instanceof HTMLElement && active.dataset.tab) {
+            closeLayer();
+          } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.dataset.tab) {
+            // down from a pill enters its tab on the choice in use, wherever the sliding rows are
+            const band = containerEl?.querySelector('.band');
+            (band?.querySelector<HTMLElement>('[aria-current]') ?? band?.querySelector<HTMLElement>('button'))?.focus();
           } else if (containerEl) {
-            moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, menuEl ?? containerEl);
+            // the pills slide while a tab opens: a move out of its band goes by role, not by place
+            const band = active?.closest('.band');
+            const moved = moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, menuEl ?? band ?? containerEl);
+            if (!moved && band && e.key === 'ArrowUp') {
+              containerEl.querySelector<HTMLElement>(`[data-tab="${layer}"]`)?.focus();
+            }
           }
           break;
         }

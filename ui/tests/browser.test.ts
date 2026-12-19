@@ -43,6 +43,17 @@ async function library(url: URL, res: ServerResponse) {
   );
 }
 
+const sources = {
+  sources: [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null }],
+  modules: [],
+  scan_progress: null,
+  pass_progress: { total: 0, described: 0, linked: 0, embedded: 0 },
+  pass_run: { phase: 'done' },
+  has_tmdb_key: false,
+  encoder: '',
+  queued_writes: 0,
+};
+
 let vite: ViteDevServer;
 let chrome: ChildProcess;
 let profile: string;
@@ -63,6 +74,10 @@ before(async () => {
           server.middlewares.use((req, res, next) => {
             const url = new URL(req.url ?? '/', 'http://test');
             if (url.pathname === '/api/library') return void library(url, res);
+            if (url.pathname === '/api/sources') {
+              res.setHeader('content-type', 'application/json');
+              return void res.end(JSON.stringify(sources));
+            }
             if (url.pathname.startsWith('/api/')) {
               res.statusCode = 404;
               return void res.end('{}');
@@ -132,7 +147,7 @@ async function open(screen: string) {
   const until = async (expression: string) => {
     for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
   };
-  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 };
+  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Escape: 27 };
   const press = async (key: string) => {
     const k = { key, code: key, windowsVirtualKeyCode: codes[key] };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
@@ -195,9 +210,25 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowDown');
     assert.equal(await page.run(focused), '1.0x', 'down lands on the speed in use');
     await page.press('ArrowUp');
+    assert.equal(await page.run(focused), 'Picture', 'up from the band is the open tab');
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
     assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
+    await page.close();
+  });
+
+  it('shows the settings pane under the focus and closes a depth on back', async () => {
+    const page = await open('settings');
+    await page.until(`!!document.querySelector('.source')`);
+    await page.run(`document.querySelector('.cat').focus()`);
+    await page.press('ArrowDown');
+    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Language');
+    await page.press('ArrowUp');
+    await page.run(`document.querySelector('.source').click()`);
+    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Films');
+    await page.press('Escape');
+    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Sources');
+    assert.equal(await page.run(`window.backs`), 0, 'back closed the source, not the screen');
     await page.close();
   });
 

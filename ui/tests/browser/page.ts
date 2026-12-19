@@ -5,6 +5,7 @@ import { attachSpatialNavigation } from '../../src/lib/focus.ts';
 import TopNav from '../../src/components/TopNav.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
 import PlayerScreen from '../../src/screens/PlayerScreen.svelte';
+import SettingsScreen from '../../src/screens/SettingsScreen.svelte';
 
 const screen = new URLSearchParams(location.search).get('screen');
 if (screen === 'library') {
@@ -12,6 +13,9 @@ if (screen === 'library') {
 } else if (screen === 'bar') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
+} else if (screen === 'settings') {
+  const props = { lang: 'en' as const, bootstrap: null, onChangeLang: () => {}, onRefreshBootstrap: async () => {}, onOpenStats: () => {} };
+  mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
   const session = {
     url: '/media/none.mkv',
@@ -33,4 +37,12 @@ if (screen === 'library') {
   };
   mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
-attachSpatialNavigation({ onBack: () => false, isPlayerOpen: () => screen === 'player' });
+// counts the presses that reached the screen's back
+Object.assign(window, { backs: 0 });
+attachSpatialNavigation({
+  onBack: () => {
+    (window as unknown as { backs: number }).backs++;
+    return false;
+  },
+  isPlayerOpen: () => screen === 'player',
+});

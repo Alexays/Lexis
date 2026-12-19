@@ -6,6 +6,7 @@
     BootstrapResponse,
     Lang,
     PlexChoice,
+    SourceInfo,
     SourcesResponse,
     StepAsideReach,
   } from '../lib/types.ts';
@@ -20,8 +21,20 @@
 
   let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats }: Props = $props();
 
-  type Pane = 'sources' | 'recommendations' | 'language' | 'diagnostics';
+  type Pane = 'sources' | 'language' | 'recommendations' | 'diagnostics';
+  const GLYPH_LIST = 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01';
+  const GLYPH_PLUS = 'M12 5v14M5 12h14';
+  const GLYPH_FOLDER = 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z';
+  const PANES: [Pane, string][] = [
+    ['sources', 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01'],
+    ['language', 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18'],
+    ['recommendations', 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M17 5h4'],
+    ['diagnostics', 'M3 12h4l3-8 4 16 3-8h4'],
+  ];
   let pane = $state<Pane>('sources');
+  // the pane's depth: 'add', or the id of the source opened
+  let depth = $state<string | null>(null);
+  let kind = $state<'local' | 'jellyfin' | 'plex'>('local');
 
   let sourcesData = $state<SourcesResponse | null>(null);
   let localPath = $state('');
@@ -64,6 +77,7 @@
     try {
       await api.addLocalSource(root, true);
       localPath = '';
+      depth = null;
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -92,6 +106,7 @@
       jfUsername = '';
       jfPassword = '';
       jfApiKey = '';
+      depth = null;
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -125,6 +140,7 @@
     try {
       await api.removeSource(id);
       armedRemoveId = null;
+      depth = null;
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -171,6 +187,7 @@
       plexCode = '';
       plexState = 'idle';
       plexChoices = [];
+      depth = null;
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -244,6 +261,56 @@
     }
   }
 
+  let openSource = $derived(sourcesData?.sources.find((s) => s.id === depth));
+  let newestScan = $derived(Math.max(0, ...(sourcesData?.sources ?? []).map((s) => s.last_scan ?? 0)));
+
+  function scanState(src: SourceInfo): string {
+    return src.last_scan
+      ? translate(lang, 'settings.lastScan', { when: formatRelativeTime(src.last_scan, lang) })
+      : translate(lang, 'settings.neverScanned');
+  }
+
+  /** The line under a category's name: the state of what it holds. */
+  function summary(p: Pane): string {
+    const sources = sourcesData?.sources ?? [];
+    switch (p) {
+      case 'sources': {
+        if (sources.length === 0) return translate(lang, 'settings.noSourcesSummary');
+        const failed = sources.filter((s) => s.last_error).length;
+        const n = sources.length;
+        if (failed > 0) return translate(lang, 'settings.sourcesSummaryFailing', { n, failed });
+        return translate(lang, sources.some((s) => !s.last_scan) ? 'settings.sourcesSummaryPending' : 'settings.sourcesSummary', { n });
+      }
+      case 'language':
+        return lang === 'fr' ? 'Français' : 'English';
+      case 'recommendations': {
+        const reach = bootstrap?.step_aside_reach;
+        return translate(lang, reach === 'close' ? 'settings.stepAsideClose' : reach === 'far' ? 'settings.stepAsideFar' : 'settings.stepAsideDefault');
+      }
+      case 'diagnostics': {
+        const phase = sourcesData?.pass_run.phase ?? 'idle';
+        return translate(lang, phase === 'idle' ? 'settings.passIdle' : phase === 'done' ? 'settings.passDone' : 'settings.passRunning');
+      }
+    }
+  }
+
+  // back closes a depth before it leaves the screen
+  function closeDepth(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !depth) return;
+    e.preventDefault();
+    e.stopPropagation();
+    depth = null;
+  }
+
+  // a depth opened or closed lands the focus in the pane, on its first source or control
+  let paneEl = $state<HTMLElement | null>(null);
+  let depthSeen: string | null = null;
+  $effect(() => {
+    if (depth === depthSeen) return;
+    depthSeen = depth;
+    paneEl?.querySelector<HTMLElement>('.source, button, input')?.focus();
+  });
+
   // Initial load on mount
   $effect(() => {
     void loadSources();
@@ -310,113 +377,70 @@
   });
 </script>
 
-<div class="settings-screen">
-  <aside class="sidebar">
+{#snippet glyph(d: string)}
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
+{/snippet}
+
+{#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void)}
+  <button type="button" class="cat" aria-current={current || undefined} onfocus={pick} onclick={pick}>
+    <span class="well">{@render glyph(d)}</span>
+    <span class="cat-text">
+      <span class="cat-label">{label}</span>
+      <span class="cat-sub">{sub}</span>
+    </span>
+  </button>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="settings-screen" onkeydown={closeDepth}>
+  <aside class="sidebar" data-focus-section>
     <h1 class="t-title">{translate(lang, 'settings.title')}</h1>
-    <nav class="pane-nav" aria-label="Settings sections">
-      {#each (['sources', 'recommendations', 'language', 'diagnostics'] as const) as p (p)}
-        <button
-          type="button"
-          class="pane-btn"
-          class:active={pane === p}
-          onclick={() => (pane = p)}
-        >
-          {translate(lang, `settings.${p}`)}
-        </button>
-      {/each}
-      <button type="button" class="pane-btn proposals" onclick={onOpenStats}>
-        {translate(lang, 'settings.recoStats')}
-      </button>
-    </nav>
+    {#each PANES as [p, d] (p)}
+      {@render category(translate(lang, `settings.${p}`), summary(p), d, pane === p, () => {
+        if (pane !== p) depth = null;
+        pane = p;
+      })}
+    {/each}
+    <div class="proposals">
+      {@render category(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), GLYPH_LIST, false, onOpenStats)}
+    </div>
   </aside>
 
-  <section class="pane-content">
+  <section class="pane-content" bind:this={paneEl} data-focus-section>
     {#if actionError}
       <div class="error-banner" role="alert">{actionError}</div>
     {/if}
 
-    {#if pane === 'sources'}
-      <div class="panel glass-panel">
-        <div class="panel-head">
-          <h2 class="t-headline">{translate(lang, 'settings.sources')}</h2>
-          <button
-            type="button"
-            class="btn btn-sm btn-primary"
-            disabled={busy || Boolean(sourcesData?.scan_progress)}
-            onclick={() => triggerScan(false)}
-          >
-            {sourcesData?.scan_progress
-              ? translate(lang, 'settings.scanning')
-              : translate(lang, 'settings.scanAll')}
+    {#if pane === 'sources' && depth === 'add'}
+      <h2 class="pane-title">{translate(lang, 'settings.addSource')}</h2>
+      <p class="pane-sub">{translate(lang, 'settings.addSourceKind')}</p>
+      <div class="kinds">
+        {#each ['local', 'jellyfin', 'plex'] as const as k (k)}
+          <button type="button" class="chip" class:active={kind === k} aria-current={kind === k || undefined} onclick={() => (kind = k)}>
+            {translate(lang, `sourceModule.${k}.label`)}
           </button>
-        </div>
-
-        {#if sourcesData?.scan_progress}
-          <p class="status-line t-tabular">
-            {sourcesData.scan_progress.sources_done} / {sourcesData.scan_progress.sources_total} · {sourcesData.scan_progress.current_source}
-          </p>
-        {/if}
-
-        {#if !sourcesData || sourcesData.sources.length === 0}
-          <p class="muted">{translate(lang, 'settings.noSources')}</p>
-        {:else}
-          <div class="source-list">
-            {#each sourcesData.sources as src (src.id)}
-              <div class="source-row">
-                <div class="source-meta">
-                  <strong>{src.name || src.id}</strong>
-                  <span class="detail">{src.detail}</span>
-                  <span class="sub t-tabular">
-                    {translate(lang, 'settings.holds', { titles: src.titles, files: src.files })}
-                    ·
-                    {src.last_scan
-                      ? translate(lang, 'settings.lastScan', { when: formatRelativeTime(src.last_scan, lang) })
-                      : translate(lang, 'settings.neverScanned')}
-                  </span>
-                  {#if src.last_error}
-                    <span class="err-inline">{src.last_error}</span>
-                  {/if}
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-sm"
-                  class:btn-danger={armedRemoveId === src.id}
-                  onclick={() => removeSource(src.id)}
-                >
-                  {armedRemoveId === src.id
-                    ? translate(lang, 'settings.removeArmed')
-                    : translate(lang, 'settings.remove')}
-                </button>
-              </div>
-            {/each}
-          </div>
-        {/if}
+        {/each}
       </div>
 
-      <!-- Add local folder -->
-      <div class="panel glass-panel">
-        <h3 class="t-row-title">{translate(lang, 'settings.addLocal')}</h3>
-        <form class="inline-form" onsubmit={addLocal}>
+      {#if kind === 'local'}
+        <form class="panel glass-panel inline-form" onsubmit={addLocal}>
           <input
             class="field"
             type="text"
             bind:value={localPath}
+            aria-label={translate(lang, 'settings.addLocal')}
             placeholder={translate(lang, 'settings.localPlaceholder')}
           />
           <button type="submit" class="btn btn-primary" disabled={busy || !localPath.trim()}>
             {translate(lang, 'settings.add')}
           </button>
         </form>
-      </div>
-
-      <!-- Add Jellyfin / Emby server -->
-      <div class="panel glass-panel">
-        <h3 class="t-row-title">{translate(lang, 'settings.addJellyfin')}</h3>
-        <p class="muted">{translate(lang, 'settings.jellyfinHint')}</p>
-        {#if jfError}
-          <p class="err-inline" role="alert">{jfError}</p>
-        {/if}
-        <form class="jf-form" onsubmit={addJellyfin}>
+      {:else if kind === 'jellyfin'}
+        <form class="panel glass-panel jf-form" onsubmit={addJellyfin}>
+          <p class="muted">{translate(lang, 'settings.jellyfinHint')}</p>
+          {#if jfError}
+            <p class="err-inline" role="alert">{jfError}</p>
+          {/if}
           <input
             class="field"
             type="url"
@@ -450,76 +474,118 @@
               placeholder={translate(lang, 'settings.jellyfinApiKey')}
               autocomplete="off"
             />
-            <button
-              type="submit"
-              class="btn btn-primary"
-              disabled={busy || jfConnecting || !jfUrl.trim() || !jfUsername.trim()}
-            >
-              {jfConnecting
-                ? translate(lang, 'settings.jellyfinConnecting')
-                : translate(lang, 'settings.jellyfinConnect')}
-            </button>
           </div>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            disabled={busy || jfConnecting || !jfUrl.trim() || !jfUsername.trim()}
+          >
+            {jfConnecting
+              ? translate(lang, 'settings.jellyfinConnecting')
+              : translate(lang, 'settings.jellyfinConnect')}
+          </button>
         </form>
-      </div>
-
-      <!-- Link Plex account via PIN flow -->
-      <div class="panel glass-panel">
-        <div class="panel-head">
-          <h3 class="t-row-title">{translate(lang, 'settings.linkPlex')}</h3>
+      {:else}
+        <div class="panel glass-panel">
           {#if plexState === 'idle' || plexState === 'expired'}
-            <button type="button" class="btn btn-sm" disabled={busy} onclick={startPlexLink}>
+            {#if plexState === 'expired'}<p class="err-inline">{translate(lang, 'settings.plexExpired')}</p>{/if}
+            <button type="button" class="btn btn-primary" disabled={busy} onclick={startPlexLink}>
               {translate(lang, 'settings.linkPlex')}
             </button>
+          {:else if plexState === 'choices'}
+            {#if plexChoices.length === 0}
+              <p class="muted">{translate(lang, 'settings.plexNoServers')}</p>
+            {:else}
+              <p class="muted">{translate(lang, 'settings.plexChoose')}</p>
+              {#each plexChoices as choice (choice.id)}
+                <button type="button" class="btn" disabled={busy} onclick={() => choosePlexServer(choice)}>
+                  {choice.name} · {choice.detail} · {translate(lang, choice.nearby ? 'settings.nearby' : 'settings.remote')}
+                </button>
+              {/each}
+            {/if}
           {:else}
-            <button type="button" class="btn btn-sm" onclick={cancelPlexLink}>
-              {translate(lang, 'common.cancel')}
-            </button>
-          {/if}
-        </div>
-
-        {#if plexState === 'waiting' || plexState === 'probing'}
-          <div class="plex-box">
             <p class="muted">{translate(lang, 'settings.plexInstruction')}</p>
             <div class="plex-code t-tabular">{plexCode}</div>
-            <p class="t-label">
-              {translate(
-                lang,
-                plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting',
-              )}
+            <p class="muted">
+              {translate(lang, plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting')}
             </p>
-          </div>
-        {:else if plexState === 'expired'}
-          <p class="err-inline">{translate(lang, 'settings.plexExpired')}</p>
-        {:else if plexState === 'choices'}
-          {#if plexChoices.length === 0}
-            <p class="muted">{translate(lang, 'settings.plexNoServers')}</p>
-          {:else}
-            <p class="t-label">{translate(lang, 'settings.plexChoose')}</p>
-            <div class="source-list">
-              {#each plexChoices as choice (choice.id)}
-                <div class="source-row">
-                  <div class="source-meta">
-                    <strong>{choice.name}</strong>
-                    <span class="detail">
-                      {choice.detail} · {translate(lang, choice.nearby ? 'settings.nearby' : 'settings.remote')}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-primary"
-                    disabled={busy}
-                    onclick={() => choosePlexServer(choice)}
-                  >
-                    {translate(lang, 'settings.add')}
-                  </button>
-                </div>
-              {/each}
-            </div>
+            <button type="button" class="btn" onclick={cancelPlexLink}>{translate(lang, 'common.cancel')}</button>
           {/if}
-        {/if}
+        </div>
+      {/if}
+    {:else if pane === 'sources' && openSource}
+      <h2 class="pane-title">{openSource.name || openSource.id}</h2>
+      <p class="pane-sub">{openSource.detail}</p>
+      <p class="pane-sub">{translate(lang, 'settings.holds', { titles: openSource.titles, files: openSource.files })}</p>
+      <p class="pane-sub">{scanState(openSource)}</p>
+      {#if openSource.last_error}
+        <p class="err-inline">{openSource.last_error}</p>
+      {/if}
+      <div class="actions">
+        <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
+          {translate(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
+        </button>
+        <button type="button" class="btn" class:btn-danger={armedRemoveId === openSource.id} onclick={() => openSource && removeSource(openSource.id)}>
+          {translate(lang, armedRemoveId === openSource.id ? 'settings.removeArmed' : 'settings.remove')}
+        </button>
       </div>
+    {:else if pane === 'sources'}
+      {@const sources = sourcesData?.sources ?? []}
+      <div class="pane-head">
+        <div>
+          <h2 class="pane-title">{translate(lang, 'settings.sources')}</h2>
+          {#if sources.length > 0}
+            <p class="pane-sub">
+              {translate(lang, 'settings.headerCounts', {
+                titles: sources.reduce((n, s) => n + s.titles, 0),
+                sources: sources.length,
+              })}
+            </p>
+          {/if}
+        </div>
+        <button type="button" class="btn" onclick={() => (depth = 'add')}>
+          {@render glyph(GLYPH_PLUS)}
+          {translate(lang, 'settings.addSource')}
+        </button>
+      </div>
+
+      {#if sourcesData && sources.length === 0}
+        <p class="muted">{translate(lang, 'settings.noSources')}</p>
+      {/if}
+      {#each sources as src (src.id)}
+        <button type="button" class="source" class:failed={src.last_error} onclick={() => (depth = src.id)}>
+          <span class="well">{@render glyph(src.module === 'local' ? GLYPH_FOLDER : PANES[0][1])}</span>
+          <span class="source-text">
+            <span class="source-name">{src.name || src.id}</span>
+            <span class="muted">{translate(lang, `sourceModule.${src.module}.label`)} · {src.detail}</span>
+            {#if src.last_error}<span class="err-inline">{src.last_error}</span>{/if}
+            {#if src.last_scan}
+              <span class="chips">
+                <span>{translate(lang, 'settings.titlesCount', { n: src.titles })}</span>
+                <span>{translate(lang, 'settings.filesCount', { n: src.files })}</span>
+              </span>
+            {/if}
+          </span>
+          <span class="state">{scanState(src)}</span>
+        </button>
+      {/each}
+
+      {#if sources.length > 0}
+        <div class="actions row">
+          <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
+            {translate(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
+          </button>
+          {#if sourcesData?.scan_progress}
+            <span class="muted t-tabular">
+              {sourcesData.scan_progress.sources_done} / {sourcesData.scan_progress.sources_total} · {sourcesData.scan_progress.current_source}
+            </span>
+          {:else if newestScan}
+            <span class="muted">{translate(lang, 'settings.lastFullScan', { when: formatRelativeTime(newestScan, lang) })}</span>
+          {/if}
+        </div>
+      {/if}
     {:else if pane === 'recommendations'}
+      <h2 class="pane-title">{translate(lang, 'settings.recommendations')}</h2>
       <!-- TMDB API key -->
       <div class="panel glass-panel">
         <div class="panel-head">
@@ -620,6 +686,7 @@
         </div>
       </div>
     {:else if pane === 'language'}
+      <h2 class="pane-title">{translate(lang, 'settings.language')}</h2>
       <div class="panel glass-panel">
         <h2 class="t-headline">{translate(lang, 'settings.languageInterface')}</h2>
         <p class="muted">{translate(lang, 'settings.languageCaption')}</p>
@@ -643,7 +710,7 @@
         </div>
       </div>
     {:else}
-      <!-- Diagnostics pane -->
+      <h2 class="pane-title">{translate(lang, 'settings.diagnostics')}</h2>
       <div class="panel glass-panel">
         <h2 class="t-headline">{translate(lang, 'settings.diagEngine')}</h2>
         <div class="kv-list">
@@ -702,68 +769,251 @@
 </div>
 
 <style>
+  /* the column 340 wide at the gutter, the pane 80 to its right and at most 1240 wide */
   .settings-screen {
-    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) var(--s64);
+    padding: calc(var(--nav-height) + var(--s40)) var(--gutter) var(--s64);
     display: grid;
-    grid-template-columns: 230px minmax(0, 1fr);
-    gap: var(--s40);
-    max-width: 1120px;
+    grid-template-columns: 340px minmax(0, 1240px);
+    gap: var(--gutter);
   }
 
   .sidebar {
     display: flex;
     flex-direction: column;
-    gap: var(--s24);
+    gap: var(--s8);
   }
 
   .sidebar h1 {
-    margin: 0;
+    margin: 0 0 var(--s16) var(--s16);
   }
 
-  .pane-nav {
+  .proposals {
+    margin-top: var(--s24);
+  }
+
+  svg {
+    width: 24px;
+    height: 24px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .cat,
+  .source {
+    display: flex;
+    align-items: center;
+    gap: var(--s16);
+    width: 100%;
+    padding: var(--s16);
+    border-radius: var(--radius-row);
+    background: var(--glass-control);
+    text-align: left;
+    transition:
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out,
+      color var(--dur-focus) ease-out;
+  }
+
+  .well {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-card);
+    background: rgba(244, 241, 250, 0.06);
+    color: var(--text-secondary);
+  }
+
+  .cat-text,
+  .source-text {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--s8);
+    min-width: 0;
   }
 
-  .pane-btn {
-    padding: 12px 16px;
-    border-radius: var(--radius-row);
-    text-align: left;
-    font-size: 14.5px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    background: transparent;
-    border: 1px solid transparent;
-    transition:
-      background-color var(--dur-focus) var(--ease-calm),
-      color var(--dur-focus) var(--ease-calm);
+  .cat-label {
+    font-size: var(--type-body);
+    line-height: 34px;
   }
 
-  .pane-btn.active {
-    background: var(--glass-accented);
-    border-color: rgba(182, 156, 255, 0.35);
-    color: var(--white);
+  .cat-sub {
+    font-size: var(--type-caption-compact);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
-  .pane-btn:hover,
-  .pane-btn:focus-visible {
+  .cat[aria-current] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .cat[aria-current] .well {
+    background: rgba(26, 16, 48, 0.16);
+    color: var(--on-accent);
+  }
+
+  .cat[aria-current] .cat-sub,
+  .cat:focus-visible .cat-sub {
+    color: inherit;
+    opacity: 0.7;
+  }
+
+  .cat:is(:hover, :focus-visible),
+  .source:is(:hover, :focus-visible) {
     outline: none;
     background: var(--white);
     color: var(--on-white);
+    transform: scale(var(--focus-wide));
+  }
+
+  .cat:focus-visible .well {
+    background: rgba(11, 11, 15, 0.1);
+    color: inherit;
   }
 
   .pane-content {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s16);
+  }
+
+  .pane-content > * {
+    width: 100%;
+  }
+
+  .kinds {
+    width: auto;
+  }
+
+  .pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: var(--s24);
+    margin-bottom: var(--s8);
+  }
+
+  .pane-title {
+    margin: 0;
+    font-size: var(--type-title);
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    color: var(--white);
+  }
+
+  .pane-sub {
+    margin: 0;
+    color: var(--text-muted);
+  }
+
+  .source {
+    align-items: flex-start;
+    gap: var(--s24);
+    padding: var(--s24);
+    border-radius: var(--radius-card);
+    background: var(--glass-panel);
+    border: 1px solid var(--glass-rule);
+    font-size: var(--type-caption);
+  }
+
+  .source .well {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-row);
+    background: var(--glass-rule);
+  }
+
+  .source.failed .well,
+  .source.failed .state {
+    color: var(--error);
+  }
+
+  .source-text {
+    flex: 1;
+    gap: 0;
+  }
+
+  .source-name {
+    font-size: var(--type-body);
+    color: var(--text);
+  }
+
+  .source-text .muted,
+  .source-text .err-inline {
+    margin-top: var(--s8);
+  }
+
+  .chips {
+    display: flex;
+    gap: var(--s16);
+    margin-top: var(--s16);
+  }
+
+  .chips span {
+    padding: var(--s8) var(--s16);
+    border-radius: var(--radius-pill);
+    background: var(--glass-panel);
+    border: 1px solid var(--glass-rule);
+    font-size: var(--type-caption-compact);
+    color: var(--text-secondary);
+  }
+
+  .state {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--s16);
+    margin-top: var(--s16);
+    color: var(--text-secondary);
+  }
+
+  .state::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .source:focus-visible .state,
+  .source:focus-visible .muted,
+  .source:focus-visible .source-name {
+    color: inherit;
+  }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s16);
+    margin-top: var(--s24);
+  }
+
+  .actions.row {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s24);
+    margin-top: var(--s8);
+  }
+
+  .kinds {
+    display: flex;
+    gap: var(--s16);
   }
 
   .panel {
-    padding: 22px 24px;
+    padding: var(--s24);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--s16);
   }
 
   .panel h2,
@@ -776,119 +1026,67 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: var(--s16);
   }
 
-  .source-list {
-    display: flex;
-    flex-direction: column;
-    border-top: 1px solid var(--glass-rule);
-  }
-
-  .source-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--glass-rule);
-  }
-
-  .source-row:last-child {
-    border-bottom: none;
-    padding-bottom: 0;
-  }
-
-  .source-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-
-  .jf-form {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .jf-creds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .jf-creds .field {
-    flex: 1 1 180px;
-  }
-
-  .detail,
-  .sub,
-  .muted {
-    margin: 0;
-    font-size: 13.5px;
-    color: var(--text-secondary);
-    word-break: break-word;
-  }
-
-  .sub {
-    color: var(--text-muted);
-    font-size: 12.5px;
+  .panel .btn {
+    align-self: flex-start;
   }
 
   .inline-form {
-    display: flex;
+    flex-direction: row;
     flex-wrap: wrap;
-    gap: 10px;
   }
 
   .inline-form .field {
     flex: 1 1 280px;
   }
 
-  .plex-box {
+  .jf-creds {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
+    gap: var(--s16);
+  }
+
+  .jf-creds .field {
+    flex: 1 1 0;
+  }
+
+  .muted {
+    margin: 0;
+    color: var(--text-muted);
+    word-break: break-word;
   }
 
   .plex-code {
+    align-self: flex-start;
     font-family: var(--font-mono);
-    font-size: 32px;
+    font-size: 44px;
     font-weight: 800;
     letter-spacing: 0.22em;
     color: var(--accent);
-    padding: 10px 18px;
+    padding: var(--s16) var(--s24);
     border-radius: var(--radius-row);
     background: var(--glass-well);
-    border: 1px solid var(--hairline);
   }
 
   .chip-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: var(--s16);
   }
 
   .space-top {
-    margin-top: 12px !important;
-  }
-
-  .kv-list {
-    display: flex;
-    flex-direction: column;
+    margin-top: var(--s16) !important;
   }
 
   .kv {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    padding: 10px 0;
+    gap: var(--s16);
+    padding: var(--s16) 0;
     border-bottom: 1px solid var(--glass-rule);
-    font-size: 14px;
     color: var(--text-secondary);
   }
 
@@ -898,14 +1096,8 @@
 
   .mono {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: var(--type-label);
     color: var(--white);
-  }
-
-  .status-line {
-    margin: 0;
-    font-size: 13px;
-    color: var(--accent);
   }
 
   .ok-inline {
@@ -913,31 +1105,18 @@
   }
 
   .err-inline {
-    font-size: 13px;
     color: var(--error);
   }
 
   .error-banner {
-    padding: 12px 16px;
+    padding: var(--s16) var(--s24);
     border-radius: var(--radius-row);
     background: rgba(255, 107, 107, 0.12);
     border: 1px solid rgba(255, 107, 107, 0.38);
     color: var(--error);
-    font-size: 14px;
   }
 
   .attrib {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  @media (max-width: 760px) {
-    .settings-screen {
-      grid-template-columns: 1fr;
-    }
-    .pane-nav {
-      flex-direction: row;
-      flex-wrap: wrap;
-    }
+    font-size: var(--type-caption-compact);
   }
 </style>
