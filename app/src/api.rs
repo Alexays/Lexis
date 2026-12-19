@@ -1,6 +1,7 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
+use crate::chapters;
 use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles};
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::ask::AskFilters;
@@ -97,6 +98,7 @@ pub fn dispatch(
     query: &HashMap<String, String>,
     body: &[u8],
     range_header: Option<&str>,
+    if_none_match: Option<&str>,
 ) -> ApiResponse {
     let segs: Vec<&str> = path
         .trim_start_matches('/')
@@ -165,9 +167,10 @@ pub fn dispatch(
         ("GET", ["api", "prefs"]) => handle_prefs_get(ctx),
         ("POST", ["api", "prefs"]) => handle_prefs_post(ctx, body),
 
-        ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id),
+        ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id, if_none_match),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
+        ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
         ("GET", ["api", "subtitles", session_id, idx_str]) => {
@@ -1270,7 +1273,12 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     handle_prefs_get(ctx)
 }
 
-fn handle_artwork(ctx: &Arc<AppContext>, kind_str: &str, id_str: &str) -> ApiResponse {
+fn handle_artwork(
+    ctx: &Arc<AppContext>,
+    kind_str: &str,
+    id_str: &str,
+    if_none_match: Option<&str>,
+) -> ApiResponse {
     let kind = match kind_str {
         "poster" => ArtKind::Poster,
         "backdrop" => ArtKind::Backdrop,
@@ -1306,23 +1314,47 @@ fn handle_artwork(ctx: &Arc<AppContext>, kind_str: &str, id_str: &str) -> ApiRes
         Ok(p) if p.starts_with(&cache_root) => p,
         _ => return ApiResponse::err(403, "invalid_path", "artwork path outside cache"),
     };
-    let bytes = match fs::read(&resolved) {
-        Ok(b) => b,
+    // Artwork is rewritten in place on refresh, so the validator comes from the
+    // file's length and mtime: a match costs one stat and no read.
+    let etag = match fs::metadata(&resolved) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("\"{:x}-{mtime:x}\"", meta.len())
+        }
         Err(_) => return ApiResponse::err(404, "artwork_missing", "artwork unreadable"),
     };
+    let headers = vec![
+        ("ETag", etag.clone()),
+        ("Cache-Control", "no-cache".to_string()),
+    ];
     let content_type = match resolved.extension().and_then(|e| e.to_str()) {
         Some("png") => "image/png",
         Some("webp") => "image/webp",
         _ => "image/jpeg",
     };
-
+    if if_none_match.is_some_and(|v| {
+        v.split(',')
+            .any(|t| t.trim().trim_start_matches("W/") == etag)
+    }) {
+        return ApiResponse {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        };
+    }
+    let bytes = match fs::read(&resolved) {
+        Ok(b) => b,
+        Err(_) => return ApiResponse::err(404, "artwork_missing", "artwork unreadable"),
+    };
     ApiResponse {
         status: 200,
         content_type,
-        headers: vec![(
-            "Cache-Control",
-            "public, max-age=31536000, immutable".to_string(),
-        )],
+        headers,
         body: bytes,
     }
 }
@@ -1420,7 +1452,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ctx.core.pause_pass(true);
     ctx.core.pause_artwork(true);
 
-    let stream = match ctx.core.open_stream_direct(file_id) {
+    let mut stream = match ctx.core.open_stream_direct(file_id) {
         Ok(s) => s,
         Err(e) => {
             ctx.core.pause_scan(false);
@@ -1428,6 +1460,14 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
             ctx.core.pause_artwork(false);
             return ApiResponse::core_err(e);
         }
+    };
+
+    let chapters = chapters::extract_chapters(&mut stream);
+    let prefs = ctx.store.load_prefs();
+    let preferred_subtitle_lang = if prefs.subtitles_enabled {
+        prefs.preferred_subtitle_lang
+    } else {
+        "off".to_string()
     };
 
     let subtitles = match ctx.core.local_file_location(file_id).ok().flatten() {
@@ -1526,8 +1566,18 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "skip_marks": skip_marks,
         "next_episode": next_episode,
         "subtitles": opened.subtitles,
+        "chapters": chapters,
+        "preferred_audio_lang": prefs.preferred_audio_lang,
+        "preferred_subtitle_lang": preferred_subtitle_lang,
         "media": detail.and_then(|d| d.media),
     }))
+}
+
+fn handle_play_stats(ctx: &Arc<AppContext>, session_id: &str) -> ApiResponse {
+    let Some(session) = ctx.media.get_session(session_id) else {
+        return ApiResponse::err(404, "session_not_found", "playback session not active");
+    };
+    ApiResponse::ok(&json!({ "bytes_read": session.bytes_read() }))
 }
 
 #[derive(Deserialize, Default)]

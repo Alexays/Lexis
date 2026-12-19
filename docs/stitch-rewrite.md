@@ -8,7 +8,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
   - Authenticated loopback HTTP/1.1 API (`127.0.0.1:<port>`) with strict `Host`/`Origin` validation and a per-launch 128-bit session token (`Authorization: Bearer <token>`).
   - Static SPA hosting for `ui/dist` (automatically picked up when present, or passed via `--ui-dir`).
-  - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, discovers sibling `.srt`/`.vtt` sidecar subtitles inside the local media root (bounded to 4 MiB, converted on the fly to WebVTT at `GET /api/subtitles/:session_id/:idx`), and pauses background scans/artwork passes until `POST /api/stop`.
+  - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, discovers sibling `.srt`/`.vtt`/`.ass`/`.ssa` sidecar subtitles inside the local media root (bounded to 4 MiB, converted on the fly to WebVTT at `GET /api/subtitles/:session_id/:idx`), reads MKV (SeekHead + Chapters) and MP4 (`chpl`) chapters with a few bounded reads, and pauses background scans/artwork passes until `POST /api/stop`.
 - **`ui/` (`lexis-ui`)**: Minimal Svelte 5 + TypeScript + Vite frontend with semantic CSS tokens mirroring `tv/Sources/App/Theme.swift`, full EN/FR catalog matching `tv/Sources/App/Catalog.swift`, 10-foot spatial keyboard navigation, and zero idle timers.
 
 ## Screens
@@ -20,12 +20,12 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 - **Title Detail & Person**: Backdrop scrim, compressed display title, metadata & codec badges, recommendation evidence, Loved/Liked/Neutral/Not for Me verdicts, file versions, Cast & Crew (navigating to Person credits), Seasons & Episodes, and Related titles.
 - **Taste & Stats**: Taste profile facets with mute/unmute, avoided genres, taste ledger, and 7/30/90-day recommendation proposal stats.
 - **Settings**: Local folders, Plex PIN link flow & server selection, Jellyfin/Emby sign-in (password, or API key plus username; the token stays in Rust and media plays direct by HTTP Range), manual scan status, TMDB key, on-device embeddings pass, Step-Aside reach & Tonight passes, live EN/FR language switch, and Stitch/codec diagnostics.
-- **Player**: Full-viewport `<video>` bound directly to the Stitch `AppSource` URL, external sidecar `.srt`/`.vtt` `<track>` rendering alongside embedded tracks, auto-hiding glass transport HUD with subtle shortcut hints, Skip Intro/Recap/Credits pill, Audio & Subtitle track menus, Up Next episode countdown, and `I` diagnostics overlay (`getVideoPlaybackQuality()`).
+- **Player**: Full-viewport `<video>` bound directly to the Stitch `AppSource` URL, external sidecar `.srt`/`.vtt`/`.ass` `<track>` rendering alongside embedded tracks, chapter marks on the seek bar and a chapters menu, live subtitle offset (-10 s to +10 s), subtitle size and style, playback speed 0.5x to 2x, Fit / Fill / Stretch, audio and subtitle language remembered in the host prefs, auto-hiding glass transport HUD with subtle shortcut hints, Skip Intro/Recap/Credits pill, Audio & Subtitle track menus, Up Next episode countdown, and `I` diagnostics overlay (resolution, frames and dropped frames, buffer ahead, stream MB/s sampled only while open, chapter). Focus returns to the exact card when leaving the player or a pushed screen.
 
 ## Keyboard Shortcuts
 
 - **Navigation**: `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown`, `Enter`, `Escape` or `Backspace` (back)
-- **Player**: `Space` / `K` (play/pause), `ArrowLeft` / `ArrowRight` (±10s), `J` / `L` (±30s), `ArrowUp` / `ArrowDown` (volume ±10%), `M` (mute), `F` (fullscreen), `C` (cycle subtitles), `A` (cycle audio), `S` (skip intro/recap/credits when active), `I` (playback diagnostics HUD), `Escape` / `Backspace` (close menu or stop & return)
+- **Player**: `Space` / `K` (play/pause), `ArrowLeft` / `ArrowRight` (±10s), `J` / `L` (±30s), `ArrowUp` / `ArrowDown` (volume ±10%), `M` (mute), `F` (fullscreen), `C` (cycle subtitles), `A` (cycle audio), `S` (skip intro/recap/credits when active), `[` / `]` (previous / next chapter), `G` / `H` (subtitles 0.1 s earlier / later), `Z` (Fit / Fill / Stretch), `I` (playback diagnostics HUD), `Escape` / `Backspace` (close menu or stop & return)
 
 ## Build & Run
 

@@ -506,6 +506,15 @@ export interface SubtitleTrackInfo {
   url: string;
 }
 
+export interface ChapterInfo {
+  title: string;
+  start_ms: number;
+}
+
+export interface PlayStatsResponse {
+  bytes_read: number;
+}
+
 export interface PlayResponse {
   url: string;
   session_id: string;
@@ -523,6 +532,10 @@ export interface PlayResponse {
   skip_marks: SkipMark[];
   next_episode: EpisodeRef | null;
   subtitles?: SubtitleTrackInfo[];
+  chapters?: ChapterInfo[];
+  preferred_audio_lang?: string;
+  /** `off` when the user turned subtitles off. */
+  preferred_subtitle_lang?: string;
   media: TitleMedia | null;
 }
 

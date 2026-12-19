@@ -10,6 +10,7 @@
     places?: SagaPlace[];
     lang: Lang;
     more?: boolean;
+    focusPrefix?: string;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
@@ -22,6 +23,7 @@
     places = [],
     lang,
     more = false,
+    focusPrefix = '',
     onOpen,
     onFocusItem,
     onSeeAll,
@@ -57,6 +59,7 @@
         {item}
         {lang}
         subtitle={subtitleFor(idx, item)}
+        focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
         {onFocusItem}
       />

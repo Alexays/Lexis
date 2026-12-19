@@ -138,6 +138,30 @@ export function moveSpatialFocus(direction: Direction, root: ParentNode = docume
   return true;
 }
 
+// Focused `data-focus-key` and scroll offset per screen, kept while a screen is unmounted.
+const savedFocus = new Map<string, { key: string; scrollY: number }>();
+
+export function rememberFocus(scope: string): void {
+  const key = document.activeElement?.closest('[data-focus-key]')?.getAttribute('data-focus-key');
+  if (key) savedFocus.set(scope, { key, scrollY: window.scrollY });
+}
+
+export function forgetFocus(scope: string): void {
+  savedFocus.delete(scope);
+}
+
+/** Focuses the element remembered for `scope` once it is rendered, then forgets it. */
+export function restoreFocus(scope: string): void {
+  const saved = savedFocus.get(scope);
+  if (!saved) return;
+  const target = document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(saved.key)}"]`);
+  if (!target) return;
+  savedFocus.delete(scope);
+  window.scrollTo({ top: saved.scrollY, behavior: 'instant' });
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+}
+
 export interface GlobalKeyHandlers {
   onBack: () => boolean;
   isPlayerOpen: () => boolean;

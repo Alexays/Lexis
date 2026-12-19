@@ -2,6 +2,25 @@
   import { api } from '../lib/api.ts';
   import { formatEpisodeLabel, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import {
+    PLAYBACK_SPEEDS,
+    SUBTITLE_OFFSET_STEP,
+    ZOOM_MODES,
+    applyCueTimingOffset,
+    clampSubtitleOffset,
+    computeBufferedAhead,
+    findAdjacentChapter,
+    findCurrentChapterIndex,
+    formatSubtitleOffset,
+    loadPlayerPrefs,
+    matchPreferredTrack,
+    normalizeLangCode,
+    savePlayerPrefs,
+    type CueLike,
+    type SubtitleSize,
+    type SubtitleStyle,
+    type ZoomMode,
+  } from '../lib/prefs.ts';
   import type { Lang, PlayResponse, SkipWindow } from '../lib/types.ts';
   import Badges from '../components/Badges.svelte';
 
@@ -31,6 +50,8 @@
 
   let { lang, session, jitless, onPlayNext, onClose }: Props = $props();
 
+  const initialPrefs = loadPlayerPrefs();
+
   let videoEl = $state<VideoWithTracks | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
 
@@ -41,19 +62,32 @@
   let volume = $state(1);
   let hudVisible = $state(true);
   let showStats = $state(false);
-  let activeMenu = $state<'none' | 'audio' | 'subtitles'>('none');
+  let activeMenu = $state<'none' | 'audio' | 'subtitles' | 'chapters' | 'playback'>('none');
   let playError = $state('');
   let statusBanner = $state('');
 
-  // Track snapshots synced from HTMLVideoElement events
-  let audioTracks = $state<{ index: number; label: string; enabled: boolean }[]>([]);
-  let textTracks = $state<{ index: number; label: string; showing: boolean }[]>([]);
+  let subtitleSize = $state<SubtitleSize>(initialPrefs.subtitleSize);
+  let subtitleStyle = $state<SubtitleStyle>(initialPrefs.subtitleStyle);
+  let zoomMode = $state<ZoomMode>(initialPrefs.zoomMode);
+  let playbackSpeed = $state(initialPrefs.playbackSpeed);
+  let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
+  let preferredSubtitleLang = $derived(session.preferred_subtitle_lang ?? '');
 
-  // Playback diagnostics sampled lazily only when stats pill is visible & playing
+  let subtitleOffset = $state(0);
+  const cueOriginals = new WeakMap<CueLike, CueLike>();
+
+  // Track snapshots synced from HTMLVideoElement events
+  let audioTracks = $state<{ index: number; label: string; language: string; enabled: boolean }[]>([]);
+  let textTracks = $state<{ index: number; label: string; language: string; showing: boolean }[]>([]);
+
+  // Sampled only while the stats HUD is open.
   let totalFrames = $state(0);
   let droppedFrames = $state(0);
   let videoWidth = $state(0);
   let videoHeight = $state(0);
+  let bufferAheadSecs = $state(0);
+  let streamBytes = $state(0);
+  let streamMBps = $state<number | null>(null);
 
   // Up Next countdown state
   let upNextDismissed = $state(false);
@@ -63,10 +97,25 @@
   let statusBannerTimer: number | null = null;
   let lastReportedWall = 0;
   let stoppedSent = false;
+  let autoAudioApplied = false;
+  let autoSubApplied = false;
 
   let mediaSrc = $derived(api.mediaUrl(session));
   let sidecarSubtitles = $derived(session.subtitles ?? []);
+  let chapters = $derived(session.chapters ?? []);
   let badges = $derived(mediaBadges(session.media));
+
+  let currentChapterIndex = $derived(findCurrentChapterIndex(chapters, currentTime));
+  let currentChapter = $derived(
+    currentChapterIndex >= 0 ? (chapters[currentChapterIndex] ?? null) : null,
+  );
+
+  let activeAudioLabel = $derived(
+    audioTracks.find((t) => t.enabled)?.label ?? translate(lang, 'player.noTracks'),
+  );
+  let activeSubtitleLabel = $derived(
+    textTracks.find((t) => t.showing)?.label ?? translate(lang, 'player.subtitlesOff'),
+  );
 
   let activeSkip = $derived.by((): { kind: 'intro' | 'recap' | 'credits'; win: SkipWindow } | null => {
     const t = currentTime;
@@ -89,6 +138,21 @@
       (session.credits ? currentTime >= session.credits.start_secs : duration - currentTime <= 20),
   );
 
+  function zoomLabel(mode: ZoomMode): string {
+    switch (mode) {
+      case 'fit':
+        return translate(lang, 'player.zoomFit');
+      case 'fill':
+        return translate(lang, 'player.zoomFill');
+      case 'stretch':
+        return translate(lang, 'player.zoomStretch');
+    }
+  }
+
+  function formatSpeed(speed: number): string {
+    return Number.isInteger(speed) ? `${speed}.0` : String(speed);
+  }
+
   function bumpHud() {
     hudVisible = true;
     if (hideHudTimer !== null) {
@@ -103,17 +167,70 @@
     }
   }
 
+  function applyOffsetToTextTracks() {
+    const v = videoEl;
+    if (!v) return;
+    const tt = v.textTracks;
+    for (let i = 0; i < tt.length; i++) {
+      const track = tt[i];
+      if (track.kind === 'subtitles' || track.kind === 'captions') {
+        applyCueTimingOffset(track.cues as ArrayLike<CueLike> | null, subtitleOffset, cueOriginals);
+      }
+    }
+  }
+
+  function tryApplyPreferredTracks() {
+    const v = videoEl;
+    if (!v) return;
+
+    if (!autoAudioApplied && preferredAudioLang && audioTracks.length > 0 && v.audioTracks) {
+      const match = matchPreferredTrack(audioTracks, preferredAudioLang);
+      if (match !== -1) {
+        const target = audioTracks[match];
+        for (let i = 0; i < v.audioTracks.length; i++) {
+          v.audioTracks[i].enabled = i === target.index;
+        }
+        autoAudioApplied = true;
+      }
+    }
+
+    if (!autoSubApplied && preferredSubtitleLang && textTracks.length > 0) {
+      if (preferredSubtitleLang === 'off') {
+        for (let i = 0; i < v.textTracks.length; i++) {
+          const tr = v.textTracks[i];
+          if (tr.kind === 'subtitles' || tr.kind === 'captions') {
+            tr.mode = 'disabled';
+          }
+        }
+        autoSubApplied = true;
+      } else {
+        const match = matchPreferredTrack(textTracks, preferredSubtitleLang);
+        if (match !== -1) {
+          const target = textTracks[match];
+          for (let i = 0; i < v.textTracks.length; i++) {
+            const tr = v.textTracks[i];
+            if (tr.kind === 'subtitles' || tr.kind === 'captions') {
+              tr.mode = i === target.index ? 'showing' : 'disabled';
+            }
+          }
+          autoSubApplied = true;
+        }
+      }
+    }
+  }
+
   function syncTracks() {
     const v = videoEl;
     if (!v) return;
     const at = v.audioTracks;
     if (at && at.length > 0) {
-      const list: { index: number; label: string; enabled: boolean }[] = [];
+      const list: { index: number; label: string; language: string; enabled: boolean }[] = [];
       for (let i = 0; i < at.length; i++) {
         const track = at[i];
         list.push({
           index: i,
           label: track.label || track.language || `Track ${i + 1}`,
+          language: track.language || '',
           enabled: track.enabled,
         });
       }
@@ -123,18 +240,40 @@
     }
 
     const tt = v.textTracks;
-    const subs: { index: number; label: string; showing: boolean }[] = [];
+    const subs: { index: number; label: string; language: string; showing: boolean }[] = [];
     for (let i = 0; i < tt.length; i++) {
       const track = tt[i];
       if (track.kind === 'subtitles' || track.kind === 'captions') {
         subs.push({
           index: i,
           label: track.label || track.language || `Subtitles ${i + 1}`,
+          language: track.language || '',
           showing: track.mode === 'showing',
         });
       }
     }
     textTracks = subs;
+
+    const beforeAudio = autoAudioApplied;
+    const beforeSub = autoSubApplied;
+    tryApplyPreferredTracks();
+    if (autoAudioApplied !== beforeAudio || autoSubApplied !== beforeSub) {
+      // Refresh reflected enabled/showing flags once without looping.
+      if (at && at.length > 0) {
+        audioTracks = audioTracks.map((item) => ({
+          ...item,
+          enabled: at[item.index]?.enabled ?? item.enabled,
+        }));
+      }
+      textTracks = textTracks.map((item) => ({
+        ...item,
+        showing: tt[item.index]?.mode === 'showing',
+      }));
+    }
+
+    if (subtitleOffset !== 0) {
+      applyOffsetToTextTracks();
+    }
   }
 
   function sampleQuality() {
@@ -142,6 +281,7 @@
     if (!v) return;
     videoWidth = v.videoWidth;
     videoHeight = v.videoHeight;
+    bufferAheadSecs = computeBufferedAhead(v.buffered, v.currentTime);
     if (typeof v.getVideoPlaybackQuality === 'function') {
       const q = v.getVideoPlaybackQuality();
       totalFrames = q.totalVideoFrames;
@@ -235,6 +375,56 @@
     bumpHud();
   }
 
+  function jumpChapter(direction: 'prev' | 'next') {
+    if (chapters.length === 0) return;
+    const target = findAdjacentChapter(chapters, currentTime, direction);
+    if (!target) return;
+    seekTo(target.start_ms / 1000);
+    showStatus(`${translate(lang, 'player.chapterLabel')}: ${target.title}`);
+  }
+
+  function nudgeSubtitleOffset(delta: number) {
+    subtitleOffset = clampSubtitleOffset(subtitleOffset + delta);
+    applyOffsetToTextTracks();
+    showStatus(
+      translate(lang, 'player.subtitleSyncToast', {
+        offset: formatSubtitleOffset(subtitleOffset),
+      }),
+    );
+    bumpHud();
+  }
+
+  function resetSubtitleOffset() {
+    subtitleOffset = 0;
+    applyOffsetToTextTracks();
+    showStatus(
+      translate(lang, 'player.subtitleSyncToast', {
+        offset: formatSubtitleOffset(0),
+      }),
+    );
+    bumpHud();
+  }
+
+  function persistPrefs() {
+    savePlayerPrefs({ subtitleSize, subtitleStyle, zoomMode, playbackSpeed });
+    bumpHud();
+  }
+
+  function setPlaybackSpeed(speed: number) {
+    playbackSpeed = speed;
+    if (videoEl) {
+      videoEl.playbackRate = speed;
+    }
+    showStatus(translate(lang, 'player.speedToast', { speed: formatSpeed(speed) }));
+    persistPrefs();
+  }
+
+  function setZoomMode(mode: ZoomMode) {
+    zoomMode = mode;
+    showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
+    persistPrefs();
+  }
+
   function toggleMute() {
     const v = videoEl;
     if (!v) return;
@@ -317,8 +507,16 @@
   function selectAudio(index: number) {
     const at = videoEl?.audioTracks;
     if (!at) return;
+    autoAudioApplied = true;
+    let chosenLang = '';
     for (let i = 0; i < at.length; i++) {
       at[i].enabled = i === index;
+      if (i === index) {
+        chosenLang = normalizeLangCode(at[i].language || at[i].label);
+      }
+    }
+    if (chosenLang) {
+      void api.patchPrefs({ preferred_audio_lang: chosenLang }).catch(() => {});
     }
     syncTracks();
     activeMenu = 'none';
@@ -327,19 +525,41 @@
   function selectSubtitle(index: number | null) {
     const tt = videoEl?.textTracks;
     if (!tt) return;
+    autoSubApplied = true;
+    let chosenLang = 'off';
     for (let i = 0; i < tt.length; i++) {
       if (tt[i].kind === 'subtitles' || tt[i].kind === 'captions') {
-        tt[i].mode = index === i ? 'showing' : 'disabled';
+        const enable = index === i;
+        tt[i].mode = enable ? 'showing' : 'disabled';
+        if (enable) {
+          chosenLang = normalizeLangCode(tt[i].language || tt[i].label) || tt[i].label;
+          if (subtitleOffset !== 0) {
+            applyCueTimingOffset(tt[i].cues as ArrayLike<CueLike> | null, subtitleOffset, cueOriginals);
+          }
+        }
       }
     }
+    void api
+      .patchPrefs({
+        subtitles_enabled: chosenLang !== 'off',
+        preferred_subtitle_lang: chosenLang,
+      })
+      .catch(() => {});
     syncTracks();
-    activeMenu = 'none';
+  }
+
+  function handleTrackLoad() {
+    syncTracks();
+    if (subtitleOffset !== 0) {
+      applyOffsetToTextTracks();
+    }
   }
 
   function handleLoadedMetadata() {
     const v = videoEl;
     if (!v) return;
     duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : session.duration_ms / 1000;
+    v.playbackRate = playbackSpeed;
     if (session.resume_ms > 5000 && session.resume_ms / 1000 < duration - 10) {
       v.currentTime = session.resume_ms / 1000;
       currentTime = v.currentTime;
@@ -367,6 +587,9 @@
   function handlePlay() {
     playing = true;
     playError = '';
+    if (videoEl) {
+      videoEl.playbackRate = playbackSpeed;
+    }
     bumpHud();
   }
 
@@ -410,10 +633,43 @@
   $effect(() => {
     void session.session_id;
     stoppedSent = false;
+    autoAudioApplied = false;
+    autoSubApplied = false;
+    subtitleOffset = 0;
     playError = '';
     statusBanner = '';
     upNextDismissed = false;
     lastReportedWall = 0;
+  });
+
+  // Samples the bytes served once a second, only while the stats HUD is open.
+  $effect(() => {
+    if (!showStats) return;
+    const sid = session.session_id;
+    let cancelled = false;
+    let last: { bytes: number; at: number } | null = null;
+    streamMBps = null;
+    const poll = () => {
+      sampleQuality();
+      void api
+        .playStats(sid)
+        .then(({ bytes_read }) => {
+          if (cancelled) return;
+          const at = performance.now();
+          if (last && at > last.at) {
+            streamMBps = (bytes_read - last.bytes) / 1000 / (at - last.at);
+          }
+          last = { bytes: bytes_read, at };
+          streamBytes = bytes_read;
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   });
 
   // Keep subtitle & audio track menus synced with both sidecar <track>s and embedded MKV tracks
@@ -479,6 +735,33 @@
           e.preventDefault();
           seekBy(30);
           break;
+        case '[':
+          if (chapters.length > 0) {
+            e.preventDefault();
+            jumpChapter('prev');
+          }
+          break;
+        case ']':
+          if (chapters.length > 0) {
+            e.preventDefault();
+            jumpChapter('next');
+          }
+          break;
+        case 'g':
+        case 'G':
+          e.preventDefault();
+          nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP);
+          break;
+        case 'h':
+        case 'H':
+          e.preventDefault();
+          nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP);
+          break;
+        case 'z':
+        case 'Z':
+          e.preventDefault();
+          setZoomMode(ZOOM_MODES[(ZOOM_MODES.indexOf(zoomMode) + 1) % ZOOM_MODES.length]);
+          break;
         case 'ArrowUp':
           e.preventDefault();
           adjustVolume(0.1);
@@ -543,7 +826,7 @@
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
     bind:this={videoEl}
-    class="video-el"
+    class={`video-el zoom-${zoomMode} sub-size-${subtitleSize} sub-style-${subtitleStyle}`}
     src={mediaSrc}
     autoplay
     playsinline
@@ -562,6 +845,7 @@
         src={api.subtitleUrl(sub.url)}
         srclang={sub.lang}
         label={sub.label}
+        onload={handleTrackLoad}
       />
     {/each}
   </video>
@@ -572,7 +856,7 @@
     </div>
   {/if}
 
-  <!-- Playback diagnostics pill (`I`) -->
+  <!-- Upgraded Geek Diagnostics HUD (`I`) -->
   {#if showStats}
     <aside class="stats-hud glass-raised t-tabular" role="status">
       <div class="stats-title">{translate(lang, 'player.statsTitle')}</div>
@@ -585,7 +869,39 @@
         <strong>{totalFrames} ({translate(lang, 'player.dropped')}: {droppedFrames})</strong>
       </div>
       <div class="stat-line">
-        <span>Time</span>
+        <span>{translate(lang, 'player.buffer')}</span>
+        <strong>{bufferAheadSecs.toFixed(1)}s</strong>
+      </div>
+      <div class="stat-line">
+        <span>{translate(lang, 'player.throughput')}</span>
+        <strong>
+          {streamMBps === null ? '-' : `${streamMBps.toFixed(1)} MB/s`} · {(streamBytes / 1e6).toFixed(0)} MB
+        </strong>
+      </div>
+      {#if currentChapter}
+        <div class="stat-line">
+          <span>{translate(lang, 'player.chapterLabel')}</span>
+          <strong class="stat-clip">{currentChapter.title}</strong>
+        </div>
+      {/if}
+      <div class="stat-line">
+        <span>{translate(lang, 'player.audio')}</span>
+        <strong class="stat-clip">{activeAudioLabel}</strong>
+      </div>
+      <div class="stat-line">
+        <span>{translate(lang, 'player.subtitles')}</span>
+        <strong class="stat-clip">{activeSubtitleLabel}</strong>
+      </div>
+      <div class="stat-line">
+        <span>{translate(lang, 'player.playback')}</span>
+        <strong>{formatSpeed(playbackSpeed)}x · {zoomLabel(zoomMode)}</strong>
+      </div>
+      <div class="stat-line">
+        <span>{translate(lang, 'player.offset')}</span>
+        <strong>{formatSubtitleOffset(subtitleOffset)}</strong>
+      </div>
+      <div class="stat-line">
+        <span>{translate(lang, 'player.time')}</span>
         <strong>{formatTimecode(currentTime)} / {formatTimecode(duration)}</strong>
       </div>
       <div class="stat-line">
@@ -683,20 +999,45 @@
         <h1 class="t-title">{session.title}</h1>
       </div>
 
-      <!-- Seek scrubber -->
-      <div class="scrub-row">
-        <span class="time t-tabular">{formatTimecode(currentTime)}</span>
-        <input
-          class="scrubber"
-          type="range"
-          min="0"
-          max={duration > 0 ? duration : 1}
-          step="0.5"
-          value={currentTime}
-          aria-label="Seek"
-          oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
-        />
-        <span class="time t-tabular">-{formatTimecode(Math.max(0, duration - currentTime))}</span>
+      <!-- Seek scrubber with chapter tick marks & active chapter readout -->
+      <div class="scrub-block">
+        <div class="scrub-row">
+          <div class="time-group">
+            <span class="time t-tabular">{formatTimecode(currentTime)}</span>
+            {#if currentChapter}
+              <span class="chapter-now" title={currentChapter.title}>
+                · {currentChapter.title}
+              </span>
+            {/if}
+          </div>
+
+          <div class="scrubber-wrap">
+            {#if chapters.length > 0 && duration > 0}
+              <div class="chapter-ticks" aria-hidden="true">
+                {#each chapters as ch, idx (idx)}
+                  {@const pct = (ch.start_ms / 1000 / duration) * 100}
+                  {#if pct > 0.5 && pct < 99.5}
+                    <span class="chapter-tick" style:left={`${pct}%`}></span>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+            <input
+              class="scrubber"
+              type="range"
+              min="0"
+              max={duration > 0 ? duration : 1}
+              step="0.5"
+              value={currentTime}
+              aria-label="Seek"
+              oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
+            />
+          </div>
+
+          <span class="time time-end t-tabular">
+            -{formatTimecode(Math.max(0, duration - currentTime))}
+          </span>
+        </div>
       </div>
 
       <!-- Transport & track controls -->
@@ -735,6 +1076,43 @@
         </div>
 
         <div class="right-controls">
+          {#if chapters.length > 0}
+            <div class="menu-anchor">
+              <button
+                type="button"
+                class="chip"
+                class:active={activeMenu === 'chapters'}
+                onclick={() => {
+                  activeMenu = activeMenu === 'chapters' ? 'none' : 'chapters';
+                }}
+              >
+                {translate(lang, 'player.chapters')} <span class="kbd-hint">[ ]</span>
+              </button>
+              {#if activeMenu === 'chapters'}
+                <div class="track-menu chapters-menu glass-raised">
+                  {#each chapters as ch, idx (idx)}
+                    <button
+                      type="button"
+                      class="track-item chapter-item"
+                      class:active={idx === currentChapterIndex}
+                      onclick={() => {
+                        seekTo(ch.start_ms / 1000);
+                        activeMenu = 'none';
+                      }}
+                    >
+                      <span class="chapter-title">
+                        {idx === currentChapterIndex ? '✓ ' : ''}{ch.title}
+                      </span>
+                      <span class="chapter-time t-tabular">
+                        {formatTimecode(ch.start_ms / 1000)}
+                      </span>
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           <div class="menu-anchor">
             <button
               type="button"
@@ -780,25 +1158,164 @@
               {translate(lang, 'player.subtitles')} <span class="kbd-hint">C</span>
             </button>
             {#if activeMenu === 'subtitles'}
-              <div class="track-menu glass-raised">
-                <button
-                  type="button"
-                  class="track-item"
-                  class:active={textTracks.every((t) => !t.showing)}
-                  onclick={() => selectSubtitle(null)}
-                >
-                  {translate(lang, 'player.subtitlesOff')}
-                </button>
-                {#each textTracks as t (t.index)}
+              <div class="track-menu subtitles-menu glass-raised">
+                <div class="menu-section">
                   <button
                     type="button"
                     class="track-item"
-                    class:active={t.showing}
-                    onclick={() => selectSubtitle(t.index)}
+                    class:active={textTracks.every((t) => !t.showing)}
+                    onclick={() => selectSubtitle(null)}
                   >
-                    <span>{t.showing ? '✓ ' : ''}{t.label}</span>
+                    {textTracks.every((t) => !t.showing) ? '✓ ' : ''}{translate(lang, 'player.subtitlesOff')}
                   </button>
-                {/each}
+                  {#each textTracks as t (t.index)}
+                    <button
+                      type="button"
+                      class="track-item"
+                      class:active={t.showing}
+                      onclick={() => selectSubtitle(t.index)}
+                    >
+                      <span>{t.showing ? '✓ ' : ''}{t.label}</span>
+                    </button>
+                  {/each}
+                </div>
+
+                <div class="menu-divider"></div>
+
+                <!-- Live Subtitle Timing Offset (-10.0s .. +10.0s, step 0.1s) -->
+                <div class="menu-control-group">
+                  <div class="menu-label-row">
+                    <span class="t-label">{translate(lang, 'player.subtitleSync')}</span>
+                    <span class="offset-readout t-tabular">{formatSubtitleOffset(subtitleOffset)}</span>
+                  </div>
+                  <div class="segmented-row">
+                    <button
+                      type="button"
+                      class="seg-btn t-tabular"
+                      onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}
+                    >
+                      −0.1s <span class="kbd-hint">G</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="seg-btn"
+                      disabled={subtitleOffset === 0}
+                      onclick={resetSubtitleOffset}
+                    >
+                      {translate(lang, 'player.reset')}
+                    </button>
+                    <button
+                      type="button"
+                      class="seg-btn t-tabular"
+                      onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}
+                    >
+                      +0.1s <span class="kbd-hint">H</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Subtitle Appearance: Size & Style -->
+                <div class="menu-control-group">
+                  <span class="t-label">{translate(lang, 'player.subtitleSize')}</span>
+                  <div class="segmented-row">
+                    {#each (['small', 'medium', 'large'] as const) as sz (sz)}
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        class:active={subtitleSize === sz}
+                        onclick={() => {
+                          subtitleSize = sz;
+                          persistPrefs();
+                        }}
+                      >
+                        {translate(
+                          lang,
+                          sz === 'small'
+                            ? 'player.sizeSmall'
+                            : sz === 'medium'
+                              ? 'player.sizeMedium'
+                              : 'player.sizeLarge',
+                        )}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+
+                <div class="menu-control-group">
+                  <span class="t-label">{translate(lang, 'player.subtitleStyle')}</span>
+                  <div class="segmented-row">
+                    {#each (['outline', 'scrim', 'glass'] as const) as st (st)}
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        class:active={subtitleStyle === st}
+                        onclick={() => {
+                          subtitleStyle = st;
+                          persistPrefs();
+                        }}
+                      >
+                        {translate(
+                          lang,
+                          st === 'outline'
+                            ? 'player.styleOutline'
+                            : st === 'scrim'
+                              ? 'player.styleScrim'
+                              : 'player.styleGlass',
+                        )}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              </div>
+            {/if}
+          </div>
+
+          <div class="menu-anchor">
+            <button
+              type="button"
+              class="chip t-tabular"
+              class:active={activeMenu === 'playback' || playbackSpeed !== 1 || zoomMode !== 'fit'}
+              onclick={() => {
+                activeMenu = activeMenu === 'playback' ? 'none' : 'playback';
+              }}
+            >
+              {formatSpeed(playbackSpeed)}x · {zoomLabel(zoomMode)} <span class="kbd-hint">Z</span>
+            </button>
+            {#if activeMenu === 'playback'}
+              <div class="track-menu playback-menu glass-raised">
+                <div class="menu-control-group">
+                  <span class="t-label">{translate(lang, 'player.speed')}</span>
+                  <div class="speed-grid">
+                    {#each PLAYBACK_SPEEDS as sp (sp)}
+                      <button
+                        type="button"
+                        class="seg-btn t-tabular"
+                        class:active={playbackSpeed === sp}
+                        onclick={() => setPlaybackSpeed(sp)}
+                      >
+                        {formatSpeed(sp)}x
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+
+                <div class="menu-divider"></div>
+
+                <div class="menu-control-group">
+                  <span class="t-label">{translate(lang, 'player.zoom')}</span>
+                  <div class="segmented-row">
+                    {#each (['fit', 'fill', 'stretch'] as const) as zm (zm)}
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        class:active={zoomMode === zm}
+                        onclick={() => setZoomMode(zm)}
+                      >
+                        {zoomLabel(zm)}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
               </div>
             {/if}
           </div>
@@ -833,6 +1350,65 @@
     height: 100%;
     object-fit: contain;
     background: #000;
+    --cue-size: 1.05em;
+    --cue-bg: transparent;
+    --cue-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.95),
+      0 0 2px rgba(0, 0, 0, 0.98);
+  }
+
+  .video-el.zoom-fit {
+    object-fit: contain;
+  }
+
+  .video-el.zoom-fill {
+    object-fit: cover;
+  }
+
+  .video-el.zoom-stretch {
+    object-fit: fill;
+  }
+
+  .video-el.sub-size-small {
+    --cue-size: 0.85em;
+  }
+
+  .video-el.sub-size-medium {
+    --cue-size: 1.05em;
+  }
+
+  .video-el.sub-size-large {
+    --cue-size: 1.32em;
+  }
+
+  .video-el.sub-style-outline {
+    --cue-bg: transparent;
+    --cue-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.96),
+      1px 1px 0 rgba(0, 0, 0, 0.92),
+      -1px -1px 0 rgba(0, 0, 0, 0.92),
+      1px -1px 0 rgba(0, 0, 0, 0.92),
+      -1px 1px 0 rgba(0, 0, 0, 0.92);
+  }
+
+  .video-el.sub-style-scrim {
+    --cue-bg: rgba(11, 11, 15, 0.78);
+    --cue-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
+  }
+
+  .video-el.sub-style-glass {
+    --cue-bg: rgba(24, 24, 34, 0.56);
+    --cue-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+  }
+
+  .video-el::cue {
+    font-family: var(--font-text);
+    font-size: var(--cue-size);
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--white);
+    background-color: var(--cue-bg);
+    text-shadow: var(--cue-shadow);
   }
 
   .hud {
@@ -893,6 +1469,12 @@
     color: var(--text-secondary);
   }
 
+  .scrub-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
   .scrub-row {
     display: grid;
     grid-template-columns: auto 1fr auto;
@@ -900,10 +1482,61 @@
     gap: 14px;
   }
 
+  .time-group {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    max-width: 280px;
+    overflow: hidden;
+  }
+
   .time {
     font-size: 13px;
     color: var(--text-secondary);
     min-width: 52px;
+    flex-shrink: 0;
+  }
+
+  .time-end {
+    text-align: right;
+  }
+
+  .chapter-now {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .scrubber-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 18px;
+  }
+
+  .chapter-ticks {
+    position: absolute;
+    left: 7px;
+    right: 7px;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 10px;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .chapter-tick {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    width: 2px;
+    transform: translateX(-1px);
+    border-radius: 1px;
+    background: rgba(244, 241, 250, 0.72);
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
   }
 
   .scrubber,
@@ -913,8 +1546,11 @@
   }
 
   .scrubber {
+    position: relative;
+    z-index: 1;
     width: 100%;
     height: 6px;
+    margin: 0;
   }
 
   .vol-slider {
@@ -945,12 +1581,107 @@
     position: absolute;
     bottom: calc(100% + 10px);
     right: 0;
-    min-width: 200px;
-    padding: 8px;
+    min-width: 210px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 20;
+  }
+
+  .chapters-menu {
+    min-width: 270px;
+    max-width: 340px;
+    max-height: 290px;
+    overflow-y: auto;
+  }
+
+  .subtitles-menu {
+    min-width: 272px;
+  }
+
+  .playback-menu {
+    min-width: 268px;
+  }
+
+  .menu-section {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    z-index: 20;
+    max-height: 160px;
+    overflow-y: auto;
+  }
+
+  .menu-divider {
+    height: 1px;
+    background: var(--glass-rule);
+    margin: 4px 2px;
+  }
+
+  .menu-control-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 2px;
+  }
+
+  .menu-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .offset-readout {
+    font-size: 12px;
+    font-family: var(--font-mono);
+    color: var(--white);
+  }
+
+  .segmented-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .speed-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .seg-btn {
+    padding: 7px 8px;
+    border-radius: var(--radius-poster);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-align: center;
+    color: var(--text-secondary);
+    background: rgba(11, 11, 15, 0.42);
+    border: 1px solid var(--glass-rule);
+    transition:
+      background-color var(--dur-focus) var(--ease-calm),
+      color var(--dur-focus) var(--ease-calm),
+      border-color var(--dur-focus) var(--ease-calm);
+  }
+
+  .seg-btn.active {
+    background: var(--glass-accented);
+    border-color: rgba(182, 156, 255, 0.5);
+    color: var(--white);
+  }
+
+  .seg-btn:hover,
+  .seg-btn:focus-visible {
+    outline: none;
+    background: var(--white);
+    color: var(--on-white);
+    border-color: var(--white);
+  }
+
+  .seg-btn:disabled {
+    opacity: 0.38;
+    pointer-events: none;
   }
 
   .track-item {
@@ -959,6 +1690,25 @@
     text-align: left;
     font-size: 13.5px;
     color: var(--text);
+  }
+
+  .chapter-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .chapter-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chapter-time {
+    font-size: 12px;
+    color: var(--text-muted);
+    flex-shrink: 0;
   }
 
   .track-item.active {
@@ -970,6 +1720,11 @@
   .track-item:focus-visible {
     outline: none;
     background: var(--white);
+    color: var(--on-white);
+  }
+
+  .track-item:hover .chapter-time,
+  .track-item:focus-visible .chapter-time {
     color: var(--on-white);
   }
 
@@ -1009,7 +1764,8 @@
     right: var(--gutter);
     z-index: 18;
     padding: 14px 16px;
-    min-width: 260px;
+    min-width: 290px;
+    max-width: 360px;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -1025,6 +1781,7 @@
   .stat-line {
     display: flex;
     justify-content: space-between;
+    align-items: baseline;
     gap: 14px;
     color: var(--text-secondary);
   }
@@ -1033,6 +1790,14 @@
     color: var(--white);
     font-family: var(--font-mono);
     font-size: 12px;
+    text-align: right;
+  }
+
+  .stat-clip {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .error-overlay {

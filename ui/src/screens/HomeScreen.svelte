@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { restoreFocus } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatHomeReason, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
@@ -76,6 +78,8 @@
       if (first) {
         selectHero(first);
       }
+      await tick();
+      restoreFocus('home');
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -251,6 +255,7 @@
             <button
               type="button"
               class="btn btn-primary"
+              data-focus-key="home:hero-play"
               onclick={() =>
                 heroItem &&
                 onPlay(heroItem.id, heroResumeFileId, { surface: 'other' })}
@@ -264,6 +269,7 @@
             <button
               type="button"
               class="btn"
+              data-focus-key="home:hero-details"
               onclick={() => heroItem && onOpenTitle(heroItem.id, { surface: 'other' })}
             >
               {translate(lang, 'home.details')}
@@ -323,6 +329,7 @@
                 landscape={true}
                 progress={pct}
                 badge={epCode}
+                focusKey={`home:queue:${q.item.id}`}
                 subtitle={[epCode, remaining].filter(Boolean).join(' · ')}
                 onOpen={() => onPlay(q.item.id, q.resume_file_id ?? undefined, { surface: 'queue' })}
                 onFocusItem={selectHero}
@@ -339,6 +346,7 @@
           title={translate(lang, 'row.watchlist')}
           items={home.watchlist}
           {lang}
+          focusPrefix="home:watchlist"
           onOpen={(item) => onOpenTitle(item.id, { surface: 'home_row', reason: { type: 'watchlist' } })}
           onFocusItem={selectHero}
         />
@@ -355,6 +363,7 @@
             places={row.places}
             {lang}
             more={row.more}
+            focusPrefix={`home:row-${idx}`}
             onOpen={(item) => onOpenTitle(item.id, { surface: 'home_row', reason: row.reason })}
             onFocusItem={selectHero}
             onSeeAll={() => onOpenRow(heading.title, heading.subtitle, row.reason)}

@@ -261,7 +261,16 @@ fn handle_request(st: &SharedState, mut req: Request) {
             }
         }
 
-        let api_resp = api::dispatch(&st.ctx, &method, path, &query, &body, range.as_deref());
+        let if_none_match = header_value(&req, "If-None-Match");
+        let api_resp = api::dispatch(
+            &st.ctx,
+            &method,
+            path,
+            &query,
+            &body,
+            range.as_deref(),
+            if_none_match,
+        );
         respond(req, api_resp, cors_origin.as_deref());
         return;
     }
@@ -304,7 +313,7 @@ fn add_cors_headers<R: Read>(resp: &mut Response<R>, origin: &str) {
         ("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"),
         (
             "Access-Control-Allow-Headers",
-            "Authorization, Content-Type, X-Lexis-Token, Range",
+            "Authorization, Content-Type, X-Lexis-Token, Range, If-None-Match",
         ),
         ("Vary", "Origin"),
     ] {

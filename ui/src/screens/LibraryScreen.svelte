@@ -1,12 +1,33 @@
+<script module lang="ts">
+  import type { LibrarySort } from '../lib/types.ts';
+
+  type KindFilter = 'all' | 'movie' | 'show';
+
+  const savedLibraryView: {
+    kind: KindFilter;
+    sort: LibrarySort;
+    genre: string | null;
+    unwatched: boolean;
+    uhd: boolean;
+  } = {
+    kind: 'all',
+    sort: 'name',
+    genre: null,
+    unwatched: false,
+    uhd: false,
+  };
+</script>
+
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { restoreFocus } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     Lang,
     LaunchSurface,
     LibraryFacets,
     LibraryLetter,
-    LibrarySort,
     TitleItem,
   } from '../lib/types.ts';
   import PosterCard from '../components/PosterCard.svelte';
@@ -18,13 +39,11 @@
 
   let { lang, onOpenTitle }: Props = $props();
 
-  type KindFilter = 'all' | 'movie' | 'show';
-
-  let kind = $state<KindFilter>('all');
-  let sort = $state<LibrarySort>('name');
-  let genre = $state<string | null>(null);
-  let unwatched = $state(false);
-  let uhd = $state(false);
+  let kind = $state<KindFilter>(savedLibraryView.kind);
+  let sort = $state<LibrarySort>(savedLibraryView.sort);
+  let genre = $state<string | null>(savedLibraryView.genre);
+  let unwatched = $state(savedLibraryView.unwatched);
+  let uhd = $state(savedLibraryView.uhd);
   let offset = $state(0);
 
   let items = $state<TitleItem[]>([]);
@@ -86,6 +105,8 @@
       }
     } finally {
       loading = false;
+      await tick();
+      restoreFocus('library');
     }
   }
 
@@ -109,6 +130,8 @@
       facets = res.facets;
     } finally {
       loading = false;
+      await tick();
+      restoreFocus('library');
     }
   }
 
@@ -118,11 +141,11 @@
   }
 
   $effect(() => {
-    void kind;
-    void sort;
-    void genre;
-    void unwatched;
-    void uhd;
+    savedLibraryView.kind = kind;
+    savedLibraryView.sort = sort;
+    savedLibraryView.genre = genre;
+    savedLibraryView.unwatched = unwatched;
+    savedLibraryView.uhd = uhd;
     void fetchLibrary(true);
   });
 </script>
@@ -241,6 +264,7 @@
         <PosterCard
           {item}
           {lang}
+          focusKey={`library:${item.kind}-${item.id}`}
           onOpen={() => onOpenTitle(item.id, { surface: 'library' })}
         />
       {/each}

@@ -8,7 +8,11 @@ import {
   extractBootAuth,
   resolvePlayUrl,
 } from '../src/lib/api.ts';
-import { pickBestCandidate, type Box, type SpatialCandidate } from '../src/lib/focus.ts';
+import {
+  pickBestCandidate,
+  type Box,
+  type SpatialCandidate,
+} from '../src/lib/focus.ts';
 import {
   formatDuration,
   formatEpisodeCode,
@@ -17,6 +21,20 @@ import {
   mediaBadges,
 } from '../src/lib/format.ts';
 import { CATALOG, translate } from '../src/lib/i18n.ts';
+import {
+  applyCueTimingOffset,
+  clampSubtitleOffset,
+  computeBufferedAhead,
+  findAdjacentChapter,
+  findCurrentChapterIndex,
+  formatSubtitleOffset,
+  loadPlayerPrefs,
+  matchPreferredTrack,
+  normalizeLangCode,
+  savePlayerPrefs,
+  type CueLike,
+  type StorageLike,
+} from '../src/lib/prefs.ts';
 
 describe('i18n EN/FR catalog parity', () => {
   it('has identical key sets in English and French with non-empty values', () => {
@@ -203,3 +221,108 @@ describe('format helpers', () => {
     );
   });
 });
+
+describe('player preferences, subtitle sync, chapters, and buffer helpers', () => {
+  it('shifts subtitle cues cleanly without cumulative drift and resets exactly', () => {
+    const cues: CueLike[] = [
+      { startTime: 1.0, endTime: 3.5 },
+      { startTime: 10.2, endTime: 14.0 },
+    ];
+    const originals = new WeakMap<CueLike, CueLike>();
+
+    applyCueTimingOffset(cues, 0.3, originals);
+    assert.deepEqual(cues, [
+      { startTime: 1.3, endTime: 3.8 },
+      { startTime: 10.5, endTime: 14.3 },
+    ]);
+
+    // Repeated negative shift clamps start at 0 while preserving minimum cue duration
+    applyCueTimingOffset(cues, -2.0, originals);
+    assert.deepEqual(cues, [
+      { startTime: 0, endTime: 1.5 },
+      { startTime: 8.2, endTime: 12.0 },
+    ]);
+
+    // Reset back to 0.0 restores exact original timestamps
+    applyCueTimingOffset(cues, 0, originals);
+    assert.deepEqual(cues, [
+      { startTime: 1.0, endTime: 3.5 },
+      { startTime: 10.2, endTime: 14.0 },
+    ]);
+
+    assert.equal(clampSubtitleOffset(15.4), 10);
+    assert.equal(clampSubtitleOffset(-12.9), -10);
+    assert.equal(formatSubtitleOffset(0.3), '+0.3s');
+    assert.equal(formatSubtitleOffset(-1.2), '-1.2s');
+    assert.equal(formatSubtitleOffset(clampSubtitleOffset(-0.01)), '0.0s');
+  });
+
+  it('matches preferred audio and subtitle languages across BCP-47 and ISO 639-2 codes', () => {
+    assert.equal(normalizeLangCode('fre'), 'fr');
+    assert.equal(normalizeLangCode('eng-US'), 'en');
+    assert.equal(normalizeLangCode('und'), '');
+
+    const tracks = [
+      { language: 'en', label: 'English' },
+      { language: 'fr-CA', label: 'Français (CA)' },
+      { language: 'jpn', label: '日本語' },
+    ];
+    assert.equal(matchPreferredTrack(tracks, 'fr-CA'), 1);
+    assert.equal(matchPreferredTrack(tracks, 'fr'), 1);
+    assert.equal(matchPreferredTrack(tracks, 'ja'), 2);
+    assert.equal(matchPreferredTrack(tracks, 'off'), -1);
+    assert.equal(matchPreferredTrack(tracks, 'de'), -1);
+  });
+
+  it('resolves current chapter and previous/next chapter jumps cleanly', () => {
+    const chapters = [
+      { title: 'Prologue', start_ms: 0 },
+      { title: 'Launch', start_ms: 60_000 },
+      { title: 'Orbit', start_ms: 180_000 },
+    ];
+
+    assert.equal(findCurrentChapterIndex([{ title: 'Late', start_ms: 5_000 }], 1), -1);
+    assert.equal(findCurrentChapterIndex(chapters, 0), 0);
+    assert.equal(findCurrentChapterIndex(chapters, 61), 1);
+    assert.equal(findCurrentChapterIndex(chapters, 200), 2);
+
+    assert.equal(findAdjacentChapter(chapters, 61, 'next')?.title, 'Orbit');
+    assert.equal(findAdjacentChapter(chapters, 200, 'next'), null);
+    // <= 3s into chapter 1 -> jump to chapter 0
+    assert.equal(findAdjacentChapter(chapters, 62, 'prev')?.title, 'Prologue');
+    // > 3s into chapter 1 -> restart chapter 1
+    assert.equal(findAdjacentChapter(chapters, 70, 'prev')?.title, 'Launch');
+  });
+
+  it('persists sanitized player prefs and computes buffered ahead', () => {
+    const map = new Map<string, string>();
+    const storage: StorageLike = {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+    };
+
+    const prefs = {
+      subtitleSize: 'large',
+      subtitleStyle: 'glass',
+      zoomMode: 'fill',
+      playbackSpeed: 1.5,
+    } as const;
+    savePlayerPrefs(prefs, storage);
+    assert.deepEqual(loadPlayerPrefs(storage), prefs);
+    map.set('lexis.player.prefs', '{"zoomMode":"huge","playbackSpeed":3}');
+    assert.equal(loadPlayerPrefs(storage).zoomMode, 'fit');
+    assert.equal(loadPlayerPrefs(storage).playbackSpeed, 1);
+
+    const ranges = {
+      length: 2,
+      start: (i: number) => (i === 0 ? 0 : 40),
+      end: (i: number) => (i === 0 ? 25.5 : 88.25),
+    };
+    assert.equal(computeBufferedAhead(ranges, 10), 15.5);
+    assert.equal(computeBufferedAhead(ranges, 50), 38.25);
+    assert.equal(computeBufferedAhead(ranges, 30), 0);
+  });
+});
+

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
-  import { attachSpatialNavigation } from './lib/focus.ts';
+  import { attachSpatialNavigation, forgetFocus, rememberFocus, restoreFocus } from './lib/focus.ts';
   import type {
     BootstrapResponse,
     HomeReason,
@@ -30,6 +30,19 @@
   let playSession = $state<PlayResponse | null>(null);
   let playErrorToast = $state('');
 
+  function routeScope(route: Route): string {
+    switch (route.name) {
+      case 'detail':
+        return `detail:${route.titleId}`;
+      case 'person':
+        return `person:${route.personId ?? route.personName}`;
+      case 'row':
+        return `row:${route.title}`;
+      default:
+        return route.name;
+    }
+  }
+
   let currentRoute = $derived(stack[stack.length - 1] ?? { name: 'home' as const });
   let canBack = $derived(stack.length > 1);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
@@ -58,12 +71,14 @@
   }
 
   function selectTab(tab: TopTab) {
+    forgetFocus(tab);
     activeTab = tab;
     stack = [{ name: tab }];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function pushRoute(route: Route) {
+    rememberFocus(routeScope(currentRoute));
     stack = [...stack, route];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -71,6 +86,9 @@
   function goBack(): boolean {
     if (stack.length > 1) {
       stack = stack.slice(0, -1);
+      // Screens that render synchronously restore here; Home and Library after their fetch.
+      const scope = routeScope(currentRoute);
+      requestAnimationFrame(() => restoreFocus(scope));
       return true;
     }
     if (activeTab !== 'home') {
@@ -94,6 +112,9 @@
 
   async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface) {
     playErrorToast = '';
+    if (!playSession) {
+      rememberFocus('player');
+    }
     if (surface) {
       void api.recordLaunch(titleId, surface).catch(() => {});
     }
@@ -107,6 +128,7 @@
 
   function closePlayer() {
     playSession = null;
+    requestAnimationFrame(() => restoreFocus('player'));
   }
 
   $effect(() => {
