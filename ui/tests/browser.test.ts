@@ -182,4 +182,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
     await page.close();
   });
+
+  it('lands the first press with nothing focused on the open tab', async () => {
+    const page = await open('bar');
+    await page.until(`!!document.querySelector('.tab')`);
+    await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+    await page.close();
+  });
 });

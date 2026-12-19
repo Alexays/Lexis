@@ -130,7 +130,7 @@ export function moveSpatialFocus(
   if (candidates.length === 0) return false;
 
   if (!active || active === document.body) {
-    candidates[0].item.focus({ preventScroll: false });
+    sectionEntry(candidates[0].item, document.body).focus({ preventScroll: false });
     return true;
   }
 
