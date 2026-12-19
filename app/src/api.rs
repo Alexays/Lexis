@@ -100,6 +100,7 @@ pub fn dispatch(
     query: &HashMap<String, String>,
     body: &[u8],
     range_header: Option<&str>,
+    if_none_match: Option<&str>,
 ) -> ApiResponse {
     let segs: Vec<&str> = path
         .trim_start_matches('/')
@@ -167,7 +168,7 @@ pub fn dispatch(
         ("GET", ["api", "prefs"]) => handle_prefs_get(ctx),
         ("POST", ["api", "prefs"]) => handle_prefs_post(ctx, body),
 
-        ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id),
+        ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id, if_none_match),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
         ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
@@ -1238,7 +1239,12 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     handle_prefs_get(ctx)
 }
 
-fn handle_artwork(ctx: &Arc<AppContext>, kind_str: &str, id_str: &str) -> ApiResponse {
+fn handle_artwork(
+    ctx: &Arc<AppContext>,
+    kind_str: &str,
+    id_str: &str,
+    if_none_match: Option<&str>,
+) -> ApiResponse {
     let kind = match kind_str {
         "poster" => ArtKind::Poster,
         "backdrop" => ArtKind::Backdrop,
@@ -1274,23 +1280,47 @@ fn handle_artwork(ctx: &Arc<AppContext>, kind_str: &str, id_str: &str) -> ApiRes
         Ok(p) if p.starts_with(&cache_root) => p,
         _ => return ApiResponse::err(403, "invalid_path", "artwork path outside cache"),
     };
-    let bytes = match fs::read(&resolved) {
-        Ok(b) => b,
+    // Artwork is rewritten in place on refresh, so the validator comes from the
+    // file's length and mtime: a match costs one stat and no read.
+    let etag = match fs::metadata(&resolved) {
+        Ok(meta) => {
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("\"{:x}-{mtime:x}\"", meta.len())
+        }
         Err(_) => return ApiResponse::err(404, "artwork_missing", "artwork unreadable"),
     };
+    let headers = vec![
+        ("ETag", etag.clone()),
+        ("Cache-Control", "no-cache".to_string()),
+    ];
     let content_type = match resolved.extension().and_then(|e| e.to_str()) {
         Some("png") => "image/png",
         Some("webp") => "image/webp",
         _ => "image/jpeg",
     };
-
+    if if_none_match.is_some_and(|v| {
+        v.split(',')
+            .any(|t| t.trim().trim_start_matches("W/") == etag)
+    }) {
+        return ApiResponse {
+            status: 304,
+            content_type,
+            headers,
+            body: Vec::new(),
+        };
+    }
+    let bytes = match fs::read(&resolved) {
+        Ok(b) => b,
+        Err(_) => return ApiResponse::err(404, "artwork_missing", "artwork unreadable"),
+    };
     ApiResponse {
         status: 200,
         content_type,
-        headers: vec![(
-            "Cache-Control",
-            "public, max-age=31536000, immutable".to_string(),
-        )],
+        headers,
         body: bytes,
     }
 }
