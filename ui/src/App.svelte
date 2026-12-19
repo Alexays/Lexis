@@ -22,7 +22,6 @@
   import SettingsScreen from './screens/SettingsScreen.svelte';
   import StatsScreen from './screens/StatsScreen.svelte';
   import TasteScreen from './screens/TasteScreen.svelte';
-  import TonightScreen from './screens/TonightScreen.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
@@ -166,9 +165,8 @@
         onPlay={startPlayback}
         onOpenRow={openRow}
         onOpenSettings={() => selectTab('settings')}
+        onOpenTaste={() => pushRoute({ name: 'taste' })}
       />
-    {:else if currentRoute.name === 'tonight'}
-      <TonightScreen {lang} onOpenTitle={openTitle} onPlay={startPlayback} />
     {:else if currentRoute.name === 'movies' || currentRoute.name === 'series'}
       {#key currentRoute.name}
         <LibraryScreen

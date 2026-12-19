@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { restoreFocus } from '../lib/focus.ts';
-  import { formatDuration, formatEpisodeCode, formatHomeReason, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeCode, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
@@ -14,7 +14,6 @@
     QueueItem,
     TitleItem,
   } from '../lib/types.ts';
-  import Badges from '../components/Badges.svelte';
   import PosterCard from '../components/PosterCard.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
@@ -26,6 +25,7 @@
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, subtitle: string | undefined, reason: HomeReason) => void;
     onOpenSettings: () => void;
+    onOpenTaste: () => void;
   }
 
   let {
@@ -36,6 +36,7 @@
     onPlay,
     onOpenRow,
     onOpenSettings,
+    onOpenTaste,
   }: Props = $props();
 
   let home = $state<HomeResponse | null>(null);
@@ -164,15 +165,23 @@
   });
 
   let heroBackdropUrl = $derived(heroItem ? api.artworkUrl('backdrop', heroItem.id) : '');
-  let heroBadges = $derived(mediaBadges(heroDetail?.detail.media ?? null));
-  let heroResumeSecs = $derived(heroDetail?.detail.resume_position_secs ?? 0);
-  let heroResumeFileId = $derived(heroDetail?.detail.resume_file_id ?? undefined);
-  let heroRuntime = $derived(
-    heroDetail ? formatDuration(heroDetail.detail.runtime_secs, lang) : '',
+  // Director, genre, year and runtime on one line, as the tvOS hero says them.
+  let heroMeta = $derived(
+    [
+      heroDetail?.detail.directors[0]?.name,
+      heroDetail?.detail.genres[0],
+      heroItem?.year,
+      heroDetail?.detail.runtime_secs ? formatDuration(heroDetail.detail.runtime_secs, lang) : '',
+    ]
+      .filter(Boolean)
+      .join('  ·  '),
   );
-  let heroDirectors = $derived(
-    heroDetail?.detail.directors.slice(0, 2).map((d) => d.name).join(', ') ?? '',
-  );
+  // A taste vein, or the taste a title belongs to when nothing else says why, opens the taste screen.
+  let heroDoor = $derived.by(() => {
+    const ev = heroDetail?.evidence;
+    if (ev?.kind === 'vein') return ev.leader;
+    return ev ? '' : (heroDetail?.taste?.leader ?? '');
+  });
 </script>
 
 <div class="home-screen">
@@ -223,57 +232,40 @@
         </div>
 
         <div class="hero-content">
-          <div class="hero-meta">
-            {#if heroDirectors}
-              <span>{heroDirectors}</span>
+          <h1 class="t-display hero-title" class:wrapped={heroItem.name.length > 18}>{heroItem.name}</h1>
+          <p class="hero-meta t-tabular">{heroMeta}</p>
+          <p class="hero-overview">{heroDetail?.detail.overview ?? ''}</p>
+          <div class="hero-band">
+            {#if heroDoor}
+              <button type="button" class="taste-door" data-focus-key="home:taste" onclick={onOpenTaste}>
+                {translate(lang, 'evidence.vein', { leader: heroDoor })}
+              </button>
+            {:else if heroDetail?.evidence}
+              <span>{formatEvidence(heroDetail.evidence, lang)}</span>
             {/if}
-            {#if heroItem.year}
-              <span class="t-tabular">{heroItem.year}</span>
-            {/if}
-            {#if heroRuntime}
-              <span class="t-tabular">{heroRuntime}</span>
-            {/if}
-            {#if heroDetail?.detail.audience}
-              <span class="t-tabular">{heroDetail.detail.audience.value.toFixed(1)}/10</span>
-            {/if}
-            <Badges items={heroBadges} />
-          </div>
-
-          <h1 class="t-display hero-title">{heroItem.name}</h1>
-
-          {#if heroDetail?.detail.overview}
-            <p class="hero-overview">{heroDetail.detail.overview}</p>
-          {/if}
-
-          <div class="hero-actions">
-            <button
-              type="button"
-              class="btn btn-primary"
-              data-focus-key="home:hero-play"
-              onclick={() =>
-                heroItem &&
-                onPlay(heroItem.id, heroResumeFileId, { surface: 'other' })}
-            >
-              {#if heroResumeSecs > 0}
-                ▶ {translate(lang, 'home.resume', { time: formatTimecode(heroResumeSecs) })}
-              {:else}
-                ▶ {translate(lang, 'home.play')}
-              {/if}
-            </button>
-            <button
-              type="button"
-              class="btn"
-              data-focus-key="home:hero-details"
-              onclick={() => heroItem && onOpenTitle(heroItem.id, { surface: 'other' })}
-            >
-              {translate(lang, 'home.details')}
-            </button>
           </div>
         </div>
       </section>
     {/if}
 
     <div class="bands">
+      {#if home.tonight && home.tonight.cards.length > 0}
+        {@const trio = home.tonight}
+        <PosterRow
+          title={translate(lang, trio.afternoon ? 'tonight.afternoon' : 'tonight.title')}
+          items={[...trio.cards.map((c) => c.item), ...trio.more]}
+          {lang}
+          focusPrefix="home:tonight"
+          onOpen={(item) => {
+            const role = trio.cards.find((c) => c.item.id === item.id)?.role;
+            const surface =
+              role === 'safe_bet' ? 'tonight_safe' : role === 'gamble' ? 'tonight_gamble'
+              : role === 'familiar' ? 'tonight_familiar' : 'tonight_more';
+            onOpenTitle(item.id, { surface });
+          }}
+          onFocusItem={selectHero}
+        />
+      {/if}
       <!-- Evening review prompt (yesterday's finished film) -->
       {#if home.review.length > 0}
         {@const rev = home.review[0]}
@@ -396,20 +388,17 @@
 
   .hero {
     position: relative;
-    min-height: clamp(360px, 50vh, 490px);
     display: flex;
     align-items: flex-end;
-    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) var(--s40);
-    overflow: hidden;
+    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) 0;
+    margin-bottom: 72px;
   }
 
   .hero-backdrop {
     position: absolute;
-    inset: 0;
+    inset: 0 0 -480px;
     z-index: 0;
-    background:
-      radial-gradient(ellipse 70% 80% at 75% 25%, rgba(182, 156, 255, 0.14), transparent 65%),
-      var(--bg-0);
+    background: var(--bg-0);
   }
 
   .hero-backdrop img {
@@ -417,47 +406,55 @@
     height: 100%;
     object-fit: cover;
     object-position: center 22%;
-    opacity: 0.46;
-    transition: opacity var(--dur-backdrop) var(--ease-calm);
+    transition: opacity var(--dur-backdrop) ease-out;
   }
 
   .hero-scrim {
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(90deg, rgba(11, 11, 15, 0.94) 0%, rgba(11, 11, 15, 0.56) 52%, rgba(11, 11, 15, 0.18) 100%),
-      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.5) 38%, rgba(11, 11, 15, 0.1) 100%);
+      linear-gradient(90deg, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.4) 60%, transparent 100%),
+      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.6) 45%, transparent 100%);
   }
 
+  /* Fixed bands: a title change never moves the rails below. */
   .hero-content {
     position: relative;
     z-index: 1;
-    max-width: 720px;
+    width: 1120px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-  }
-
-  .hero-meta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
+    gap: var(--s16);
   }
 
   .hero-title {
     margin: 0;
+    height: 180px;
+    display: flex;
+    align-items: flex-end;
+    white-space: nowrap;
+  }
+
+  .hero-title.wrapped {
+    font-size: 72px;
+    max-width: 1120px;
+    white-space: normal;
+  }
+
+  .hero-meta {
+    margin: 0;
+    height: 36px;
+    font-size: var(--type-body);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .hero-overview {
     margin: 0;
-    max-width: 600px;
-    font-size: 15px;
-    line-height: 1.5;
-    color: var(--text-secondary);
+    height: calc(2 * 28px);
+    color: var(--text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -465,14 +462,34 @@
     overflow: hidden;
   }
 
-  .hero-actions {
+  .hero-band {
+    height: 44px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding-top: 4px;
+    align-items: flex-end;
+    color: var(--text);
+  }
+
+  .taste-door {
+    margin-left: calc(-1 * var(--s16));
+    padding: var(--s8) var(--s16);
+    border-radius: var(--radius-pill);
+    font-size: var(--type-caption);
+    transition:
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out;
+  }
+
+  .taste-door:hover,
+  .taste-door:focus-visible {
+    outline: none;
+    background: var(--white);
+    color: var(--on-white);
+    transform: scale(var(--focus-wide));
   }
 
   .bands {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
     gap: var(--s24);

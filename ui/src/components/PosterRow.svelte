@@ -86,7 +86,7 @@
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: var(--s16);
   }
 
   .row-headings h2 {
@@ -95,16 +95,16 @@
 
   .row-sub {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--type-caption);
     color: var(--text-muted);
   }
 
   .rail {
     display: flex;
-    gap: var(--s16);
+    gap: var(--s24);
     overflow-x: auto;
     overflow-y: visible;
-    padding: 12px var(--gutter) 14px;
+    padding: 15px var(--gutter);
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }

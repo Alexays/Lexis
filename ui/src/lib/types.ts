@@ -561,7 +561,7 @@ export type TopTab = 'search' | 'home' | 'movies' | 'series' | 'watchlist' | 'se
 
 export type Route =
   | { name: TopTab }
-  | { name: 'tonight' | 'taste' | 'stats' }
+  | { name: 'taste' | 'stats' }
   | { name: 'detail'; titleId: number; surface?: LaunchSurface }
   | { name: 'person'; personId?: number; personName: string }
   | { name: 'row'; title: string; subtitle?: string; reason: HomeReason };
