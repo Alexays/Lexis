@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   ApiError,
   buildArtworkUrl,
+  buildSubtitleUrl,
   createApiClient,
   extractBootAuth,
   resolvePlayUrl,
@@ -90,6 +91,14 @@ describe('API client token handling & URL builders', () => {
     assert.equal(
       buildArtworkUrl('poster', 42, 'tok123', ''),
       '/api/artwork/poster/42?token=tok123',
+    );
+    assert.equal(
+      buildSubtitleUrl('/api/subtitles/sess1/0', 'tok123', ''),
+      '/api/subtitles/sess1/0?token=tok123',
+    );
+    assert.equal(
+      buildSubtitleUrl('/api/subtitles/sess1/1', 'tok123', 'http://127.0.0.1:48120'),
+      'http://127.0.0.1:48120/api/subtitles/sess1/1?token=tok123',
     );
     assert.equal(
       resolvePlayUrl(

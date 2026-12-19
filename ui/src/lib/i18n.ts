@@ -311,6 +311,9 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     'player.mute': 'Mute',
     'player.unmute': 'Unmute',
     'player.fullscreen': 'Fullscreen',
+    'player.shortcuts': 'Space/K Play · ←/→ ±10s · J/L ±30s · ↑/↓ Vol · M Mute · C Subs · A Audio · F Full · I Stats · Esc Exit',
+    'player.volume': 'Volume {pct}%',
+    'player.muted': 'Muted',
 
     'fmt.hoursMinutes': '{h}h {m}m',
     'fmt.minutes': '{m} min',
@@ -627,6 +630,9 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     'player.mute': 'Couper le son',
     'player.unmute': 'Activer le son',
     'player.fullscreen': 'Plein écran',
+    'player.shortcuts': 'Espace/K Lecture · ←/→ ±10s · J/L ±30s · ↑/↓ Vol · M Son · C Sous-titres · A Audio · F Plein écran · I Stats · Échap Quitter',
+    'player.volume': 'Volume {pct}%',
+    'player.muted': 'Son coupé',
 
     'fmt.hoursMinutes': '{h}h{m}',
     'fmt.minutes': '{m} min',

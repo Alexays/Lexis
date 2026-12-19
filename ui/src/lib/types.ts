@@ -491,6 +491,13 @@ export interface SkipMark {
   end_secs: number;
 }
 
+export interface SubtitleTrackInfo {
+  id: string;
+  label: string;
+  lang: string;
+  url: string;
+}
+
 export interface PlayResponse {
   url: string;
   session_id: string;
@@ -507,6 +514,7 @@ export interface PlayResponse {
   credits: SkipWindow | null;
   skip_marks: SkipMark[];
   next_episode: EpisodeRef | null;
+  subtitles?: SubtitleTrackInfo[];
   media: TitleMedia | null;
 }
 

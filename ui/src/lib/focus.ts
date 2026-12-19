@@ -88,29 +88,17 @@ function isEditable(el: Element | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
 }
 
-function isVisible(el: HTMLElement): boolean {
-  const rect = el.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const style = window.getComputedStyle(el);
-  return style.visibility !== 'hidden' && style.display !== 'none';
-}
-
 export function moveSpatialFocus(direction: Direction, root: ParentNode = document): boolean {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  const nodes = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el !== active && isVisible(el),
-  );
-  if (nodes.length === 0) return false;
+  const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  const candidates: SpatialCandidate<HTMLElement>[] = [];
 
-  if (!active || active === document.body) {
-    nodes[0].focus({ preventScroll: false });
-    return true;
-  }
-
-  const originRect = active.getBoundingClientRect();
-  const candidates: SpatialCandidate<HTMLElement>[] = nodes.map((item) => {
+  for (let i = 0; i < all.length; i++) {
+    const item = all[i];
+    if (item === active) continue;
     const r = item.getBoundingClientRect();
-    return {
+    if (r.width <= 0 || r.height <= 0) continue;
+    candidates.push({
       item,
       rect: {
         left: r.left,
@@ -120,9 +108,16 @@ export function moveSpatialFocus(direction: Direction, root: ParentNode = docume
         width: r.width,
         height: r.height,
       },
-    };
-  });
+    });
+  }
+  if (candidates.length === 0) return false;
 
+  if (!active || active === document.body) {
+    candidates[0].item.focus({ preventScroll: false });
+    return true;
+  }
+
+  const originRect = active.getBoundingClientRect();
   const next = pickBestCandidate(
     {
       left: originRect.left,
@@ -139,7 +134,7 @@ export function moveSpatialFocus(direction: Direction, root: ParentNode = docume
   if (!next) return false;
 
   next.focus({ preventScroll: true });
-  next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   return true;
 }
 

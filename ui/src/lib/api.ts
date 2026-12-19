@@ -91,6 +91,13 @@ export function buildArtworkUrl(
   return token ? `${base}?token=${encodeURIComponent(token)}` : base;
 }
 
+export function buildSubtitleUrl(url: string, token: string, apiBase = ''): string {
+  const base = url.startsWith('http') ? url : `${apiBase}${url}`;
+  if (!token) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function resolvePlayUrl(
   play: Pick<PlayResponse, 'url' | 'is_stitch_source'>,
   token: string,
@@ -167,6 +174,7 @@ export function createApiClient(config: ApiClientConfig) {
       token = next;
     },
     artworkUrl: (kind: ArtworkKind, id: number) => buildArtworkUrl(kind, id, token, apiBase),
+    subtitleUrl: (url: string) => buildSubtitleUrl(url, token, apiBase),
     mediaUrl: (play: Pick<PlayResponse, 'url' | 'is_stitch_source'>) =>
       resolvePlayUrl(play, token, apiBase),
 

@@ -12,8 +12,13 @@
     enabled: boolean;
   }
 
+  interface AudioTrackListLike extends ArrayLike<AudioTrackLike> {
+    addEventListener?: (type: string, listener: EventListener) => void;
+    removeEventListener?: (type: string, listener: EventListener) => void;
+  }
+
   interface VideoWithTracks extends HTMLVideoElement {
-    audioTracks?: ArrayLike<AudioTrackLike>;
+    audioTracks?: AudioTrackListLike;
   }
 
   interface Props {
@@ -38,6 +43,7 @@
   let showStats = $state(false);
   let activeMenu = $state<'none' | 'audio' | 'subtitles'>('none');
   let playError = $state('');
+  let statusBanner = $state('');
 
   // Track snapshots synced from HTMLVideoElement events
   let audioTracks = $state<{ index: number; label: string; enabled: boolean }[]>([]);
@@ -54,11 +60,12 @@
   let upNextSeconds = $state<number | null>(null);
 
   let hideHudTimer: number | null = null;
-  let lastReportedPos = -1;
+  let statusBannerTimer: number | null = null;
   let lastReportedWall = 0;
   let stoppedSent = false;
 
   let mediaSrc = $derived(api.mediaUrl(session));
+  let sidecarSubtitles = $derived(session.subtitles ?? []);
   let badges = $derived(mediaBadges(session.media));
 
   let activeSkip = $derived.by((): { kind: 'intro' | 'recap' | 'credits'; win: SkipWindow } | null => {
@@ -142,6 +149,18 @@
     }
   }
 
+  function showStatus(text: string) {
+    statusBanner = text;
+    if (statusBannerTimer !== null) {
+      window.clearTimeout(statusBannerTimer);
+      statusBannerTimer = null;
+    }
+    statusBannerTimer = window.setTimeout(() => {
+      statusBanner = '';
+      statusBannerTimer = null;
+    }, 1800);
+  }
+
   function reportProgress(state: 'playing' | 'paused' | 'stopped', force = false) {
     const v = videoEl;
     const pos = v ? v.currentTime : currentTime;
@@ -152,10 +171,9 @@
     if (!Number.isFinite(pos) || dur <= 0) return;
 
     const now = Date.now();
-    if (!force && Math.abs(pos - lastReportedPos) < 10 && now - lastReportedWall < 15000) {
+    if (!force && now - lastReportedWall < 15000) {
       return;
     }
-    lastReportedPos = pos;
     lastReportedWall = now;
     void api.reportWatch(session.file_id, pos, dur, state).catch(() => {});
   }
@@ -222,6 +240,66 @@
     if (!v) return;
     v.muted = !v.muted;
     muted = v.muted;
+    showStatus(
+      muted
+        ? translate(lang, 'player.muted')
+        : translate(lang, 'player.volume', { pct: Math.round(volume * 100) }),
+    );
+    bumpHud();
+  }
+
+  function adjustVolume(delta: number) {
+    const v = videoEl;
+    if (!v) return;
+    const base = v.muted ? 0 : v.volume;
+    const next = Math.max(0, Math.min(1, Math.round((base + delta) * 20) / 20));
+    volume = next;
+    v.volume = next;
+    v.muted = next === 0;
+    muted = v.muted;
+    showStatus(
+      muted
+        ? translate(lang, 'player.muted')
+        : translate(lang, 'player.volume', { pct: Math.round(next * 100) }),
+    );
+    bumpHud();
+  }
+
+  function cycleSubtitles() {
+    syncTracks();
+    if (textTracks.length === 0) {
+      showStatus(`${translate(lang, 'player.subtitles')}: ${translate(lang, 'player.subtitlesOff')}`);
+      bumpHud();
+      return;
+    }
+    const activeIdx = textTracks.findIndex((t) => t.showing);
+    if (activeIdx === -1) {
+      const target = textTracks[0];
+      selectSubtitle(target.index);
+      showStatus(`${translate(lang, 'player.subtitles')}: ${target.label}`);
+    } else if (activeIdx + 1 < textTracks.length) {
+      const target = textTracks[activeIdx + 1];
+      selectSubtitle(target.index);
+      showStatus(`${translate(lang, 'player.subtitles')}: ${target.label}`);
+    } else {
+      selectSubtitle(null);
+      showStatus(`${translate(lang, 'player.subtitles')}: ${translate(lang, 'player.subtitlesOff')}`);
+    }
+    bumpHud();
+  }
+
+  function cycleAudio() {
+    syncTracks();
+    if (audioTracks.length === 0) {
+      showStatus(`${translate(lang, 'player.audio')}: ${translate(lang, 'player.noTracks')}`);
+      bumpHud();
+      return;
+    }
+    const activeIdx = audioTracks.findIndex((t) => t.enabled);
+    const nextIdx = activeIdx === -1 ? 0 : (activeIdx + 1) % audioTracks.length;
+    const target = audioTracks[nextIdx];
+    selectAudio(target.index);
+    showStatus(`${translate(lang, 'player.audio')}: ${target.label}`);
     bumpHud();
   }
 
@@ -281,7 +359,7 @@
     if (showStats) {
       sampleQuality();
     }
-    if (!v.paused) {
+    if (!v.paused && !v.ended) {
       reportProgress('playing', false);
     }
   }
@@ -333,9 +411,34 @@
     void session.session_id;
     stoppedSent = false;
     playError = '';
+    statusBanner = '';
     upNextDismissed = false;
-    lastReportedPos = -1;
     lastReportedWall = 0;
+  });
+
+  // Keep subtitle & audio track menus synced with both sidecar <track>s and embedded MKV tracks
+  $effect(() => {
+    const v = videoEl;
+    if (!v) return;
+    void sidecarSubtitles;
+    syncTracks();
+    const tt = v.textTracks;
+    const at = v.audioTracks;
+    const onTrackChange = () => syncTracks();
+    tt.addEventListener('addtrack', onTrackChange);
+    tt.addEventListener('removetrack', onTrackChange);
+    tt.addEventListener('change', onTrackChange);
+    at?.addEventListener?.('addtrack', onTrackChange);
+    at?.addEventListener?.('removetrack', onTrackChange);
+    at?.addEventListener?.('change', onTrackChange);
+    return () => {
+      tt.removeEventListener('addtrack', onTrackChange);
+      tt.removeEventListener('removetrack', onTrackChange);
+      tt.removeEventListener('change', onTrackChange);
+      at?.removeEventListener?.('addtrack', onTrackChange);
+      at?.removeEventListener?.('removetrack', onTrackChange);
+      at?.removeEventListener?.('change', onTrackChange);
+    };
   });
 
   // Keyboard shortcuts strictly inside player; cleanup calls POST /api/stop
@@ -366,6 +469,41 @@
           e.preventDefault();
           seekBy(10);
           break;
+        case 'j':
+        case 'J':
+          e.preventDefault();
+          seekBy(-30);
+          break;
+        case 'l':
+        case 'L':
+          e.preventDefault();
+          seekBy(30);
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          adjustVolume(0.1);
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          adjustVolume(-0.1);
+          break;
+        case 'c':
+        case 'C':
+          e.preventDefault();
+          cycleSubtitles();
+          break;
+        case 'a':
+        case 'A':
+          e.preventDefault();
+          cycleAudio();
+          break;
+        case 's':
+        case 'S':
+          if (activeSkip) {
+            e.preventDefault();
+            seekTo(activeSkip.win.end_secs);
+          }
+          break;
         case 'f':
         case 'F':
           e.preventDefault();
@@ -389,6 +527,7 @@
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
+      if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
       sendStopOnce();
     };
   });
@@ -416,7 +555,22 @@
     onended={handleEnded}
     onerror={handleError}
     onclick={togglePlay}
-  ></video>
+  >
+    {#each sidecarSubtitles as sub (sub.id)}
+      <track
+        kind="subtitles"
+        src={api.subtitleUrl(sub.url)}
+        srclang={sub.lang}
+        label={sub.label}
+      />
+    {/each}
+  </video>
+
+  {#if statusBanner}
+    <div class="status-pill glass-raised" role="status" aria-live="polite">
+      {statusBanner}
+    </div>
+  {/if}
 
   <!-- Playback diagnostics pill (`I`) -->
   {#if showStats}
@@ -455,7 +609,7 @@
           : activeSkip.kind === 'recap'
             ? 'player.skipRecap'
             : 'player.skipCredits',
-      )} →
+      )} <span class="kbd-hint">S</span> →
     </button>
   {/if}
 
@@ -591,7 +745,7 @@
                 activeMenu = activeMenu === 'audio' ? 'none' : 'audio';
               }}
             >
-              {translate(lang, 'player.audio')}
+              {translate(lang, 'player.audio')} <span class="kbd-hint">A</span>
             </button>
             {#if activeMenu === 'audio'}
               <div class="track-menu glass-raised">
@@ -623,7 +777,7 @@
                 activeMenu = activeMenu === 'subtitles' ? 'none' : 'subtitles';
               }}
             >
-              {translate(lang, 'player.subtitles')}
+              {translate(lang, 'player.subtitles')} <span class="kbd-hint">C</span>
             </button>
             {#if activeMenu === 'subtitles'}
               <div class="track-menu glass-raised">
@@ -650,9 +804,13 @@
           </div>
 
           <button type="button" class="chip" onclick={toggleFullscreen}>
-            {translate(lang, 'player.fullscreen')}
+            {translate(lang, 'player.fullscreen')} <span class="kbd-hint">F</span>
           </button>
         </div>
+      </div>
+
+      <div class="shortcut-strip" aria-hidden="true">
+        {translate(lang, 'player.shortcuts')}
       </div>
     </div>
   </div>
@@ -892,5 +1050,37 @@
   .error-overlay p {
     margin: 0;
     color: var(--text);
+  }
+
+  .status-pill {
+    position: absolute;
+    top: 72px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 19;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--white);
+    pointer-events: none;
+  }
+
+  .kbd-hint {
+    opacity: 0.62;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 4px;
+    letter-spacing: 0.02em;
+  }
+
+  .shortcut-strip {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    opacity: 0.78;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>
