@@ -61,8 +61,8 @@ pub struct CacheName<'a> {
 /// one nobody asks for any more, so nothing here walks the directory.
 /// `fallback`, when given, is tried if `url` fails: a sized request a server
 /// refuses is not a reason to go without art entirely, when the plain path
-/// still has it. `token` is the Plex token when the artwork lives on a Plex
-/// server; TMDB images need no credential. Pass an agent built with
+/// still has it. `auth` is the header and token of the catalogue the artwork
+/// lives on; TMDB images need no credential. Pass an agent built with
 /// redirects(0): a custom token header must not follow a redirect.
 pub fn artwork_file(
     agent: &ureq::Agent,
@@ -70,7 +70,7 @@ pub fn artwork_file(
     file: CacheName<'_>,
     url: &str,
     fallback: Option<&str>,
-    token: Option<&str>,
+    auth: Option<(&str, &str)>,
 ) -> Result<PathBuf, ArtworkError> {
     let CacheName { name, size, ext } = file;
     let dir = cache_dir.join("artwork");
@@ -83,9 +83,9 @@ pub fn artwork_file(
 
     // only a refusal is worth the fallback: after a timeout or a reset, the
     // full-size original is the last thing a struggling server should be asked
-    let bytes = match (download(agent, url, token), fallback) {
+    let bytes = match (download(agent, url, auth), fallback) {
         (Ok(bytes), _) => bytes,
-        (Err(ArtworkError::Status(_)), Some(fallback)) => download(agent, fallback, token)?,
+        (Err(ArtworkError::Status(_)), Some(fallback)) => download(agent, fallback, auth)?,
         (Err(e), _) => return Err(e),
     };
 
@@ -114,10 +114,14 @@ pub fn artwork_file(
 /// goes on sending JPEG. Nothing here or downstream reads the bytes, so what
 /// comes back is stored as it arrives - see `CacheName`, where the extension
 /// names the slot and not the format.
-fn download(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<Vec<u8>, ArtworkError> {
+fn download(
+    agent: &ureq::Agent,
+    url: &str,
+    auth: Option<(&str, &str)>,
+) -> Result<Vec<u8>, ArtworkError> {
     let mut req = agent.get(url).set("Accept", "image/webp,image/*");
-    if let Some(token) = token {
-        req = req.set("X-Plex-Token", token);
+    if let Some((header, token)) = auth {
+        req = req.set(header, token);
     }
     let resp = req.call().map_err(|e| match e {
         ureq::Error::Status(code, _) => ArtworkError::Status(code),
@@ -444,7 +448,7 @@ mod tests {
             },
             &url,
             None,
-            Some("tok")
+            Some(("X-Plex-Token", "tok"))
         )
         .is_ok());
         assert!(matches!(

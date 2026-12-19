@@ -154,6 +154,10 @@ pub trait Catalogue: Send + Sync {
     fn art_width(&self, kind: ArtKind) -> u32;
     fn agent(&self) -> ureq::Agent;
     fn token(&self) -> &str;
+    /// The header `token()` travels in: Plex's, unless the catalogue says otherwise.
+    fn token_header(&self) -> &'static str {
+        "X-Plex-Token"
+    }
     /// The people credited on the item a file's `rating_key` names, each
     /// with the address of a photograph of them, for a title nothing else
     /// has faces for. Empty where the catalogue keeps none.

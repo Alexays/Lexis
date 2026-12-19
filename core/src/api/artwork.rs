@@ -6,7 +6,7 @@ use crate::metadata::artwork::{
 };
 use crate::metadata::client::TmdbError;
 use crate::metadata::evict::{free_bytes, ArtworkCache, Asked};
-use crate::metadata::logo::{logo, png_aspect, LogoError, SOURCE_LOGO_PREFIX, TMDB_LOGO_BASE};
+use crate::metadata::logo::{logo, png_aspect, LogoError, TMDB_LOGO_BASE};
 use crate::metadata::trailer::{trailer, TrailerError, RECHECK_SECS as TRAILER_RECHECK_SECS};
 use crate::source::ArtKind;
 use parking_lot::{Condvar, Mutex};
@@ -768,10 +768,12 @@ impl LexisCore {
     /// this is here rather than on the thread answering the remote.
     fn logo_artwork(&self, title_id: i64) -> Result<Option<String>, CoreError> {
         let state = self.read_db.lock().logo_state(title_id)?;
+        // TMDB's logo path is a bare file name at the root; a catalogue's sits
+        // under a directory of its server
         if let Some(state) = state.filter(|s| {
             s.path
                 .as_deref()
-                .is_some_and(|p| p.starts_with(SOURCE_LOGO_PREFIX))
+                .is_some_and(|p| p.trim_start_matches('/').contains('/'))
         }) {
             return self.source_logo_artwork(title_id, state);
         }
@@ -827,12 +829,13 @@ impl LexisCore {
             Some((
                 sid.clone(),
                 catalogue.art_url(&logo_path, ArtKind::Logo),
+                catalogue.token_header(),
                 catalogue.token().to_string(),
                 catalogue.agent(),
             ))
         });
         // the source was removed while its rows waited to be pruned
-        let Some((source_id, art, token, agent)) = found else {
+        let Some((source_id, art, token_header, token, agent)) = found else {
             return Ok(None);
         };
         let path = artwork_file(
@@ -845,7 +848,7 @@ impl LexisCore {
             },
             &art.url,
             Some(&art.fallback),
-            Some(&token),
+            Some((token_header, token.as_str())),
         )
         .map_err(|e| CoreError::SourceUnavailable {
             source_id,
@@ -923,12 +926,13 @@ impl LexisCore {
             let catalogue = source.catalogue()?;
             Some((
                 catalogue.art_url(&still_path, ArtKind::Still),
+                catalogue.token_header(),
                 catalogue.token().to_string(),
                 catalogue.agent(),
             ))
         });
         // the source was removed while its rows waited to be pruned
-        let Some((art, token, agent)) = found else {
+        let Some((art, token_header, token, agent)) = found else {
             return Ok(None);
         };
         let path = artwork_file(
@@ -941,7 +945,7 @@ impl LexisCore {
             },
             &art.url,
             Some(&art.fallback),
-            Some(&token),
+            Some((token_header, token.as_str())),
         )
         .map_err(|e| CoreError::SourceUnavailable {
             source_id,
@@ -1004,7 +1008,7 @@ impl LexisCore {
         let Some(art_path) = stored else {
             return Ok(None);
         };
-        let (url, size, fallback, token, agent, source_id) = match row.source {
+        let (url, size, fallback, auth, agent, source_id) = match row.source {
             MetadataSource::Tmdb => {
                 let base = tmdb_base(kind);
                 (
@@ -1026,19 +1030,20 @@ impl LexisCore {
                     Some((
                         sid.clone(),
                         art,
+                        catalogue.token_header(),
                         catalogue.token().to_string(),
                         catalogue.agent(),
                     ))
                 });
                 // the source was removed while its rows waited to be pruned
-                let Some((id, art, token, agent)) = found else {
+                let Some((id, art, token_header, token, agent)) = found else {
                     return Ok(None);
                 };
                 (
                     art.url,
                     art.width.to_string(),
                     Some(art.fallback),
-                    Some(token),
+                    Some((token_header, token)),
                     agent,
                     id,
                 )
@@ -1058,7 +1063,7 @@ impl LexisCore {
             },
             &url,
             fallback.as_deref(),
-            token.as_deref(),
+            auth.as_ref().map(|(h, t)| (*h, t.as_str())),
         )
         .map_err(|e| CoreError::SourceUnavailable {
             source_id,
