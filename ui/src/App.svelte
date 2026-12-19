@@ -106,8 +106,8 @@
     pushRoute({ name: 'person', personId, personName });
   }
 
-  function openRow(title: string, subtitle: string | undefined, reason: HomeReason) {
-    pushRoute({ name: 'row', title, subtitle, reason });
+  function openRow(title: string, reason: HomeReason) {
+    pushRoute({ name: 'row', title, reason });
   }
 
   async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface) {
@@ -180,6 +180,7 @@
         {lang}
         title={translate(lang, 'nav.watchlist')}
         reason={{ type: 'watchlist' }}
+        tab
         onOpenTitle={openTitle}
       />
     {:else if currentRoute.name === 'search'}
@@ -216,7 +217,6 @@
       <RowScreen
         {lang}
         title={currentRoute.title}
-        subtitle={currentRoute.subtitle}
         reason={currentRoute.reason}
         onOpenTitle={openTitle}
       />

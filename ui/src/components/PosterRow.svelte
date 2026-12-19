@@ -9,7 +9,6 @@
     items: TitleItem[];
     places?: SagaPlace[];
     lang: Lang;
-    more?: boolean;
     focusPrefix?: string;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
@@ -22,7 +21,6 @@
     items,
     places = [],
     lang,
-    more = false,
     focusPrefix = '',
     onOpen,
     onFocusItem,
@@ -46,14 +44,9 @@
         <p class="row-sub">{subtitle}</p>
       {/if}
     </div>
-    {#if more && onSeeAll}
-      <button type="button" class="chip" onclick={onSeeAll}>
-        {translate(lang, 'row.more')}
-      </button>
-    {/if}
   </div>
 
-  <div class="rail">
+  <div class="rail" data-focus-section>
     {#each items as item, idx (item.id)}
       <PosterCard
         {item}
@@ -64,6 +57,16 @@
         {onFocusItem}
       />
     {/each}
+    {#if onSeeAll}
+      <button
+        type="button"
+        class="see-all"
+        data-focus-key={focusPrefix ? `${focusPrefix}:more` : undefined}
+        onclick={onSeeAll}
+      >
+        <span class="see-all-face">{translate(lang, 'row.more')}</span>
+      </button>
+    {/if}
   </div>
 </section>
 
@@ -111,5 +114,37 @@
 
   .rail::-webkit-scrollbar {
     display: none;
+  }
+
+  /* a poster's frame, with the caption band the cards hang their names in kept below it */
+  .see-all {
+    flex: 0 0 auto;
+    width: var(--poster-w);
+    padding-bottom: var(--poster-caption-h);
+    outline: none;
+  }
+
+  .see-all-face {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--poster-h);
+    padding: 0 var(--s16);
+    border-radius: var(--radius-poster);
+    background: var(--glass-control);
+    box-shadow: var(--shadow-rest);
+    font-size: var(--type-caption);
+    color: var(--text);
+    transition:
+      transform var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out;
+  }
+
+  .see-all:hover .see-all-face,
+  .see-all:focus-visible .see-all-face {
+    transform: scale(1.1);
+    background: var(--white);
+    color: var(--on-white);
+    box-shadow: var(--shadow-focus);
   }
 </style>

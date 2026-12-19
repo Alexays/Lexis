@@ -564,4 +564,4 @@ export type Route =
   | { name: 'taste' | 'stats' }
   | { name: 'detail'; titleId: number; surface?: LaunchSurface }
   | { name: 'person'; personId?: number; personName: string }
-  | { name: 'row'; title: string; subtitle?: string; reason: HomeReason };
+  | { name: 'row'; title: string; reason: HomeReason };

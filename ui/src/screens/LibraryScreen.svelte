@@ -12,6 +12,8 @@
     unwatched: false,
     uhd: false,
   };
+
+  const SORTS: LibrarySort[] = ['recently_added', 'name', 'year'];
 </script>
 
 <script lang="ts">
@@ -19,13 +21,8 @@
   import { api } from '../lib/api.ts';
   import { restoreFocus } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
-  import type {
-    Lang,
-    LaunchSurface,
-    LibraryFacets,
-    LibraryLetter,
-    TitleItem,
-  } from '../lib/types.ts';
+  import type { Lang, LaunchSurface, LibraryLetter, TitleItem } from '../lib/types.ts';
+  import Menu from '../components/Menu.svelte';
   import PosterCard from '../components/PosterCard.svelte';
 
   interface Props {
@@ -40,74 +37,44 @@
   let genre = $state<string | null>(savedLibraryView.genre);
   let unwatched = $state(savedLibraryView.unwatched);
   let uhd = $state(savedLibraryView.uhd);
-  let offset = $state(0);
 
   let items = $state<TitleItem[]>([]);
-  let total = $state(0);
+  let total = $state<number | null>(null);
   let letters = $state<LibraryLetter[]>([]);
-  let facets = $state<LibraryFacets | null>(null);
+  let genres = $state<string[]>([]);
   let loading = $state(true);
+  let sentinel = $state<HTMLElement>();
 
-  const PAGE_SIZE = 60;
+  const PAGE_SIZE = 64;
+  // a filter changed under a page in flight: the stale page is dropped
+  let generation = 0;
 
-  async function fetchLibrary(resetOffset: boolean) {
+  async function fetchFrom(offset: number, limit: number) {
+    const asked = generation;
     loading = true;
-    const nextOffset = resetOffset ? 0 : offset;
-    if (resetOffset) offset = 0;
-
     try {
-      const res = await api.library({
-        kind,
-        sort,
-        genre,
-        unwatched,
-        uhd,
-        offset: nextOffset,
-        limit: PAGE_SIZE,
-      });
-      items = resetOffset ? res.items : [...items, ...res.items];
+      const res = await api.library({ kind, sort, genre, unwatched, uhd, offset, limit });
+      if (asked !== generation) return;
+      items = offset === 0 ? res.items : [...items, ...res.items];
       total = res.total;
       letters = res.letters;
-      facets = res.facets;
+      if (res.facets) genres = res.facets.genres;
     } catch {
-      if (resetOffset) {
+      if (asked === generation && offset === 0) {
         items = [];
         total = 0;
       }
     } finally {
-      loading = false;
-      await tick();
-      restoreFocus('library');
+      if (asked === generation) loading = false;
     }
   }
 
-  async function loadAtOffset(targetOffset: number) {
-    loading = true;
-    offset = targetOffset;
-    try {
-      const res = await api.library({
-        kind,
-        sort,
-        genre,
-        unwatched,
-        uhd,
-        offset: targetOffset,
-        limit: PAGE_SIZE,
-      });
-      items = res.items;
-      total = res.total;
-      letters = res.letters;
-      facets = res.facets;
-    } finally {
-      loading = false;
-      await tick();
-      restoreFocus('library');
-    }
-  }
-
-  function loadMore() {
-    offset += PAGE_SIZE;
-    void fetchLibrary(false);
+  async function jump(offset: number) {
+    if (offset >= items.length) await fetchFrom(items.length, offset - items.length + PAGE_SIZE);
+    await tick();
+    const card = document.querySelectorAll<HTMLElement>('.library-grid > *')[offset];
+    // a fifth down rather than flush, clear of the bar
+    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.2 });
   }
 
   $effect(() => {
@@ -115,100 +82,92 @@
     savedLibraryView.genre = genre;
     savedLibraryView.unwatched = unwatched;
     savedLibraryView.uhd = uhd;
-    void fetchLibrary(true);
+    generation++;
+    void fetchFrom(0, PAGE_SIZE).then(async () => {
+      await tick();
+      restoreFocus('library');
+    });
   });
+
+  // the next page is read as the grid nears its end, never ahead of the remote
+  $effect(() => {
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !loading && total !== null && items.length < total) {
+          void fetchFrom(items.length, PAGE_SIZE);
+        }
+      },
+      { rootMargin: '0px 0px 800px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  });
+
+  let filtered = $derived(genre !== null || unwatched || uhd);
 </script>
 
 <div class="library-screen">
   <header class="lib-head">
     <h1 class="t-display">{translate(lang, kind === 'movie' ? 'nav.movies' : 'nav.series')}</h1>
-    <span class="count t-tabular">{translate(lang, 'library.count', { n: total })}</span>
+    {#if total !== null}
+      <span class="count t-tabular">
+        {translate(lang, kind === 'movie' ? 'library.count.movie' : 'library.count.show', {
+          n: total.toLocaleString(lang),
+        })}
+      </span>
+    {/if}
   </header>
 
-  <div class="filter-bar glass-panel">
-    <div class="filter-group">
-      {#each (['name', 'year', 'recently_added'] as const) as s (s)}
-        <button
-          type="button"
-          class="chip"
-          class:active={sort === s}
-          onclick={() => (sort = s)}
-        >
-          {translate(lang, `library.sort.${s}`)}
-        </button>
-      {/each}
-    </div>
-
-    <div class="filter-group">
-      <button
-        type="button"
-        class="chip"
-        class:active={unwatched}
-        onclick={() => (unwatched = !unwatched)}
-      >
-        {translate(lang, 'library.unwatched')}
-      </button>
-      <button
-        type="button"
-        class="chip"
-        class:active={uhd}
-        onclick={() => (uhd = !uhd)}
-      >
-        {translate(lang, 'library.uhd')}
-      </button>
-    </div>
-
-    {#if facets && facets.genres.length > 0}
-      <div class="genre-rail">
-        <button
-          type="button"
-          class="chip"
-          class:active={genre === null}
-          onclick={() => (genre = null)}
-        >
-          {translate(lang, 'library.allGenres')}
-        </button>
-        {#each facets.genres.slice(0, 14) as g (g)}
-          <button
-            type="button"
-            class="chip"
-            class:active={genre === g}
-            onclick={() => (genre = genre === g ? null : g)}
-          >
-            {g}
-          </button>
-        {/each}
-      </div>
-    {/if}
+  <div class="pills" data-focus-section>
+    <button
+      type="button"
+      class="chip pill"
+      class:active={!unwatched && !uhd}
+      onclick={() => {
+        unwatched = false;
+        uhd = false;
+      }}
+    >
+      {translate(lang, 'library.filterAll')}
+    </button>
+    <button type="button" class="chip pill" class:active={unwatched} onclick={() => (unwatched = !unwatched)}>
+      {translate(lang, 'library.unwatched')}
+    </button>
+    <button type="button" class="chip pill" class:active={uhd} onclick={() => (uhd = !uhd)}>
+      {translate(lang, 'library.uhd')}
+    </button>
+    <Menu
+      label={genre ?? translate(lang, 'library.genre')}
+      selected={genre !== null}
+      options={[
+        { value: '', label: translate(lang, 'library.allGenres') },
+        ...genres.map((g) => ({ value: g, label: g })),
+      ]}
+      current={genre ?? ''}
+      onPick={(g) => (genre = g === '' ? null : g)}
+    />
+    <Menu
+      label={translate(lang, 'library.sortBy', { order: translate(lang, `library.sort.${sort}.inline`) })}
+      options={SORTS.map((s) => ({ value: s, label: translate(lang, `library.sort.${s}`) }))}
+      current={sort}
+      onPick={(s) => (sort = s)}
+    />
   </div>
 
-  {#if sort === 'name' && letters.length > 1}
-    <div class="letters-bar">
-      {#each letters as l (l.letter)}
-        <button
-          type="button"
-          class="letter-btn"
-          onclick={() => loadAtOffset(l.offset)}
-        >
-          {l.letter}
-        </button>
-      {/each}
-    </div>
-  {/if}
-
-  {#if loading && items.length === 0}
+  {#if total === null}
     <p class="t-label">{translate(lang, 'common.loading')}</p>
   {:else if items.length === 0}
     <div class="empty-box glass-panel">
       <h2 class="t-headline">
-        {translate(lang, genre || unwatched || uhd ? 'library.filterEmpty' : 'library.emptyTitle')}
+        {translate(lang, filtered ? 'library.filterEmpty' : 'library.emptyTitle')}
       </h2>
-      {#if !genre && !unwatched && !uhd}
+      {#if !filtered}
         <p>{translate(lang, 'library.emptyBody')}</p>
       {/if}
     </div>
   {:else}
-    <div class="grid">
+    <div class="library-grid">
       {#each items as item (`${item.kind}-${item.id}`)}
         <PosterCard
           {item}
@@ -219,31 +178,32 @@
         />
       {/each}
     </div>
+    <div class="sentinel" bind:this={sentinel}></div>
+  {/if}
 
-    {#if items.length < total}
-      <div class="load-more">
-        <button type="button" class="btn" disabled={loading} onclick={loadMore}>
-          {translate(lang, 'library.loadMore')}
+  {#if sort === 'name' && letters.length > 1}
+    <div class="letters" data-focus-section>
+      {#each letters as l (l.letter)}
+        <button type="button" class="letter" onfocus={() => jump(l.offset)} onclick={() => jump(l.offset)}>
+          {l.letter}
         </button>
-      </div>
-    {/if}
+      {/each}
+    </div>
   {/if}
 </div>
 
 <style>
   .library-screen {
-    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) var(--s64);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s24);
+    padding: var(--nav-height) var(--gutter) var(--s64);
   }
 
+  /* the bar band's run-out above, and the taller line box SwiftUI gives the display face below */
   .lib-head {
+    padding: 33px 0 12px;
     display: flex;
-    align-items: center;
+    align-items: last baseline;
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--s16);
+    gap: var(--s24);
   }
 
   .lib-head h1 {
@@ -255,69 +215,57 @@
     color: var(--text-secondary);
   }
 
-  .filter-bar {
-    padding: 14px 18px;
+  .pills {
+    display: flex;
+    gap: var(--s16);
+    padding: var(--s24) 0 var(--s40);
+  }
+
+  .pills :global(.pill) {
+    padding: 16px 32px;
+    font-weight: 600;
+  }
+
+  /* eight columns beside the index's column and the air before it */
+  .library-grid {
+    --poster-w: 100%;
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: var(--s40) var(--s24);
+    margin-right: calc(var(--s40) + var(--s16));
+  }
+
+  .sentinel {
+    height: 1px;
+  }
+
+  .letters {
+    position: fixed;
+    right: var(--gutter);
+    bottom: var(--pill-top);
+    width: var(--s40);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    align-items: center;
   }
 
-  .filter-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .genre-rail {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-
-  .genre-rail::-webkit-scrollbar {
-    display: none;
-  }
-
-  .letters-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-
-  .letter-btn {
-    min-width: 28px;
-    height: 28px;
-    border-radius: var(--radius-badge);
-    font-size: 12px;
+  .letter {
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-pill);
+    font-size: var(--type-label);
     font-weight: 600;
-    color: var(--text-muted);
-    background: var(--glass-panel);
-    border: 1px solid transparent;
-    transition:
-      background-color var(--dur-focus) var(--ease-calm),
-      color var(--dur-focus) var(--ease-calm);
+    line-height: 26px;
+    color: var(--text);
+    outline: none;
+    transition: transform var(--dur-focus) ease-out;
   }
 
-  .letter-btn:hover,
-  .letter-btn:focus-visible {
-    outline: none;
+  .letter:hover,
+  .letter:focus-visible {
     background: var(--white);
     color: var(--on-white);
-  }
-
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(8, var(--poster-w));
-    gap: 34px 20px;
-    justify-items: start;
-  }
-
-  .load-more {
-    display: flex;
-    justify-content: center;
-    padding-top: var(--s16);
+    transform: scale(var(--focus-wide));
   }
 
   .empty-box {

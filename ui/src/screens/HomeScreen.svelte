@@ -23,7 +23,7 @@
     scanning: boolean;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
-    onOpenRow: (title: string, subtitle: string | undefined, reason: HomeReason) => void;
+    onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
     onOpenTaste: () => void;
   }
@@ -299,7 +299,7 @@
           <div class="row-header">
             <h2 class="t-row-title">{translate(lang, 'row.continue')}</h2>
           </div>
-          <div class="rail">
+          <div class="rail" data-focus-section>
             {#each home.queue as q (q.item.id)}
               {@const pct = q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
               {@const epCode = formatEpisodeCode(q.season, q.episode, lang)}
@@ -348,14 +348,14 @@
             items={row.items}
             places={row.places}
             {lang}
-            more={row.more}
             focusPrefix={`home:row-${idx}`}
             onOpen={(item) => onOpenTitle(item.id, { surface: 'home_row', reason: row.reason })}
             onFocusItem={selectHero}
-            onSeeAll={() => onOpenRow(heading.title, heading.subtitle, row.reason)}
+            onSeeAll={() => onOpenRow(heading.title, row.reason)}
           />
         {/if}
       {/each}
+      <p class="home-end t-label">{translate(lang, 'home.end')}</p>
     </div>
   {/if}
 </div>
@@ -493,6 +493,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--s24);
+    padding-bottom: var(--s64);
+  }
+
+  .home-end {
+    margin: calc(var(--s64) - var(--s24)) 0 0;
+    padding: 0 var(--gutter);
   }
 
   .review-wrap {

@@ -88,7 +88,29 @@ function isEditable(el: Element | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
 }
 
-export function moveSpatialFocus(direction: Direction, root: ParentNode = document): boolean {
+// The last element focused inside each `data-focus-section`, as a tvOS focus section remembers it.
+const sectionMemory = new WeakMap<Element, HTMLElement>();
+
+function rememberInSection(e: FocusEvent): void {
+  const target = e.target;
+  if (!(target instanceof HTMLElement)) return;
+  const section = target.closest('[data-focus-section]');
+  if (section) sectionMemory.set(section, target);
+}
+
+/** Where a move landing on `next` really goes: entering a section from outside lands on what it last held, else its head. */
+function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
+  const section = next.closest('[data-focus-section]');
+  if (!section || section.contains(active)) return next;
+  const held = sectionMemory.get(section);
+  if (held && held.isConnected && section.contains(held)) return held;
+  return section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next;
+}
+
+export function moveSpatialFocus(
+  direction: Direction,
+  root: ParentNode = document.querySelector('dialog[open]') ?? document,
+): boolean {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const candidates: SpatialCandidate<HTMLElement>[] = [];
@@ -96,19 +118,9 @@ export function moveSpatialFocus(direction: Direction, root: ParentNode = docume
   for (let i = 0; i < all.length; i++) {
     const item = all[i];
     if (item === active) continue;
-    const r = item.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    candidates.push({
-      item,
-      rect: {
-        left: r.left,
-        top: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
-      },
-    });
+    const rect = item.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    candidates.push({ item, rect });
   }
   if (candidates.length === 0) return false;
 
@@ -117,21 +129,9 @@ export function moveSpatialFocus(direction: Direction, root: ParentNode = docume
     return true;
   }
 
-  const originRect = active.getBoundingClientRect();
-  const next = pickBestCandidate(
-    {
-      left: originRect.left,
-      top: originRect.top,
-      right: originRect.right,
-      bottom: originRect.bottom,
-      width: originRect.width,
-      height: originRect.height,
-    },
-    candidates,
-    direction,
-  );
-
-  if (!next) return false;
+  const picked = pickBestCandidate(active.getBoundingClientRect(), candidates, direction);
+  if (!picked) return false;
+  const next = sectionEntry(picked, active);
 
   next.focus({ preventScroll: true });
   next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
@@ -178,6 +178,14 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
 
     const active = document.activeElement;
     const editing = isEditable(active);
+
+    // back closes an open menu before it leaves the screen
+    const menu = document.querySelector('dialog[open]');
+    if (menu instanceof HTMLDialogElement && (e.key === 'Escape' || (e.key === 'Backspace' && !editing))) {
+      menu.close();
+      e.preventDefault();
+      return;
+    }
 
     if (e.key === 'Escape') {
       if (editing && active instanceof HTMLElement) {
@@ -232,5 +240,9 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   }
 
   window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
+  window.addEventListener('focusin', rememberInSection);
+  return () => {
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('focusin', rememberInSection);
+  };
 }
