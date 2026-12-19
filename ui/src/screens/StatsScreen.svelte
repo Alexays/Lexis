@@ -96,7 +96,7 @@
         <strong class="kpi-val t-tabular">
           {stats.median_decision_secs != null
             ? formatDuration(stats.median_decision_secs, lang)
-            : '—'}
+            : '-'}
         </strong>
       </div>
 

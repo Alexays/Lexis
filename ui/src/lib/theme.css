@@ -1,5 +1,5 @@
 /*
- * Lexis visual system — mirrors tv/Sources/App/Theme.swift.
+ * Lexis visual system, mirrors tv/Sources/App/Theme.swift.
  * Single source of truth for palette, 3-storey glass ladder, radii,
  * spacing rhythm (8/16/24/40/64/104), typography, and calm motion.
  */
@@ -134,11 +134,12 @@ img {
 }
 
 /* Typography utilities */
+/* SF compressed: only system-ui exposes the system face's width axis to the variation settings */
 .t-display {
-  font-family: var(--font-display);
+  font-family: system-ui, sans-serif;
   font-size: var(--type-display);
   font-weight: 900;
-  font-stretch: condensed;
+  font-variation-settings: 'wdth' 50;
   letter-spacing: -2px;
   line-height: 1;
   color: var(--white);

@@ -107,7 +107,7 @@
                   <p class="sub t-tabular">
                     {profile.decade_from === profile.decade_to
                       ? `${profile.decade_from}s`
-                      : `${profile.decade_from}s – ${profile.decade_to}s`}
+                      : `${profile.decade_from}s-${profile.decade_to}s`}
                   </p>
                 {/if}
               </div>

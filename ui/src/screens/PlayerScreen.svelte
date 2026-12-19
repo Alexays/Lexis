@@ -925,7 +925,7 @@
           : activeSkip.kind === 'recap'
             ? 'player.skipRecap'
             : 'player.skipCredits',
-      )} <span class="kbd-hint">S</span> →
+      )} <span class="kbd-hint">S</span>
     </button>
   {/if}
 
