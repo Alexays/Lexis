@@ -557,10 +557,11 @@ export type LaunchSurface =
   | { surface: 'review' }
   | { surface: 'other' };
 
-export type TopTab = 'home' | 'tonight' | 'library' | 'search' | 'taste' | 'stats' | 'settings';
+export type TopTab = 'search' | 'home' | 'movies' | 'series' | 'watchlist' | 'settings';
 
 export type Route =
   | { name: TopTab }
+  | { name: 'tonight' | 'taste' | 'stats' }
   | { name: 'detail'; titleId: number; surface?: LaunchSurface }
   | { name: 'person'; personId?: number; personName: string }
   | { name: 'row'; title: string; subtitle?: string; reason: HomeReason };

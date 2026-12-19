@@ -1,16 +1,12 @@
 <script module lang="ts">
   import type { LibrarySort } from '../lib/types.ts';
 
-  type KindFilter = 'all' | 'movie' | 'show';
-
   const savedLibraryView: {
-    kind: KindFilter;
     sort: LibrarySort;
     genre: string | null;
     unwatched: boolean;
     uhd: boolean;
   } = {
-    kind: 'all',
     sort: 'name',
     genre: null,
     unwatched: false,
@@ -34,12 +30,12 @@
 
   interface Props {
     lang: Lang;
+    kind: 'movie' | 'show';
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
 
-  let { lang, onOpenTitle }: Props = $props();
+  let { lang, kind, onOpenTitle }: Props = $props();
 
-  let kind = $state<KindFilter>(savedLibraryView.kind);
   let sort = $state<LibrarySort>(savedLibraryView.sort);
   let genre = $state<string | null>(savedLibraryView.genre);
   let unwatched = $state(savedLibraryView.unwatched);
@@ -60,44 +56,19 @@
     if (resetOffset) offset = 0;
 
     try {
-      if (kind === 'all') {
-        const [movies, shows] = await Promise.all([
-          api.library({ kind: 'movie', sort, genre, unwatched, uhd, offset: 0, limit: 120 }),
-          api.library({ kind: 'show', sort, genre, unwatched, uhd, offset: 0, limit: 120 }),
-        ]);
-        const merged = [...movies.items, ...shows.items];
-        if (sort === 'name') {
-          merged.sort((a, b) => a.name.localeCompare(b.name));
-        } else if (sort === 'year') {
-          merged.sort((a, b) => (b.year ?? 0) - (a.year ?? 0) || a.name.localeCompare(b.name));
-        }
-        items = merged;
-        total = movies.total + shows.total;
-        letters = [];
-        const genreSet = new Set<string>([
-          ...(movies.facets?.genres ?? []),
-          ...(shows.facets?.genres ?? []),
-        ]);
-        facets = {
-          genres: Array.from(genreSet).sort((a, b) => a.localeCompare(b)),
-          min_year: movies.facets?.min_year ?? shows.facets?.min_year ?? null,
-          max_year: movies.facets?.max_year ?? shows.facets?.max_year ?? null,
-        };
-      } else {
-        const res = await api.library({
-          kind,
-          sort,
-          genre,
-          unwatched,
-          uhd,
-          offset: nextOffset,
-          limit: PAGE_SIZE,
-        });
-        items = resetOffset ? res.items : [...items, ...res.items];
-        total = res.total;
-        letters = res.letters;
-        facets = res.facets;
-      }
+      const res = await api.library({
+        kind,
+        sort,
+        genre,
+        unwatched,
+        uhd,
+        offset: nextOffset,
+        limit: PAGE_SIZE,
+      });
+      items = resetOffset ? res.items : [...items, ...res.items];
+      total = res.total;
+      letters = res.letters;
+      facets = res.facets;
     } catch {
       if (resetOffset) {
         items = [];
@@ -111,7 +82,6 @@
   }
 
   async function loadAtOffset(targetOffset: number) {
-    if (kind === 'all') return;
     loading = true;
     offset = targetOffset;
     try {
@@ -141,7 +111,6 @@
   }
 
   $effect(() => {
-    savedLibraryView.kind = kind;
     savedLibraryView.sort = sort;
     savedLibraryView.genre = genre;
     savedLibraryView.unwatched = unwatched;
@@ -152,28 +121,8 @@
 
 <div class="library-screen">
   <header class="lib-head">
-    <div class="head-left">
-      <h1 class="t-title">{translate(lang, 'nav.library')}</h1>
-      <span class="count-pill t-tabular">
-        {translate(lang, 'library.count', { n: total })}
-      </span>
-    </div>
-
-    <div class="kind-tabs">
-      {#each (['all', 'movie', 'show'] as const) as k (k)}
-        <button
-          type="button"
-          class="chip"
-          class:active={kind === k}
-          onclick={() => {
-            kind = k;
-            genre = null;
-          }}
-        >
-          {translate(lang, k === 'all' ? 'common.all' : k === 'movie' ? 'common.movies' : 'common.series')}
-        </button>
-      {/each}
-    </div>
+    <h1 class="t-display">{translate(lang, kind === 'movie' ? 'nav.movies' : 'nav.series')}</h1>
+    <span class="count t-tabular">{translate(lang, 'library.count', { n: total })}</span>
   </header>
 
   <div class="filter-bar glass-panel">
@@ -233,7 +182,7 @@
     {/if}
   </div>
 
-  {#if kind !== 'all' && sort === 'name' && letters.length > 1}
+  {#if sort === 'name' && letters.length > 1}
     <div class="letters-bar">
       {#each letters as l (l.letter)}
         <button
@@ -265,12 +214,13 @@
           {item}
           {lang}
           focusKey={`library:${item.kind}-${item.id}`}
+          caption={false}
           onOpen={() => onOpenTitle(item.id, { surface: 'library' })}
         />
       {/each}
     </div>
 
-    {#if kind !== 'all' && items.length < total}
+    {#if items.length < total}
       <div class="load-more">
         <button type="button" class="btn" disabled={loading} onclick={loadMore}>
           {translate(lang, 'library.loadMore')}
@@ -296,24 +246,13 @@
     gap: var(--s16);
   }
 
-  .head-left {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-  }
-
-  .head-left h1 {
+  .lib-head h1 {
     margin: 0;
   }
 
-  .count-pill {
-    font-size: 13.5px;
-    color: var(--text-muted);
-  }
-
-  .kind-tabs {
-    display: flex;
-    gap: 8px;
+  .count {
+    font-size: var(--type-body);
+    color: var(--text-secondary);
   }
 
   .filter-bar {
@@ -370,8 +309,8 @@
 
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(var(--poster-w), 1fr));
-    gap: var(--s24) var(--s16);
+    grid-template-columns: repeat(8, var(--poster-w));
+    gap: 34px 20px;
     justify-items: start;
   }
 

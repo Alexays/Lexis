@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
+  import { translate } from './lib/i18n.ts';
   import { attachSpatialNavigation, forgetFocus, rememberFocus, restoreFocus } from './lib/focus.ts';
   import type {
     BootstrapResponse,
@@ -144,15 +145,8 @@
 </script>
 
 <div class="app-shell">
-  {#if !playSession}
-    <TopNav
-      {lang}
-      {activeTab}
-      {canBack}
-      {scanning}
-      onSelectTab={selectTab}
-      onBack={goBack}
-    />
+  {#if !playSession && !canBack}
+    <TopNav {lang} {activeTab} onSelectTab={selectTab} />
   {/if}
 
   {#if playErrorToast}
@@ -175,8 +169,21 @@
       />
     {:else if currentRoute.name === 'tonight'}
       <TonightScreen {lang} onOpenTitle={openTitle} onPlay={startPlayback} />
-    {:else if currentRoute.name === 'library'}
-      <LibraryScreen {lang} onOpenTitle={openTitle} />
+    {:else if currentRoute.name === 'movies' || currentRoute.name === 'series'}
+      {#key currentRoute.name}
+        <LibraryScreen
+          {lang}
+          kind={currentRoute.name === 'movies' ? 'movie' : 'show'}
+          onOpenTitle={openTitle}
+        />
+      {/key}
+    {:else if currentRoute.name === 'watchlist'}
+      <RowScreen
+        {lang}
+        title={translate(lang, 'nav.watchlist')}
+        reason={{ type: 'watchlist' }}
+        onOpenTitle={openTitle}
+      />
     {:else if currentRoute.name === 'search'}
       <SearchScreen {lang} onOpenTitle={openTitle} />
     {:else if currentRoute.name === 'taste'}
@@ -189,6 +196,7 @@
         {bootstrap}
         onChangeLang={changeLang}
         onRefreshBootstrap={refreshBootstrap}
+        onOpenStats={() => pushRoute({ name: 'stats' })}
       />
     {:else if currentRoute.name === 'detail'}
       <DetailScreen

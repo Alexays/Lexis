@@ -173,12 +173,6 @@
   let heroDirectors = $derived(
     heroDetail?.detail.directors.slice(0, 2).map((d) => d.name).join(', ') ?? '',
   );
-  let totalOffered = $derived.by(() => {
-    if (!home) return 0;
-    const ids = new Set<number>();
-    for (const r of home.rows) for (const it of r.items) ids.add(it.id);
-    return ids.size;
-  });
 </script>
 
 <div class="home-screen">
@@ -370,14 +364,6 @@
           />
         {/if}
       {/each}
-
-      {#if home.rows.length > 0}
-        <footer class="home-footer">
-          <span class="t-label">
-            {translate(lang, 'home.reasons', { count: home.rows.length, titles: totalOffered })}
-          </span>
-        </footer>
-      {/if}
     </div>
   {/if}
 </div>
@@ -544,8 +530,4 @@
     display: none;
   }
 
-  .home-footer {
-    padding: var(--s24) var(--gutter) 0;
-    text-align: center;
-  }
 </style>

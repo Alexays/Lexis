@@ -15,9 +15,10 @@
     bootstrap: BootstrapResponse | null;
     onChangeLang: (lang: Lang) => void;
     onRefreshBootstrap: () => Promise<void>;
+    onOpenStats: () => void;
   }
 
-  let { lang, bootstrap, onChangeLang, onRefreshBootstrap }: Props = $props();
+  let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats }: Props = $props();
 
   type Pane = 'sources' | 'recommendations' | 'language' | 'diagnostics';
   let pane = $state<Pane>('sources');
@@ -323,6 +324,9 @@
           {translate(lang, `settings.${p}`)}
         </button>
       {/each}
+      <button type="button" class="pane-btn proposals" onclick={onOpenStats}>
+        {translate(lang, 'settings.recoStats')}
+      </button>
     </nav>
   </aside>
 

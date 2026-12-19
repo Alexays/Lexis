@@ -7,12 +7,13 @@ import type { Lang } from './types.ts';
 export const CATALOG: Record<Lang, Record<string, string>> = {
   en: {
     'nav.home': 'Home',
-    'nav.tonight': 'Tonight',
-    'nav.library': 'Library',
     'nav.search': 'Search',
-    'nav.taste': 'Taste',
-    'nav.stats': 'Stats',
     'nav.settings': 'Settings',
+    'nav.movies': 'Movies',
+    'nav.series': 'Series',
+    'nav.watchlist': 'My List',
+    'settings.recoStats': 'Proposals',
+    'settings.recoStatsSummary': 'What was launched, and from where',
 
     'common.back': 'Back',
     'common.retry': 'Try Again',
@@ -36,7 +37,6 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     'home.resume': 'Resume at {time}',
     'home.details': 'Details',
     'home.dismiss': 'Remove from List',
-    'home.reasons': '{count} reasons · {titles} titles offered',
     'home.end': 'The end of the home',
 
     'row.continue': 'Continue Watching',
@@ -362,12 +362,13 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
 
   fr: {
     'nav.home': 'Accueil',
-    'nav.tonight': 'Ce soir',
-    'nav.library': 'Bibliothèque',
     'nav.search': 'Recherche',
-    'nav.taste': 'Goût',
-    'nav.stats': 'Stats',
     'nav.settings': 'Réglages',
+    'nav.movies': 'Films',
+    'nav.series': 'Séries',
+    'nav.watchlist': 'Ma liste',
+    'settings.recoStats': 'Propositions',
+    'settings.recoStatsSummary': "Ce qui a été lancé, et d'où",
 
     'common.back': 'Retour',
     'common.retry': 'Réessayer',
@@ -391,7 +392,6 @@ export const CATALOG: Record<Lang, Record<string, string>> = {
     'home.resume': 'Reprendre à {time}',
     'home.details': 'Détails',
     'home.dismiss': 'Retirer de la liste',
-    'home.reasons': '{count} raisons · {titles} titres proposés',
     'home.end': "Fin de l'accueil",
 
     'row.continue': 'Reprendre la lecture',

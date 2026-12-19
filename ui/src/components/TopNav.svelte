@@ -5,202 +5,122 @@
   interface Props {
     lang: Lang;
     activeTab: TopTab;
-    canBack: boolean;
-    scanning: boolean;
     onSelectTab: (tab: TopTab) => void;
-    onBack: () => void;
   }
 
-  let { lang, activeTab, canBack, scanning, onSelectTab, onBack }: Props = $props();
+  let { lang, activeTab, onSelectTab }: Props = $props();
 
-  const TABS: { id: TopTab; labelKey: string }[] = [
+  const TABS: { id: TopTab; labelKey: string; round?: boolean }[] = [
+    { id: 'search', labelKey: 'nav.search', round: true },
     { id: 'home', labelKey: 'nav.home' },
-    { id: 'tonight', labelKey: 'nav.tonight' },
-    { id: 'library', labelKey: 'nav.library' },
-    { id: 'search', labelKey: 'nav.search' },
-    { id: 'taste', labelKey: 'nav.taste' },
-    { id: 'stats', labelKey: 'nav.stats' },
-    { id: 'settings', labelKey: 'nav.settings' },
+    { id: 'movies', labelKey: 'nav.movies' },
+    { id: 'series', labelKey: 'nav.series' },
+    { id: 'watchlist', labelKey: 'nav.watchlist' },
+    { id: 'settings', labelKey: 'nav.settings', round: true },
   ];
 </script>
 
-<header class="nav-shell">
-  <div class="nav-left">
-    {#if canBack}
-      <button
-        type="button"
-        class="back-pill"
-        onclick={onBack}
-        aria-label={translate(lang, 'common.back')}
-      >
-        <span class="back-arrow" aria-hidden="true">‹</span>
-        <span>{translate(lang, 'common.back')}</span>
-      </button>
-    {/if}
-  </div>
-
-  <nav class="nav-pill" aria-label="Main navigation">
+<!-- The bar scrolls away with its screen, as the tvOS one does. -->
+<header class="bar">
+  <nav class="pill" aria-label="Main navigation">
     {#each TABS as tab (tab.id)}
       <button
         type="button"
-        class="nav-item"
-        class:active={activeTab === tab.id && !canBack}
-        aria-current={activeTab === tab.id && !canBack ? 'page' : undefined}
+        class="tab"
+        class:round={tab.round}
+        class:active={activeTab === tab.id}
+        aria-current={activeTab === tab.id ? 'page' : undefined}
+        aria-label={tab.round ? translate(lang, tab.labelKey) : undefined}
         onclick={() => onSelectTab(tab.id)}
       >
-        {translate(lang, tab.labelKey)}
+        {#if tab.id === 'search'}
+          <svg viewBox="0 0 26 26" aria-hidden="true"
+            ><circle cx="11" cy="11" r="8" /><path d="M17 17l7 7" /></svg
+          >
+        {:else if tab.id === 'settings'}
+          <svg viewBox="0 0 26 26" aria-hidden="true"
+            ><path d="M2 6h22M2 13h22M2 20h22" /><circle cx="16" cy="6" r="2.6" /><circle
+              cx="8"
+              cy="13"
+              r="2.6"
+            /><circle cx="15" cy="20" r="2.6" /></svg
+          >
+        {:else}
+          {translate(lang, tab.labelKey)}
+        {/if}
       </button>
     {/each}
   </nav>
-
-  <div class="nav-right">
-    {#if scanning}
-      <span class="scan-pill" role="status">
-        <span class="scan-dot"></span>
-        {translate(lang, 'settings.scanning')}
-      </span>
-    {/if}
-  </div>
 </header>
 
 <style>
-  .nav-shell {
-    position: fixed;
+  .bar {
+    position: absolute;
     top: 0;
     left: 0;
     right: 0;
     z-index: 40;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    padding: 14px var(--gutter) 12px;
-    padding-left: max(var(--gutter), 88px);
-    background: linear-gradient(
-      to bottom,
-      rgba(11, 11, 15, 0.92) 0%,
-      rgba(11, 11, 15, 0.62) 68%,
-      rgba(11, 11, 15, 0) 100%
-    );
+    display: flex;
+    justify-content: center;
+    padding-top: var(--pill-top);
     pointer-events: none;
   }
 
-  .nav-left,
-  .nav-right {
+  .pill {
     display: flex;
     align-items: center;
+    gap: var(--s8);
+    height: var(--pill-height);
+    padding: var(--s8);
+    border-radius: var(--radius-pill);
+    background: var(--glass-raised);
+    backdrop-filter: blur(30px) saturate(160%);
+    -webkit-backdrop-filter: blur(30px) saturate(160%);
+    box-shadow: inset 0 0 0 1px rgba(244, 241, 250, 0.1);
     pointer-events: auto;
   }
 
-  .nav-right {
-    justify-content: flex-end;
-  }
-
-  .nav-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 5px;
+  .tab {
+    height: calc(var(--pill-height) - 2 * var(--s8));
+    padding: 0 var(--pill-padding);
     border-radius: var(--radius-pill);
-    background: var(--glass-panel);
-    border: 1px solid var(--glass-rule);
-    backdrop-filter: blur(26px) saturate(150%);
-    -webkit-backdrop-filter: blur(26px) saturate(150%);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
-    pointer-events: auto;
-  }
-
-  .nav-item {
-    padding: 8px 16px;
-    border-radius: var(--radius-pill);
-    font-size: 13.5px;
-    font-weight: 600;
-    letter-spacing: -0.005em;
+    font-size: var(--type-body);
+    font-weight: 500;
     color: var(--text-secondary);
     transition:
-      transform var(--dur-pill) var(--ease-calm),
-      background-color var(--dur-pill) var(--ease-calm),
-      color var(--dur-pill) var(--ease-calm);
-    will-change: transform;
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out,
+      color var(--dur-focus) ease-out;
   }
 
-  .nav-item.active {
-    background: var(--glass-accented);
+  .tab.round {
+    width: calc(var(--pill-height) - 2 * var(--s8));
+    padding: 0;
+    display: grid;
+    place-items: center;
+  }
+
+  .tab svg {
+    width: 26px;
+    height: 26px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+  }
+
+  .tab.active {
+    background: rgba(244, 241, 250, 0.2);
     color: var(--white);
   }
 
-  .nav-item:hover,
-  .nav-item:focus-visible {
+  .tab:hover,
+  .tab:focus-visible {
     outline: none;
     background: var(--white);
     color: var(--on-white);
-    transform: scale(1.04);
-  }
-
-  .back-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 15px 8px 11px;
-    border-radius: var(--radius-pill);
-    background: var(--glass-control);
-    border: 1px solid var(--glass-rule);
-    color: var(--text);
-    font-size: 13.5px;
-    font-weight: 600;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    transition:
-      transform var(--dur-focus) var(--ease-calm),
-      background-color var(--dur-focus) var(--ease-calm),
-      color var(--dur-focus) var(--ease-calm);
-  }
-
-  .back-pill:hover,
-  .back-pill:focus-visible {
-    outline: none;
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
-  }
-
-  .back-arrow {
-    font-size: 18px;
-    line-height: 1;
-    margin-top: -1px;
-  }
-
-  .scan-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 13px;
-    border-radius: var(--radius-pill);
-    background: var(--glass-panel);
-    border: 1px solid var(--glass-rule);
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  .scan-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent);
-    box-shadow: 0 0 8px var(--accent);
-  }
-
-  @media (max-width: 900px) {
-    .nav-shell {
-      grid-template-columns: auto 1fr;
-      padding-left: 78px;
-    }
-    .nav-right {
-      display: none;
-    }
-    .nav-item {
-      padding: 7px 11px;
-      font-size: 12.5px;
-    }
+    box-shadow: 0 12px 26px rgba(0, 0, 0, 0.4);
+    transform: scale(var(--focus-tab));
   }
 </style>
