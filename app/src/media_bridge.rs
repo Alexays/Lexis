@@ -5,9 +5,50 @@
 use crate::store::random_token_128;
 use lexis_core::ffi::LexisStream;
 use parking_lot::Mutex;
+use serde::Serialize;
 use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Hard upper bound for external sidecar subtitle files (4 MiB).
+pub const MAX_SUBTITLE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SIDECAR_SUBTITLES: usize = 32;
+
+/// Supported external sidecar subtitle container formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleFormat {
+    Srt,
+    Vtt,
+}
+
+/// Internal sidecar subtitle entry kept strictly inside Rust (`path` never leaves the host).
+#[derive(Debug, Clone)]
+pub struct SidecarSubtitle {
+    pub id: String,
+    pub label: String,
+    pub lang: String,
+    pub format: SubtitleFormat,
+    pub path: PathBuf,
+}
+
+/// Public subtitle metadata returned by `POST /api/play`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SubtitleTrackInfo {
+    pub id: String,
+    pub label: String,
+    pub lang: String,
+    pub url: String,
+}
+
+/// Failure modes when loading a sidecar subtitle for HTTP serving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubtitleLoadError {
+    TooLarge,
+    Io(String),
+}
 
 #[cfg(feature = "stitch")]
 use std::ffi::c_void;
@@ -26,6 +67,7 @@ pub struct MediaSession {
     file_id: i64,
     file_size: u64,
     stream: Mutex<Option<LexisStream>>,
+    subtitles: Vec<SidecarSubtitle>,
     closed: AtomicBool,
     cancelled: Mutex<HashSet<u64>>,
 }
@@ -36,6 +78,7 @@ impl MediaSession {
         title_id: i64,
         file_id: i64,
         mut stream: LexisStream,
+        subtitles: Vec<SidecarSubtitle>,
     ) -> std::io::Result<Arc<Self>> {
         let file_size = stream.size()?;
         Ok(Arc::new(Self {
@@ -44,9 +87,14 @@ impl MediaSession {
             file_id,
             file_size,
             stream: Mutex::new(Some(stream)),
+            subtitles,
             closed: AtomicBool::new(false),
             cancelled: Mutex::new(HashSet::new()),
         }))
+    }
+
+    pub fn subtitle(&self, idx: usize) -> Option<&SidecarSubtitle> {
+        self.subtitles.get(idx)
     }
 
     pub fn session_id(&self) -> &str {
@@ -110,6 +158,7 @@ pub struct OpenedPlayback {
     pub url: String,
     pub file_size: u64,
     pub is_stitch_source: bool,
+    pub subtitles: Vec<SubtitleTrackInfo>,
 }
 
 #[derive(Clone)]
@@ -204,9 +253,20 @@ impl MediaRegistry {
         title_id: i64,
         file_id: i64,
         stream: LexisStream,
+        subtitles: Vec<SidecarSubtitle>,
     ) -> Result<OpenedPlayback, String> {
         let session_id = random_token_128();
-        let session = MediaSession::new(session_id.clone(), title_id, file_id, stream)
+        let subtitle_infos: Vec<SubtitleTrackInfo> = subtitles
+            .iter()
+            .enumerate()
+            .map(|(idx, s)| SubtitleTrackInfo {
+                id: s.id.clone(),
+                label: s.label.clone(),
+                lang: s.lang.clone(),
+                url: format!("/api/subtitles/{session_id}/{idx}"),
+            })
+            .collect();
+        let session = MediaSession::new(session_id.clone(), title_id, file_id, stream, subtitles)
             .map_err(|e| format!("failed to measure media stream: {e}"))?;
         let file_size = session.size();
 
@@ -258,6 +318,7 @@ impl MediaRegistry {
             url,
             file_size,
             is_stitch_source,
+            subtitles: subtitle_infos,
         })
     }
 
@@ -451,4 +512,472 @@ fn register_stitch_media_source(
     let url = String::from_utf8(url_buf.to_vec())
         .map_err(|e| format!("invalid UTF-8 media source URL from Stitch: {e}"))?;
     Ok((url, ctx))
+}
+
+/// Discovers sibling `.srt` and `.vtt` subtitle files matching `media_file`'s
+/// stem inside `media_root`. Every candidate is canonicalized and verified to
+/// reside inside `media_root` and stay within `MAX_SUBTITLE_BYTES`.
+pub fn discover_sidecar_subtitles(media_root: &Path, media_file: &Path) -> Vec<SidecarSubtitle> {
+    let Ok(canonical_root) = fs::canonicalize(media_root) else {
+        return Vec::new();
+    };
+    let Some(parent) = media_file.parent() else {
+        return Vec::new();
+    };
+    let Ok(canonical_parent) = fs::canonicalize(parent) else {
+        return Vec::new();
+    };
+    if !canonical_parent.starts_with(&canonical_root) {
+        return Vec::new();
+    }
+    let Some(media_stem) = media_file.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    if media_stem.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(&canonical_parent) else {
+        return Vec::new();
+    };
+
+    let media_stem_lower = media_stem.to_lowercase();
+    let mut found: Vec<(String, String, String, SubtitleFormat, PathBuf)> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let format = if ext.eq_ignore_ascii_case("srt") {
+            SubtitleFormat::Srt
+        } else if ext.eq_ignore_ascii_case("vtt") {
+            SubtitleFormat::Vtt
+        } else {
+            continue;
+        };
+
+        let Some(cand_stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let cand_stem_lower = cand_stem.to_lowercase();
+        let suffix = if cand_stem_lower == media_stem_lower {
+            ""
+        } else if cand_stem_lower.starts_with(&media_stem_lower) {
+            let rest = &cand_stem[media_stem.len()..];
+            match rest.strip_prefix('.') {
+                Some(after_dot) if !after_dot.is_empty() => after_dot,
+                _ => continue,
+            }
+        } else {
+            continue;
+        };
+
+        // Strictly canonicalize each subtitle inside the configured local media root.
+        let Ok(canonical_sub) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if !canonical_sub.starts_with(&canonical_root) {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&canonical_sub) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_SUBTITLE_BYTES {
+            continue;
+        }
+
+        let (lang, label) = parse_subtitle_tags(suffix);
+        let sort_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        found.push((label, lang, sort_name, format, canonical_sub));
+    }
+
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    found.truncate(MAX_SIDECAR_SUBTITLES);
+
+    found
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (label, lang, _name, format, path))| SidecarSubtitle {
+            id: format!("sidecar-{idx}"),
+            label,
+            lang,
+            format,
+            path,
+        })
+        .collect()
+}
+
+/// Reads a sidecar subtitle (bounded to `MAX_SUBTITLE_BYTES`) and returns clean WebVTT text.
+pub fn load_subtitle_vtt(sub: &SidecarSubtitle) -> Result<String, SubtitleLoadError> {
+    let meta = fs::metadata(&sub.path).map_err(|e| SubtitleLoadError::Io(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(SubtitleLoadError::Io("subtitle is not a file".to_string()));
+    }
+    if meta.len() > MAX_SUBTITLE_BYTES {
+        return Err(SubtitleLoadError::TooLarge);
+    }
+
+    let file = fs::File::open(&sub.path).map_err(|e| SubtitleLoadError::Io(e.to_string()))?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(256 * 1024));
+    file.take(MAX_SUBTITLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| SubtitleLoadError::Io(e.to_string()))?;
+    if bytes.len() as u64 > MAX_SUBTITLE_BYTES {
+        return Err(SubtitleLoadError::TooLarge);
+    }
+
+    let text = match String::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(err) => err.into_bytes().into_iter().map(|b| b as char).collect(),
+    };
+
+    Ok(match sub.format {
+        SubtitleFormat::Srt => srt_to_webvtt(&text),
+        SubtitleFormat::Vtt => normalize_webvtt(&text),
+    })
+}
+
+/// Normalizes a `.vtt` file (strips UTF-8 BOM, normalizes line endings, ensures `WEBVTT` header).
+pub fn normalize_webvtt(input: &str) -> String {
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let normalized = stripped.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed_start = normalized.trim_start_matches('\n');
+    if trimmed_start.starts_with("WEBVTT") {
+        trimmed_start.to_string()
+    } else {
+        format!("WEBVTT\n\n{trimmed_start}")
+    }
+}
+
+/// Converts SubRip (`.srt`) text into clean WebVTT (`WEBVTT\n\n`, `,` -> `.` in
+/// timestamps, BOM stripped, CRLF normalized, malformed blocks skipped).
+pub fn srt_to_webvtt(input: &str) -> String {
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let normalized = stripped.replace("\r\n", "\n").replace('\r', "\n");
+
+    let mut out = String::with_capacity(normalized.len() + 16);
+    out.push_str("WEBVTT\n\n");
+
+    let mut lines = normalized.lines().peekable();
+    while lines.peek().is_some() {
+        // Consume blank lines separating cue blocks.
+        while lines.peek().is_some_and(|l| l.trim().is_empty()) {
+            lines.next();
+        }
+        let mut block: Vec<&str> = Vec::new();
+        while let Some(line) = lines.next() {
+            if line.trim().is_empty() {
+                break;
+            }
+            block.push(line);
+        }
+        if block.is_empty() {
+            continue;
+        }
+
+        // Find the timing line (`start --> end [settings]`), skipping optional numeric cue index.
+        let timing_idx = if block[0].contains("-->") {
+            Some(0)
+        } else if block.len() >= 2
+            && block[0].trim().chars().all(|c| c.is_ascii_digit())
+            && block[1].contains("-->")
+        {
+            Some(1)
+        } else {
+            None
+        };
+
+        let Some(t_idx) = timing_idx else {
+            continue;
+        };
+        let Some(vtt_timing) = convert_srt_timing_line(block[t_idx]) else {
+            continue;
+        };
+        let cue_lines = &block[t_idx + 1..];
+        if cue_lines.is_empty() {
+            continue;
+        }
+
+        out.push_str(&vtt_timing);
+        out.push('\n');
+        for cue in cue_lines {
+            out.push_str(cue.trim_end());
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+
+    out
+}
+
+fn convert_srt_timing_line(line: &str) -> Option<String> {
+    let (left, right) = line.split_once("-->")?;
+    let start = normalize_srt_timestamp(left.trim())?;
+    let right_trimmed = right.trim();
+    let (end_raw, settings) = match right_trimmed.find(|c: char| c.is_ascii_whitespace()) {
+        Some(pos) => (&right_trimmed[..pos], right_trimmed[pos..].trim()),
+        None => (right_trimmed, ""),
+    };
+    let end = normalize_srt_timestamp(end_raw)?;
+    if settings.is_empty() {
+        Some(format!("{start} --> {end}"))
+    } else {
+        Some(format!("{start} --> {end} {settings}"))
+    }
+}
+
+fn normalize_srt_timestamp(raw: &str) -> Option<String> {
+    let clean = raw.replace(',', ".");
+    let (hms, frac_opt) = match clean.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (clean.as_str(), None),
+    };
+    let parts: Vec<&str> = hms.split(':').collect();
+    let (hours, mins, secs) = match parts.as_slice() {
+        [h, m, s] => (
+            h.parse::<u32>().ok()?,
+            m.parse::<u32>().ok()?,
+            s.parse::<u32>().ok()?,
+        ),
+        [m, s] => (0, m.parse::<u32>().ok()?, s.parse::<u32>().ok()?),
+        _ => return None,
+    };
+    if mins > 59 || secs > 59 {
+        return None;
+    }
+    let millis: u32 = match frac_opt {
+        None => 0,
+        Some(f) if !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()) => {
+            let mut buf = [b'0'; 3];
+            for (dst, src) in buf.iter_mut().zip(f.as_bytes().iter()) {
+                *dst = *src;
+            }
+            std::str::from_utf8(&buf).ok()?.parse::<u32>().ok()?
+        }
+        _ => return None,
+    };
+    Some(format!("{hours:02}:{mins:02}:{secs:02}.{millis:03}"))
+}
+
+fn parse_subtitle_tags(suffix: &str) -> (String, String) {
+    if suffix.is_empty() {
+        return ("und".to_string(), "Subtitles".to_string());
+    }
+
+    let mut lang_code: Option<String> = None;
+    let mut lang_name: Option<String> = None;
+    let mut qualifiers: Vec<String> = Vec::new();
+    let mut extra_words: Vec<String> = Vec::new();
+
+    for raw_tag in suffix.split('.') {
+        let tag = raw_tag.trim();
+        if tag.is_empty() {
+            continue;
+        }
+        let lower = tag.to_ascii_lowercase();
+        match lower.as_str() {
+            "sdh" => qualifiers.push("SDH".to_string()),
+            "cc" => qualifiers.push("CC".to_string()),
+            "hi" => qualifiers.push("HI".to_string()),
+            "forced" => qualifiers.push("Forced".to_string()),
+            "default" => {}
+            "commentary" => qualifiers.push("Commentary".to_string()),
+            "signs" => qualifiers.push("Signs".to_string()),
+            _ => {
+                if lang_code.is_none()
+                    && let Some((bcp47, display)) = parse_bcp47_tag(tag)
+                {
+                    lang_code = Some(bcp47);
+                    lang_name = Some(display);
+                } else {
+                    extra_words.push(capitalize_word(tag));
+                }
+            }
+        }
+    }
+
+    let lang = lang_code.unwrap_or_else(|| "und".to_string());
+    let base = lang_name.unwrap_or_else(|| {
+        if extra_words.is_empty() {
+            "Subtitles".to_string()
+        } else {
+            extra_words.join(" ")
+        }
+    });
+
+    let label = if qualifiers.is_empty() {
+        base
+    } else {
+        format!("{base} ({})", qualifiers.join(", "))
+    };
+    (lang, label)
+}
+
+fn parse_bcp47_tag(tag: &str) -> Option<(String, String)> {
+    let (primary_raw, region_raw) = match tag.split_once(['-', '_']) {
+        Some((p, r)) if !r.is_empty() => (p, Some(r)),
+        Some(_) => return None,
+        None => (tag, None),
+    };
+    if !(2..=3).contains(&primary_raw.len()) || !primary_raw.chars().all(|c| c.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    if let Some(r) = region_raw
+        && (!(2..=4).contains(&r.len()) || !r.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
+        return None;
+    }
+
+    let p_lower = primary_raw.to_ascii_lowercase();
+    let (iso2, name) = lookup_language(&p_lower)?;
+    match region_raw {
+        Some(r) => {
+            let norm_region = if r.len() == 4 {
+                capitalize_word(r)
+            } else {
+                r.to_ascii_uppercase()
+            };
+            Some((format!("{iso2}-{norm_region}"), format!("{name} ({norm_region})")))
+        }
+        None => Some((iso2.to_string(), name.to_string())),
+    }
+}
+
+fn lookup_language(code: &str) -> Option<(&'static str, &'static str)> {
+    Some(match code {
+        "en" | "eng" => ("en", "English"),
+        "fr" | "fra" | "fre" => ("fr", "Français"),
+        "es" | "spa" => ("es", "Español"),
+        "de" | "deu" | "ger" => ("de", "Deutsch"),
+        "it" | "ita" => ("it", "Italiano"),
+        "pt" | "por" => ("pt", "Português"),
+        "nl" | "nld" | "dut" => ("nl", "Nederlands"),
+        "ja" | "jpn" => ("ja", "日本語"),
+        "ko" | "kor" => ("ko", "한국어"),
+        "zh" | "zho" | "chi" => ("zh", "中文"),
+        "ru" | "rus" => ("ru", "Русский"),
+        "pl" | "pol" => ("pl", "Polski"),
+        "sv" | "swe" => ("sv", "Svenska"),
+        "no" | "nor" | "nb" | "nob" => ("no", "Norsk"),
+        "da" | "dan" => ("da", "Dansk"),
+        "fi" | "fin" => ("fi", "Suomi"),
+        "ar" | "ara" => ("ar", "العربية"),
+        "tr" | "tur" => ("tr", "Türkçe"),
+        "he" | "heb" => ("he", "עברית"),
+        "hi" | "hin" => ("hi", "हिन्दी"),
+        "uk" | "ukr" => ("uk", "Українська"),
+        "cs" | "ces" | "cze" => ("cs", "Čeština"),
+        "el" | "ell" | "gre" => ("el", "Ελληνικά"),
+        "ro" | "ron" | "rum" => ("ro", "Română"),
+        "hu" | "hun" => ("hu", "Magyar"),
+        "th" | "tha" => ("th", "ไทย"),
+        "vi" | "vie" => ("vi", "Tiếng Việt"),
+        "id" | "ind" => ("id", "Bahasa Indonesia"),
+        _ => return None,
+    })
+}
+
+fn capitalize_word(w: &str) -> String {
+    let mut chars = w.chars();
+    match chars.next() {
+        Some(first) => format!(
+            "{}{}",
+            first.to_uppercase(),
+            chars.as_str().to_ascii_lowercase()
+        ),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn srt_to_webvtt_converts_timestamps_multiline_cues_bom_and_crlf() {
+        let srt = "\u{FEFF}1\r\n00:00:01,250 --> 00:00:04,500\r\nHello world!\r\nSecond line.\r\n\r\n\
+                   2\r\n01:02:03,5 --> 01:02:05,05 align:center\r\n<i>Whispered line</i>\r\n";
+        let vtt = srt_to_webvtt(srt);
+        assert!(vtt.starts_with("WEBVTT\n\n"));
+        assert!(!vtt.contains('\u{FEFF}'));
+        assert!(!vtt.contains('\r'));
+        assert!(vtt.contains("00:00:01.250 --> 00:00:04.500\nHello world!\nSecond line.\n\n"));
+        assert!(vtt.contains("01:02:03.500 --> 01:02:05.050 align:center\n<i>Whispered line</i>\n\n"));
+    }
+
+    #[test]
+    fn srt_to_webvtt_skips_malformed_blocks_without_panicking() {
+        let srt = "garbage header\n\n\
+                   1\nnot-a-timestamp --> also-bad\nIgnored\n\n\
+                   2\n00:99:00,000 --> 00:00:05,000\nBad minute\n\n\
+                   3\n00:00:02,000 --> 00:00:04,000\nValid cue\n";
+        let vtt = srt_to_webvtt(srt);
+        assert_eq!(vtt, "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nValid cue\n\n");
+    }
+
+    #[test]
+    fn discover_sidecar_subtitles_extracts_bcp47_and_enforces_root_and_size_cap() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let movies = root.path().join("Movies");
+        fs::create_dir_all(&movies).unwrap();
+
+        let media = movies.join("Orbit Drift (2024).mkv");
+        fs::write(&media, b"video").unwrap();
+        fs::write(
+            movies.join("Orbit Drift (2024).en.srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nHi\n",
+        )
+        .unwrap();
+        fs::write(
+            movies.join("Orbit Drift (2024).fr-CA.sdh.vtt"),
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nBonjour\n",
+        )
+        .unwrap();
+        fs::write(
+            movies.join("Orbit Drift (2024).srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nDefault\n",
+        )
+        .unwrap();
+        // Unrelated sibling must be ignored.
+        fs::write(movies.join("Other Movie.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nNo\n")
+            .unwrap();
+        // Oversized (> 4 MiB) subtitle must be skipped.
+        let oversized = vec![b'a'; (MAX_SUBTITLE_BYTES + 16) as usize];
+        fs::write(movies.join("Orbit Drift (2024).de.srt"), &oversized).unwrap();
+
+        // Symlink escaping media root must be rejected.
+        let secret = outside.path().join("secret.srt");
+        fs::write(&secret, "1\n00:00:01,000 --> 00:00:02,000\nLeaked\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, movies.join("Orbit Drift (2024).es.srt")).unwrap();
+
+        let subs = discover_sidecar_subtitles(root.path(), &media);
+        assert_eq!(subs.len(), 3);
+
+        let langs: Vec<&str> = subs.iter().map(|s| s.lang.as_str()).collect();
+        let labels: Vec<&str> = subs.iter().map(|s| s.label.as_str()).collect();
+        assert!(langs.contains(&"en"));
+        assert!(langs.contains(&"fr-CA"));
+        assert!(langs.contains(&"und"));
+        assert!(!langs.contains(&"de"));
+        assert!(!langs.contains(&"es"));
+        assert!(labels.contains(&"English"));
+        assert!(labels.contains(&"Français (CA) (SDH)"));
+        assert!(labels.contains(&"Subtitles"));
+
+        // load_subtitle_vtt also enforces the >4 MiB cap directly.
+        let big_sub = SidecarSubtitle {
+            id: "big".into(),
+            label: "Deutsch".into(),
+            lang: "de".into(),
+            format: SubtitleFormat::Srt,
+            path: movies.join("Orbit Drift (2024).de.srt"),
+        };
+        assert_eq!(load_subtitle_vtt(&big_sub), Err(SubtitleLoadError::TooLarge));
+    }
 }

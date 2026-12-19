@@ -80,6 +80,11 @@ impl Source for LocalDirSource {
         })?;
         Ok(Box::new(f))
     }
+
+    fn local_file_location(&self, file_path: &str) -> Option<(PathBuf, PathBuf)> {
+        let resolved = self.resolve(file_path).ok()?;
+        Some((self.root.clone(), resolved))
+    }
 }
 
 pub struct LocalModule;

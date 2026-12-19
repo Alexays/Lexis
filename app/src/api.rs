@@ -1,7 +1,9 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
-use crate::media_bridge::MediaRegistry;
+use crate::media_bridge::{
+    self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles,
+};
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark};
@@ -169,6 +171,9 @@ pub fn dispatch(
         ("POST", ["api", "play"]) => handle_play(ctx, body),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
+        ("GET", ["api", "subtitles", session_id, idx_str]) => {
+            handle_subtitle(ctx, session_id, idx_str)
+        }
 
         _ => ApiResponse::err(404, "not_found", format!("unknown route: {method} {path}")),
     }
@@ -1391,7 +1396,12 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         }
     };
 
-    let opened = match ctx.media.open(title_id, file_id, stream) {
+    let subtitles = match ctx.core.local_file_location(file_id).ok().flatten() {
+        Some((root, file_path)) => discover_sidecar_subtitles(&root, &file_path),
+        None => Vec::new(),
+    };
+
+    let opened = match ctx.media.open(title_id, file_id, stream, subtitles) {
         Ok(o) => o,
         Err(msg) => {
             ctx.core.pause_scan(false);
@@ -1482,6 +1492,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "credits": credits,
         "skip_marks": skip_marks,
         "next_episode": next_episode,
+        "subtitles": opened.subtitles,
         "media": detail.and_then(|d| d.media),
     }))
 }
@@ -1581,6 +1592,36 @@ fn handle_media_range(
         content_type: "application/octet-stream",
         headers,
         body: bytes,
+    }
+}
+
+fn handle_subtitle(ctx: &Arc<AppContext>, session_id: &str, idx_str: &str) -> ApiResponse {
+    let Ok(idx) = idx_str.parse::<usize>() else {
+        return ApiResponse::err(
+            400,
+            "invalid_param",
+            format!("invalid subtitle index: {idx_str}"),
+        );
+    };
+    let Some(session) = ctx.media.get_session(session_id) else {
+        return ApiResponse::err(404, "session_not_found", "playback session not active");
+    };
+    let Some(sub) = session.subtitle(idx) else {
+        return ApiResponse::err(404, "subtitle_not_found", "subtitle track not found");
+    };
+    match media_bridge::load_subtitle_vtt(sub) {
+        Ok(vtt) => ApiResponse {
+            status: 200,
+            content_type: "text/vtt; charset=utf-8",
+            headers: vec![("Cache-Control", "no-store".to_string())],
+            body: vtt.into_bytes(),
+        },
+        Err(SubtitleLoadError::TooLarge) => ApiResponse::err(
+            413,
+            "subtitle_too_large",
+            "subtitle file exceeds 4 MiB limit",
+        ),
+        Err(SubtitleLoadError::Io(msg)) => ApiResponse::err(404, "subtitle_unreadable", msg),
     }
 }
 

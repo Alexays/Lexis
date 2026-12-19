@@ -32,6 +32,16 @@ impl TestHarness {
         )
         .unwrap();
         fs::write(
+            media_dir.path().join("Movies/Orbit Drift (2024).en.srt"),
+            "\u{FEFF}1\r\n00:00:01,200 --> 00:00:04,800\r\nWelcome aboard.\r\nOrbit check complete.\r\n",
+        )
+        .unwrap();
+        fs::write(
+            media_dir.path().join("Movies/Orbit Drift (2024).fr.vtt"),
+            "WEBVTT\n\n00:00:01.200 --> 00:00:04.800\nBienvenue à bord.\n",
+        )
+        .unwrap();
+        fs::write(
             media_dir
                 .path()
                 .join("Shows/Signal Line/Season 01/Signal Line - S01E01.mp4"),
@@ -274,6 +284,59 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     // Filesystem path must never leak in the playback response.
     let play_text = serde_json::to_string(&play).unwrap();
     assert!(!play_text.contains("Orbit Drift (2024).mkv"));
+    assert!(!play_text.contains("Orbit Drift (2024).en.srt"));
+
+    // Sidecar subtitles (.srt + .vtt) must be discovered, authenticated, and served as WebVTT.
+    let subs = play["subtitles"].as_array().expect("subtitles array");
+    assert_eq!(subs.len(), 2);
+    let en_sub = subs
+        .iter()
+        .find(|s| s["lang"] == json!("en"))
+        .expect("en sidecar");
+    let fr_sub = subs
+        .iter()
+        .find(|s| s["lang"] == json!("fr"))
+        .expect("fr sidecar");
+    assert_eq!(en_sub["label"], json!("English"));
+    assert_eq!(fr_sub["label"], json!("Français"));
+    let en_url = en_sub["url"].as_str().unwrap().to_string();
+    let fr_url = fr_sub["url"].as_str().unwrap().to_string();
+    assert!(en_url.starts_with(&format!("/api/subtitles/{session_id}/")));
+
+    // Missing token on subtitle endpoint -> 401
+    let unauth_sub = h.agent.get(&h.url(&en_url)).call().unwrap_err();
+    assert_eq!(unauth_sub.into_response().unwrap().status(), 401);
+
+    // Authenticated via query token (as <track src="...?token=..."> uses) -> 200 text/vtt
+    let en_resp = h
+        .agent
+        .get(&h.url(&format!("{en_url}?token={}", h.server.token)))
+        .call()
+        .unwrap();
+    assert_eq!(en_resp.status(), 200);
+    assert!(en_resp.content_type().contains("text/vtt"));
+    let en_vtt = en_resp.into_string().unwrap();
+    assert!(en_vtt.starts_with("WEBVTT\n\n"));
+    assert!(en_vtt.contains("00:00:01.200 --> 00:00:04.800\nWelcome aboard.\nOrbit check complete."));
+
+    let fr_resp = h
+        .agent
+        .get(&h.url(&fr_url))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap();
+    assert_eq!(fr_resp.status(), 200);
+    assert!(fr_resp.content_type().contains("text/vtt"));
+    assert!(fr_resp.into_string().unwrap().contains("Bienvenue à bord."));
+
+    // Out-of-bounds subtitle index -> 404
+    let oob_sub = h
+        .agent
+        .get(&h.url(&format!("/api/subtitles/{session_id}/99")))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap_err();
+    assert_eq!(oob_sub.into_response().unwrap().status(), 404);
 
     // Verify exact byte range served over the active playback session.
     let range_resp = h
@@ -303,6 +366,13 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         .call()
         .unwrap_err();
     assert_eq!(gone.into_response().unwrap().status(), 404);
+    let gone_sub = h
+        .agent
+        .get(&h.url(&en_url))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap_err();
+    assert_eq!(gone_sub.into_response().unwrap().status(), 404);
 
     // 7. Delete source cleanly
     let del = h
@@ -321,7 +391,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
 fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
     let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
     let stream = LexisStream::from_reader(Box::new(Cursor::new(payload.clone())));
-    let session = MediaSession::new("sess-1".into(), 1, 1, stream).unwrap();
+    let session = MediaSession::new("sess-1".into(), 1, 1, stream, Vec::new()).unwrap();
 
     assert_eq!(session.size(), 10_000);
     assert!(!session.is_closed());
@@ -346,13 +416,13 @@ fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
 fn media_registry_replaces_previous_session_so_handles_stay_bounded() {
     let reg = MediaRegistry::new();
     let s1 = LexisStream::from_reader(Box::new(Cursor::new(b"first-stream".to_vec())));
-    let o1 = reg.open(1, 10, s1).unwrap();
+    let o1 = reg.open(1, 10, s1, Vec::new()).unwrap();
     let sess1 = reg.get_session(&o1.session_id).unwrap();
     assert!(!sess1.is_closed());
 
     // Opening a second stream must close the first immediately.
     let s2 = LexisStream::from_reader(Box::new(Cursor::new(b"second-stream".to_vec())));
-    let o2 = reg.open(2, 20, s2).unwrap();
+    let o2 = reg.open(2, 20, s2, Vec::new()).unwrap();
     assert!(sess1.is_closed());
     assert!(reg.get_session(&o1.session_id).is_none());
 
@@ -391,7 +461,12 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
 
     let data: Vec<u8> = (0..2048u32).map(|i| (i % 251) as u8).collect();
     let opened1 = reg
-        .open(1, 100, LexisStream::from_reader(Box::new(Cursor::new(data.clone()))))
+        .open(
+            1,
+            100,
+            LexisStream::from_reader(Box::new(Cursor::new(data.clone()))),
+            Vec::new(),
+        )
         .expect("register first Stitch AppSource");
     assert!(opened1.is_stitch_source);
     assert!(
@@ -405,7 +480,12 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
 
     // Replacing with a second playback session cleanly unregisters the first.
     let opened2 = reg
-        .open(2, 200, LexisStream::from_reader(Box::new(Cursor::new(data))))
+        .open(
+            2,
+            200,
+            LexisStream::from_reader(Box::new(Cursor::new(data))),
+            Vec::new(),
+        )
         .expect("register second Stitch AppSource");
     assert!(opened2.is_stitch_source);
     assert_ne!(opened1.url, opened2.url);

@@ -225,6 +225,14 @@ pub trait Source: Send + Sync {
     /// so that a press on play pays for no name lookup and no handshake.
     /// Nothing for a source whose files are already on this device.
     fn warm(&self) {}
+    /// Returns `(root_dir, resolved_file_path)` when this source is backed by
+    /// local files on disk; `None` for remote sources.
+    fn local_file_location(
+        &self,
+        _file_path: &str,
+    ) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        None
+    }
 }
 
 /// Every module this build has. Adding a kind means adding one entry here.

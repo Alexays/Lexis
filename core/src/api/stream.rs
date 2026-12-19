@@ -141,6 +141,25 @@ impl LexisCore {
         Ok(crate::index::queries::title_id_for_file(&db, file_id)?)
     }
 
+    /// Resolves `(root_dir, file_path)` for a `file_id` backed by a local source,
+    /// or `Ok(None)` for remote sources or missing files. Never crosses UniFFI.
+    pub fn local_file_location(
+        &self,
+        file_id: i64,
+    ) -> Result<Option<(std::path::PathBuf, std::path::PathBuf)>, CoreError> {
+        let located = {
+            let db = self.read_db.lock();
+            file_location(&db, file_id)?
+        };
+        let Some((source_id, path, _mtime)) = located else {
+            return Ok(None);
+        };
+        let Some(source) = self.built_source(&source_id) else {
+            return Ok(None);
+        };
+        Ok(source.local_file_location(&path))
+    }
+
     /// `open_stream`'s work, on the caller's own thread.
     pub(crate) fn open_stream_blocking(&self, file_id: i64) -> Result<u64, CoreError> {
         let stream = self.open_stream_direct(file_id)?;
