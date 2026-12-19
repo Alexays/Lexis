@@ -10,6 +10,7 @@
     landscape?: boolean;
     progress?: number;
     badge?: string;
+    focusKey?: string;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onDismiss?: (item: TitleItem) => void;
@@ -22,6 +23,7 @@
     landscape = false,
     progress = 0,
     badge = '',
+    focusKey,
     onOpen,
     onFocusItem,
     onDismiss,
@@ -60,6 +62,7 @@
     class="card"
     class:landscape
     data-focusable="true"
+    data-focus-key={focusKey}
     onclick={() => onOpen(item)}
     onfocus={handleFocus}
     onmouseenter={handleFocus}
