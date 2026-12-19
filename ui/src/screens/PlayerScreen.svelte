@@ -814,6 +814,7 @@
       sendStopOnce();
     };
   });
+  let played = $derived(duration > 0 ? Math.min(1, currentTime / duration) : 0);
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -999,44 +1000,36 @@
         <h1 class="t-title">{session.title}</h1>
       </div>
 
-      <!-- Seek scrubber with chapter tick marks & active chapter readout -->
-      <div class="scrub-block">
-        <div class="scrub-row">
-          <div class="time-group">
-            <span class="time t-tabular">{formatTimecode(currentTime)}</span>
-            {#if currentChapter}
-              <span class="chapter-now" title={currentChapter.title}>
-                · {currentChapter.title}
-              </span>
-            {/if}
-          </div>
-
-          <div class="scrubber-wrap">
-            {#if chapters.length > 0 && duration > 0}
-              <div class="chapter-ticks" aria-hidden="true">
-                {#each chapters as ch, idx (idx)}
-                  {@const pct = (ch.start_ms / 1000 / duration) * 100}
-                  {#if pct > 0.5 && pct < 99.5}
-                    <span class="chapter-tick" style:left={`${pct}%`}></span>
-                  {/if}
-                {/each}
-              </div>
-            {/if}
-            <input
-              class="scrubber"
-              type="range"
-              min="0"
-              max={duration > 0 ? duration : 1}
-              step="0.5"
-              value={currentTime}
-              aria-label="Seek"
-              oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
-            />
-          </div>
-
-          <span class="time time-end t-tabular">
-            -{formatTimecode(Math.max(0, duration - currentTime))}
+      <!-- the bar across the screen, the time played under its needle and the time left at its end -->
+      <div class="scrub-block" style:--played={played}>
+        <div class="scrubber-wrap">
+          {#if chapters.length > 0 && duration > 0}
+            <div class="chapter-ticks" aria-hidden="true">
+              {#each chapters as ch, idx (idx)}
+                {@const pct = (ch.start_ms / 1000 / duration) * 100}
+                {#if pct > 0.5 && pct < 99.5}
+                  <span class="chapter-tick" style:left={`${pct}%`}></span>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+          <input
+            class="scrubber"
+            type="range"
+            min="0"
+            max={duration > 0 ? duration : 1}
+            step="0.5"
+            value={currentTime}
+            aria-label="Seek"
+            oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
+          />
+        </div>
+        <div class="times t-tabular">
+          <span class="time-now">
+            {formatTimecode(currentTime)}
+            {#if currentChapter}<span class="chapter-now">{currentChapter.title}</span>{/if}
           </span>
+          <span class="time-end">-{formatTimecode(Math.max(0, duration - currentTime))}</span>
         </div>
       </div>
 
@@ -1326,9 +1319,6 @@
         </div>
       </div>
 
-      <div class="shortcut-strip" aria-hidden="true">
-        {translate(lang, 'player.shortcuts')}
-      </div>
     </div>
   </div>
 </div>
@@ -1417,8 +1407,7 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 20px var(--gutter) 28px;
-    padding-left: max(var(--gutter), 88px);
+    padding: var(--s40) var(--gutter) 44px;
     background:
       linear-gradient(to bottom, rgba(11, 11, 15, 0.72) 0%, transparent 24%),
       linear-gradient(to top, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.48) 28%, transparent 52%);
@@ -1457,104 +1446,113 @@
   .hud-bottom {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: var(--s16);
   }
 
   .title-block h1 {
-    margin: 2px 0 0;
+    margin: 0 0 var(--s24);
+    font-size: 57px;
+    font-weight: 700;
+    letter-spacing: 0;
   }
 
   .sub-line {
-    font-size: 13.5px;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
   }
 
   .scrub-block {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-  }
-
-  .scrub-row {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    align-items: center;
-    gap: 14px;
-  }
-
-  .time-group {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    max-width: 280px;
-    overflow: hidden;
-  }
-
-  .time {
-    font-size: 13px;
-    color: var(--text-secondary);
-    min-width: 52px;
-    flex-shrink: 0;
-  }
-
-  .time-end {
-    text-align: right;
-  }
-
-  .chapter-now {
-    font-size: 12.5px;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    gap: var(--s8);
   }
 
   .scrubber-wrap {
     position: relative;
-    display: flex;
-    align-items: center;
-    width: 100%;
-    height: 18px;
+    height: 10px;
   }
 
   .chapter-ticks {
     position: absolute;
-    left: 7px;
-    right: 7px;
-    top: 50%;
-    transform: translateY(-50%);
-    height: 10px;
+    inset: 0;
     pointer-events: none;
     z-index: 2;
   }
 
   .chapter-tick {
     position: absolute;
-    top: 1px;
-    bottom: 1px;
-    width: 2px;
-    transform: translateX(-1px);
-    border-radius: 1px;
-    background: rgba(244, 241, 250, 0.72);
-    box-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    translate: -1.5px 0;
+    background: rgba(11, 11, 15, 0.6);
   }
 
-  .scrubber,
-  .vol-slider {
-    accent-color: var(--white);
-    cursor: pointer;
-  }
-
+  /* the played part white over a translucent track, the needle a white tick at its end */
   .scrubber {
-    position: relative;
-    z-index: 1;
+    appearance: none;
+    position: absolute;
+    inset: 0;
     width: 100%;
-    height: 6px;
+    height: 10px;
     margin: 0;
+    border-radius: 5px;
+    background: linear-gradient(
+      to right,
+      var(--white) calc(var(--played) * 100%),
+      rgba(244, 241, 250, 0.35) calc(var(--played) * 100%)
+    );
+    cursor: pointer;
+    outline: none;
+  }
+
+  .scrubber::-webkit-slider-thumb {
+    appearance: none;
+    width: 3px;
+    height: 22px;
+    border-radius: 1.5px;
+    background: var(--white);
+  }
+
+  .scrubber:focus-visible::-webkit-slider-thumb {
+    width: 6px;
+    height: 30px;
+  }
+
+  .times {
+    position: relative;
+    height: 36px;
+    font-size: var(--type-caption);
+    font-weight: 600;
+    color: var(--white);
+  }
+
+  /* under the needle, kept inside the bar's ends */
+  .time-now {
+    position: absolute;
+    left: clamp(0px, calc(var(--played) * 100% - 1.2em), calc(100% - 12em));
+    display: flex;
+    gap: var(--s16);
+    white-space: nowrap;
+  }
+
+  .time-end {
+    position: absolute;
+    right: 0;
+  }
+
+  .chapter-now {
+    max-width: 8em;
+    font-weight: 400;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .vol-slider {
     width: 82px;
+    accent-color: var(--white);
+    cursor: pointer;
   }
 
   .controls-row {
@@ -1837,15 +1835,5 @@
     font-weight: 600;
     margin-left: 4px;
     letter-spacing: 0.02em;
-  }
-
-  .shortcut-strip {
-    font-size: 11.5px;
-    color: var(--text-muted);
-    opacity: 0.78;
-    letter-spacing: 0.01em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>
