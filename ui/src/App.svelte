@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
-  import { translate } from './lib/i18n.ts';
+  import { loadCatalog, translate } from './lib/i18n.ts';
   import { attachSpatialNavigation, forgetFocus, rememberFocus, restoreFocus } from './lib/focus.ts';
   import type {
     BootstrapResponse,
@@ -52,7 +52,9 @@
     try {
       const data = await api.bootstrap();
       bootstrap = data;
-      lang = data.language === 'fr' ? 'fr' : 'en';
+      const next = data.language === 'fr' ? 'fr' : 'en';
+      await loadCatalog(next);
+      lang = next;
       document.documentElement.lang = lang;
     } catch {
       // Keep running with defaults if bootstrap fails transiently
@@ -60,6 +62,7 @@
   }
 
   async function changeLang(next: Lang) {
+    await loadCatalog(next);
     lang = next;
     document.documentElement.lang = next;
     try {

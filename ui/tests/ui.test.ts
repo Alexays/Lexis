@@ -20,7 +20,10 @@ import {
   formatTimecode,
   mediaBadges,
 } from '../src/lib/format.ts';
-import { CATALOG, translate } from '../src/lib/i18n.ts';
+import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
+
+await loadCatalog('fr');
+const fr = CATALOG.fr ?? {};
 import {
   applyCueTimingOffset,
   clampSubtitleOffset,
@@ -39,11 +42,11 @@ import {
 describe('i18n EN/FR catalog parity', () => {
   it('has identical key sets in English and French with non-empty values', () => {
     const enKeys = Object.keys(CATALOG.en).sort();
-    const frKeys = Object.keys(CATALOG.fr).sort();
+    const frKeys = Object.keys(fr).sort();
     assert.deepEqual(enKeys, frKeys);
     for (const key of enKeys) {
       assert.ok(CATALOG.en[key].trim().length > 0, `empty en value for ${key}`);
-      assert.ok(CATALOG.fr[key].trim().length > 0, `empty fr value for ${key}`);
+      assert.ok(fr[key].trim().length > 0, `empty fr value for ${key}`);
     }
   });
 
