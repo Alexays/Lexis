@@ -6,7 +6,6 @@ import type {
   SearchReason,
   TitleEvidence,
   TitleMedia,
-  TonightCard,
 } from './types.ts';
 
 export function formatDuration(secs: number, lang: Lang): string {
@@ -52,16 +51,6 @@ export function formatRelativeTime(unixSecs: number | null, lang: Lang, nowSecs 
   if (diff < 3600) return translate(lang, 'fmt.minutesAgo', { n: Math.floor(diff / 60) });
   if (diff < 86400) return translate(lang, 'fmt.hoursAgo', { n: Math.floor(diff / 3600) });
   return translate(lang, 'fmt.daysAgo', { n: Math.floor(diff / 86400) });
-}
-
-export function formatEndsAt(runtimeSecs: number, lang: Lang): string {
-  if (!runtimeSecs || runtimeSecs <= 0) return '';
-  const end = new Date(Date.now() + runtimeSecs * 1000);
-  const formatted = end.toLocaleTimeString(lang === 'fr' ? 'fr-FR' : 'en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  return translate(lang, 'tonight.endsAt', { time: formatted });
 }
 
 export function mediaBadges(media: TitleMedia | null): string[] {
@@ -246,32 +235,6 @@ export function formatSearchReason(reason: SearchReason, lang: Lang): string {
       return translate(lang, 'search.inEpisode', { episode: label });
     }
   }
-}
-
-export function formatTonightReason(card: TonightCard, lang: Lang): string {
-  if (card.resume_file_id != null && card.resume_position_secs > 0) {
-    if (card.resume_season != null && card.resume_episode != null) {
-      return translate(lang, 'tonight.reasonEpisode', {
-        code: formatEpisodeCode(card.resume_season, card.resume_episode, lang),
-      });
-    }
-    return translate(lang, 'tonight.reasonResume', {
-      time: formatTimecode(card.resume_position_secs),
-    });
-  }
-  if (card.role === 'gamble') {
-    return translate(lang, 'tonight.reasonGamble');
-  }
-  if (card.role === 'familiar' && card.last_watched_at > 0) {
-    const year = new Date(card.last_watched_at * 1000).getFullYear();
-    return card.plays > 1
-      ? translate(lang, 'tonight.reasonFamiliar', { count: card.plays, year })
-      : translate(lang, 'tonight.reasonFamiliarOnce', { year });
-  }
-  if (card.seed) {
-    return translate(lang, 'tonight.reasonSeed', { title: card.seed });
-  }
-  return '';
 }
 
 export function formatEpisodeLabel(ep: EpisodeRef, lang: Lang): string {

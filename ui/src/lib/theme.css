@@ -209,7 +209,6 @@ img {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--s8);
   gap: var(--s16);
   min-height: calc(34px + 2 * 16px);
   padding: 16px 32px;

@@ -6,11 +6,7 @@ import type {
   AskResult,
   BootstrapResponse,
   DetailResponse,
-  Duel,
-  DuoResponse,
   EpisodeRef,
-  EveningState,
-  Guest,
   HomeReason,
   HomeResponse,
   HostPrefs,
@@ -29,7 +25,6 @@ import type {
   StepAsideReach,
   TasteResponse,
   TitleItem,
-  TonightResponse,
   TonightTrio,
 } from './types.ts';
 
@@ -171,10 +166,6 @@ export function createApiClient(config: ApiClientConfig) {
   }
 
   return {
-    getToken: () => token,
-    setToken: (next: string) => {
-      token = next;
-    },
     artworkUrl: (kind: ArtworkKind, id: number) => buildArtworkUrl(kind, id, token, apiBase),
     subtitleUrl: (url: string) => buildSubtitleUrl(url, token, apiBase),
     mediaUrl: (play: Pick<PlayResponse, 'url' | 'is_stitch_source'>) =>
@@ -182,11 +173,6 @@ export function createApiClient(config: ApiClientConfig) {
 
     bootstrap: () => request<BootstrapResponse>('GET', '/api/bootstrap'),
 
-    getPrefs: () =>
-      request<{ prefs: HostPrefs; step_aside_reach: StepAsideReach; tonight_passes: number }>(
-        'GET',
-        '/api/prefs',
-      ),
     patchPrefs: (
       patch: Partial<HostPrefs> & {
         language?: Lang;
@@ -212,59 +198,9 @@ export function createApiClient(config: ApiClientConfig) {
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
-    tonight: () => request<TonightResponse>('GET', `/api/tonight?tz=${localTzOffsetSecs()}`),
-    setEvening: (params: {
-      together: boolean;
-      window_minutes?: number | null;
-      mood?: string | null;
-      guest_id?: number | null;
-    }) =>
-      request<{ trio: TonightTrio | null; evening: EveningState | null }>(
-        'POST',
-        '/api/tonight/evening',
-        { ...params, tz_offset_secs: localTzOffsetSecs() },
-      ),
     deferTonight: (titleId: number) =>
       request<{ trio: TonightTrio | null }>('POST', '/api/tonight/defer', {
         title_id: titleId,
-        tz_offset_secs: localTzOffsetSecs(),
-      }),
-    queueTonight: (titleId: number) =>
-      request<{ ok: boolean }>('POST', '/api/tonight/queue', { title_id: titleId }),
-    tonightDuel: (exclude: number[] = []) =>
-      request<{ duel: Duel | null }>('POST', '/api/tonight/duel', {
-        exclude,
-        tz_offset_secs: localTzOffsetSecs(),
-      }),
-    tonightChoose: (winner: number, loser: number) =>
-      request<{ ok: boolean }>('POST', '/api/tonight/choose', {
-        winner,
-        loser,
-        tz_offset_secs: localTzOffsetSecs(),
-      }),
-
-    duo: (guestId?: number | null) => {
-      const qs = new URLSearchParams({ tz: String(localTzOffsetSecs()) });
-      if (guestId != null) qs.set('guest_id', String(guestId));
-      return request<DuoResponse>('GET', `/api/duo?${qs.toString()}`);
-    },
-    duoAddGuest: (name: string) =>
-      request<Guest>('POST', '/api/duo', { action: 'add_guest', name }),
-    duoRemoveGuest: (id: number) =>
-      request<{ ok: boolean }>('POST', '/api/duo', { action: 'remove_guest', id }),
-    duoVote: (titleId: number, liked: boolean, guestId?: number | null) =>
-      request<{ ok: boolean }>('POST', '/api/duo', {
-        action: 'vote',
-        guest_id: guestId ?? null,
-        title_id: titleId,
-        liked,
-      }),
-    duoRank: (liked: number[], disliked: number[], guestId?: number | null) =>
-      request<{ items: TitleItem[] }>('POST', '/api/duo', {
-        action: 'rank',
-        guest_id: guestId ?? null,
-        liked,
-        disliked,
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
@@ -290,8 +226,6 @@ export function createApiClient(config: ApiClientConfig) {
     },
 
     detail: (titleId: number) => request<DetailResponse>('GET', `/api/detail/${titleId}`),
-    detailMore: (titleId: number, rail: 'similar' | 'genre' | 'cast' | 'saga') =>
-      request<{ items: TitleItem[] }>('GET', `/api/detail/${titleId}/more?rail=${rail}`),
     episodes: (titleId: number) =>
       request<{ episodes: EpisodeRef[]; up_next: EpisodeRef | null }>(
         'GET',
@@ -365,10 +299,6 @@ export function createApiClient(config: ApiClientConfig) {
       request<RecoStats>('GET', `/api/stats?days=${days}&tz=${localTzOffsetSecs()}`),
     recordLaunch: (titleId: number, surface: LaunchSurface) =>
       request<{ ok: boolean }>('POST', '/api/stats/launch', { title_id: titleId, surface }),
-    recordInterest: (
-      titleId: number,
-      kind: 'detail_dwell' | 'trailer' | 'watchlist' | 'chosen',
-    ) => request<{ ok: boolean }>('POST', '/api/stats/interest', { title_id: titleId, kind }),
 
     sources: () => request<SourcesResponse>('GET', '/api/sources'),
     addLocalSource: (root: string, scan = true) =>
