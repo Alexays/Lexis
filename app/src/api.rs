@@ -1,9 +1,7 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
-use crate::media_bridge::{
-    self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles,
-};
+use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles};
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark};
@@ -152,6 +150,7 @@ pub fn dispatch(
 
         ("GET", ["api", "sources"]) => handle_sources_get(ctx),
         ("POST", ["api", "sources", "local"]) => handle_sources_local(ctx, body),
+        ("POST", ["api", "sources", "jellyfin"]) => handle_sources_jellyfin(ctx, body),
         ("POST", ["api", "sources", "add"]) => handle_sources_add(ctx, body),
         ("POST", ["api", "sources", "plex", "pin"]) => handle_plex_pin(ctx),
         ("POST", ["api", "sources", "plex", "poll"]) => handle_plex_poll(ctx, body),
@@ -437,10 +436,7 @@ fn handle_tonight_choose(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    match ctx
-        .core
-        .choose(req.winner, req.loser, req.tz_offset_secs)
-    {
+    match ctx.core.choose(req.winner, req.loser, req.tz_offset_secs) {
         Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
         Err(e) => ApiResponse::core_err(e),
     }
@@ -556,11 +552,7 @@ fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> Api
         .get("kind")
         .and_then(|k| parse_media_kind(k))
         .unwrap_or(ApiMediaKind::Movie);
-    let sort = match query
-        .get("sort")
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
+    let sort = match query.get("sort").map(|s| s.to_ascii_lowercase()).as_deref() {
         Some("year") => LibrarySort::Year,
         Some("recently_added" | "recent") => LibrarySort::RecentlyAdded,
         _ => LibrarySort::Name,
@@ -583,10 +575,7 @@ fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> Api
         Ok(t) => t,
         Err(e) => return ApiResponse::core_err(e),
     };
-    let letters = ctx
-        .core
-        .library_letters(kind, filter())
-        .unwrap_or_default();
+    let letters = ctx.core.library_letters(kind, filter()).unwrap_or_default();
     let facets = ctx.core.library_facets(kind).ok();
 
     ApiResponse::ok(&json!({
@@ -608,7 +597,9 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     };
     let item = match ctx.core.title_item(title_id) {
         Ok(Some(item)) => item,
-        Ok(None) => return ApiResponse::err(404, "not_found", format!("title {title_id} not found")),
+        Ok(None) => {
+            return ApiResponse::err(404, "not_found", format!("title {title_id} not found"));
+        }
         Err(e) => return ApiResponse::core_err(e),
     };
     let detail = match ctx.core.title_detail(title_id) {
@@ -653,7 +644,11 @@ fn handle_detail_more(
         Ok(id) => id,
         Err(resp) => return resp,
     };
-    let rail = query.get("rail").or_else(|| query.get("kind")).map(String::as_str).unwrap_or("similar");
+    let rail = query
+        .get("rail")
+        .or_else(|| query.get("kind"))
+        .map(String::as_str)
+        .unwrap_or("similar");
     let media_kind = query
         .get("media_kind")
         .and_then(|k| parse_media_kind(k))
@@ -947,6 +942,45 @@ fn handle_sources_local(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let mut values = HashMap::new();
     values.insert("root".to_string(), req.root);
     let id = match ctx.core.add_source("local".to_string(), values) {
+        Ok(id) => id,
+        Err(e) => return ApiResponse::core_err(e),
+    };
+    if req.scan {
+        spawn_background_scan(Arc::clone(&ctx.core), false);
+    }
+    ApiResponse::ok(&json!({
+        "id": id,
+        "sources": ctx.core.list_sources(),
+    }))
+}
+
+/// `api_key`, when given, signs in in place of `password`.
+#[derive(Deserialize)]
+struct AddJellyfinRequest {
+    server_url: String,
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    scan: bool,
+}
+
+fn handle_sources_jellyfin(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
+    let req: AddJellyfinRequest = match parse_body(body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let id = match ctx.core.add_jellyfin_source(
+        req.server_url,
+        req.username,
+        req.password,
+        req.api_key,
+        req.name,
+    ) {
         Ok(id) => id,
         Err(e) => return ApiResponse::core_err(e),
     };
@@ -1413,30 +1447,29 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 
     let item = ctx.core.title_item(title_id).ok().flatten();
     let detail = ctx.core.title_detail(title_id).ok();
-    let episode_match: Option<EpisodeRef> = if item
-        .as_ref()
-        .is_some_and(|i| i.kind == ApiMediaKind::Show)
-    {
-        ctx.core
-            .episodes(title_id)
-            .ok()
-            .and_then(|eps| eps.into_iter().find(|e| e.file_id == file_id))
-    } else {
-        None
-    };
+    let episode_match: Option<EpisodeRef> =
+        if item.as_ref().is_some_and(|i| i.kind == ApiMediaKind::Show) {
+            ctx.core
+                .episodes(title_id)
+                .ok()
+                .and_then(|eps| eps.into_iter().find(|e| e.file_id == file_id))
+        } else {
+            None
+        };
 
     let title = item
         .as_ref()
         .map(|i| i.name.clone())
         .unwrap_or_else(|| format!("Title {title_id}"));
-    let subtitle = episode_match.as_ref().map(|ep| {
-        match (ep.season, ep.episode, ep.title.is_empty()) {
-            (Some(s), Some(e), false) => format!("S{s:02}E{e:02} - {}", ep.title),
-            (Some(s), Some(e), true) => format!("S{s:02}E{e:02}"),
-            (_, _, false) => ep.title.clone(),
-            _ => String::new(),
-        }
-    });
+    let subtitle =
+        episode_match
+            .as_ref()
+            .map(|ep| match (ep.season, ep.episode, ep.title.is_empty()) {
+                (Some(s), Some(e), false) => format!("S{s:02}E{e:02} - {}", ep.title),
+                (Some(s), Some(e), true) => format!("S{s:02}E{e:02}"),
+                (_, _, false) => ep.title.clone(),
+                _ => String::new(),
+            });
 
     let (duration_secs, resume_secs) = if let Some(ep) = &episode_match {
         let dur = if ep.resume_duration_secs > 0.0 {
