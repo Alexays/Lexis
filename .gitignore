@@ -21,3 +21,7 @@ __pycache__/
 
 # the film lists the Prisme banks were trained on: personal, kept local
 /player/Tools/prisme/**/films.txt
+
+# Svelte 5 frontend dependencies and build output
+/ui/node_modules/
+/ui/dist/
