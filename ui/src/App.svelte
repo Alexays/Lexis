@@ -110,7 +110,7 @@
     pushRoute({ name: 'row', title, reason });
   }
 
-  async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface) {
+  async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, fromStart = false) {
     playErrorToast = '';
     if (!playSession) {
       rememberFocus('player');
@@ -120,7 +120,7 @@
     }
     try {
       const res = await api.play({ titleId, fileId });
-      playSession = res;
+      playSession = fromStart ? { ...res, resume_ms: 0 } : res;
     } catch (err) {
       playErrorToast = err instanceof Error ? err.message : String(err);
     }

@@ -105,6 +105,10 @@
   });
 
   let filtered = $derived(genre !== null || unwatched || uhd);
+  let genreLabel = $derived(genre ?? translate(lang, 'library.genre'));
+  let sortLabel = $derived(
+    translate(lang, 'library.sortBy', { order: translate(lang, `library.sort.${sort}.inline`) }),
+  );
 </script>
 
 <div class="library-screen">
@@ -137,22 +141,27 @@
     <button type="button" class="chip pill" class:active={uhd} onclick={() => (uhd = !uhd)}>
       {translate(lang, 'library.uhd')}
     </button>
+    {#snippet pill(label: string)}
+      {label}
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
+    {/snippet}
     <Menu
-      label={genre ?? translate(lang, 'library.genre')}
-      selected={genre !== null}
-      options={[
-        { value: '', label: translate(lang, 'library.allGenres') },
-        ...genres.map((g) => ({ value: g, label: g })),
+      label={genreLabel}
+      trigger={genre === null ? 'chip pill' : 'chip pill active'}
+      items={[
+        { label: translate(lang, 'library.allGenres'), checked: genre === null, run: () => (genre = null) },
+        ...genres.map((g) => ({ label: g, checked: g === genre, run: () => (genre = g) })),
       ]}
-      current={genre ?? ''}
-      onPick={(g) => (genre = g === '' ? null : g)}
-    />
+    >
+      {@render pill(genreLabel)}
+    </Menu>
     <Menu
-      label={translate(lang, 'library.sortBy', { order: translate(lang, `library.sort.${sort}.inline`) })}
-      options={SORTS.map((s) => ({ value: s, label: translate(lang, `library.sort.${s}`) }))}
-      current={sort}
-      onPick={(s) => (sort = s)}
-    />
+      label={sortLabel}
+      trigger="chip pill"
+      items={SORTS.map((s) => ({ label: translate(lang, `library.sort.${s}`), checked: s === sort, run: () => (sort = s) }))}
+    >
+      {@render pill(sortLabel)}
+    </Menu>
   </div>
 
   {#if total === null}
@@ -224,6 +233,16 @@
   .pills :global(.pill) {
     padding: 16px 32px;
     font-weight: 600;
+  }
+
+  .pills svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
 
   /* eight columns beside the index's column and the air before it */

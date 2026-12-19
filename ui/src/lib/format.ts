@@ -280,10 +280,12 @@ export function formatEpisodeLabel(ep: EpisodeRef, lang: Lang): string {
   return ep.title || code || ep.name;
 }
 
-export function formatFileSize(bytes: number): string {
+// In decimal units and the app's language, as the system's file sizes: "29.8 MB", "14,1 Go".
+export function formatFileSize(bytes: number, lang: Lang): string {
   if (!bytes || bytes <= 0) return '';
-  const gb = bytes / (1024 * 1024 * 1024);
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  const mb = bytes / (1024 * 1024);
-  return `${Math.round(mb)} MB`;
+  const units = ['kilobyte', 'megabyte', 'gigabyte', 'terabyte'];
+  const step = Math.min(units.length, Math.max(1, Math.floor(Math.log10(bytes) / 3)));
+  return new Intl.NumberFormat(lang, { style: 'unit', unit: units[step - 1], maximumFractionDigits: 1 }).format(
+    bytes / 1000 ** step,
+  );
 }

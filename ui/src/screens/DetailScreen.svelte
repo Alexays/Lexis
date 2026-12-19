@@ -1,105 +1,92 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
-  import {
-    formatDuration,
-    formatEpisodeCode,
-    formatEvidence,
-    formatFileSize,
-    formatTimecode,
-    mediaBadges,
-  } from '../lib/format.ts';
+  import { restoreFocus } from '../lib/focus.ts';
+  import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type {
-    ApiVerdict,
-    DetailResponse,
-    EpisodeRef,
-    Lang,
-    LaunchSurface,
-  } from '../lib/types.ts';
-  import Badges from '../components/Badges.svelte';
-  import PosterRow from '../components/PosterRow.svelte';
+  import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleMedia } from '../lib/types.ts';
+  import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import PosterCard from '../components/PosterCard.svelte';
 
   interface Props {
     lang: Lang;
     titleId: number;
     originSurface?: LaunchSurface;
-    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
+    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, fromStart?: boolean) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personId: number | undefined, personName: string) => void;
   }
 
   let { lang, titleId, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
 
+  type Section = 'episodes' | 'cast' | 'similar' | 'info';
+
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
   let loading = $state(true);
   let error = $state('');
   let backdropFailed = $state(false);
-  let selectedSeason = $state<number | null>(null);
+  let pickedSeason = $state<number | null>(null);
+  let chosenFile = $state<number | null>(null);
+  let chosen = $state<Section | null>(null);
+  let deferred = $state(false);
+  let reader = $state<HTMLDialogElement>();
 
   async function loadDetail(id: number) {
     loading = true;
     error = '';
     backdropFailed = false;
+    pickedSeason = null;
+    chosenFile = null;
+    chosen = null;
+    deferred = false;
     try {
       const res = await api.detail(id);
-      data = res;
-      if (res.item.kind === 'show') {
-        episodes = res.episodes;
-        if (episodes.length === 0) {
-          const epRes = await api.episodes(id).catch(() => null);
-          if (epRes) episodes = epRes.episodes;
-        }
-        const seasons = Array.from(
-          new Set(episodes.map((e) => e.season ?? 0)),
-        ).sort((a, b) => a - b);
-        const upNextSeason = res.up_next?.season;
-        selectedSeason =
-          upNextSeason !== undefined && upNextSeason !== null
-            ? upNextSeason
-            : (seasons.find((s) => s > 0) ?? seasons[0] ?? null);
-      } else {
-        episodes = [];
-        selectedSeason = null;
+      episodes = res.episodes;
+      if (res.item.kind === 'show' && episodes.length === 0) {
+        episodes = (await api.episodes(id).catch(() => null))?.episodes ?? [];
       }
+      data = res;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       data = null;
     } finally {
       loading = false;
     }
+    await tick();
+    restoreFocus(`detail:${id}`);
+    // a title opened lands the remote on its first action, as the tvOS page does
+    if (!document.querySelector('.detail-screen')?.contains(document.activeElement)) {
+      document.querySelector<HTMLElement>('.detail-screen .actions button')?.focus();
+    }
   }
 
-  async function setVerdict(v: ApiVerdict | null) {
+  // Each write is shown at once and taken back if the core refuses it.
+  async function write(patch: Partial<DetailResponse['detail']>, send: () => Promise<unknown>) {
+    if (!data) return;
+    const before = data.detail;
+    data.detail = { ...before, ...patch };
+    try {
+      await send();
+    } catch {
+      if (data) data.detail = before;
+    }
+  }
+
+  function setVerdict(v: ApiVerdict) {
     if (!data) return;
     const next = data.detail.verdict === v ? null : v;
-    try {
-      await api.setVerdict(data.item.id, next);
-      data = { ...data, detail: { ...data.detail, verdict: next } };
-    } catch {
-      // Ignore
-    }
+    const id = data.item.id;
+    void write({ verdict: next }, () => api.setVerdict(id, next));
   }
 
-  async function toggleWatchlist() {
-    if (!data) return;
-    const next = !data.detail.in_watchlist;
+  async function setAside() {
+    if (!data || deferred) return;
     try {
-      await api.setWatchlist(data.item.id, next);
-      data = { ...data, detail: { ...data.detail, in_watchlist: next } };
+      await api.deferTonight(data.item.id);
+      deferred = true;
     } catch {
-      // Ignore
-    }
-  }
-
-  async function toggleWatched() {
-    if (!data) return;
-    const next = !data.detail.watched;
-    try {
-      await api.markWatched(data.item.id, next);
-      data = { ...data, detail: { ...data.detail, watched: next } };
-    } catch {
-      // Ignore
+      // nothing to set aside tonight: the item stays as it was
     }
   }
 
@@ -107,357 +94,416 @@
     void loadDetail(titleId);
   });
 
-  let seasons = $derived.by(() =>
-    Array.from(new Set(episodes.map((e) => e.season ?? 0))).sort((a, b) => a - b),
+  let seasons = $derived(Array.from(new Set(episodes.map((e) => e.season ?? 0))).sort((a, b) => (a || 1e9) - (b || 1e9)));
+  let shownSeason = $derived(pickedSeason ?? data?.up_next?.season ?? seasons[0] ?? 0);
+  let seasonEpisodes = $derived(episodes.filter((e) => (e.season ?? 0) === shownSeason));
+
+  let upNext = $derived(data?.up_next ?? null);
+  let startFile = $derived(
+    data ? (upNext?.file_id ?? chosenFile ?? data.detail.resume_file_id ?? data.item.first_file_id ?? null) : null,
+  );
+  let resumeAt = $derived(upNext ? upNext.resume_position_secs : (data?.detail.resume_position_secs ?? 0));
+  let resumeOf = $derived(upNext ? upNext.resume_duration_secs : (data?.detail.resume_duration_secs ?? 0));
+  let resuming = $derived(resumeAt > 0 && (upNext !== null || chosenFile === null || chosenFile === data?.detail.resume_file_id));
+  let code = $derived(upNext ? formatEpisodeCode(upNext.season, upNext.episode, lang) : '');
+  let playLabel = $derived(
+    resuming
+      ? code
+        ? translate(lang, 'detail.resumeEpisode', { episode: code })
+        : translate(lang, 'detail.resume')
+      : code
+        ? translate(lang, 'detail.playEpisode', { episode: code })
+        : translate(lang, 'detail.play'),
   );
 
-  let visibleEpisodes = $derived(
-    selectedSeason === null
-      ? episodes
-      : episodes.filter((e) => (e.season ?? 0) === selectedSeason),
-  );
-
-  let badges = $derived(mediaBadges(data?.detail.media ?? null));
-  let evidenceLine = $derived(formatEvidence(data?.evidence ?? null, lang));
-  let runtimeLabel = $derived(data ? formatDuration(data.detail.runtime_secs, lang) : '');
-
-  let primaryPlayLabel = $derived.by(() => {
-    if (!data) return translate(lang, 'detail.play');
-    if (data.item.kind === 'show' && data.up_next) {
-      const code = formatEpisodeCode(data.up_next.season, data.up_next.episode, lang);
-      if (data.up_next.resume_position_secs > 0) {
-        return translate(lang, 'detail.resumeEpisode', {
-          episode: code,
-          time: formatTimecode(data.up_next.resume_position_secs),
-        });
-      }
-      return code ? translate(lang, 'detail.playEpisode', { episode: code }) : translate(lang, 'detail.play');
-    }
-    if (data.detail.resume_file_id && data.detail.resume_position_secs > 0) {
-      return translate(lang, 'detail.resume', {
-        time: formatTimecode(data.detail.resume_position_secs),
-      });
-    }
-    return translate(lang, 'detail.play');
+  // Genre, year, length and who directed it on one line; a show counts its seasons instead of a length.
+  let metaLine = $derived.by(() => {
+    if (!data) return '';
+    const d = data.detail;
+    const realSeasons = seasons.filter((s) => s > 0).length;
+    return [
+      d.genres.slice(0, 2).join(', '),
+      data.item.year,
+      data.item.kind === 'movie' && d.runtime_secs > 0 ? formatDuration(d.runtime_secs, lang) : '',
+      data.item.kind === 'show' && realSeasons > 1 ? translate(lang, 'detail.seasonCount', { n: realSeasons }) : '',
+      d.directors[0]?.name,
+    ]
+      .filter(Boolean)
+      .join('  ·  ');
   });
 
-  let castAndCrew = $derived.by(() => {
+  let shownMedia = $derived.by((): TitleMedia | null => {
+    if (!data) return null;
+    return data.detail.versions.find((v) => v.file_id === chosenFile)?.media ?? data.detail.media;
+  });
+
+  let people = $derived.by(() => {
     if (!data) return [];
-    const list: { person_id: number; name: string; role: string }[] = [];
-    for (const d of data.detail.directors) {
-      list.push({ person_id: d.person_id, name: d.name, role: translate(lang, 'detail.roleDirector') });
+    const d = data.detail;
+    const seen = new Set<string>();
+    return [
+      ...d.directors.map((p) => ({ ...p, character: translate(lang, 'detail.roleDirector') })),
+      ...d.cast,
+      ...d.writers.map((p) => ({ ...p, character: translate(lang, 'detail.roleWriter') })),
+      ...d.composers.map((p) => ({ ...p, character: translate(lang, 'detail.roleComposer') })),
+    ]
+      .filter((p) => !seen.has(p.name) && seen.add(p.name))
+      .slice(0, 20);
+  });
+
+  let sections = $derived.by((): Section[] => {
+    if (!data) return [];
+    const out: Section[] = data.item.kind === 'show' && episodes.length > 0 ? ['episodes'] : [];
+    if (people.length > 0) out.push('cast');
+    if (data.similar.length > 0) out.push('similar');
+    out.push('info');
+    return out;
+  });
+  let shown = $derived(chosen && sections.includes(chosen) ? chosen : sections[0]);
+
+  const SECTION_LABEL: Record<Section, string> = {
+    episodes: 'detail.sectionEpisodes',
+    cast: 'detail.sectionCast',
+    similar: 'detail.sectionSimilar',
+    info: 'detail.sectionInfo',
+  };
+
+  // The details section in reading order: the people, the reception, then what the file holds.
+  let facts = $derived.by(() => {
+    if (!data) return [];
+    const d = data.detail;
+    const out: { label: string; value: string; source?: string }[] = [];
+    const names = (list: { name: string }[]) => list.map((p) => p.name).join(', ');
+    const fact = (key: string, value: string, source?: string) => {
+      if (value) out.push({ label: translate(lang, key), value, source });
+    };
+    fact('detail.directedBy', names(d.directors));
+    fact('detail.writing', names(d.writers));
+    fact('detail.music', names(d.composers));
+    for (const [key, score] of [
+      ['detail.critics', d.critics],
+      ['detail.audience', d.audience],
+    ] as const) {
+      if (score?.source === 'imdb' || score?.source === 'themoviedb') {
+        fact(key, `${score.value.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/10`, score.source === 'imdb' ? 'IMDb' : 'TMDB');
+      } else if (score?.source === 'rottentomatoes') {
+        fact(key, `${Math.round(score.value * 10)}%`, 'Rotten Tomatoes');
+      }
     }
-    for (const c of data.detail.cast.slice(0, 14)) {
-      list.push({ person_id: c.person_id, name: c.name, role: c.character });
+    if (d.watched && d.plays > 1) fact('detail.seen', translate(lang, 'detail.seenCount', { count: d.plays }));
+    const m = shownMedia;
+    if (m) {
+      fact('detail.video', mediaBadges(m).filter((b) => b !== 'Atmos' && !/^\d\.\d$/.test(b)).join(', '));
+      const layout = m.audio_channels === 1 ? 'Mono' : m.audio_channels === 2 ? 'Stereo' : m.audio_channels > 2 ? `${m.audio_channels - 1}.1` : '';
+      fact('detail.sound', [m.atmos ? 'Dolby Atmos' : '', [m.audio_codec.toUpperCase(), layout].filter(Boolean).join(' ')].filter(Boolean).join('  ·  '));
+      const language = new Intl.DisplayNames(lang, { type: 'language' });
+      const languages = (codes: string[]) =>
+        codes
+          .filter((c) => c !== 'mul')
+          .map((c) => {
+            try {
+              return language.of(c) ?? c;
+            } catch {
+              return c;
+            }
+          })
+          .join(', ');
+      fact('detail.languages', languages(m.audio_languages));
+      fact('detail.subtitles', languages(m.subtitle_languages));
     }
-    for (const w of data.detail.writers.slice(0, 3)) {
-      list.push({ person_id: w.person_id, name: w.name, role: translate(lang, 'detail.roleWriter') });
+    if (d.versions.length > 1) {
+      fact('detail.versions', d.versions.map((v) => versionLabel(v)).join('\n'));
+    } else {
+      fact('detail.size', formatFileSize(d.versions[0]?.size_bytes ?? 0, lang));
     }
-    for (const m of data.detail.composers.slice(0, 2)) {
-      list.push({ person_id: m.person_id, name: m.name, role: translate(lang, 'detail.roleComposer') });
+    return out;
+  });
+
+  function versionLabel(v: DetailResponse['detail']['versions'][number]): string {
+    return [v.edition, ...mediaBadges(v.media), formatFileSize(v.size_bytes, lang), v.runtime_secs > 0 ? formatDuration(v.runtime_secs, lang) : '']
+      .filter(Boolean)
+      .join('  ·  ');
+  }
+
+  // Everything not done every time: the start of a title left off, the copy to play, the verdict, tonight.
+  let moreItems = $derived.by((): MenuItem[] => {
+    if (!data) return [];
+    const d = data.detail;
+    const id = data.item.id;
+    const items: MenuItem[] = [];
+    if (resuming && startFile !== null) {
+      const file = startFile;
+      items.push({ label: translate(lang, 'detail.playFromStart'), run: () => onPlay(id, file, playSurface, true) });
     }
-    return list;
+    if (d.versions.length > 1 && !upNext) {
+      items.push({ label: translate(lang, 'detail.versions') });
+      const current = chosenFile ?? d.resume_file_id ?? data.item.first_file_id;
+      for (const v of d.versions) {
+        items.push({ label: versionLabel(v), checked: v.file_id === current, run: () => (chosenFile = v.file_id) });
+      }
+    }
+    items.push({ label: translate(lang, 'detail.groupVerdict') });
+    for (const [v, key] of [
+      ['loved', 'detail.love'],
+      ['up', 'detail.like'],
+      ['down', 'detail.dislike'],
+    ] as const) {
+      items.push({ label: translate(lang, key), checked: d.verdict === v, run: () => setVerdict(v) });
+    }
+    items.push({
+      label: translate(lang, deferred ? 'detail.deferred' : 'tonight.notTonight'),
+      checked: deferred,
+      run: setAside,
+    });
+    return items;
   });
 
   let playSurface = $derived<LaunchSurface>(originSurface ?? { surface: 'detail' });
+
+  // A season opens on the episode up next, at the rail's start.
+  let episodeRail = $state<HTMLElement>();
+  $effect(() => {
+    void shownSeason;
+    const card = episodeRail?.querySelector<HTMLElement>('[data-up-next]');
+    const first = episodeRail?.firstElementChild as HTMLElement | null | undefined;
+    if (episodeRail && first) episodeRail.scrollLeft = card ? card.offsetLeft - first.offsetLeft : 0;
+  });
+
+  // The marks of the copy that would play: its definition, its range, its sound.
+  let marks = $derived.by(() => {
+    const m = shownMedia;
+    if (!m) return [];
+    const res = m.video_resolution.toLowerCase();
+    return [
+      res === '' ? '' : res === '4k' || res === '2160' ? '4K' : res === 'sd' ? 'SD' : 'HD',
+      m.dynamic_range === 'dolby_vision' ? 'Dolby Vision' : m.dynamic_range ? 'HDR' : '',
+      m.atmos ? 'Atmos' : m.audio_channels > 2 ? `${m.audio_channels - 1}.1` : '',
+    ].filter(Boolean);
+  });
 </script>
 
+{#snippet glyph(name: 'play' | 'plus' | 'check' | 'eye' | 'eye-fill' | 'more')}
+  <svg viewBox="0 0 28 28" aria-hidden="true" class={`g-${name}`}>
+    {#if name === 'play'}<path d="M8 4.5v19l15-9.5z" />
+    {:else if name === 'plus'}<path d="M14 5v18M5 14h18" />
+    {:else if name === 'check'}<path d="M5 14.5l6 6L23 8" />
+    {:else if name === 'more'}<circle cx="6" cy="14" r="2.3" /><circle cx="14" cy="14" r="2.3" /><circle cx="22" cy="14" r="2.3" />
+    {:else}<path d="M2 14s4.5-8.5 12-8.5S26 14 26 14s-4.5 8.5-12 8.5S2 14 2 14z" /><circle cx="14" cy="14" r="4" />
+    {/if}
+  </svg>
+{/snippet}
+
 <div class="detail-screen">
-  {#if loading}
-    <div class="center-state">
-      <p class="t-label">{translate(lang, 'common.loading')}</p>
-    </div>
-  {:else if error || !data}
-    <div class="center-state">
-      <h1 class="t-title">{error || translate(lang, 'common.empty')}</h1>
-      <button type="button" class="btn" onclick={() => loadDetail(titleId)}>
-        {translate(lang, 'common.retry')}
-      </button>
-    </div>
-  {:else}
-    <!-- Backdrop hero -->
-    <section class="hero">
-      <div class="backdrop" aria-hidden="true">
-        {#if !backdropFailed}
-          <img
-            src={api.artworkUrl('backdrop', data.item.id)}
-            alt=""
-            onerror={() => (backdropFailed = true)}
-          />
-        {/if}
-        <div class="scrim"></div>
+  <div class="column">
+    <h1 class="t-display title" class:wrapped={(data?.item.name.length ?? 0) > 18}>{data?.item.name ?? ''}</h1>
+    {#if loading}
+      <div class="placeholder" aria-label={translate(lang, 'common.loading')}>
+        <span style:width="520px"></span><span style:width="880px"></span><span style:width="640px"></span>
       </div>
-
-      <div class="hero-inner">
-        <div class="meta-line">
-          {#if data.item.year}<span class="t-tabular">{data.item.year}</span>{/if}
-          {#if runtimeLabel}<span class="t-tabular">{runtimeLabel}</span>{/if}
-          {#if data.detail.genres.length > 0}
-            <span>{data.detail.genres.slice(0, 3).join(' · ')}</span>
-          {/if}
-          {#if data.detail.critics}
-            <span class="t-tabular">
-              {translate(lang, 'detail.critics')} {data.detail.critics.value.toFixed(1)}/10
-            </span>
-          {/if}
-          {#if data.detail.audience}
-            <span class="t-tabular">
-              {translate(lang, 'detail.audience')} {data.detail.audience.value.toFixed(1)}/10
-            </span>
-          {/if}
-          <Badges items={badges} />
-        </div>
-
-        <h1 class="t-display">{data.item.name}</h1>
-
-        {#if evidenceLine}
-          <p class="evidence">{evidenceLine}</p>
-        {/if}
-
-        {#if data.detail.overview}
-          <p class="overview">{data.detail.overview}</p>
-        {/if}
-
-        <div class="actions">
-          <button
-            type="button"
-            class="btn btn-primary"
-            onclick={() => {
-              if (!data) return;
-              const targetFile =
-                data.up_next?.file_id ?? data.detail.resume_file_id ?? data.item.first_file_id ?? undefined;
-              onPlay(data.item.id, targetFile, playSurface);
-            }}
-          >
-            ▶ {primaryPlayLabel}
-          </button>
-
-          <button type="button" class="btn" class:btn-accent={data.detail.in_watchlist} onclick={toggleWatchlist}>
-            {data.detail.in_watchlist
-              ? `✓ ${translate(lang, 'detail.inList')}`
-              : `+ ${translate(lang, 'detail.addToList')}`}
-          </button>
-
-          <button type="button" class="btn" onclick={toggleWatched}>
-            {data.detail.watched
-              ? translate(lang, 'detail.markUnwatched')
-              : translate(lang, 'detail.markWatched')}
-          </button>
-        </div>
-
-        <!-- Verdict bar (Loved / Liked / Neutral / Not for Me) -->
-        <div class="verdict-bar">
-          <span class="t-label">{translate(lang, 'detail.verdict')}</span>
-          <div class="verdict-pills">
-            <button
-              type="button"
-              class="chip"
-              class:active={data.detail.verdict === 'loved'}
-              onclick={() => setVerdict('loved')}
-            >
-              ♥ {translate(lang, 'detail.loved')}
-            </button>
-            <button
-              type="button"
-              class="chip"
-              class:active={data.detail.verdict === 'up'}
-              onclick={() => setVerdict('up')}
-            >
-              ↑ {translate(lang, 'detail.liked')}
-            </button>
-            <button
-              type="button"
-              class="chip"
-              class:active={data.detail.verdict === null}
-              onclick={() => setVerdict(null)}
-            >
-              · {translate(lang, 'detail.meh')}
-            </button>
-            <button
-              type="button"
-              class="chip"
-              class:active={data.detail.verdict === 'down'}
-              onclick={() => setVerdict('down')}
-            >
-              ↓ {translate(lang, 'detail.nope')}
-            </button>
-          </div>
-        </div>
+    {:else if error || !data}
+      <p class="error">{error || translate(lang, 'common.empty')}</p>
+      <div class="actions">
+        <button type="button" class="play" onclick={() => loadDetail(titleId)}>{translate(lang, 'common.retry')}</button>
       </div>
-    </section>
-
-    <div class="sections">
-      <!-- Multiple file versions for a movie -->
-      {#if data.detail.versions.length > 1}
-        <section class="section">
-          <h2 class="t-row-title">{translate(lang, 'detail.versions')}</h2>
-          <div class="versions-row">
-            {#each data.detail.versions as v (v.file_id)}
-              <button
-                type="button"
-                class="version-card glass-panel"
-                onclick={() => data && onPlay(data.item.id, v.file_id, playSurface)}
-              >
-                <strong>{v.edition || v.media.video_resolution.toUpperCase() || 'Copy'}</strong>
-                <Badges items={mediaBadges(v.media)} />
-                <span class="version-meta t-tabular">
-                  {formatDuration(v.runtime_secs, lang)} · {formatFileSize(v.size_bytes)}
-                </span>
-              </button>
-            {/each}
-          </div>
-        </section>
+    {:else}
+      {#if metaLine}<p class="meta t-tabular">{metaLine}</p>{/if}
+      {#if marks.length > 0}
+        <p class="badges">
+          {#each marks as badge (badge)}<span>{badge}</span>{/each}
+        </p>
+      {/if}
+      {#if data.detail.overview}
+        <!-- three lines and a press for the rest -->
+        <button type="button" class="overview" onclick={() => reader?.showModal()}>{data.detail.overview}</button>
+        <dialog class="reader" bind:this={reader} aria-label={data.item.name}>
+          <h2 class="t-title">{data.item.name}</h2>
+          <p>{data.detail.overview}</p>
+          <button type="button" class="btn" onclick={() => reader?.close()}>{translate(lang, 'common.close')}</button>
+        </dialog>
       {/if}
 
-      <!-- Seasons & Episodes -->
-      {#if episodes.length > 0}
-        <section class="section">
-          <div class="section-head">
-            <h2 class="t-row-title">{translate(lang, 'detail.sectionEpisodes')}</h2>
-            <div class="season-tabs">
+      <div class="actions" data-focus-section>
+        {#if startFile !== null}
+          {@const file = startFile}
+          <button
+            type="button"
+            class="play"
+            data-focus-key="detail:play"
+            aria-label={resuming ? `${playLabel}, ${formatTimecode(resumeAt)}` : playLabel}
+            onclick={() => data && onPlay(data.item.id, file, playSurface)}
+          >
+            {@render glyph('play')}
+            <span class="play-label">{playLabel}</span>
+            {#if resuming && resumeOf > 0}
+              <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
+              <span class="left">{translate(lang, 'detail.remaining', { time: formatDuration(resumeOf - resumeAt, lang) })}</span>
+            {/if}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="round"
+          class:on={data.detail.in_watchlist}
+          data-focus-key="detail:list"
+          aria-label={translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}
+          onclick={() => {
+            if (!data) return;
+            const next = !data.detail.in_watchlist;
+            const id = data.item.id;
+            void write({ in_watchlist: next }, () => api.setWatchlist(id, next));
+          }}
+        >
+          {@render glyph(data.detail.in_watchlist ? 'check' : 'plus')}
+          <span class="name">{translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}</span>
+        </button>
+        <button
+          type="button"
+          class="round"
+          class:on={data.detail.watched}
+          data-focus-key="detail:watched"
+          aria-label={translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}
+          onclick={() => {
+            if (!data) return;
+            const next = !data.detail.watched;
+            const id = data.item.id;
+            void write({ watched: next }, () => api.markWatched(id, next));
+          }}
+        >
+          {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
+          <span class="name">{translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}</span>
+        </button>
+        <Menu label={translate(lang, 'detail.more')} trigger="round" focusKey="detail:more" items={moreItems}>
+          {@render glyph('more')}
+          <span class="name">{translate(lang, 'detail.more')}</span>
+        </Menu>
+      </div>
+    {/if}
+  </div>
+
+  {#if data && !loading}
+    <!-- one section at a time under a row of tabs; the remote on a tab shows its section -->
+    <div class="below">
+      <div class="tabs" role="tablist" data-focus-section>
+        {#each sections as section (section)}
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            aria-selected={section === shown}
+            onfocus={() => (chosen = section)}
+            onclick={() => (chosen = section)}
+          >
+            {translate(lang, SECTION_LABEL[section])}
+          </button>
+        {/each}
+      </div>
+
+      <div class="section" role="tabpanel">
+        {#if shown === 'episodes'}
+          {#if seasons.length > 1}
+            <div class="seasons" data-focus-section>
               {#each seasons as s (s)}
                 <button
                   type="button"
                   class="chip"
-                  class:active={selectedSeason === s}
-                  onclick={() => (selectedSeason = s)}
+                  class:active={s === shownSeason}
+                  aria-current={s === shownSeason}
+                  onfocus={() => (pickedSeason = s)}
+                  onclick={() => (pickedSeason = s)}
                 >
-                  {s === 0
-                    ? translate(lang, 'detail.specials')
-                    : translate(lang, 'detail.season', { number: s })}
+                  {s === 0 ? translate(lang, 'detail.specials') : translate(lang, 'detail.season', { number: s })}
                 </button>
               {/each}
             </div>
-          </div>
-
-          <div class="episodes-list">
-            {#each visibleEpisodes as ep (ep.file_id)}
-              {@const pct =
-                ep.resume_duration_secs > 0 ? ep.resume_position_secs / ep.resume_duration_secs : 0}
+          {/if}
+          <div class="rail episodes" data-focus-section bind:this={episodeRail}>
+            {#each seasonEpisodes as ep (ep.file_id)}
+              {@const veiled = !ep.watched && ep.resume_position_secs <= 0}
               <button
                 type="button"
-                class="episode-row glass-panel"
+                class="episode"
+                data-up-next={ep.file_id === upNext?.file_id ? '' : undefined}
                 onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
               >
-                <div class="ep-still">
-                  <img
-                    src={api.artworkUrl('still', ep.file_id)}
-                    alt={ep.title || ep.name}
-                    loading="lazy"
-                    onerror={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                    }}
-                  />
-                  <span class="ep-code t-tabular">
-                    {formatEpisodeCode(ep.season, ep.episode, lang) || '▶'}
+                <span class="still">
+                  <span class="plate">{ep.episode ?? ''}</span>
+                  <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                  {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
+                    <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
+                  {/if}
+                </span>
+                <span class="words">
+                  <span class="kicker">
+                    {#if ep.file_id === upNext?.file_id}<b>{translate(lang, 'detail.upNext')}</b>
+                    {:else if ep.watched}{translate(lang, 'detail.seen')}{/if}
+                    {#if ep.runtime_secs > 0}<span>{formatDuration(ep.runtime_secs, lang)}</span>{/if}
                   </span>
-                  {#if pct > 0}
-                    <div class="ep-progress">
-                      <div class="ep-progress-fill" style:width={`${Math.min(100, pct * 100)}%`}></div>
-                    </div>
-                  {/if}
-                </div>
-
-                <div class="ep-info">
-                  <div class="ep-top">
-                    <strong>{ep.title || ep.name}</strong>
-                    <span class="ep-dur t-tabular">
-                      {#if ep.watched}✓ · {/if}
-                      {formatDuration(ep.runtime_secs, lang)}
-                    </span>
-                  </div>
-                  {#if ep.summary}
-                    <p class="ep-summary">{ep.summary}</p>
-                  {/if}
-                </div>
+                  <span class="heading">{ep.episode ? `${ep.episode}. ` : ''}{ep.title || ep.name}</span>
+                  {#if ep.summary}<span class="summary" class:veiled>{ep.summary}</span>{/if}
+                </span>
               </button>
             {/each}
           </div>
-        </section>
-      {/if}
-
-      <!-- Cast & Crew -->
-      {#if castAndCrew.length > 0}
-        <section class="section">
-          <h2 class="t-row-title">{translate(lang, 'detail.sectionCast')}</h2>
-          <div class="cast-rail">
-            {#each castAndCrew as person (`${person.person_id}-${person.role}`)}
-              <button
-                type="button"
-                class="person-tile"
-                onclick={() => onOpenPerson(person.person_id, person.name)}
-              >
-                <div class="face-circle">
-                  <img
-                    src={api.artworkUrl('face', person.person_id)}
-                    alt={person.name}
-                    loading="lazy"
-                    onerror={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                    }}
-                  />
-                  <span class="face-initials" aria-hidden="true">
-                    {person.name
-                      .split(/\s+/)
-                      .slice(0, 2)
-                      .map((w) => w[0])
-                      .join('')
-                      .toUpperCase()}
-                  </span>
-                </div>
-                <span class="person-name">{person.name}</span>
-                {#if person.role}
-                  <span class="person-role">{person.role}</span>
-                {/if}
+        {:else if shown === 'cast'}
+          <div class="rail faces" data-focus-section>
+            {#each people as person, i (i)}
+              <button type="button" class="face" onclick={() => onOpenPerson(person.person_id, person.name)}>
+                <span class="disc">
+                  <span class="initials">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
+                  {#if person.person_id}
+                    <img src={api.artworkUrl('face', person.person_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                  {/if}
+                </span>
+                <span class="who">{person.name}</span>
+                {#if person.character}<span class="role">{person.character}</span>{/if}
               </button>
             {/each}
           </div>
-        </section>
-      {/if}
-
-      <!-- Similar titles -->
-      {#if data.similar.length > 0}
-        <PosterRow
-          title={translate(lang, 'detail.sectionSimilar')}
-          items={data.similar}
-          {lang}
-          onOpen={(item) => onOpenTitle(item.id, { surface: 'detail' })}
-        />
-      {/if}
+        {:else if shown === 'similar'}
+          <div class="rail" data-focus-section>
+            {#each data.similar as item (item.id)}
+              <PosterCard
+                {item}
+                {lang}
+                focusKey={`detail:similar:${item.id}`}
+                onOpen={() => onOpenTitle(item.id, { surface: 'detail' })}
+              />
+            {/each}
+          </div>
+        {:else}
+          <dl class="facts">
+            {#each facts as f (f.label)}
+              <div>
+                <dt class="t-label">{f.label}</dt>
+                <dd>{f.value}{#if f.source}<span class="source"> {f.source}</span>{/if}</dd>
+              </div>
+            {/each}
+          </dl>
+        {/if}
+      </div>
     </div>
   {/if}
+
+  <!-- after the page, so the sections focused can step it back -->
+  <div class="backdrop" aria-hidden="true">
+    {#if data && !backdropFailed}
+      <img src={api.artworkUrl('backdrop', data.item.id)} alt="" onerror={() => (backdropFailed = true)} />
+    {/if}
+  </div>
 </div>
 
 <style>
   .detail-screen {
-    min-height: 100vh;
-    padding-bottom: var(--s64);
-  }
-
-  .center-state {
-    min-height: 75vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--s16);
-  }
-
-  .hero {
     position: relative;
-    min-height: clamp(440px, 60vh, 580px);
-    display: flex;
-    align-items: flex-end;
-    padding: calc(var(--nav-height) + var(--s40)) var(--gutter) var(--s40);
-    overflow: hidden;
+    min-height: 100vh;
+    padding: var(--s104) 0 var(--s64);
   }
 
   .backdrop {
-    position: absolute;
+    position: fixed;
     inset: 0;
-    background:
-      radial-gradient(ellipse 60% 70% at 75% 20%, rgba(182, 156, 255, 0.16), transparent 65%),
-      var(--bg-0);
+    z-index: -1;
+    background: var(--bg-0);
   }
 
   .backdrop img {
@@ -465,226 +511,408 @@
     height: 100%;
     object-fit: cover;
     object-position: center 22%;
-    opacity: 0.48;
   }
 
-  .scrim {
+  /* the hero's ramps: across under the column, and up from the foot */
+  .backdrop::after {
+    content: '';
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(90deg, rgba(11, 11, 15, 0.96) 0%, rgba(11, 11, 15, 0.64) 55%, rgba(11, 11, 15, 0.2) 100%),
-      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.55) 45%, rgba(11, 11, 15, 0.12) 100%);
+      linear-gradient(90deg, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.4) 60%, transparent 100%),
+      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.6) 45%, transparent 100%);
+    transition: background-color var(--dur-backdrop) ease-out;
   }
 
-  .hero-inner {
-    position: relative;
-    z-index: 1;
-    max-width: 780px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+  /* past the actions the picture steps back behind the sections */
+  .below:focus-within ~ .backdrop::after {
+    background-color: rgba(11, 11, 15, 0.6);
   }
 
-  .hero-inner h1 {
-    margin: 0;
-  }
-
-  .meta-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    font-size: 13.5px;
-    color: var(--text-secondary);
-  }
-
-  .evidence {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--accent);
-  }
-
-  .overview {
-    margin: 0;
-    max-width: 680px;
-    font-size: 15.5px;
-    line-height: 1.55;
-    color: var(--text-secondary);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding-top: 6px;
-  }
-
-  .verdict-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding-top: 8px;
-  }
-
-  .verdict-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .sections {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s40);
-    padding-top: var(--s16);
-  }
-
-  .section {
+  .column {
     padding: 0 var(--gutter);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s16);
-  }
-
-  .section h2 {
-    margin: 0;
-  }
-
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .season-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .versions-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-
-  .version-card {
-    padding: 14px 18px;
+    max-width: 1200px;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 8px;
+  }
+
+  /* the lettering's box is fixed whatever fills it, so the facts under it never move */
+  .title {
+    margin: 0;
+    width: var(--measure);
+    height: 180px;
+    padding-bottom: 12px;
+    display: flex;
+    align-items: flex-end;
+    white-space: nowrap;
+  }
+
+  .title.wrapped {
+    font-size: 72px;
+    white-space: normal;
+  }
+
+  .meta {
+    margin: var(--s24) 0 0;
+    max-width: var(--measure);
+    font-size: var(--type-body);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .badges {
+    margin: var(--s16) 0 0;
+    display: flex;
+    gap: var(--s8);
+  }
+
+  .badges span {
+    padding: 2px var(--s8);
+    border: 1.5px solid var(--text-secondary);
+    border-radius: var(--radius-badge);
+    font-size: var(--type-label);
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+
+  .overview {
+    margin: var(--s16) 0 0 -16px;
+    padding: 12px 16px;
+    max-width: calc(var(--measure) + 32px);
+    border-radius: var(--radius-card);
+    font-size: var(--type-body);
+    line-height: 40px;
     text-align: left;
-    transition: transform var(--dur-focus) var(--ease-calm), border-color var(--dur-focus) var(--ease-calm);
-  }
-
-  .version-card:hover,
-  .version-card:focus-visible {
+    color: var(--text);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
     outline: none;
-    border-color: var(--white);
-    transform: scale(1.02);
+    transition: background-color var(--dur-focus) ease-out;
   }
 
-  .version-meta {
-    font-size: 12.5px;
-    color: var(--text-muted);
+  .overview:focus-visible {
+    background: var(--glass-raised);
   }
 
-  .episodes-list {
+  .reader {
+    width: 100vw;
+    max-width: none;
+    height: 100vh;
+    max-height: none;
+    margin: 0;
+    padding: var(--s64) calc((100vw - 1200px) / 2);
+    border: none;
+    background: rgba(11, 11, 15, 0.94);
+    color: var(--text);
+    font-size: var(--type-body);
+    line-height: 40px;
+  }
+
+  .reader h2 {
+    margin: 0 0 var(--s24);
+  }
+
+  .error {
+    margin: var(--s24) 0 0;
+    font-size: var(--type-caption);
+    color: var(--error);
+  }
+
+  .placeholder {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--s16);
+    padding-top: var(--s24);
   }
 
-  .episode-row {
-    display: grid;
-    grid-template-columns: 200px 1fr;
-    gap: 18px;
-    padding: 12px;
-    text-align: left;
+  .placeholder span {
+    height: 24px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-2);
+  }
+
+  /* the name a round button shows under itself is kept below the row, so no name moves it */
+  .actions {
+    display: flex;
     align-items: center;
-    transition:
-      transform var(--dur-focus) var(--ease-calm),
-      background-color var(--dur-focus) var(--ease-calm),
-      border-color var(--dur-focus) var(--ease-calm);
+    gap: var(--s24);
+    padding: var(--s40) 0 calc(var(--s16) + 28px);
   }
 
-  .episode-row:hover,
-  .episode-row:focus-visible {
+  .play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s16);
+    /* never narrower than three of the round buttons, inside its own inset */
+    min-width: calc(3 * 76px + 2 * var(--s40));
+    height: 76px;
+    padding: 0 var(--s40);
+    border-radius: var(--radius-pill);
+    background: var(--white);
+    color: var(--on-white);
+    font-size: var(--type-headline);
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: var(--shadow-rest);
     outline: none;
-    background: var(--glass-control);
-    border-color: var(--white);
-    transform: scale(1.008);
+    transition:
+      transform var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out;
   }
 
-  .ep-still {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    border-radius: var(--radius-poster);
+  .play:focus-visible,
+  .play:hover {
+    transform: scale(var(--focus-wide));
+    box-shadow: var(--shadow-focus);
+  }
+
+
+  .played {
+    width: 96px;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(11, 11, 15, 0.25);
     overflow: hidden;
-    background: linear-gradient(155deg, #1b1a26, var(--bg-2));
   }
 
-  .ep-still img {
+  .played span {
+    display: block;
+    height: 100%;
+    background: currentColor;
+  }
+
+  .left {
+    font-size: var(--type-caption);
+    font-weight: 400;
+  }
+
+  .actions :global(.round) {
+    position: relative;
+    flex: none;
+    width: 76px;
+    height: 76px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--glass-raised);
+    color: var(--text);
+    outline: none;
+    transition:
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out,
+      color var(--dur-focus) ease-out;
+  }
+
+  .actions :global(.round.on) {
+    background: var(--glass-accented);
+    color: var(--accent);
+  }
+
+  .actions :global(.round:focus-visible),
+  .actions :global(.round:hover) {
+    background: var(--white);
+    color: var(--on-white);
+    transform: scale(var(--focus-wide));
+  }
+
+  .actions svg {
+    width: 28px;
+    height: 28px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .actions .g-play,
+  .actions .g-more,
+  .actions .g-eye-fill path {
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .actions .g-eye-fill circle {
+    fill: var(--bg-0);
+    stroke: none;
+  }
+
+  :global(.round:focus-visible) .g-eye-fill circle {
+    fill: var(--white);
+  }
+
+  .name {
+    position: absolute;
+    top: calc(76px + var(--s16));
+    left: 50%;
+    translate: -50% 0;
+    font-size: var(--type-caption);
+    color: var(--white);
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity var(--dur-focus) ease-out;
+  }
+
+  :global(.round:focus-visible) .name {
+    opacity: 1;
+  }
+
+  .below {
+    padding-top: var(--pill-top);
+  }
+
+  /* the tabs' fill taken back, so the first word lines up with the column */
+  .tabs {
+    display: flex;
+    gap: var(--s8);
+    padding-left: calc(var(--gutter) - var(--s24));
+  }
+
+  .tab {
+    padding: var(--s8) var(--s24);
+    border-radius: var(--radius-pill);
+    font-size: var(--type-body);
+    font-weight: 600;
+    color: var(--text-muted);
+    outline: none;
+    transition:
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out,
+      color var(--dur-focus) ease-out;
+  }
+
+  .tab[aria-selected='true'] {
+    color: var(--white);
+  }
+
+  .tab:focus-visible,
+  .tab:hover {
+    background: var(--white);
+    color: var(--on-white);
+    box-shadow: var(--shadow-focus);
+    transform: scale(var(--focus-wide));
+  }
+
+  .section {
+    padding-top: var(--s24);
+  }
+
+  .seasons {
+    display: flex;
+    gap: var(--s16);
+    padding: var(--s8) var(--gutter);
+  }
+
+  .rail {
+    display: flex;
+    gap: var(--s24);
+    overflow-x: auto;
+    padding: 15px var(--gutter);
+    scroll-padding-inline: var(--gutter);
+    scrollbar-width: none;
+  }
+
+  .episodes {
+    position: relative;
+    gap: var(--s40);
+    padding-block: 12px;
+  }
+
+  .episode {
+    flex: 0 0 var(--landscape-w);
+    display: flex;
+    flex-direction: column;
+    text-align: left;
+    outline: none;
+  }
+
+  .still {
+    position: relative;
+    height: 225px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-card);
+    overflow: hidden;
+    background: var(--bg-2);
+    box-shadow: var(--shadow-rest);
+    transition:
+      transform var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out;
+  }
+
+  .episode:focus-visible .still,
+  .episode:hover .still {
+    transform: scale(var(--focus-lift));
+    box-shadow: var(--shadow-focus);
+  }
+
+  .still img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
 
-  .ep-code {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    padding: 2px 7px;
-    border-radius: var(--radius-badge);
-    background: rgba(11, 11, 15, 0.78);
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--white);
+  .plate {
+    font-size: 64px;
+    font-weight: 800;
+    letter-spacing: -1px;
+    color: var(--text-muted);
   }
 
-  .ep-progress {
+  .progress {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 4px;
-    background: rgba(244, 241, 250, 0.22);
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    height: 6px;
+    border-radius: 3px;
+    background: rgba(244, 241, 250, 0.3);
+    overflow: hidden;
   }
 
-  .ep-progress-fill {
+  .progress span {
+    display: block;
     height: 100%;
     background: var(--white);
   }
 
-  .ep-info {
+  .words {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    min-width: 0;
+    gap: var(--s8);
+    padding-top: var(--s16);
+    transition: translate var(--dur-focus) ease-out;
   }
 
-  .ep-top {
+  .episode:focus-visible .words {
+    translate: 0 9px;
+  }
+
+  .kicker {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .ep-dur {
-    font-size: 12.5px;
+    gap: var(--s16);
+    font-size: var(--type-caption-compact);
+    text-transform: uppercase;
     color: var(--text-muted);
-    white-space: nowrap;
   }
 
-  .ep-summary {
-    margin: 0;
-    font-size: 13.5px;
-    color: var(--text-secondary);
+  .kicker b {
+    color: var(--accent);
+  }
+
+  .heading {
+    font-size: var(--type-caption);
+    font-weight: 600;
+    color: var(--text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -692,85 +920,98 @@
     overflow: hidden;
   }
 
-  .cast-rail {
-    display: flex;
-    gap: var(--s16);
-    overflow-x: auto;
-    padding: 8px 4px;
-    scrollbar-width: none;
+  .summary {
+    font-size: var(--type-caption-compact);
+    color: var(--text-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
-  .cast-rail::-webkit-scrollbar {
-    display: none;
+  /* bars in place of the words of an episode not reached: nothing to read */
+  .summary.veiled {
+    color: transparent;
+    background: repeating-linear-gradient(transparent 0 4px, var(--bg-2) 4px 18px, transparent 18px 22px);
   }
 
-  .person-tile {
-    flex: 0 0 112px;
+  .faces {
+    padding-block: 14px;
+  }
+
+  .face {
+    flex: 0 0 160px;
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: var(--s8);
     text-align: center;
-    gap: 6px;
     outline: none;
   }
 
-  .face-circle {
+  .disc {
     position: relative;
-    width: 96px;
-    height: 96px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: linear-gradient(155deg, #211f30, var(--bg-2));
-    border: 2px solid var(--glass-rule);
+    width: 160px;
+    height: 160px;
+    margin-bottom: var(--s8);
     display: grid;
     place-items: center;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--bg-2);
+    box-shadow: var(--shadow-rest);
     transition:
-      transform var(--dur-focus) var(--ease-calm),
-      border-color var(--dur-focus) var(--ease-calm);
+      transform var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out;
   }
 
-  .person-tile:hover .face-circle,
-  .person-tile:focus-visible .face-circle {
-    transform: scale(1.06);
-    border-color: var(--white);
+  .face:focus-visible .disc,
+  .face:hover .disc {
+    transform: scale(var(--focus-lift));
+    box-shadow: var(--shadow-focus);
   }
 
-  .face-circle img {
+  .disc img {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
-    z-index: 1;
   }
 
-  .face-initials {
-    font-size: 24px;
+  .initials {
+    font-size: 44px;
     font-weight: 700;
     color: var(--text-muted);
   }
 
-  .person-name {
-    font-size: 13px;
-    font-weight: 600;
+  .who,
+  .role {
+    font-size: var(--type-caption-compact);
     color: var(--text);
-    line-height: 1.25;
   }
 
-  .person-role {
-    font-size: 11.5px;
+  .role {
     color: var(--text-muted);
-    line-height: 1.25;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
   }
 
-  @media (max-width: 680px) {
-    .episode-row {
-      grid-template-columns: 130px 1fr;
-    }
+  .facts {
+    margin: 0;
+    padding: var(--s16) var(--gutter) 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--s40);
+  }
+
+  .facts dd {
+    margin: var(--s8) 0 0;
+    font-size: var(--type-caption);
+    color: var(--text);
+    white-space: pre-line;
+  }
+
+  .source {
+    color: var(--text-muted);
   }
 </style>

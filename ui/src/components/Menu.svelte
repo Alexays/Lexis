@@ -1,13 +1,24 @@
-<script lang="ts" generics="T">
+<script module lang="ts">
+  /** A line of a menu: a heading over a group when `run` is absent, else an item, ticked when `checked`. */
+  export interface MenuItem {
+    label: string;
+    checked?: boolean;
+    run?: () => void;
+  }
+</script>
+
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+
   interface Props {
     label: string;
-    selected?: boolean;
-    options: ReadonlyArray<{ value: T; label: string }>;
-    current: T;
-    onPick: (value: T) => void;
+    trigger: string;
+    items: ReadonlyArray<MenuItem>;
+    focusKey?: string;
+    children: Snippet;
   }
 
-  let { label, selected = false, options, current, onPick }: Props = $props();
+  let { label, trigger, items, focusKey, children }: Props = $props();
 
   let button: HTMLButtonElement;
   let dialog: HTMLDialogElement;
@@ -18,46 +29,47 @@
     dialog.style.left = `${r.left}px`;
     dialog.style.top = `${r.bottom + 16}px`;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    (dialog.querySelector<HTMLElement>('[aria-checked="true"]') ?? dialog.querySelector<HTMLElement>('button'))?.focus();
   }
 
-  function pick(value: T) {
+  function pick(item: MenuItem) {
     dialog.close();
-    if (value !== current) onPick(value);
+    item.run?.();
   }
 </script>
 
-<button type="button" class="chip pill" class:active={selected} bind:this={button} onclick={open}>
-  {label}
-  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
+<button
+  type="button"
+  class={trigger}
+  aria-haspopup="dialog"
+  aria-label={label}
+  data-focus-key={focusKey}
+  bind:this={button}
+  onclick={open}
+>
+  {@render children()}
 </button>
 
 <dialog bind:this={dialog} aria-label={label} onclose={() => button.focus({ preventScroll: true })}>
-  {#each options as option (option.value)}
-    <button
-      type="button"
-      class="option"
-      role="menuitemradio"
-      aria-checked={option.value === current}
-      onclick={() => pick(option.value)}
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5" /></svg>
-      {option.label}
-    </button>
+  {#each items as item, i (i)}
+    {#if item.run}
+      <button
+        type="button"
+        class="option"
+        role="menuitemcheckbox"
+        aria-checked={item.checked ?? false}
+        onclick={() => pick(item)}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5" /></svg>
+        {item.label}
+      </button>
+    {:else}
+      <p class="heading t-label">{item.label}</p>
+    {/if}
   {/each}
 </dialog>
 
 <style>
-  .pill svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
   dialog {
     position: fixed;
     margin: 0;
@@ -75,6 +87,10 @@
 
   dialog::backdrop {
     background: transparent;
+  }
+
+  .heading {
+    margin: var(--s16) var(--s24) var(--s8);
   }
 
   .option {
