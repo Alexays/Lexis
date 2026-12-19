@@ -43,6 +43,14 @@ async function library(url: URL, res: ServerResponse) {
   );
 }
 
+const nobody = { max_minutes: null, kind: null, unseen: false, rewatch: false, decade: null, people: [], mood: null, tonight: false, text: '' };
+// two titles by name and one by its cast, whatever is typed
+const hits = [
+  { item: films[0], reason: { kind: 'name' } },
+  { item: films[1], reason: { kind: 'name' } },
+  { item: films[2], reason: { kind: 'cast', who: 'Ann Example' } },
+];
+
 const sources = {
   sources: [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null }],
   modules: [],
@@ -77,6 +85,11 @@ before(async () => {
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
+            }
+            if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
+              res.setHeader('content-type', 'application/json');
+              const body = url.pathname === '/api/search' ? { hits, relaxed: false } : { filters: nobody, items: [] };
+              return void res.end(JSON.stringify(body));
             }
             if (url.pathname.startsWith('/api/')) {
               res.statusCode = 404;
@@ -147,7 +160,7 @@ async function open(screen: string) {
   const until = async (expression: string) => {
     for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
   };
-  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Escape: 27 };
+  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Escape: 27, Backspace: 8, m: 77 };
   const press = async (key: string) => {
     const k = { key, code: key, windowsVirtualKeyCode: codes[key] };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
@@ -229,6 +242,25 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Sources');
     assert.equal(await page.run(`window.backs`), 0, 'back closed the source, not the screen');
+    await page.close();
+  });
+
+  it('types from the inline keyboard and groups the hits by why they are hits', async () => {
+    const page = await open('search');
+    await page.until(`!!document.querySelector('.key')`);
+    await page.run(`document.querySelector('.tab[aria-current]').focus()`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement.classList.contains('key')`), 'down from the bar lands on the key under it');
+    const key = (k: string) => `[...document.querySelectorAll('.key')].find((e) => e.textContent.trim() === '${k}')`;
+    await page.run(`${key('f')}.click(); ${key('i')}.click()`);
+    assert.equal(await page.run(`document.querySelector('.query').value`), 'fi');
+    await page.until(`document.querySelectorAll('.group-head').length === 2`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.group-head')].map((h) => h.textContent)`), ['Titles', 'With Ann Example']);
+    await page.run(`${key('a')}.focus()`);
+    await page.press('Backspace');
+    await page.press('m');
+    assert.equal(await page.run(`document.querySelector('.query').value`), 'fm', 'a key typed on a focused key edits the query');
+    assert.equal(await page.run(`window.backs`), 0, 'backspace on the keyboard deletes, it does not leave');
     await page.close();
   });
 

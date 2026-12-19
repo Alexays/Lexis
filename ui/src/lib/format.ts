@@ -3,7 +3,6 @@ import type {
   EpisodeRef,
   HomeReason,
   Lang,
-  SearchReason,
   TitleEvidence,
   TitleMedia,
 } from './types.ts';
@@ -213,26 +212,6 @@ export function formatEvidence(ev: TitleEvidence | null, lang: Lang): string {
       return ev.plays > 1
         ? translate(lang, 'evidence.rewatch', { plays: ev.plays, year })
         : translate(lang, 'evidence.rewatchOnce', { year });
-    }
-  }
-}
-
-export function formatSearchReason(reason: SearchReason, lang: Lang): string {
-  switch (reason.kind) {
-    case 'name':
-      return '';
-    case 'cast':
-      return translate(lang, 'search.withActor', { name: reason.who });
-    case 'director':
-      return translate(lang, 'search.byDirector', { name: reason.who });
-    case 'crew':
-      return translate(lang, 'search.byCrew', { name: reason.who });
-    case 'genre':
-      return translate(lang, 'search.inGenre', { genre: reason.what });
-    case 'episode': {
-      const code = formatEpisodeCode(reason.season, reason.episode, lang);
-      const label = code ? `${code} ${reason.name}`.trim() : reason.name;
-      return translate(lang, 'search.inEpisode', { episode: label });
     }
   }
 }

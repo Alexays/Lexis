@@ -5,6 +5,7 @@ import { attachSpatialNavigation } from '../../src/lib/focus.ts';
 import TopNav from '../../src/components/TopNav.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
 import PlayerScreen from '../../src/screens/PlayerScreen.svelte';
+import SearchScreen from '../../src/screens/SearchScreen.svelte';
 import SettingsScreen from '../../src/screens/SettingsScreen.svelte';
 
 const screen = new URLSearchParams(location.search).get('screen');
@@ -13,6 +14,9 @@ if (screen === 'library') {
 } else if (screen === 'bar') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
+} else if (screen === 'search') {
+  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
+  mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
 } else if (screen === 'settings') {
   const props = { lang: 'en' as const, bootstrap: null, onChangeLang: () => {}, onRefreshBootstrap: async () => {}, onOpenStats: () => {} };
   mount(SettingsScreen, { target: document.body, props });

@@ -80,7 +80,7 @@ export function pickBestCandidate<T>(
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [data-focusable="true"]';
+  ':is(button, input, select, textarea):not([disabled]):not([tabindex="-1"]), a[href], [tabindex]:not([tabindex="-1"]), [data-focusable="true"]';
 
 function isEditable(el: Element | null): boolean {
   if (!el) return false;
