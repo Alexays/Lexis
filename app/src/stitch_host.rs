@@ -149,13 +149,14 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
 
     std::fs::create_dir_all(&cfg.profile_dir)
         .map_err(|e| format!("failed to create Stitch profile directory: {e}"))?;
+    let cookie_key = load_or_create_cookie_key(&cfg.profile_dir)?;
 
     let (profile, _profile_rx) = ProfileHandle::create(
         &engine,
         &ProfileConfig {
             directory: Some(cfg.profile_dir.as_path()),
             options: ProfileOptions::default(),
-            cookie_key: &[],
+            cookie_key: &cookie_key,
             languages: &["en-US", "fr-FR"],
         },
     )
@@ -212,4 +213,27 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     drop(engine);
     window.close();
     Ok(())
+}
+
+/// Loads or generates the 32-byte key Stitch requires for persistent profile cookie storage.
+fn load_or_create_cookie_key(profile_dir: &Path) -> Result<[u8; 32], String> {
+    use std::io::Read;
+    let path = profile_dir.join(".cookie-key");
+    if let Ok(bytes) = std::fs::read(&path)
+        && let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice())
+    {
+        return Ok(key);
+    }
+    let mut key = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut key))
+        .map_err(|e| format!("failed to generate Stitch profile cookie key: {e}"))?;
+    std::fs::write(&path, key)
+        .map_err(|e| format!("failed to save Stitch profile cookie key: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(key)
 }

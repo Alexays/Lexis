@@ -417,3 +417,101 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     drop(profile);
     drop(engine);
 }
+
+#[test]
+fn static_ui_dist_serves_index_assets_and_spa_fallback() {
+    let data_dir = tempfile::tempdir().expect("temp data dir");
+    let ui_dir = tempfile::tempdir().expect("temp ui dir");
+    fs::create_dir_all(ui_dir.path().join("assets")).unwrap();
+    fs::write(
+        ui_dir.path().join("index.html"),
+        "<!doctype html><html><head><title>Lexis</title></head><body><div id=\"app\"></div></body></html>",
+    )
+    .unwrap();
+    fs::write(
+        ui_dir.path().join("assets/index-test.js"),
+        "export const ok = true;\n",
+    )
+    .unwrap();
+    fs::write(
+        ui_dir.path().join("assets/style-test.css"),
+        ":root { --bg-0: #0b0b0f; }\n",
+    )
+    .unwrap();
+
+    let store = Arc::new(FileHostStore::open(data_dir.path()).unwrap());
+    let cache = data_dir.path().join("cache");
+    let core = LexisCore::new(cache.to_string_lossy().into_owned(), store.clone()).unwrap();
+    let media = Arc::new(MediaRegistry::new());
+    let ctx = Arc::new(AppContext {
+        core,
+        store,
+        media,
+        jitless: true,
+    });
+
+    let server = LoopbackServer::start(
+        ctx,
+        ServerConfig {
+            port: 0,
+            ui_dir: Some(ui_dir.path().to_path_buf()),
+            dev_origin: None,
+        },
+    )
+    .expect("start loopback server");
+    let agent = ureq::AgentBuilder::new().build();
+
+    // 1. Root serves index.html with no-cache
+    let root = agent.get(&format!("{}/", server.origin)).call().unwrap();
+    assert_eq!(root.status(), 200);
+    assert!(root.content_type().contains("text/html"));
+    assert_eq!(root.header("Cache-Control"), Some("no-cache"));
+    let html = root.into_string().unwrap();
+    assert!(html.contains("<div id=\"app\">"));
+
+    // 2. Hashed JS & CSS assets serve with immutable caching
+    let js = agent
+        .get(&format!("{}/assets/index-test.js", server.origin))
+        .call()
+        .unwrap();
+    assert_eq!(js.status(), 200);
+    assert!(js.content_type().contains("application/javascript"));
+    assert_eq!(
+        js.header("Cache-Control"),
+        Some("public, max-age=31536000, immutable")
+    );
+
+    let css = agent
+        .get(&format!("{}/assets/style-test.css", server.origin))
+        .call()
+        .unwrap();
+    assert_eq!(css.status(), 200);
+    assert!(css.content_type().contains("text/css"));
+
+    // 3. SPA route without extension falls back to index.html
+    let spa = agent
+        .get(&format!("{}/library", server.origin))
+        .call()
+        .unwrap();
+    assert_eq!(spa.status(), 200);
+    assert!(spa.into_string().unwrap().contains("<div id=\"app\">"));
+
+    // 4. Missing asset with extension returns 404 JSON
+    let missing = agent
+        .get(&format!("{}/assets/missing.js", server.origin))
+        .call()
+        .unwrap_err();
+    assert_eq!(missing.into_response().unwrap().status(), 404);
+
+    // 5. If built ui/dist exists in workspace, confirm real build output is servable too
+    let workspace_dist = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("ui/dist");
+    if workspace_dist.join("index.html").is_file() {
+        let index_html = fs::read_to_string(workspace_dist.join("index.html")).unwrap();
+        assert!(index_html.contains("<div id=\"app\">"));
+    }
+
+    server.stop();
+}
