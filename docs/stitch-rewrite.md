@@ -8,7 +8,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
   - Authenticated loopback HTTP/1.1 API (`127.0.0.1:<port>`) with strict `Host`/`Origin` validation and a per-launch 128-bit session token (`Authorization: Bearer <token>`).
   - Static SPA hosting for `ui/dist` (automatically picked up when present, or passed via `--ui-dir`).
-  - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, and pauses background scans/artwork passes until `POST /api/stop`.
+  - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, discovers sibling `.srt`/`.vtt` sidecar subtitles inside the local media root (bounded to 4 MiB, converted on the fly to WebVTT at `GET /api/subtitles/:session_id/:idx`), and pauses background scans/artwork passes until `POST /api/stop`.
 - **`ui/` (`lexis-ui`)**: Minimal Svelte 5 + TypeScript + Vite frontend with semantic CSS tokens mirroring `tv/Sources/App/Theme.swift`, full EN/FR catalog matching `tv/Sources/App/Catalog.swift`, 10-foot spatial keyboard navigation, and zero idle timers.
 
 ## Screens
@@ -20,12 +20,12 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 - **Title Detail & Person**: Backdrop scrim, compressed display title, metadata & codec badges, recommendation evidence, Loved/Liked/Neutral/Not for Me verdicts, file versions, Cast & Crew (navigating to Person credits), Seasons & Episodes, and Related titles.
 - **Taste & Stats**: Taste profile facets with mute/unmute, avoided genres, taste ledger, and 7/30/90-day recommendation proposal stats.
 - **Settings**: Local folders, Plex PIN link flow & server selection, manual scan status, TMDB key, on-device embeddings pass, Step-Aside reach & Tonight passes, live EN/FR language switch, and Stitch/codec diagnostics.
-- **Player**: Full-viewport `<video>` bound directly to the Stitch `AppSource` URL, auto-hiding glass transport HUD, Skip Intro/Recap/Credits pill, Audio & Subtitle track menus, Up Next episode countdown, and `I` diagnostics overlay (`getVideoPlaybackQuality()`).
+- **Player**: Full-viewport `<video>` bound directly to the Stitch `AppSource` URL, external sidecar `.srt`/`.vtt` `<track>` rendering alongside embedded tracks, auto-hiding glass transport HUD with subtle shortcut hints, Skip Intro/Recap/Credits pill, Audio & Subtitle track menus, Up Next episode countdown, and `I` diagnostics overlay (`getVideoPlaybackQuality()`).
 
 ## Keyboard Shortcuts
 
 - **Navigation**: `ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown`, `Enter`, `Escape` or `Backspace` (back)
-- **Player**: `Space` / `K` (play/pause), `ArrowLeft` / `ArrowRight` (±10s), `F` (fullscreen), `M` (mute), `I` (playback diagnostics HUD), `Escape` (exit player)
+- **Player**: `Space` / `K` (play/pause), `ArrowLeft` / `ArrowRight` (±10s), `J` / `L` (±30s), `ArrowUp` / `ArrowDown` (volume ±10%), `M` (mute), `F` (fullscreen), `C` (cycle subtitles), `A` (cycle audio), `S` (skip intro/recap/credits when active), `I` (playback diagnostics HUD), `Escape` / `Backspace` (close menu or stop & return)
 
 ## Build & Run
 
@@ -41,26 +41,31 @@ cd ui
 npm install
 npm run check && npm test && npm run build
 
-# 2. Build and test the Rust host + core
+# 2. Build and test the Rust host + core (and matching Stitch 271a1fe48b helpers)
 cd ..
 source scripts/stitch-env.sh
 cargo test --workspace
 cargo build -p lexis-app --bin lexis
 
-# 3. Launch native Stitch window (supports --jitless for V8 interpreter-only mode)
+# 3. Launch native Stitch window (supports --jitless for V8 interpreter-only mode).
+# Note: keep the default system TMPDIR at runtime so macOS Seatbelt allows Stitch helper IPC;
+# keep --data-dir, --media-dir, --ui-dir, and CARGO_TARGET_DIR on your build volume.
 "$CARGO_TARGET_DIR/debug/lexis" \
   --ui-dir "$PWD/ui/dist" \
-  --stitch-bin-dir /Volumes/PSSD/stitch.noindex/target-Stitch-extland/debug \
+  --stitch-bin-dir "$CARGO_TARGET_DIR/debug" \
   --media-dir /path/to/your/media \
   --jitless
 ```
 
-## Runtime Verification (macOS Apple Silicon, 120Hz Display, 4K60 MP4 via Stitch AppSource)
+## Runtime Verification (macOS Apple Silicon, 120Hz Display, Stitch `271a1fe48b`)
+
+100-title synthetic library + 4K HDR MP4 (`hdr24.mp4`) + 4K MKV HEVC (`film23976.mkv`) + sidecar `.srt`/`.vtt` subtitles via `stitch-source:` AppSource:
 
 | Metric | JIT | `--jitless` |
 | --- | --- | --- |
-| Home ready (scan + hero + cards) | 62.1 ms | 61.1 ms |
-| UI `rAF` 60-frame cadence (median / p95 / max) | 8.40 / 8.90 / 11.60 ms | 8.40 / 8.70 / 8.80 ms |
-| 4K60 (`3840x2160`) `stitch-source:` time to ready | 122.2 ms | 122.2 ms |
-| Dropped video frames (3s active 4K60 playback) | 0 | 0 |
-| JS runtime errors / session token stripped | 0 / yes | 0 / yes |
+| Home ready (scan + hero + cards) | 24.9 ms | 60.3 ms |
+| 100-card Library spatial nav (60 keys, 61 distinct cards; p50 / p95 / p99 / max) | 8.9 / 9.2 / 9.3 / 9.3 ms (119.6 FPS) | 8.6 / 11.0 / 14.5 / 17.1 ms (116.3 FPS) |
+| 4K HDR MP4 (`3840x2160`) `stitch-source:` ready / 2.5s active playback | 203.9 ms / 100 frames, 0 dropped (`t=2.47s`, unmuted) | 148.2 ms / 110 frames, 0 dropped (`t=2.36s`, unmuted) |
+| 4K MKV HEVC (`3840x2160`) `stitch-source:` ready / 2.5s active playback | 20.8 ms / 104 frames, 0 dropped (`t=2.49s`, unmuted) | 21.0 ms / 104 frames, 0 dropped (`t=2.50s`, unmuted) |
+| Sidecar `.srt`/`.vtt` tracks (`textTracks` + `C` toggle + live `activeCues`) | 1 (HDR) / 2 (MKV), `showing=1`, `activeCues=1` | 1 (HDR) / 2 (MKV), `showing=1`, `activeCues=1` |
+| `POST /api/stop` + JS runtime errors + `?token=` stripped | 200 `{stopped:true}` / 0 / yes | 200 `{stopped:true}` / 0 / yes |
