@@ -83,8 +83,8 @@
   onDestroy(remember);
 
   api
-    .home()
-    .then((home) => (queue = home.queue))
+    .queue()
+    .then((read) => (queue = read.queue))
     .catch(() => {});
 
   // One search per pause in the typing and a longer one for the same words read as a wish.

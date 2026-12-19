@@ -126,9 +126,27 @@ pub fn dispatch(
         ("GET", ["api", "duo"]) => handle_duo_get(ctx, query),
         ("POST", ["api", "duo"]) => handle_duo_post(ctx, body),
 
+        ("GET", ["api", "queue"]) => ApiResponse::ok(&json!({
+            "queue": ctx.core.queue(20).unwrap_or_default(),
+        })),
         ("GET", ["api", "library"]) => handle_library(ctx, query),
         ("GET", ["api", "detail", id]) => handle_detail(ctx, id),
         ("GET", ["api", "detail", id, "more"]) => handle_detail_more(ctx, id, query),
+        ("GET", ["api", "detail", id, "trailer"]) => match parse_i64(id, "title_id") {
+            Ok(id) => ApiResponse::ok(&json!({
+                "changes": ctx.core.changes(),
+                "trailer": ctx.core.trailer_now(id).ok(),
+            })),
+            Err(resp) => resp,
+        },
+        // held until background work settles something after `since`: a screen
+        // waiting for data that lands later reads it again then, never on a timer
+        ("GET", ["api", "changes"]) => ApiResponse::ok(&json!({
+            "changes": ctx.core.wait_changes(
+                query_i64(query, "since").unwrap_or(0) as u64,
+                std::time::Duration::from_secs(25),
+            ),
+        })),
         ("GET", ["api", "episodes", id]) => handle_episodes(ctx, id),
         ("GET", ["api", "person"]) => handle_person_query(ctx, query),
         ("GET", ["api", "person", id_or_name]) => handle_person_param(ctx, id_or_name),
@@ -623,9 +641,12 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     let evidence = ctx.core.title_evidence(title_id).ok().flatten();
     let similar = ctx.core.similar_titles(title_id).unwrap_or_default();
     let taste = ctx.core.title_taste(title_id).ok().flatten();
+    // read before what it covers, so a change landing between the two wakes the wait
+    let changes = ctx.core.changes();
     let trailer = ctx.core.trailer_now(title_id).ok();
 
     ApiResponse::ok(&json!({
+        "changes": changes,
         "item": item,
         "detail": detail,
         "episodes": episodes,
@@ -917,7 +938,9 @@ fn handle_verdict(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 }
 
 fn handle_sources_get(ctx: &Arc<AppContext>) -> ApiResponse {
+    let changes = ctx.core.changes();
     ApiResponse::ok(&json!({
+        "changes": changes,
         "sources": ctx.core.list_sources(),
         "modules": ctx.core.source_modules(),
         "scan_progress": ctx.core.current_scan(),

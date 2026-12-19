@@ -325,6 +325,31 @@ pub struct LexisCore {
     /// and never rewritten, so every plex.tv call in the process's life
     /// presents the same identity.
     install_id: String,
+    /// How many times background work settled something a screen shows (a
+    /// trailer asked, a scan step, a pass batch): `wait_changes` sleeps on it.
+    changes: Mutex<u64>,
+    changed: parking_lot::Condvar,
+}
+
+impl LexisCore {
+    pub fn changes(&self) -> u64 {
+        *self.changes.lock()
+    }
+
+    /// Holds until background work settles something after `since`, or until
+    /// `timeout`, and answers the count then: what a caller waiting for data
+    /// that lands later holds instead of asking again on a timer.
+    pub fn wait_changes(&self, since: u64, timeout: std::time::Duration) -> u64 {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut n = self.changes.lock();
+        while *n <= since && !self.changed.wait_until(&mut n, deadline).timed_out() {}
+        *n
+    }
+
+    fn settled(&self) {
+        *self.changes.lock() += 1;
+        self.changed.notify_all();
+    }
 }
 
 /// A fresh install id: the wall clock at nanosecond resolution, this
@@ -485,6 +510,8 @@ impl LexisCore {
             writeback_outcomes: Mutex::new(HashMap::new()),
             self_ref: weak.clone(),
             install_id,
+            changes: Mutex::new(0),
+            changed: parking_lot::Condvar::new(),
         }))
     }
 }

@@ -18,6 +18,7 @@ import type {
   PlayResponse,
   PlayStatsResponse,
   PlexPollResponse,
+  QueueItem,
   RecoStats,
   SearchResults,
   SourceInfo,
@@ -191,6 +192,7 @@ export function createApiClient(config: ApiClientConfig) {
       if (kind) qs.set('kind', kind);
       return request<HomeResponse>('GET', `/api/home?${qs.toString()}`);
     },
+    queue: () => request<{ queue: QueueItem[] }>('GET', '/api/queue'),
     recordHomeOpen: () => request<{ ok: boolean }>('POST', '/api/home/open', {}),
     rowItems: (reason: HomeReason) =>
       request<{ items: TitleItem[] }>('POST', '/api/row-items', {
@@ -226,6 +228,10 @@ export function createApiClient(config: ApiClientConfig) {
     },
 
     detail: (titleId: number) => request<DetailResponse>('GET', `/api/detail/${titleId}`),
+    trailer: (titleId: number) =>
+      request<Pick<DetailResponse, 'changes' | 'trailer'>>('GET', `/api/detail/${titleId}/trailer`),
+    /** Answers once the host settles background work after `since` (a held request, never a timer). */
+    changes: (since: number) => request<{ changes: number }>('GET', `/api/changes?since=${since}`),
     detailMore: (titleId: number, rail: 'genre' | 'cast' | 'saga') =>
       request<{ items: TitleItem[] }>('GET', `/api/detail/${titleId}/more?rail=${rail}&media_kind=movie`),
     episodes: (titleId: number) =>

@@ -343,18 +343,24 @@
     return () => window.clearInterval(timer);
   });
 
-  // Bounded scan/pass status refresh ONLY while a scan or embedding pass is actively running
+  // While a scan or a pass runs, the sources are read again each time the host settles a step of it,
+  // and the app's own copy once it ends
+  const running = (s: SourcesResponse) =>
+    !!s.scan_progress || (s.pass_run.phase !== 'idle' && s.pass_run.phase !== 'done');
   $effect(() => {
-    const scanning = sourcesData?.scan_progress !== null && sourcesData?.scan_progress !== undefined;
-    const phase = sourcesData?.pass_run.phase ?? 'idle';
-    const passActive = phase !== 'idle' && phase !== 'done';
-    if (!scanning && !passActive) return;
-
-    const timer = window.setInterval(async () => {
-      await loadSources();
-      await onRefreshBootstrap();
-    }, 1500);
-    return () => window.clearInterval(timer);
+    if (!sourcesData || !running(sourcesData)) return;
+    let live = true;
+    void api
+      .changes(sourcesData.changes)
+      .then(async () => {
+        if (!live) return;
+        await loadSources();
+        if (sourcesData && !running(sourcesData)) await onRefreshBootstrap();
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
   });
 
   // Codec capability probe via native HTMLVideoElement.canPlayType

@@ -272,6 +272,8 @@ impl LexisCore {
             // last, so the ask that finds the title gone from here also finds
             // the row it wrote
             work.asking.remove(&title_id);
+            drop(work);
+            this.settled();
         });
     }
 

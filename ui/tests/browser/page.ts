@@ -16,7 +16,7 @@ if (screen === 'library') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
 } else if (screen === 'detail') {
-  const props = { lang: 'en' as const, titleId: 1, onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
+  const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
   mount(DetailScreen, { target: document.body, props });
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });

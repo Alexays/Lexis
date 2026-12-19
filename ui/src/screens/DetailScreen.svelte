@@ -107,15 +107,24 @@
     void loadDetail(titleId);
   });
 
-  // TMDB is asked on the first open: the answer is read again until it lands
+  // TMDB is asked on the first open: the trailer is read again each time the host settles work, until it lands
   $effect(() => {
     if (data?.trailer?.state !== 'fetching') return;
     const id = data.item.id;
-    const again = setTimeout(async () => {
-      const trailer = (await api.detail(id).catch(() => null))?.trailer;
-      if (trailer && data?.item.id === id) data.trailer = trailer;
-    }, 1000);
-    return () => clearTimeout(again);
+    let since = data.changes;
+    let live = true;
+    void (async () => {
+      while (live) {
+        await api.changes(since);
+        const read = await api.trailer(id);
+        if (!live || data?.item.id !== id) return;
+        if (read.trailer?.state !== 'fetching') return void (data.trailer = read.trailer);
+        since = read.changes;
+      }
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
   });
   let trailerKey = $derived(data?.trailer?.state === 'ready' ? data.trailer.youtube_key : undefined);
 

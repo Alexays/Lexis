@@ -202,8 +202,24 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let source_id = added["id"].as_str().expect("source id").to_string();
     assert_eq!(added["sources"].as_array().unwrap().len(), 1);
 
-    let scan = h.post_json("/api/sources/scan", json!({ "full": true, "sync": true }));
+    // a wait held across the scan is answered by it, not by its 25 s bound
+    let since = h.get_json("/api/sources")["changes"].as_u64().unwrap();
+    let (scan, (waited, held)) = std::thread::scope(|s| {
+        let wait = s.spawn(|| {
+            let at = std::time::Instant::now();
+            (
+                h.get_json(&format!("/api/changes?since={since}")),
+                at.elapsed(),
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let scan = h.post_json("/api/sources/scan", json!({ "full": true, "sync": true }));
+        (scan, wait.join().unwrap())
+    });
     assert_eq!(scan["report"]["files_seen"], json!(3));
+    assert!(waited["changes"].as_u64().unwrap() > since);
+    assert!(held < std::time::Duration::from_secs(10), "held {held:?}");
+    assert!(h.get_json("/api/queue")["queue"].is_array());
 
     // 3. Query library (movies + shows)
     let movies = h.get_json("/api/library?kind=movie&sort=name&offset=0&limit=20");

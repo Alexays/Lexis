@@ -344,6 +344,8 @@ export interface TitleTasteInfo {
 }
 
 export interface DetailResponse {
+  /** The host's settled-work count when this was read: what `api.changes` waits past. */
+  changes: number;
   item: TitleItem;
   detail: TitleDetail;
   episodes: EpisodeRef[];
@@ -454,6 +456,7 @@ export interface RecoStats {
 }
 
 export interface SourcesResponse {
+  changes: number;
   sources: SourceInfo[];
   modules: SourceModuleInfo[];
   scan_progress: ScanProgress | null;

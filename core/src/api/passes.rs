@@ -300,6 +300,7 @@ impl LexisCore {
         }
         drop(work);
         self.passes.woken.notify_all();
+        self.settled();
     }
 
     /// Where the pass has got to. Costs a mutex, so a caller drawing progress
@@ -458,6 +459,8 @@ impl LexisCore {
                 run.phase, run.described, run.linked, run.embedded, run.semantic, run.note
             );
         }
+        drop(work);
+        self.settled();
     }
 }
 

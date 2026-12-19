@@ -76,6 +76,9 @@ const sources = {
   queued_writes: 0,
 };
 
+const reads = { detail: 0, changes: 0 };
+let landed = false;
+
 let vite: ViteDevServer;
 let chrome: ChildProcess;
 let profile: string;
@@ -99,6 +102,23 @@ before(async () => {
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
+            }
+            // title 2's trailer is still being asked about: it lands once a held wait for changes is answered
+            if (url.pathname === '/api/changes') {
+              reads.changes++;
+              return void setTimeout(() => {
+                landed = true;
+                res.setHeader('content-type', 'application/json');
+                res.end(JSON.stringify({ changes: 1 }));
+              }, 300);
+            }
+            if (url.pathname.startsWith('/api/detail/2')) {
+              const trailer = landed ? detail.trailer : { state: 'fetching' };
+              const own = url.pathname.endsWith('/trailer');
+              if (url.pathname === '/api/detail/2') reads.detail++;
+              res.setHeader('content-type', 'application/json');
+              const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
+              return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
             if (url.pathname.startsWith('/api/detail/1')) {
               res.setHeader('content-type', 'application/json');
@@ -298,6 +318,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Tone')?.querySelector('dd').textContent`;
     assert.equal(await page.run(tone), 'Gripping, Mind-bending');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
+    await page.close();
+  });
+
+  it('waits for a trailer being fetched instead of reading the title again on a timer', async () => {
+    const page = await open('detail&title=2');
+    await page.until(`!!document.querySelector('.actions [aria-label="Trailer"]')`);
+    await sleep(2500);
+    assert.deepEqual(reads, { detail: 1, changes: 1 }, 'one read of the title and one held wait, nothing at idle after');
+    assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'the trailer that landed has its button');
     await page.close();
   });
 

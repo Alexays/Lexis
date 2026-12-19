@@ -12,6 +12,7 @@
     Lang,
     LaunchSurface,
     QueueItem,
+    SourcesResponse,
     TitleItem,
   } from '../lib/types.ts';
   import PosterCard from '../components/PosterCard.svelte';
@@ -133,35 +134,24 @@
     void loadHome();
   });
 
-  // When a fresh launch has sources whose initial background scan is still running,
-  // re-check briefly until titles appear, then stop completely (zero idle timers).
+  // An empty home while the first scan runs is read again once the scan indexes titles or ends.
   $effect(() => {
-    if (!hasSources || loading) return;
-    const isEmpty =
-      home !== null &&
-      home.rows.length === 0 &&
-      home.queue.length === 0 &&
-      home.watchlist.length === 0;
-    if (!isEmpty) return;
-
-    let attempts = 0;
-    const timer = window.setInterval(async () => {
-      attempts += 1;
-      try {
-        const src = await api.sources();
-        const stillScanning = src.scan_progress !== null;
-        const hasIndexed = src.sources.some((s) => s.titles > 0);
-        if (hasIndexed || (!stillScanning && attempts >= 2)) {
-          window.clearInterval(timer);
-          await loadHome();
-        } else if (attempts >= 10) {
-          window.clearInterval(timer);
-        }
-      } catch {
-        window.clearInterval(timer);
+    if (!hasSources || loading || !home || home.rows.length || home.queue.length || home.watchlist.length) return;
+    let live = true;
+    const titles = (s: SourcesResponse) => s.sources.reduce((n, x) => n + x.titles, 0);
+    void (async () => {
+      let src = await api.sources();
+      const before = titles(src);
+      if (!src.scan_progress) return;
+      while (live && src.scan_progress && titles(src) === before) {
+        await api.changes(src.changes);
+        src = await api.sources();
       }
-    }, 800);
-    return () => window.clearInterval(timer);
+      if (live) await loadHome();
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
   });
 
   let heroBackdropUrl = $derived(heroItem ? api.artworkUrl('backdrop', heroItem.id) : '');
