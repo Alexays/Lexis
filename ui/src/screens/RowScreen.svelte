@@ -166,7 +166,7 @@
   .grid {
     display: grid;
     grid-template-columns: repeat(8, var(--poster-w));
-    gap: var(--s40) var(--s24);
+    gap: var(--s64) var(--s24);
     padding-top: var(--s40);
   }
 </style>

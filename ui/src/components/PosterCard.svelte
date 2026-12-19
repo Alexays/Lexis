@@ -106,7 +106,7 @@
 
     {#if caption}
       <div class="caption">
-        <div class="title" class:long={item.name.length > 26}>{item.name}</div>
+        <div class="title" class:long={item.name.length > 26} style:--len={item.name.length}>{item.name}</div>
         <div class="meta t-tabular">
           {#if subtitle}
             {subtitle}
@@ -257,6 +257,7 @@
 
   /* Reserved whether shown or not: a focus moves nothing below it. */
   .caption {
+    container-type: inline-size;
     height: var(--poster-caption-h);
     padding-top: var(--s16);
     display: flex;
@@ -270,8 +271,9 @@
     transform: translateY(15px);
   }
 
+  /* a name steps down to fit its one line, as tvOS fits it: about half an em a letter */
   .title {
-    font-size: var(--type-caption);
+    font-size: clamp(var(--type-caption-compact), 200cqi / var(--len), var(--type-caption));
     line-height: 1.2;
     color: var(--text);
     white-space: nowrap;

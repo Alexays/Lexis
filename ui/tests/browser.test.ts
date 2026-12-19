@@ -48,6 +48,7 @@ const nobody = { max_minutes: null, kind: null, unseen: false, rewatch: false, d
 const hits = [
   { item: films[0], reason: { kind: 'name' } },
   { item: films[1], reason: { kind: 'name' } },
+  { item: { ...films[3], name: 'A House of Small Hours' }, reason: { kind: 'name' } },
   { item: films[2], reason: { kind: 'cast', who: 'Ann Example' } },
 ];
 
@@ -274,6 +275,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.querySelector('.query').value`), 'fi');
     await page.until(`document.querySelectorAll('.group-head').length === 2`);
     assert.deepEqual(await page.run(`[...document.querySelectorAll('.group-head')].map((h) => h.textContent)`), ['Titles', 'With Ann Example']);
+    const cut = `[...document.querySelectorAll('.found .title')].filter((t) => t.scrollWidth > t.clientWidth).map((t) => t.textContent)`;
+    assert.deepEqual(await page.run(cut), [], 'a name steps down to fit its line rather than lose its end');
     await page.run(`${key('a')}.focus()`);
     await page.press('Backspace');
     await page.press('m');
