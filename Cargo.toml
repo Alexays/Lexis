@@ -12,12 +12,6 @@ opt-level = 3
 [profile.dev.package.cssparser]
 incremental = false
 
-[profile.dev.package.selectors]
-incremental = false
-
-[profile.dev.package.stylo]
-incremental = false
-
 [profile.dev.package.web_atoms]
 incremental = false
 
@@ -32,8 +26,6 @@ html5ever = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party
 rayon-core = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/rayon-core/crate" }
 rustls = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/rustls/crate" }
 ruzstd = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/ruzstd/crate" }
-selectors = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/selectors/crate" }
-stylo = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/stylo/crate" }
 url = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/url/crate" }
 web_atoms = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/web_atoms/crate" }
 wgpu = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/wgpu/crate" }
