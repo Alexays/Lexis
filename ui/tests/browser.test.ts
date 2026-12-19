@@ -183,6 +183,24 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('opens the player tab under the focus and closes it on the way back to the bar', async () => {
+    const page = await open('player');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    const focused = `document.activeElement.textContent.trim()`;
+    await page.press('ArrowDown');
+    assert.equal(await page.run(focused), 'Info');
+    assert.ok(await page.run(`!!document.querySelector('.band .actions')`), 'the Info tab is open');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(focused), 'Picture');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(focused), '1.0x', 'down lands on the speed in use');
+    await page.press('ArrowUp');
+    await page.press('ArrowUp');
+    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
+    assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
+    await page.close();
+  });
+
   it('lands the first press with nothing focused on the open tab', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);

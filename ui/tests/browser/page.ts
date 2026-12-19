@@ -4,6 +4,7 @@ import '../../src/lib/theme.css';
 import { attachSpatialNavigation } from '../../src/lib/focus.ts';
 import TopNav from '../../src/components/TopNav.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
+import PlayerScreen from '../../src/screens/PlayerScreen.svelte';
 
 const screen = new URLSearchParams(location.search).get('screen');
 if (screen === 'library') {
@@ -11,5 +12,25 @@ if (screen === 'library') {
 } else if (screen === 'bar') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
+} else if (screen === 'player') {
+  const session = {
+    url: '/media/none.mkv',
+    session_id: 's',
+    file_size: 0,
+    is_stitch_source: false,
+    title_id: 1,
+    file_id: 1,
+    title: 'Film 001',
+    subtitle: null,
+    duration_ms: 120_000,
+    resume_ms: 0,
+    intro: null,
+    recap: null,
+    credits: null,
+    skip_marks: [],
+    next_episode: null,
+    media: null,
+  };
+  mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
-attachSpatialNavigation({ onBack: () => false, isPlayerOpen: () => false });
+attachSpatialNavigation({ onBack: () => false, isPlayerOpen: () => screen === 'player' });
