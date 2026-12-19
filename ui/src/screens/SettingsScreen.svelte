@@ -391,6 +391,23 @@
   </button>
 {/snippet}
 
+<!-- one labelled row of a settings card: the picked word wears the accent -->
+{#snippet setting(label: string, caption: string, options: string[][], selected: string | undefined, pick: (value: string) => void)}
+  <div class="setting">
+    <div class="setting-words">
+      <span class="setting-label">{translate(lang, label)}</span>
+      <span class="muted">{translate(lang, caption)}</span>
+    </div>
+    <div class="segmented" role="group" aria-label={translate(lang, label)}>
+      {#each options as [value, name] (value)}
+        <button type="button" class="chip" class:active={value === selected} aria-current={value === selected || undefined} onclick={() => pick(value)}>
+          {name}
+        </button>
+      {/each}
+    </div>
+  </div>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="settings-screen" onkeydown={closeDepth}>
   <aside class="sidebar" data-focus-section>
@@ -586,181 +603,93 @@
       {/if}
     {:else if pane === 'recommendations'}
       <h2 class="pane-title">{translate(lang, 'settings.recommendations')}</h2>
-      <!-- TMDB API key -->
-      <div class="panel glass-panel">
-        <div class="panel-head">
-          <h2 class="t-headline">{translate(lang, 'settings.tmdb')}</h2>
-          <span class="t-label">
-            {sourcesData?.has_tmdb_key
-              ? translate(lang, 'settings.tmdbStored')
-              : translate(lang, 'settings.tmdbMissing')}
-          </span>
-        </div>
-        <p class="muted">{translate(lang, 'settings.tmdbHint')}</p>
-        <form class="inline-form" onsubmit={saveTmdb}>
-          <input
-            class="field"
-            type="password"
-            bind:value={tmdbInput}
-            placeholder={translate(lang, 'settings.tmdbField')}
-          />
-          <button type="submit" class="btn btn-primary" disabled={busy || !tmdbInput.trim()}>
-            {translate(lang, 'settings.saveTmdb')}
-          </button>
-          {#if sourcesData?.has_tmdb_key}
-            <button type="button" class="btn btn-danger" disabled={busy} onclick={clearTmdb}>
-              {translate(lang, 'settings.removeTmdb')}
-            </button>
-          {/if}
-        </form>
-        {#if tmdbSaved}
-          <p class="ok-inline">{translate(lang, 'settings.tmdbStored')}</p>
-        {/if}
-      </div>
-
-      <!-- On-device embeddings -->
-      <div class="panel glass-panel">
-        <h2 class="t-headline">{translate(lang, 'settings.embeddings')}</h2>
-        {#if sourcesData}
-          <p class="muted t-tabular">
-            {translate(lang, 'settings.embeddingsStatus', {
-              described: sourcesData.pass_progress.described,
-              total: sourcesData.pass_progress.total,
-              linked: sourcesData.pass_progress.linked,
-              embedded: sourcesData.pass_progress.embedded,
-              phase: sourcesData.pass_run.phase,
-            })}
-          </p>
-          <div class="chip-row">
-            <span class="t-label">{translate(lang, 'settings.encoder')}:</span>
-            <span class="mono">{sourcesData.encoder || 'small'}</span>
-          </div>
-        {/if}
-        <div class="chip-row">
-          <button
-            type="button"
-            class="btn btn-primary btn-sm"
-            disabled={busy}
-            onclick={() => triggerEmbeddings()}
-          >
-            {translate(lang, 'settings.embeddingsDownload')}
-          </button>
-        </div>
-      </div>
-
-      <!-- Step-aside reach & tonight passes -->
-      <div class="panel glass-panel">
-        <h3 class="t-row-title">{translate(lang, 'settings.stepAside')}</h3>
-        <div class="chip-row">
-          {#each (['close', 'default', 'far'] as const) as r (r)}
-            <button
-              type="button"
-              class="chip"
-              class:active={bootstrap?.step_aside_reach === r}
-              onclick={() => setReach(r)}
-            >
-              {translate(
-                lang,
-                r === 'close'
-                  ? 'settings.stepAsideClose'
-                  : r === 'far'
-                    ? 'settings.stepAsideFar'
-                    : 'settings.stepAsideDefault',
-              )}
-            </button>
-          {/each}
-        </div>
-
-        <h3 class="t-row-title space-top">{translate(lang, 'settings.passes')}</h3>
-        <div class="chip-row">
-          {#each [1, 3, 5] as p (p)}
-            <button
-              type="button"
-              class="chip t-tabular"
-              class:active={bootstrap?.tonight_passes === p}
-              onclick={() => setPasses(p)}
-            >
-              {p}
-            </button>
-          {/each}
-        </div>
+      <div class="setting-card glass-panel">
+        {@render setting(
+          'settings.stepAside',
+          'settings.stepAsideCaption',
+          (['close', 'default', 'far'] as const).map((r) => [r, translate(lang, `settings.stepAside${r[0].toUpperCase()}${r.slice(1)}`)]),
+          bootstrap?.step_aside_reach,
+          (r) => setReach(r as StepAsideReach),
+        )}
+        <hr />
+        {@render setting(
+          'settings.passes',
+          'settings.passesCaption',
+          ['1', '3', '5'].map((p) => [p, p]),
+          String(bootstrap?.tonight_passes),
+          (p) => setPasses(Number(p)),
+        )}
       </div>
     {:else if pane === 'language'}
       <h2 class="pane-title">{translate(lang, 'settings.language')}</h2>
-      <div class="panel glass-panel">
-        <h2 class="t-headline">{translate(lang, 'settings.languageInterface')}</h2>
-        <p class="muted">{translate(lang, 'settings.languageCaption')}</p>
-        <div class="chip-row">
-          <button
-            type="button"
-            class="btn"
-            class:btn-accent={lang === 'en'}
-            onclick={() => onChangeLang('en')}
-          >
-            English
-          </button>
-          <button
-            type="button"
-            class="btn"
-            class:btn-accent={lang === 'fr'}
-            onclick={() => onChangeLang('fr')}
-          >
-            Français
-          </button>
-        </div>
+      <div class="setting-card glass-panel">
+        {@render setting(
+          'settings.languageInterface',
+          'settings.languageCaption',
+          [
+            ['fr', 'Français'],
+            ['en', 'English'],
+          ],
+          lang,
+          (l) => onChangeLang(l as Lang),
+        )}
       </div>
     {:else}
       <h2 class="pane-title">{translate(lang, 'settings.diagnostics')}</h2>
-      <div class="panel glass-panel">
-        <h2 class="t-headline">{translate(lang, 'settings.diagEngine')}</h2>
-        <div class="kv-list">
-          <div class="kv">
-            <span>Lexis Host</span>
-            <strong class="mono">v{bootstrap?.version ?? '0.1.0'}</strong>
+      <div class="diag">
+        <form class="setting-card glass-panel" onsubmit={saveTmdb}>
+          <div class="card-head">
+            <h3>{translate(lang, 'settings.tmdb')}</h3>
+            {#if sourcesData?.has_tmdb_key}<span class="stored">{translate(lang, 'settings.tokenStoredShort')}</span>{/if}
           </div>
-          <div class="kv">
-            <span>V8 Execution</span>
-            <strong class="mono">
-              {bootstrap?.capabilities.jitless
-                ? translate(lang, 'settings.diagModeJitless')
-                : translate(lang, 'settings.diagModeJit')}
-            </strong>
+          <p class="muted">{translate(lang, sourcesData?.has_tmdb_key ? 'settings.tmdbStored' : 'settings.tmdbMissing')}</p>
+          <p class="muted">{translate(lang, 'settings.tmdbHint')}</p>
+          <input class="field" type="password" bind:value={tmdbInput} aria-label={translate(lang, 'settings.tmdbField')} placeholder={translate(lang, 'settings.tmdbField')} />
+          <div class="actions row">
+            <button type="submit" class="btn" disabled={busy || !tmdbInput.trim()}>{translate(lang, 'settings.saveTmdb')}</button>
+            {#if sourcesData?.has_tmdb_key}
+              <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{translate(lang, 'settings.removeTmdb')}</button>
+            {/if}
           </div>
-          <div class="kv">
-            <span>Media Transport</span>
-            <strong class="mono">
-              {bootstrap?.capabilities.app_source
-                ? translate(lang, 'settings.diagAppSource')
-                : translate(lang, 'settings.diagFallbackHttp')}
-            </strong>
-          </div>
-          <div class="kv">
-            <span>{translate(lang, 'settings.diagHealth')}</span>
-            <strong class="mono">{bootstrap?.health.ok ? 'OK' : 'Degraded'}</strong>
-          </div>
-          <div class="kv">
-            <span>Library Index</span>
-            <strong class="mono t-tabular">
-              {bootstrap?.counts.movies ?? 0} movies · {bootstrap?.counts.shows ?? 0} series
-            </strong>
+          {#if tmdbSaved}<p class="ok-inline">{translate(lang, 'settings.tmdbStored')}</p>{/if}
+          <p class="muted">{translate(lang, 'settings.tmdbRemoveHint')}</p>
+        </form>
+        <div class="setting-card glass-panel">
+          <h3>{translate(lang, 'settings.library')}</h3>
+          {#if sourcesData}
+            <p class="muted t-tabular">
+              {translate(lang, 'settings.embeddingsStatus', {
+                described: sourcesData.pass_progress.described,
+                total: sourcesData.pass_progress.total,
+                linked: sourcesData.pass_progress.linked,
+                embedded: sourcesData.pass_progress.embedded,
+                phase: sourcesData.pass_run.phase,
+              })}
+            </p>
+            <p class="muted">{translate(lang, 'settings.encoder')}: {sourcesData.encoder || 'small'}</p>
+          {/if}
+          <div class="actions row">
+            <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
+              {translate(lang, 'settings.embeddingsDownload')}
+            </button>
           </div>
         </div>
       </div>
-
-      <div class="panel glass-panel">
-        <h2 class="t-headline">{translate(lang, 'settings.diagCodecs')}</h2>
-        <div class="kv-list">
-          {#each codecProbes as probe (probe.label)}
-            <div class="kv">
-              <span>{probe.label}</span>
-              <strong class="mono" class:ok-inline={probe.result === 'probably'}>
-                {probe.result}
-              </strong>
-            </div>
-          {/each}
-        </div>
+      <div class="setting-card glass-panel">
+        <h3>{translate(lang, 'settings.diagEngine')}</h3>
+        <dl>
+        {#each [
+          ['Lexis Host', `v${bootstrap?.version ?? '0.1.0'}`],
+          ['V8', translate(lang, bootstrap?.capabilities.jitless ? 'settings.diagModeJitless' : 'settings.diagModeJit')],
+          ['Media', translate(lang, bootstrap?.capabilities.app_source ? 'settings.diagAppSource' : 'settings.diagFallbackHttp')],
+          [translate(lang, 'settings.diagHealth'), bootstrap?.health.ok ? 'OK' : 'Degraded'],
+          [translate(lang, 'settings.library'), `${bootstrap?.counts.movies ?? 0} ${translate(lang, 'nav.movies')} · ${bootstrap?.counts.shows ?? 0} ${translate(lang, 'nav.series')}`],
+          ...codecProbes.map((p) => [p.label, p.result]),
+        ] as [name, value] (name)}
+          <div class="kv"><dt>{name}</dt><dd>{value}</dd></div>
+        {/each}
+        </dl>
       </div>
-
       {#if bootstrap?.tmdb_attribution}
         <p class="muted attrib">{bootstrap.tmdb_attribution}</p>
       {/if}
@@ -1016,19 +945,6 @@
     gap: var(--s16);
   }
 
-  .panel h2,
-  .panel h3 {
-    margin: 0;
-  }
-
-  .panel-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--s16);
-  }
-
   .panel .btn {
     align-self: flex-start;
   }
@@ -1069,17 +985,6 @@
     background: var(--glass-well);
   }
 
-  .chip-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s16);
-  }
-
-  .space-top {
-    margin-top: var(--s16) !important;
-  }
-
   .kv {
     display: flex;
     justify-content: space-between;
@@ -1090,14 +995,12 @@
     color: var(--text-secondary);
   }
 
-  .kv:last-child {
-    border-bottom: none;
+  .kv dd {
+    color: var(--white);
   }
 
-  .mono {
-    font-family: var(--font-mono);
-    font-size: var(--type-label);
-    color: var(--white);
+  .kv:last-child {
+    border-bottom: none;
   }
 
   .ok-inline {
@@ -1114,6 +1017,100 @@
     background: rgba(255, 107, 107, 0.12);
     border: 1px solid rgba(255, 107, 107, 0.38);
     color: var(--error);
+  }
+
+  .setting-card {
+    max-width: 1100px;
+    margin: 0;
+    padding: var(--s24);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s8);
+  }
+
+  .setting-card hr {
+    width: 100%;
+    height: 1px;
+    margin: var(--s16) 0;
+    border: none;
+    background: var(--glass-rule);
+  }
+
+  .setting {
+    display: flex;
+    align-items: center;
+    gap: var(--s40);
+  }
+
+  .setting-words {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s8);
+  }
+
+  .setting-label,
+  .setting-card h3 {
+    margin: 0;
+    font-size: var(--type-body);
+    font-weight: 400;
+    color: var(--text);
+  }
+
+  .setting-card h3 {
+    font-weight: 600;
+  }
+
+  .segmented {
+    flex: none;
+    display: flex;
+    gap: var(--s8);
+    padding: var(--s8);
+    border-radius: var(--radius-pill);
+    background: var(--glass-panel);
+  }
+
+  .diag {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s24);
+  }
+
+  .diag .setting-card {
+    flex: 1 1 520px;
+    max-width: 660px;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s16);
+    margin-bottom: var(--s8);
+  }
+
+  .stored {
+    display: flex;
+    align-items: center;
+    gap: var(--s16);
+    padding: var(--s8) var(--s16);
+    border-radius: var(--radius-pill);
+    background: var(--glass-panel);
+    font-size: var(--type-caption-compact);
+    color: var(--text-secondary);
+  }
+
+  .stored::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  dl,
+  dd {
+    margin: 0;
   }
 
   .attrib {
