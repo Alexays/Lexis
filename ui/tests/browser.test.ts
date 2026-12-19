@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import type { ServerResponse } from 'node:http';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createServer, type ViteDevServer } from 'vite';
+
+// Screens mounted alone in headless Chrome, driven by key presses as the remote sends them.
+const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const root = fileURLToPath(new URL('..', import.meta.url));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// A library of 200 films in name order, and three in the one genre.
+const films = Array.from({ length: 200 }, (_, i) => ({
+  id: i,
+  kind: 'movie',
+  name: `Film ${String(i).padStart(3, '0')}`,
+  year: 2000,
+  file_count: 1,
+  first_file_id: i,
+}));
+const dramas = films.slice(0, 3).map((f) => ({ ...f, id: 1000 + f.id, name: `Drama ${f.id}` }));
+
+async function library(url: URL, res: ServerResponse) {
+  const offset = Number(url.searchParams.get('offset'));
+  const limit = Number(url.searchParams.get('limit'));
+  const all = url.searchParams.get('genre') ? dramas : films;
+  // a later page answers slowly, so a filter can change while it is in flight
+  if (offset > 0) await sleep(400);
+  res.setHeader('content-type', 'application/json');
+  res.end(
+    JSON.stringify({
+      kind: 'movie',
+      sort: 'name',
+      offset,
+      limit,
+      total: all.length,
+      items: all.slice(offset, offset + limit),
+      letters: all === films ? [{ letter: 'F', offset: 0 }, { letter: 'M', offset: 150 }] : [],
+      facets: { genres: ['Drama'], min_year: 2000, max_year: 2000 },
+    }),
+  );
+}
+
+let vite: ViteDevServer;
+let chrome: ChildProcess;
+let profile: string;
+let devtools: string;
+
+before(async () => {
+  if (!existsSync(CHROME)) return;
+  vite = await createServer({
+    root,
+    logLevel: 'silent',
+    cacheDir: 'node_modules/.cache/browser-test-vite',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
+    plugins: [
+      {
+        name: 'test-api',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const url = new URL(req.url ?? '/', 'http://test');
+            if (url.pathname === '/api/library') return void library(url, res);
+            if (url.pathname.startsWith('/api/')) {
+              res.statusCode = 404;
+              return void res.end('{}');
+            }
+            if (url.pathname !== '/test.html') return next();
+            res.setHeader('content-type', 'text/html');
+            res.end('<!doctype html><html><body><script type="module" src="/tests/browser/page.ts"></script></body></html>');
+          });
+        },
+      },
+    ],
+  });
+  await vite.listen();
+  profile = mkdtempSync(`${root}node_modules/.cache/chrome-`);
+  chrome = spawn(CHROME, [
+    '--headless=new',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`,
+    '--window-size=1920,1080',
+    '--no-first-run',
+    'about:blank',
+  ]);
+  devtools = await new Promise<string>((resolve, reject) => {
+    let err = '';
+    chrome.stderr?.on('data', (d: Buffer) => {
+      err += d;
+      const m = /DevTools listening on ws:\/\/([^/]+)\//.exec(err);
+      if (m) resolve(m[1]);
+    });
+    chrome.on('exit', () => reject(new Error(err)));
+  });
+});
+
+after(async () => {
+  if (chrome && chrome.exitCode === null) {
+    const exited = new Promise((r) => chrome.once('exit', r));
+    chrome.kill();
+    await exited;
+  }
+  await vite?.close();
+  if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+});
+
+/** Opens a screen in a new tab; `press` sends a key as the remote does, `run` evaluates in the page. */
+async function open(screen: string) {
+  const address = vite.httpServer?.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const url = `http://127.0.0.1:${port}/test.html?screen=${screen}`;
+  const tab = await (await fetch(`http://${devtools}/json/new?${encodeURIComponent(url)}`, { method: 'PUT' })).json();
+  const ws = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener('open', r));
+  let id = 0;
+  const pending = new Map<number, (v: { result?: { result?: { value?: unknown } } }) => void>();
+  ws.addEventListener('message', (e) => {
+    const m = JSON.parse(String(e.data));
+    pending.get(m.id)?.(m);
+    pending.delete(m.id);
+  });
+  const send = (method: string, params = {}) =>
+    new Promise<{ result?: { result?: { value?: unknown } } }>((r) => {
+      pending.set(++id, r);
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  await send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+  const run = async <T>(expression: string): Promise<T> =>
+    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.result?.value as T;
+  const until = async (expression: string) => {
+    for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
+  };
+  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39 };
+  const press = async (key: string) => {
+    const k = { key, code: key, windowsVirtualKeyCode: codes[key] };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
+  };
+  const close = async () => {
+    ws.close();
+    await fetch(`http://${devtools}/json/close/${tab.id}`);
+  };
+  return { run, until, press, close };
+}
+
+const cards = `[...document.querySelectorAll('.library-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
+
+describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
+  it('drops a page read for the filter the viewer just left', async () => {
+    const page = await open('library');
+    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    // the next page is asked for, and the genre changes while it is read
+    await page.run(`window.scrollTo(0, document.body.scrollHeight)`);
+    await sleep(100);
+    await page.run(`document.querySelectorAll('.pills .pill')[3].click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
+    await sleep(700);
+    assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
+    await page.close();
+  });
+
+  it('keeps the titles before a letter jumped to', async () => {
+    const page = await open('library');
+    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    await page.run(`[...document.querySelectorAll('.letter')].find((l) => l.textContent.trim() === 'M').click()`);
+    await sleep(700);
+    const shown = await page.run<string[]>(cards);
+    assert.equal(shown[0], 'library:movie-0');
+    assert.equal(shown[150], 'library:movie-150');
+    const top = await page.run<number>(`document.querySelector('[data-focus-key="library:movie-150"]').getBoundingClientRect().top`);
+    assert.ok(top >= 0 && top < 1080, `the title jumped to is on screen (top ${top})`);
+    await page.close();
+  });
+});
+});

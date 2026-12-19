@@ -108,8 +108,13 @@ body {
   line-height: 1.2;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
   user-select: none;
+}
+
+/* on the root alone: on the body too it would make the body, not the window, the page's scroller */
+html {
+  overflow-x: hidden;
+  scrollbar-width: none;
 }
 
 input,
