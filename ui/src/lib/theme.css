@@ -50,19 +50,34 @@
   --font-text: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 
-  /* Poster & row dimensions scaled calmly for 1280x720..4K desktop/TV windows */
-  --gutter: clamp(24px, 4.2vw, 64px);
-  --nav-height: 76px;
-  --poster-w: clamp(148px, 12.2vw, 196px);
-  --poster-caption-h: 58px;
-  --landscape-w: clamp(250px, 21vw, 340px);
+  /* Type sizes (Theme.Typography), in the 1920x1080 points tvOS lays out in */
+  --type-display: 108px;
+  --type-title: 44px;
+  --type-headline: 38px;
+  --type-body: 29px;
+  --type-caption: 23px;
+  --type-caption-compact: 17px;
+  --type-label: 20px;
+
+  /* Layout (Theme.Layout); --nav-height is the bar band less its 24 point run-out */
+  --gutter: 80px;
+  --pill-top: 60px;
+  --pill-height: 76px;
+  --pill-padding: 28px;
+  --nav-height: 136px;
+  --measure: 880px;
+  --poster-w: 196px;
+  --poster-h: 294px;
+  --poster-caption-h: 72px;
+  --landscape-w: 400px;
 
   /* Depth & focus (Theme.Focus / Theme.Depth) */
-  --focus-lift: 1.055;
-  --focus-wide: 1.03;
-  --focus-ring: 2.5px;
+  --focus-lift: 1.08;
+  --focus-wide: 1.04;
+  --focus-tab: 1.06;
+  --focus-ring: 3px;
   --shadow-rest: 0 7px 14px rgba(0, 0, 0, 0.38);
-  --shadow-focus: 0 22px 44px rgba(0, 0, 0, 0.74);
+  --shadow-focus: 0 28px 46px rgba(0, 0, 0, 0.74);
 
   /* Motion durations (Theme.Motion) */
   --dur-focus: 120ms;
@@ -89,8 +104,8 @@ body {
   background: var(--bg-0);
   color: var(--text);
   font-family: var(--font-text);
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: var(--type-caption);
+  line-height: 1.2;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
@@ -121,45 +136,43 @@ img {
 /* Typography utilities */
 .t-display {
   font-family: var(--font-display);
-  font-size: clamp(36px, 4.8vw, 68px);
+  font-size: var(--type-display);
   font-weight: 900;
   font-stretch: condensed;
-  letter-spacing: -0.03em;
-  line-height: 0.98;
+  letter-spacing: -2px;
+  line-height: 1;
   color: var(--white);
 }
 
 .t-title {
   font-family: var(--font-display);
-  font-size: clamp(24px, 2.5vw, 34px);
+  font-size: var(--type-title);
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.15;
+  letter-spacing: -0.5px;
+  line-height: 1.2;
   color: var(--white);
 }
 
 .t-headline {
   font-family: var(--font-display);
-  font-size: clamp(19px, 1.8vw, 24px);
+  font-size: var(--type-headline);
   font-weight: 700;
-  letter-spacing: -0.015em;
   line-height: 1.2;
   color: var(--white);
 }
 
 .t-row-title {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: var(--type-body);
   font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  line-height: 1.2;
   color: var(--text);
 }
 
 .t-label {
-  font-size: 11px;
+  font-size: var(--type-label);
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: 2.4px;
   text-transform: uppercase;
   color: var(--text-muted);
 }
@@ -191,21 +204,22 @@ img {
   align-items: center;
   justify-content: center;
   gap: var(--s8);
-  padding: 11px 20px;
+  gap: var(--s16);
+  min-height: calc(34px + 2 * 16px);
+  padding: 16px 32px;
   border-radius: var(--radius-pill);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--type-caption);
+  font-weight: 400;
   line-height: 1.2;
   white-space: nowrap;
   background: var(--glass-control);
   border: 1px solid var(--glass-rule);
   color: var(--text);
   transition:
-    transform var(--dur-focus) var(--ease-calm),
-    background-color var(--dur-focus) var(--ease-calm),
-    color var(--dur-focus) var(--ease-calm),
-    border-color var(--dur-focus) var(--ease-calm);
-  will-change: transform;
+    transform var(--dur-focus) ease-out,
+    background-color var(--dur-focus) ease-out,
+    color var(--dur-focus) ease-out,
+    border-color var(--dur-focus) ease-out;
 }
 
 .btn:hover,
@@ -218,16 +232,18 @@ img {
 }
 
 .btn-primary {
-  background: var(--white);
-  color: var(--on-white);
-  border-color: var(--white);
+  background: rgba(182, 156, 255, 0.82);
+  color: var(--on-accent);
+  border-color: transparent;
+  box-shadow: 0 0 36px rgba(182, 156, 255, 0.35);
 }
 
 .btn-primary:hover,
 .btn-primary:focus-visible {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: var(--white);
+  color: var(--on-white);
+  border-color: var(--white);
+  box-shadow: none;
 }
 
 .btn-accent {
@@ -257,8 +273,7 @@ img {
 }
 
 .btn-sm {
-  padding: 7px 14px;
-  font-size: 13px;
+  padding: 12px 20px;
 }
 
 .btn:disabled {
@@ -269,20 +284,19 @@ img {
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
+  gap: var(--s8);
+  padding: 12px 28px;
   border-radius: var(--radius-pill);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--type-caption);
+  font-weight: 400;
   background: var(--glass-control);
   border: 1px solid var(--glass-rule);
-  color: var(--text-secondary);
+  color: var(--text);
   transition:
-    transform var(--dur-focus) var(--ease-calm),
-    background-color var(--dur-focus) var(--ease-calm),
-    color var(--dur-focus) var(--ease-calm),
-    border-color var(--dur-focus) var(--ease-calm);
-  will-change: transform;
+    transform var(--dur-focus) ease-out,
+    background-color var(--dur-focus) ease-out,
+    color var(--dur-focus) ease-out,
+    border-color var(--dur-focus) ease-out;
 }
 
 .chip:hover,
@@ -295,26 +309,25 @@ img {
 }
 
 .chip.active {
-  background: var(--glass-accented);
-  border-color: rgba(182, 156, 255, 0.45);
-  color: var(--white);
+  background: rgba(182, 156, 255, 0.82);
+  border-color: transparent;
+  color: var(--on-accent);
 }
 
 .chip.active:hover,
 .chip.active:focus-visible {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: var(--white);
+  color: var(--on-white);
 }
 
 .field {
   width: 100%;
-  padding: 11px 14px;
+  padding: 16px 24px;
   border-radius: var(--radius-row);
   background: var(--glass-well);
   border: 1px solid var(--hairline);
   color: var(--white);
-  font-size: 14px;
+  font-size: var(--type-caption);
   outline: none;
   transition: border-color var(--dur-focus) var(--ease-calm), background-color var(--dur-focus) var(--ease-calm);
 }

@@ -11,6 +11,8 @@
     progress?: number;
     badge?: string;
     focusKey?: string;
+    /** False in a grid, where the name is written on the placeholder instead. */
+    caption?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onDismiss?: (item: TitleItem) => void;
@@ -24,6 +26,7 @@
     progress = 0,
     badge = '',
     focusKey,
+    caption = true,
     onOpen,
     onFocusItem,
     onDismiss,
@@ -36,11 +39,16 @@
   let usedFallback = $state(false);
   let activeSrc = $derived(usedFallback && fallbackUrl ? fallbackUrl : artUrl);
 
+  const ARTICLES = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'the', 'a', 'an']);
+  // The first letters of the first two words that are not articles.
   let initials = $derived.by(() => {
     const words = item.name.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) return 'L';
-    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-    return (words[0][0] + words[1][0]).toUpperCase();
+    const significant = words.filter((w) => !ARTICLES.has(w.toLowerCase()));
+    return (significant.length ? significant : words)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('')
+      .toUpperCase();
   });
 
   function handleImgError() {
@@ -68,6 +76,11 @@
     onmouseenter={handleFocus}
   >
     <div class="frame" class:landscape>
+      <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
+      <div class="fallback" aria-hidden="true">
+        <span class="monogram">{initials}</span>
+        {#if !caption}<span class="fallback-title">{item.name}</span>{/if}
+      </div>
       {#if !imgFailed}
         <img
           src={activeSrc}
@@ -76,17 +89,10 @@
           decoding="async"
           onerror={handleImgError}
         />
-      {:else}
-        <div class="fallback" aria-hidden="true">
-          <span class="monogram">{initials}</span>
-          <span class="fallback-title">{item.name}</span>
-        </div>
       {/if}
 
       {#if badge}
         <span class="corner-badge">{badge}</span>
-      {:else if item.kind === 'show' && !landscape}
-        <span class="corner-badge">{translate(lang, 'common.series')}</span>
       {/if}
 
       {#if progress > 0}
@@ -98,16 +104,20 @@
       {/if}
     </div>
 
-    <div class="caption">
-      <div class="title">{item.name}</div>
-      <div class="meta t-tabular">
-        {#if subtitle}
-          {subtitle}
-        {:else if item.year}
-          {item.year}
-        {/if}
+    {#if caption}
+      <div class="caption">
+        <div class="title" class:long={item.name.length > 26}>{item.name}</div>
+        <div class="meta t-tabular">
+          {#if subtitle}
+            {subtitle}
+          {:else if item.kind === 'show'}
+            {[translate(lang, 'common.series'), item.year].filter(Boolean).join(' · ')}
+          {:else if item.year}
+            {item.year}
+          {/if}
+        </div>
       </div>
-    </div>
+    {/if}
   </button>
 
   {#if onDismiss}
@@ -141,25 +151,22 @@
     display: flex;
     flex-direction: column;
     width: 100%;
-    text-align: left;
+    text-align: center;
     outline: none;
   }
 
+  /* No ring: the lift and the deeper shadow are the focus, as the system highlight is. */
   .frame {
     position: relative;
     width: 100%;
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-poster);
     overflow: hidden;
-    background: linear-gradient(155deg, var(--bg-2) 0%, #1d1b28 100%);
-    border: 1px solid rgba(244, 241, 250, 0.08);
+    background: var(--bg-1);
     box-shadow: var(--shadow-rest);
-    transform: translateZ(0) scale(1);
     transition:
-      transform var(--dur-focus) var(--ease-calm),
-      box-shadow var(--dur-focus) var(--ease-calm),
-      border-color var(--dur-focus) var(--ease-calm);
-    will-change: transform;
+      transform var(--dur-focus) ease-out,
+      box-shadow var(--dur-focus) ease-out;
   }
 
   .frame.landscape {
@@ -169,14 +176,13 @@
 
   .card:hover .frame,
   .card:focus-visible .frame {
-    transform: translateZ(0) scale(var(--focus-lift));
-    border-color: var(--white);
-    box-shadow:
-      0 0 0 var(--focus-ring) var(--white),
-      var(--shadow-focus);
+    transform: scale(1.1);
+    box-shadow: var(--shadow-focus);
   }
 
   .frame img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -189,26 +195,22 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: var(--s16);
+    gap: var(--s16);
+    padding: 0 var(--s16);
     text-align: center;
-    background:
-      radial-gradient(circle at 30% 20%, rgba(182, 156, 255, 0.16), transparent 60%),
-      linear-gradient(160deg, #191922 0%, #101016 100%);
+    color: var(--text-muted);
   }
 
   .monogram {
-    font-family: var(--font-display);
-    font-size: 38px;
+    font-size: var(--type-title);
     font-weight: 800;
-    letter-spacing: -0.04em;
-    color: rgba(244, 241, 250, 0.28);
+    letter-spacing: 1px;
+    line-height: 1;
   }
 
   .fallback-title {
-    margin-top: var(--s8);
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--text-secondary);
+    font-size: var(--type-caption-compact);
+    line-height: 1.2;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     line-clamp: 3;
@@ -253,43 +255,44 @@
     background: var(--white);
   }
 
-  /* Reserved caption slot prevents any vertical jump on focus */
+  /* Reserved whether shown or not: a focus moves nothing below it. */
   .caption {
     height: var(--poster-caption-h);
-    padding-top: 12px;
-    overflow: hidden;
-    transition: transform var(--dur-focus) var(--ease-calm);
+    padding-top: var(--s16);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s8);
+    transition: transform var(--dur-focus) ease-out;
   }
 
   .card:hover .caption,
   .card:focus-visible .caption {
-    transform: translateY(4px);
+    transform: translateY(15px);
   }
 
   .title {
-    font-size: 13.5px;
-    font-weight: 600;
-    line-height: 1.25;
+    font-size: var(--type-caption);
+    line-height: 1.2;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .title.long {
+    font-size: var(--type-caption-compact);
+    white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .card:hover .title,
-  .card:focus-visible .title {
-    color: var(--white);
   }
 
   .meta {
-    margin-top: 2px;
-    font-size: 12px;
+    font-size: var(--type-caption-compact);
+    line-height: 1.2;
     color: var(--text-muted);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   .dismiss-btn {
