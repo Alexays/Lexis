@@ -15,8 +15,9 @@ use stitch_sdk::window::{
     ActivationPolicy, Rect, TitlebarStyle, Vibrancy, Window, WindowApp, WindowConfig, WindowEvent,
 };
 use stitch_sdk::{
-    DispatchMode, EngineConfig, EngineHandle, Environment, ProfileConfig, ProfileHandle,
-    ProfileOptions, ViewConfig, ViewHandle, ViewState,
+    ColorScheme, DispatchMode, EngineConfig, EngineHandle, Environment, PolicyToggle,
+    ProfileConfig, ProfileHandle, ProfileOptions, SitePolicy, SitePolicyUpdate, ViewConfig,
+    ViewHandle, ViewState,
 };
 
 pub struct StitchLaunchConfig {
@@ -161,6 +162,17 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         },
     )
     .map_err(|e| format!("failed to create Stitch profile: {e}"))?;
+
+    // Allow audible autoplay for Lexis's own loopback UI so pressing Play or
+    // auto-advancing to the next episode starts playback immediately after `/api/play`.
+    let _ = profile.handle().apply_site_policies([SitePolicyUpdate {
+        site: "127.0.0.1",
+        policy: SitePolicy {
+            autoplay: PolicyToggle::On,
+            color_scheme: ColorScheme::Dark,
+            ..SitePolicy::default()
+        },
+    }]);
 
     // Wire `POST /api/play` -> `stitch_profile_add_media_source` on this live profile.
     cfg.media
