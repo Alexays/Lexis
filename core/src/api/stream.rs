@@ -92,8 +92,9 @@ impl LexisCore {
 }
 
 impl LexisCore {
-    /// `open_stream`'s work, on the caller's own thread.
-    pub(crate) fn open_stream_blocking(&self, file_id: i64) -> Result<u64, CoreError> {
+    /// Opens a seekable `LexisStream` directly in Rust without crossing a raw
+    /// pointer boundary: credentials and filesystem paths stay inside Rust.
+    pub fn open_stream_direct(&self, file_id: i64) -> Result<LexisStream, CoreError> {
         let t0 = std::time::Instant::now();
         // both guards end before the source does any I/O: opening a Plex part
         // is a network round trip, and browsing must not wait behind it
@@ -123,7 +124,7 @@ impl LexisCore {
             (built - queried).as_millis(),
             (t0.elapsed() - built).as_millis(),
         );
-        Ok(Box::into_raw(Box::new(LexisStream {
+        Ok(LexisStream {
             inner: stream,
             analysis: Some(AnalysisKey {
                 core: self.self_ref.clone(),
@@ -131,7 +132,19 @@ impl LexisCore {
                 mtime,
                 loaded: None,
             }),
-        })) as u64)
+        })
+    }
+
+    /// Resolves the owning `title_id` for a `file_id`.
+    pub fn title_for_file(&self, file_id: i64) -> Result<Option<i64>, CoreError> {
+        let db = self.read_db.lock();
+        Ok(crate::index::queries::title_id_for_file(&db, file_id)?)
+    }
+
+    /// `open_stream`'s work, on the caller's own thread.
+    pub(crate) fn open_stream_blocking(&self, file_id: i64) -> Result<u64, CoreError> {
+        let stream = self.open_stream_direct(file_id)?;
+        Ok(Box::into_raw(Box::new(stream)) as u64)
     }
 
     /// The player's probe of one file, read back through the browsing

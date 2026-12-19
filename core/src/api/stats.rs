@@ -3,7 +3,8 @@ use super::{unix_now, CoreError, LexisCore};
 
 /// A gesture that says a viewer leans towards a title without having watched
 /// it: the fingerprint weighs it for a month, and the title stays on offer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum InterestKind {
     /// The detail page stayed open more than eight seconds.
     DetailDwell,
@@ -17,7 +18,8 @@ pub enum InterestKind {
 /// The surface a launch was proposed by. It is kept under a stable key, and
 /// a home row under the kind of its reason: the stats count kinds of
 /// proposition, never the names a row carries.
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "surface", rename_all = "snake_case")]
 pub enum LaunchSurface {
     TonightSafe,
     TonightGamble,
@@ -69,7 +71,7 @@ impl LaunchSurface {
 
 /// How the propositions fare over a window, for the diagnostic screen.
 /// `surface` and `detail` are the journal's keys; the app names them.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct RecoStats {
     pub launches: u32,
     pub finished: u32,
@@ -83,7 +85,7 @@ pub struct RecoStats {
     pub deferrals_per_evening: f32,
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SurfaceStat {
     pub surface: String,
     pub detail: String,

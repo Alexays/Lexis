@@ -10,7 +10,8 @@ const STEP_ASIDE_REACH: &str = "step_aside.reach";
 /// renders it out of its own catalogs, in the viewer's language, so no row
 /// carries prose the core made up in English. It is also what the UI styles
 /// and orders by, without ever matching on a name.
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum HomeReason {
     /// `seed_id` is what `mute_taste` takes to contest the row.
     BecauseYouWatched {
@@ -92,7 +93,8 @@ pub enum HomeReason {
 }
 
 /// Which date an "on this day" row keeps.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DayKind {
     /// Released `years` ago, within three days.
     Anniversary { years: u16 },
@@ -101,7 +103,8 @@ pub enum DayKind {
 }
 
 /// What the week's club is about.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClubTheme {
     Keyword { word: String },
     Composer { name: String },
@@ -165,7 +168,7 @@ impl From<Reason> for HomeReason {
 
 /// One home row. `items` is the same record the library screen renders; in a
 /// continue-watching or next-up row, `first_file_id` is the file that plays.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct HomeRow {
     pub reason: HomeReason,
     pub items: Vec<TitleItem>,
@@ -177,7 +180,7 @@ pub struct HomeRow {
 }
 
 /// A title's place in its saga: the `position`th of `size`, `watched` seen.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SagaPlace {
     /// The saga's name, without the word its source filed it under.
     pub name: String,
@@ -243,7 +246,7 @@ impl From<HomeReason> for Reason {
 
 /// One entry of the queue. A resume file means the card wears a progress
 /// bar; its absence means the title was only ever wanted.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct QueueItem {
     pub item: TitleItem,
     pub resume_file_id: Option<i64>,
@@ -256,7 +259,7 @@ pub struct QueueItem {
 }
 
 /// A mood worth a press, and the first titles behind it.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct MoodShelf {
     pub key: String,
     pub title_ids: Vec<i64>,
@@ -413,7 +416,6 @@ impl LexisCore {
     }
 }
 
-#[cfg(test)]
 impl LexisCore {
     /// The list, newest first. Titles whose files have all gone are left out:
     /// a rail that opens something unplayable is a promise broken.

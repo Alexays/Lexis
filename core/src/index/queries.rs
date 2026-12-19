@@ -57,6 +57,32 @@ pub fn title_by_key(
     rows.next().transpose().map_err(IndexError::from)
 }
 
+/// One title by its index row id, for host screens that route by id.
+pub fn title_by_id(db: &Db, title_id: i64) -> Result<Option<TitleRow>, IndexError> {
+    let sql = format!("{SELECT} WHERE t.id = ?1");
+    let mut stmt = db.conn().prepare_cached(&sql)?;
+    let mut rows = stmt.query_map(params![title_id], row_to_title)?;
+    rows.next().transpose().map_err(IndexError::from)
+}
+
+/// The owning title id for a file id, if the file is still indexed.
+pub fn title_id_for_file(db: &Db, file_id: i64) -> Result<Option<i64>, IndexError> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached("SELECT title_id FROM files WHERE id = ?1")?;
+    let mut rows = stmt.query_map(params![file_id], |r| r.get(0))?;
+    rows.next().transpose().map_err(IndexError::from)
+}
+
+/// A person's canonical name by `people.id`.
+pub fn person_name_by_id(db: &Db, person_id: i64) -> Result<Option<String>, IndexError> {
+    let mut stmt = db
+        .conn()
+        .prepare_cached("SELECT name FROM people WHERE id = ?1")?;
+    let mut rows = stmt.query_map(params![person_id], |r| r.get(0))?;
+    rows.next().transpose().map_err(IndexError::from)
+}
+
 /// What the viewer put aside for later, newest first.
 ///
 /// Newest first because a watchlist is a stack, not an archive: the thing

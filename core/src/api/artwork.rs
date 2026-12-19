@@ -42,6 +42,19 @@ impl LexisCore {
     }
 }
 
+impl LexisCore {
+    /// Resolves any artwork kind (`Poster`, `Thumb`, `Backdrop`, `Logo`, `Face`,
+    /// `Still`) to its local cached path, fetching on demand when absent.
+    pub fn artwork_file(&self, id: i64, kind: ArtKind) -> Result<Option<String>, CoreError> {
+        self.artwork(id, kind)
+    }
+
+    /// The artwork cache directory inside `cache_dir`.
+    pub fn artwork_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("artwork")
+    }
+}
+
 #[cfg(test)]
 impl LexisCore {
     /// The local path of this title's backdrop, the wide image a detail screen
@@ -53,7 +66,8 @@ impl LexisCore {
 }
 
 /// What a tile can draw for a title without waiting for anything.
-#[derive(Debug, uniffi::Enum)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum ArtworkState {
     /// The image is on disk, at this path.
     Ready { path: String },
@@ -70,7 +84,8 @@ pub enum ArtworkState {
 /// it in. A logo carries more than a path: its aspect ratio is TMDB's own
 /// measurement of the file, so a screen can lay the logo out before the PNG
 /// is decoded and never move what sits under it.
-#[derive(Debug, uniffi::Enum)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum LogoState {
     Ready {
         path: String,
@@ -91,7 +106,8 @@ pub enum LogoState {
 /// nothing here can turn it into something the player could open. Which of
 /// YouTube's two ways in to use - the app on the television or the site - is
 /// the app's to decide, so the key crosses as it is stored.
-#[derive(Debug, uniffi::Enum)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "state", rename_all = "snake_case")]
 pub enum TrailerState {
     Ready {
         youtube_key: String,

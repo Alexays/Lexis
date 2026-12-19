@@ -40,7 +40,8 @@ pub struct LinkStart {
     pub state: Values,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum LinkState {
     Waiting,
     Linked,
@@ -48,7 +49,7 @@ pub enum LinkState {
 }
 
 /// One thing a linked account holds, offered by a `Setup::Link` module.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct Choice {
     pub id: String,
     pub name: String,

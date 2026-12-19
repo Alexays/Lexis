@@ -30,6 +30,48 @@ pub struct LexisStream {
     pub(crate) analysis: Option<AnalysisKey>,
 }
 
+impl LexisStream {
+    /// Wraps any `ReadSeek` directly for safe Rust host callers and tests.
+    pub fn from_reader(inner: Box<dyn ReadSeek>) -> Self {
+        Self {
+            inner,
+            analysis: None,
+        }
+    }
+
+    /// Total byte length of the stream, restoring the previous cursor position.
+    pub fn size(&mut self) -> std::io::Result<u64> {
+        let current = self.inner.stream_position()?;
+        let end = self.inner.seek(SeekFrom::End(0));
+        let _ = self.inner.seek(SeekFrom::Start(current));
+        end
+    }
+
+    /// Reads up to `buf.len()` bytes starting at byte `offset`. Returns `0` at
+    /// or past EOF without erroring.
+    pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        self.inner.seek(SeekFrom::Start(offset))?;
+        let mut total = 0;
+        while total < buf.len() {
+            match self.inner.read(&mut buf[total..]) {
+                Ok(0) => break,
+                Ok(n) => total += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if total > 0 {
+                        return Ok(total);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(total)
+    }
+}
+
 /// One file's slot in the player's analysis cache. The core owns the
 /// connection, so a load costs a lock and a query rather than opening the
 /// index and running its migration gate at the exact moment a viewer is

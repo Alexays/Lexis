@@ -53,10 +53,6 @@ ureq = { version = "2.12", features = ["json"] }
 candle-core = { version = "0.9", default-features = false, features = ["accelerate"] }
 candle-nn = { version = "0.9", default-features = false, features = ["accelerate"] }
 
-[profile.release]
-codegen-units = 1
-lto = "fat"
-
 [features]
 # only the bindings generator needs uniffi's CLI and its clap and bindgen tree
 cli = ["uniffi/cli"]

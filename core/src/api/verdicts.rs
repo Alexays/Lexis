@@ -35,7 +35,8 @@ pub(super) struct VerdictEntry {
 /// What the viewer said about a title. Three levels and no scale: see
 /// `index::Verdict`. Absent is "they have not said", which the UI must never
 /// draw as a rejection.
-#[derive(Debug, uniffi::Enum, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ApiVerdict {
     Down,
     Up,

@@ -183,7 +183,8 @@ pub struct Marker {
 /// `Playing` and `Paused` open and only `Stopped` closes. A player that only
 /// ever reported `Stopped` writes history correctly and never appears to be
 /// watching anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum PlaybackState {
     Playing,
     Paused,

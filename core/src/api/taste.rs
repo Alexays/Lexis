@@ -83,7 +83,7 @@ fn taste_worker(core: std::sync::Weak<LexisCore>, kicks: std::sync::mpsc::Receiv
 /// One facet of the taste, described against the library. `leader_id` is
 /// the title the facet is named after; the decades are the first years of
 /// those its middle half of titles span, 0 when none is dated.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct ProfileFacet {
     pub leader_id: i64,
     pub leader: String,
@@ -98,7 +98,7 @@ pub struct ProfileFacet {
     pub tones: Vec<String>,
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TasteProfile {
     pub facets: Vec<ProfileFacet>,
     /// The genres the titles the viewer turned down share.
@@ -108,7 +108,7 @@ pub struct TasteProfile {
 /// What the fingerprint says about one title, in the words the detail screen
 /// renders: the taste that claims it, how strongly (0..1), and the rejected
 /// title holding it back, empty when none does.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleTasteInfo {
     pub leader_id: i64,
     pub leader: String,
@@ -120,7 +120,7 @@ pub struct TitleTasteInfo {
 /// it, its share of the history, and how much of that share it has gained or
 /// lost over the span asked for. `shift` is absent when the taste is younger
 /// than the span, which reads as unchanged and not as nought.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct ApiTasteFacet {
     /// The title the facet is named after, which `taste_profile` names too.
     pub leader_id: i64,
@@ -133,14 +133,15 @@ pub struct ApiTasteFacet {
 
 /// One entry of the ledger: when, what happened, and to which title. The core
 /// hands over the kind and the name; the words around them are the app's.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct ApiTasteEvent {
     pub at: i64,
     pub kind: ApiTasteEventKind,
     pub title: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum ApiTasteEventKind {
     Finished,
     Verdict,

@@ -6,28 +6,37 @@ use crate::index::MediaKind;
 /// What a question asked in words was understood to mean, one filter per
 /// field: the screen draws each as a chip, and a chip removed is this record
 /// sent back through `ask_with` without it.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct AskFilters {
+    #[serde(default)]
     pub max_minutes: Option<u32>,
+    #[serde(default)]
     pub kind: Option<ApiMediaKind>,
     /// Never played and never judged.
+    #[serde(default)]
     pub unseen: bool,
     /// Watched through at least once.
+    #[serde(default)]
     pub rewatch: bool,
     /// The decade's first year: 1980 for the eighties.
+    #[serde(default)]
     pub decade: Option<u16>,
     /// People credited on the title, as the library names them.
+    #[serde(default)]
     pub people: Vec<String>,
     /// A key of the moods `moods` lists.
+    #[serde(default)]
     pub mood: Option<String>,
     /// Fits what is left of this evening.
+    #[serde(default)]
     pub tonight: bool,
     /// The words no rule read, which the encoder ranks by when the device
     /// has it.
+    #[serde(default)]
     pub text: String,
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct AskResult {
     pub filters: AskFilters,
     pub items: Vec<TitleItem>,

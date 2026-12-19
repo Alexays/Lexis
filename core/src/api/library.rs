@@ -5,7 +5,8 @@ use crate::index::queries::{
 };
 use crate::index::MediaKind;
 
-#[derive(Debug, uniffi::Enum, Clone, Copy)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ApiMediaKind {
     Movie,
     Show,
@@ -20,7 +21,7 @@ impl From<ApiMediaKind> for MediaKind {
     }
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleItem {
     pub id: i64,
     pub kind: ApiMediaKind,
@@ -33,7 +34,8 @@ pub struct TitleItem {
 
 /// Which shelf the library screen is showing. A new variant goes last: the
 /// ordinals are the wire format.
-#[derive(Debug, Clone, Copy, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum LibrarySort {
     Name,
     Year,
@@ -43,7 +45,7 @@ pub enum LibrarySort {
 /// What the library screen has narrowed the shelf to. Every field absent is
 /// the whole library. The years are inclusive, and a title with no year at all
 /// is in no range.
-#[derive(Debug, Default, uniffi::Record)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct LibraryFilter {
     pub genre: Option<String>,
     pub min_year: Option<u16>,
@@ -57,7 +59,8 @@ pub struct LibraryFilter {
 /// Why a title answered a search. The index searches names, genres, billing and
 /// the crew alike, so a screen that only draws posters cannot say why any of
 /// them is there; this is what lets it say "with Kristen Stewart" instead.
-#[derive(Debug, uniffi::Enum)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SearchReason {
     Name,
     /// The billed person, spelled the way the metadata spells them.
@@ -83,14 +86,14 @@ pub enum SearchReason {
     },
 }
 
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SearchHit {
     pub item: TitleItem,
     pub reason: SearchReason,
 }
 
 /// The answer to one search.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
     /// True when nothing carried every word typed and these carry some of
@@ -112,7 +115,7 @@ impl From<LibraryFilter> for Filter {
 }
 
 /// Where one initial starts on the shelf in title order.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct LibraryLetter {
     /// "A" to "Z", or "#" for the names that open on anything else.
     pub letter: String,
@@ -121,7 +124,7 @@ pub struct LibraryLetter {
 
 /// What the filter bar can offer for one kind: the genres it holds and the
 /// years it spans. Both None when nothing in it carries a year.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct LibraryFacets {
     pub genres: Vec<String>,
     pub min_year: Option<u16>,
@@ -243,6 +246,20 @@ impl LexisCore {
             min_year: facets.min_year,
             max_year: facets.max_year,
         })
+    }
+}
+
+impl LexisCore {
+    /// Looks up a single title summary by its index id.
+    pub fn title_item(&self, title_id: i64) -> Result<Option<TitleItem>, CoreError> {
+        let db = self.read_db.lock();
+        Ok(crate::index::queries::title_by_id(&db, title_id)?.map(to_item))
+    }
+
+    /// Looks up a person's canonical name by `people.id`.
+    pub fn person_name(&self, person_id: i64) -> Result<Option<String>, CoreError> {
+        let db = self.read_db.lock();
+        Ok(crate::index::queries::person_name_by_id(&db, person_id)?)
     }
 }
 

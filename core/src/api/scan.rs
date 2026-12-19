@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// as a flag because a rejected credential asks the user for a new token while
 /// every other failure only asks for another scan later; matching on the
 /// message to tell them apart would be matching on prose.
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SourceScanResult {
     pub id: String,
     pub files_seen: u32,
@@ -24,7 +24,7 @@ pub struct SourceScanResult {
     pub unauthorized: bool,
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct ScanReport {
     pub files_seen: u32,
     pub files_upserted: u32,
@@ -39,7 +39,7 @@ pub struct ScanReport {
 /// How far a background scan has gotten: `sources_done` out of
 /// `sources_total`, and which one is in flight right now (empty once every
 /// source has answered).
-#[derive(Debug, Clone, Default, uniffi::Record)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct ScanProgress {
     pub sources_total: u32,
     pub sources_done: u32,
@@ -154,7 +154,6 @@ impl LexisCore {
     }
 }
 
-#[cfg(test)]
 impl LexisCore {
     /// Never fails as a whole: a source that broke says so in its own
     /// `per_source` row, and one unreachable source must not hide the rest of

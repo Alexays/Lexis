@@ -4,7 +4,7 @@ use crate::index::duo;
 
 /// Someone the viewer watches with. Their votes are kept, so the next
 /// evening with them starts from what they already said.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct Guest {
     pub id: i64,
     pub name: String,

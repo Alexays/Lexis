@@ -153,7 +153,8 @@ impl LexisCore {
 
 /// The three slots of the Tonight block, in the order they are drawn. Each
 /// says a level of commitment rather than a mood.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum TonightRole {
     /// Watched, liked, and away long enough to have been missed.
     Familiar,
@@ -166,7 +167,7 @@ pub enum TonightRole {
 /// One Tonight card. `seed` names the watched title the role argues from,
 /// and is empty on a discovery. `runtime_secs` is one episode's for a show
 /// (`episode` says so), a film's otherwise.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TonightCard {
     pub item: TitleItem,
     pub role: TonightRole,
@@ -220,13 +221,14 @@ fn to_role(role: u32) -> TonightRole {
 /// A role with no card tonight, and why. The block draws these rather than
 /// hiding: a viewer told there is no time left for a discovery can go to bed
 /// later, and a viewer shown the daytime hero instead learns nothing.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TonightGap {
     pub role: TonightRole,
     pub reason: TonightGapReason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum TonightGapReason {
     /// Every candidate of the role runs past the end of the evening.
     NoTime,
@@ -236,7 +238,7 @@ pub enum TonightGapReason {
 
 /// The evening's trio. `bedtime_minutes` is the inferred end of the evening,
 /// in minutes after local midnight (23:15 is 1395), for the app to render.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TonightTrio {
     pub cards: Vec<TonightCard>,
     /// The runners-up, best first: the same evening's ranking without the
@@ -257,14 +259,15 @@ pub struct TonightTrio {
 
 /// Two titles to choose between. Both fit what is left of the session, and
 /// neither is one of its cards.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct Duel {
     pub left: TonightCard,
     pub right: TonightCard,
 }
 
 /// The sky, as the app read it off the weather service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum WeatherKind {
     Clear,
     Rain,
@@ -276,14 +279,14 @@ pub enum WeatherKind {
 
 /// What the world outside says about the session. `dark_early` is a sunset
 /// before 18:30.
-#[derive(Debug, Clone, Copy, uniffi::Record)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct Ambient {
     pub weather: WeatherKind,
     pub dark_early: bool,
 }
 
 /// What the screen assumed about tonight, and what is left of its budget.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct EveningState {
     pub together: bool,
     /// Minutes from now, when the viewer corrected the window. None leaves

@@ -9,7 +9,7 @@ use crate::index::rows::{
 /// Everything the detail screen shows beyond what a listing already carries. A
 /// title nothing has described yet answers with an empty one: an unmatched file
 /// stays visible (spec: Metadata).
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleDetail {
     pub overview: Option<String>,
     pub genres: Vec<String>,
@@ -71,7 +71,7 @@ pub struct TitleDetail {
 }
 
 /// One copy of a film: a cut, a picture and a sound a viewer can pick.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleVersion {
     pub file_id: i64,
     /// The cut it is ("Extended Edition"), empty for the one cut there is.
@@ -83,7 +83,7 @@ pub struct TitleVersion {
 
 /// A score and who measured it, the two things a quantity on a screen needs to
 /// be readable at all. The core never carries one without the other.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleScore {
     /// Out of 10, whatever unit its provider states it in: the wire's own
     /// scale, and the one this index stores.
@@ -107,7 +107,7 @@ impl From<Score> for TitleScore {
 /// One name on a title's billing. The name is what opens the person and what
 /// their filmography is looked up by; `person_id` is only ever the key to
 /// their photograph, and 0 means this library has never seen the name tagged.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct CastCredit {
     pub person_id: i64,
     pub name: String,
@@ -122,7 +122,7 @@ pub struct CastCredit {
 /// The two lists are the two tag kinds a name is written under, so an actor
 /// and a director are the same screen asked a different question - which is
 /// also why a name that is both comes back with both filled.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct PersonDetail {
     pub person_id: i64,
     pub name: String,
@@ -137,7 +137,7 @@ pub struct PersonDetail {
 /// What a viewer would see and hear. Every field carries "the source did not
 /// say" as its own empty value, and a screen draws only what is there: a badge
 /// asserts a capability, so one drawn from silence is a lie.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct TitleMedia {
     /// Plex's own token: "4k", "1080", "720", "sd".
     pub video_resolution: String,
@@ -179,7 +179,8 @@ impl From<FileMedia> for TitleMedia {
 /// The one sentence worth saying about a title to this viewer: its strongest
 /// piece of evidence, in the order `index::evidence` ranks them. The app
 /// writes the sentence.
-#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TitleEvidence {
     Saga {
         name: String,
@@ -216,7 +217,8 @@ pub enum TitleEvidence {
 }
 
 /// Which credit a `TitleEvidence::Crew` rests on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum CrewRole {
     Composer,
     Writer,

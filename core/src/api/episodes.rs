@@ -3,7 +3,8 @@ use crate::index::db::{in_progress, EpisodeRow};
 use crate::metadata::introdb;
 
 /// What a stretch of a file is, for the player to offer passing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum SkipKind {
     Intro,
     Recap,
@@ -12,7 +13,7 @@ pub enum SkipKind {
 
 /// One stretch of a file, in seconds from its start. Credits nobody timed the
 /// end of run to the file's own end.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct SkipMark {
     pub kind: SkipKind,
     pub start_secs: f64,
@@ -22,7 +23,7 @@ pub struct SkipMark {
 /// One episode as the continuity queries answer it. `name` is the show's and
 /// `title` is this episode's own; a screen draws both, and neither stands in
 /// for the other.
-#[derive(Debug, PartialEq, uniffi::Record)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct EpisodeRef {
     pub file_id: i64,
     pub title_id: i64,

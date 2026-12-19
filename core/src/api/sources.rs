@@ -15,7 +15,7 @@ const CHOICES_POLL_EVERY: Duration = Duration::from_millis(250);
 
 /// A configured source as the UI may show it. `detail` is the root path or the
 /// base URL; a module's secret_keys() never appear here.
-#[derive(uniffi::Record)]
+#[derive(Debug, Serialize, Deserialize, uniffi::Record)]
 pub struct SourceInfo {
     pub id: String,
     /// The id of the module that built this source, one of
@@ -146,13 +146,14 @@ pub(super) struct LinkSession {
 
 /// What `link_start` hands the viewer: the code to show, and the handle every
 /// later call in the same session names.
-#[derive(uniffi::Record)]
+#[derive(Debug, Serialize, Deserialize, uniffi::Record)]
 pub struct Link {
     pub code: String,
     pub handle: String,
 }
 
-#[derive(Debug, Clone, Copy, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
 pub enum FieldKindInfo {
     Text,
     Path,
@@ -174,7 +175,7 @@ impl From<crate::source::module::FieldKind> for FieldKindInfo {
 
 /// One control the app draws for a `Setup::Fields` module. `key` is both the
 /// stored key in `values` and the message key's last segment.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, Serialize, Deserialize, uniffi::Record)]
 pub struct FieldInfo {
     pub key: String,
     pub kind: FieldKindInfo,
@@ -193,7 +194,8 @@ impl From<&crate::source::module::Field> for FieldInfo {
 
 /// How a module is configured: a form the app draws from `fields`, or a code
 /// shown on screen with servers offered once it links.
-#[derive(Debug, uniffi::Enum)]
+#[derive(Debug, Serialize, Deserialize, uniffi::Enum)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SetupInfo {
     Fields { fields: Vec<FieldInfo> },
     Link,
@@ -201,7 +203,7 @@ pub enum SetupInfo {
 
 /// One kind of source this build has, for the add flow to draw itself from:
 /// no module id is ever written into the app.
-#[derive(Debug, uniffi::Record)]
+#[derive(Debug, Serialize, Deserialize, uniffi::Record)]
 pub struct SourceModuleInfo {
     pub id: String,
     /// One of the drawn glyphs' ids, or any other id: the app falls back to
@@ -401,6 +403,18 @@ impl LexisCore {
     /// so cancelling a handle already spent or already gone costs nothing.
     pub fn link_cancel(&self, handle: String) {
         self.link_sessions.lock().remove(&handle);
+    }
+}
+
+impl LexisCore {
+    /// Non-blocking single poll of a link session for HTTP host endpoints.
+    pub fn link_poll_once(&self, handle: &str) -> Result<LinkState, CoreError> {
+        self.link_poll(handle)
+    }
+
+    /// Non-blocking single poll of discovered server choices once linked.
+    pub fn link_choices_poll(&self, handle: &str) -> Result<ChoicesState, CoreError> {
+        self.link_choices_once(handle)
     }
 }
 
