@@ -478,6 +478,14 @@ export interface PlexPollResponse {
   choices: PlexChoice[];
 }
 
+/** `apiKey`, when set, signs in in place of `password`. */
+export interface AddJellyfinParams {
+  serverUrl: string;
+  username: string;
+  password: string;
+  apiKey?: string;
+}
+
 export interface SkipWindow {
   start_ms: number;
   end_ms: number;

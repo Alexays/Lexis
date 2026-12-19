@@ -4,7 +4,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 
 ## Architecture
 
-- **`core/` (`lexis-core`)**: Unchanged Rust core owning SQLite indexing, local & Plex sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
+- **`core/` (`lexis-core`)**: Unchanged Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
   - Authenticated loopback HTTP/1.1 API (`127.0.0.1:<port>`) with strict `Host`/`Origin` validation and a per-launch 128-bit session token (`Authorization: Bearer <token>`).
   - Static SPA hosting for `ui/dist` (automatically picked up when present, or passed via `--ui-dir`).
@@ -19,7 +19,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 - **Search & Ask**: Live search (`/api/search`) and natural-language Ask (`/api/ask`) with quick ideas and interactive removable filter chips.
 - **Title Detail & Person**: Backdrop scrim, compressed display title, metadata & codec badges, recommendation evidence, Loved/Liked/Neutral/Not for Me verdicts, file versions, Cast & Crew (navigating to Person credits), Seasons & Episodes, and Related titles.
 - **Taste & Stats**: Taste profile facets with mute/unmute, avoided genres, taste ledger, and 7/30/90-day recommendation proposal stats.
-- **Settings**: Local folders, Plex PIN link flow & server selection, manual scan status, TMDB key, on-device embeddings pass, Step-Aside reach & Tonight passes, live EN/FR language switch, and Stitch/codec diagnostics.
+- **Settings**: Local folders, Plex PIN link flow & server selection, Jellyfin/Emby sign-in (password, or API key plus username; the token stays in Rust and media plays direct by HTTP Range), manual scan status, TMDB key, on-device embeddings pass, Step-Aside reach & Tonight passes, live EN/FR language switch, and Stitch/codec diagnostics.
 - **Player**: Full-viewport `<video>` bound directly to the Stitch `AppSource` URL, external sidecar `.srt`/`.vtt` `<track>` rendering alongside embedded tracks, auto-hiding glass transport HUD with subtle shortcut hints, Skip Intro/Recap/Credits pill, Audio & Subtitle track menus, Up Next episode countdown, and `I` diagnostics overlay (`getVideoPlaybackQuality()`).
 
 ## Keyboard Shortcuts

@@ -1,4 +1,5 @@
 import type {
+  AddJellyfinParams,
   ApiMediaKind,
   ApiVerdict,
   AskFilters,
@@ -371,6 +372,14 @@ export function createApiClient(config: ApiClientConfig) {
     sources: () => request<SourcesResponse>('GET', '/api/sources'),
     addLocalSource: (root: string, scan = true) =>
       request<{ id: string; sources: SourceInfo[] }>('POST', '/api/sources/local', { root, scan }),
+    addJellyfinSource: (params: AddJellyfinParams) =>
+      request<{ id: string; sources: SourceInfo[] }>('POST', '/api/sources/jellyfin', {
+        server_url: params.serverUrl,
+        username: params.username,
+        password: params.password,
+        api_key: params.apiKey || undefined,
+        scan: true,
+      }),
     removeSource: (id: string) =>
       request<{ removed: boolean; sources: SourceInfo[] }>(
         'DELETE',
