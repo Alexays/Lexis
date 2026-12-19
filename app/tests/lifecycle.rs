@@ -42,6 +42,12 @@ impl TestHarness {
         )
         .unwrap();
         fs::write(
+            media_dir.path().join("Movies/Orbit Drift (2024).ja.ass"),
+            "[Events]\r\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+             Dialogue: 0,0:00:02.50,0:00:05.75,Default,,0,0,0,,{\\an8}Orbit\\NReady\r\n",
+        )
+        .unwrap();
+        fs::write(
             media_dir
                 .path()
                 .join("Shows/Signal Line/Season 01/Signal Line - S01E01.mp4"),
@@ -286,9 +292,10 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(!play_text.contains("Orbit Drift (2024).mkv"));
     assert!(!play_text.contains("Orbit Drift (2024).en.srt"));
 
-    // Sidecar subtitles (.srt + .vtt) must be discovered, authenticated, and served as WebVTT.
+    // Sidecar subtitles (.srt + .vtt + .ass) must be discovered, authenticated, and served as WebVTT.
     let subs = play["subtitles"].as_array().expect("subtitles array");
-    assert_eq!(subs.len(), 2);
+    assert_eq!(subs.len(), 3);
+    assert!(play["chapters"].is_array());
     let en_sub = subs
         .iter()
         .find(|s| s["lang"] == json!("en"))
@@ -297,10 +304,16 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         .iter()
         .find(|s| s["lang"] == json!("fr"))
         .expect("fr sidecar");
+    let ja_sub = subs
+        .iter()
+        .find(|s| s["lang"] == json!("ja"))
+        .expect("ja ass sidecar");
     assert_eq!(en_sub["label"], json!("English"));
     assert_eq!(fr_sub["label"], json!("Français"));
+    assert_eq!(ja_sub["label"], json!("日本語"));
     let en_url = en_sub["url"].as_str().unwrap().to_string();
     let fr_url = fr_sub["url"].as_str().unwrap().to_string();
+    let ja_url = ja_sub["url"].as_str().unwrap().to_string();
     assert!(en_url.starts_with(&format!("/api/subtitles/{session_id}/")));
 
     // Missing token on subtitle endpoint -> 401
@@ -329,6 +342,17 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(fr_resp.content_type().contains("text/vtt"));
     assert!(fr_resp.into_string().unwrap().contains("Bienvenue à bord."));
 
+    let ja_resp = h
+        .agent
+        .get(&h.url(&ja_url))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap();
+    assert_eq!(ja_resp.status(), 200);
+    assert!(ja_resp.content_type().contains("text/vtt"));
+    let ja_vtt = ja_resp.into_string().unwrap();
+    assert!(ja_vtt.contains("00:00:02.500 --> 00:00:05.750\nOrbit\nReady\n"));
+
     // Out-of-bounds subtitle index -> 404
     let oob_sub = h
         .agent
@@ -356,9 +380,20 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let expected: Vec<u8> = (100..=131u32).map(|i| ((i * 31) % 251) as u8).collect();
     assert_eq!(got, expected);
 
+    // The stats endpoint reports the bytes served to the active session.
+    let play_stats = h.get_json(&format!("/api/play/{session_id}/stats"));
+    assert_eq!(play_stats["bytes_read"], json!(32));
+
     // Stop unregisters and closes the stream cleanly.
     let stop = h.post_json("/api/stop", json!({ "session_id": session_id }));
     assert_eq!(stop["stopped"], json!(true));
+    let gone_stats = h
+        .agent
+        .get(&h.url(&format!("/api/play/{session_id}/stats")))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .call()
+        .unwrap_err();
+    assert_eq!(gone_stats.into_response().unwrap().status(), 404);
     let gone = h
         .agent
         .get(&h.url(&play_url))
@@ -560,7 +595,6 @@ fn static_ui_dist_serves_index_assets_and_spa_fallback() {
         js.header("Cache-Control"),
         Some("public, max-age=31536000, immutable")
     );
-
     let css = agent
         .get(&format!("{}/assets/style-test.css", server.origin))
         .call()

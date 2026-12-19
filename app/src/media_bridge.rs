@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Hard upper bound for external sidecar subtitle files (4 MiB).
 pub const MAX_SUBTITLE_BYTES: u64 = 4 * 1024 * 1024;
@@ -22,6 +22,7 @@ const MAX_SIDECAR_SUBTITLES: usize = 32;
 pub enum SubtitleFormat {
     Srt,
     Vtt,
+    Ass,
 }
 
 /// Internal sidecar subtitle entry kept strictly inside Rust (`path` never leaves the host).
@@ -55,10 +56,10 @@ use std::ffi::c_void;
 #[cfg(feature = "stitch")]
 use std::sync::mpsc;
 
-/// Chunk size written per `stitch_profile_media_write` call so cancellation is
-/// checked promptly during seeks without excessive IPC overhead.
+/// Size of the one buffer each media I/O thread reuses for every read and
+/// `stitch_profile_media_write`; cancellation is checked between chunks.
 #[cfg(feature = "stitch")]
-const WRITE_CHUNK_BYTES: usize = 64 * 1024;
+const WRITE_CHUNK_BYTES: usize = 512 * 1024;
 
 /// Safe Rust wrapper around one open `LexisStream` backing a playback session.
 pub struct MediaSession {
@@ -70,6 +71,7 @@ pub struct MediaSession {
     subtitles: Vec<SidecarSubtitle>,
     closed: AtomicBool,
     cancelled: Mutex<HashSet<u64>>,
+    bytes_read: AtomicU64,
 }
 
 impl MediaSession {
@@ -90,6 +92,7 @@ impl MediaSession {
             subtitles,
             closed: AtomicBool::new(false),
             cancelled: Mutex::new(HashSet::new()),
+            bytes_read: AtomicU64::new(0),
         }))
     }
 
@@ -117,6 +120,22 @@ impl MediaSession {
         self.closed.load(Ordering::Acquire)
     }
 
+    /// Reads up to `buf.len()` bytes at `offset` into a caller-owned buffer;
+    /// `0` when closed or at EOF.
+    pub fn read_into(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.is_closed() || offset >= self.file_size {
+            return Ok(0);
+        }
+        let to_read = buf.len().min((self.file_size - offset) as usize);
+        let mut guard = self.stream.lock();
+        let Some(stream) = guard.as_mut() else {
+            return Ok(0);
+        };
+        let n = stream.read_at(offset, &mut buf[..to_read])?;
+        self.bytes_read.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+
     /// Reads up to `len` bytes starting at `offset`. Clamps cleanly at EOF and
     /// returns an empty `Vec` if `offset >= size()`, `len == 0`, or closed.
     pub fn read_at(&self, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
@@ -125,18 +144,23 @@ impl MediaSession {
         }
         let remaining = (self.file_size - offset) as usize;
         let to_read = len.min(remaining);
-        let mut guard = self.stream.lock();
-        let Some(stream) = guard.as_mut() else {
-            return Ok(Vec::new());
-        };
         let mut buf = vec![0u8; to_read];
-        let n = stream.read_at(offset, &mut buf)?;
+        let n = self.read_into(offset, &mut buf)?;
         buf.truncate(n);
         Ok(buf)
     }
 
+    /// Bytes served so far: the player derives its stream rate from two samples.
+    pub fn bytes_read(&self) -> u64 {
+        self.bytes_read.load(Ordering::Relaxed)
+    }
+
     pub fn cancel_stream(&self, stream_id: u64) {
         self.cancelled.lock().insert(stream_id);
+    }
+
+    pub fn clear_cancelled(&self, stream_id: u64) {
+        self.cancelled.lock().remove(&stream_id);
     }
 
     pub fn is_stream_cancelled(&self, stream_id: u64) -> bool {
@@ -164,6 +188,7 @@ pub struct OpenedPlayback {
 #[derive(Clone)]
 struct StitchTarget {
     profile_raw: u64,
+    #[cfg_attr(not(feature = "stitch"), allow(dead_code))]
     origin: String,
 }
 
@@ -444,36 +469,38 @@ fn register_stitch_media_source(
         .spawn(move || {
             let profile = stitch_embed::StitchProfile { raw: profile_raw };
             let file_size = worker_session.size();
+            let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
             while let Ok(job) = rx.recv() {
                 if !job.valid_path || worker_session.is_stream_cancelled(job.stream) {
                     let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
+                    worker_session.clear_cancelled(job.stream);
                     continue;
                 }
                 let mut offset = job.offset;
                 let end = job.offset.saturating_add(job.length).min(file_size);
                 while offset < end && !worker_session.is_stream_cancelled(job.stream) {
-                    let want = ((end - offset) as usize).min(WRITE_CHUNK_BYTES);
-                    match worker_session.read_at(offset, want) {
-                        Ok(chunk) if !chunk.is_empty() => {
+                    let want = ((end - offset) as usize).min(io_buf.len());
+                    match worker_session.read_into(offset, &mut io_buf[..want]) {
+                        Ok(n) if n > 0 => {
                             let status = unsafe {
                                 stitch_embed::stitch_profile_media_write(
                                     profile,
                                     job.stream,
                                     file_size,
-                                    chunk.as_ptr(),
-                                    chunk.len(),
+                                    io_buf.as_ptr(),
+                                    n,
                                 )
                             };
                             if status != stitch_embed::StitchStatus::Ok {
                                 break;
                             }
-                            offset += chunk.len() as u64;
+                            offset += n as u64;
                         }
-                        Ok(_) => break,
-                        Err(_) => break,
+                        Ok(_) | Err(_) => break,
                     }
                 }
                 let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
+                worker_session.clear_cancelled(job.stream);
             }
         })
         .map_err(|e| format!("failed to spawn media I/O thread: {e}"))?;
@@ -514,9 +541,9 @@ fn register_stitch_media_source(
     Ok((url, ctx))
 }
 
-/// Discovers sibling `.srt` and `.vtt` subtitle files matching `media_file`'s
-/// stem inside `media_root`. Every candidate is canonicalized and verified to
-/// reside inside `media_root` and stay within `MAX_SUBTITLE_BYTES`.
+/// Discovers sibling `.srt`, `.vtt`, `.ass`, and `.ssa` subtitle files matching
+/// `media_file`'s stem inside `media_root`. Every candidate is canonicalized and
+/// verified to reside inside `media_root` and stay within `MAX_SUBTITLE_BYTES`.
 pub fn discover_sidecar_subtitles(media_root: &Path, media_file: &Path) -> Vec<SidecarSubtitle> {
     let Ok(canonical_root) = fs::canonicalize(media_root) else {
         return Vec::new();
@@ -552,6 +579,8 @@ pub fn discover_sidecar_subtitles(media_root: &Path, media_file: &Path) -> Vec<S
             SubtitleFormat::Srt
         } else if ext.eq_ignore_ascii_case("vtt") {
             SubtitleFormat::Vtt
+        } else if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa") {
+            SubtitleFormat::Ass
         } else {
             continue;
         };
@@ -637,6 +666,7 @@ pub fn load_subtitle_vtt(sub: &SidecarSubtitle) -> Result<String, SubtitleLoadEr
     Ok(match sub.format {
         SubtitleFormat::Srt => srt_to_webvtt(&text),
         SubtitleFormat::Vtt => normalize_webvtt(&text),
+        SubtitleFormat::Ass => ass_to_webvtt(&text),
     })
 }
 
@@ -668,7 +698,7 @@ pub fn srt_to_webvtt(input: &str) -> String {
             lines.next();
         }
         let mut block: Vec<&str> = Vec::new();
-        while let Some(line) = lines.next() {
+        for line in lines.by_ref() {
             if line.trim().is_empty() {
                 break;
             }
@@ -760,6 +790,217 @@ fn normalize_srt_timestamp(raw: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{hours:02}:{mins:02}:{secs:02}.{millis:03}"))
+}
+
+/// Converts SubStation Alpha (`.ass` / `.ssa`) text into clean WebVTT:
+/// strips ASS override tags (`{\...}`), skips vector drawing commands (`\p1`..`\p9`),
+/// converts `\N`/`\n` -> newline and `\h` -> NBSP, and converts `H:MM:SS.cs` -> `HH:MM:SS.mmm`.
+pub fn ass_to_webvtt(input: &str) -> String {
+    let stripped = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let normalized = stripped.replace("\r\n", "\n").replace('\r', "\n");
+
+    let mut out = String::with_capacity(normalized.len() + 16);
+    out.push_str("WEBVTT\n\n");
+
+    let mut in_events = false;
+    let mut saw_any_section = false;
+    let mut start_idx = 1usize;
+    let mut end_idx = 2usize;
+    let mut text_idx = 9usize;
+
+    for raw_line in normalized.lines() {
+        let line = raw_line.trim_start();
+        if line.is_empty() || line.starts_with(';') || line.starts_with("!:") {
+            continue;
+        }
+        if line.starts_with('[') && line.trim_end().ends_with(']') {
+            saw_any_section = true;
+            in_events = line.trim().eq_ignore_ascii_case("[events]");
+            continue;
+        }
+        if saw_any_section && !in_events {
+            continue;
+        }
+
+        if let Some(rest) = strip_ascii_prefix(line, "format:") {
+            let cols: Vec<String> = rest
+                .split(',')
+                .map(|c| c.trim().to_ascii_lowercase())
+                .collect();
+            if let Some(s) = cols.iter().position(|c| c == "start") {
+                start_idx = s;
+            }
+            if let Some(e) = cols.iter().position(|c| c == "end") {
+                end_idx = e;
+            }
+            if let Some(t) = cols.iter().position(|c| c == "text") {
+                text_idx = t;
+            }
+            continue;
+        }
+
+        let Some(rest) = strip_ascii_prefix(line, "dialogue:") else {
+            continue;
+        };
+
+        // Split into `text_idx` leading comma-separated fields plus the remainder
+        // as dialogue text so commas inside subtitles stay intact.
+        let mut fields: Vec<&str> = Vec::with_capacity(text_idx + 1);
+        let mut tail = rest;
+        for _ in 0..text_idx {
+            let Some((head, next)) = tail.split_once(',') else {
+                fields.clear();
+                break;
+            };
+            fields.push(head.trim());
+            tail = next;
+        }
+        if fields.len() != text_idx {
+            continue;
+        }
+        fields.push(tail);
+
+        let Some(start_raw) = fields.get(start_idx) else {
+            continue;
+        };
+        let Some(end_raw) = fields.get(end_idx) else {
+            continue;
+        };
+        let Some(text_raw) = fields.get(text_idx) else {
+            continue;
+        };
+        let (Some(start), Some(end)) = (
+            normalize_ass_timestamp(start_raw),
+            normalize_ass_timestamp(end_raw),
+        ) else {
+            continue;
+        };
+
+        let cleaned = clean_ass_text(text_raw);
+        let cue_lines: Vec<&str> = cleaned
+            .lines()
+            .map(str::trim_end)
+            .skip_while(|l| l.trim().is_empty())
+            .collect();
+        let last_non_empty = cue_lines.iter().rposition(|l| !l.trim().is_empty());
+        let Some(last) = last_non_empty else {
+            continue;
+        };
+
+        out.push_str(&start);
+        out.push_str(" --> ");
+        out.push_str(&end);
+        out.push('\n');
+        for cue_line in &cue_lines[..=last] {
+            out.push_str(cue_line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+
+    out
+}
+
+fn strip_ascii_prefix<'a>(s: &'a str, prefix_lower: &str) -> Option<&'a str> {
+    if s.len() < prefix_lower.len() || !s.is_char_boundary(prefix_lower.len()) {
+        return None;
+    }
+    if s[..prefix_lower.len()].eq_ignore_ascii_case(prefix_lower) {
+        Some(&s[prefix_lower.len()..])
+    } else {
+        None
+    }
+}
+
+fn normalize_ass_timestamp(raw: &str) -> Option<String> {
+    let clean = raw.trim().replace(',', ".");
+    let (hms, frac_opt) = match clean.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (clean.as_str(), None),
+    };
+    let parts: Vec<&str> = hms.split(':').collect();
+    let (hours, mins, secs) = match parts.as_slice() {
+        [h, m, s] => (
+            h.parse::<u32>().ok()?,
+            m.parse::<u32>().ok()?,
+            s.parse::<u32>().ok()?,
+        ),
+        _ => return None,
+    };
+    if mins > 59 || secs > 59 {
+        return None;
+    }
+    let millis: u32 = match frac_opt {
+        None => 0,
+        Some(f) if !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()) => {
+            let mut buf = [b'0'; 3];
+            for (dst, src) in buf.iter_mut().zip(f.as_bytes().iter()) {
+                *dst = *src;
+            }
+            std::str::from_utf8(&buf).ok()?.parse::<u32>().ok()?
+        }
+        _ => return None,
+    };
+    Some(format!("{hours:02}:{mins:02}:{secs:02}.{millis:03}"))
+}
+
+fn clean_ass_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    let mut drawing_mode = false;
+
+    while let Some(c) = chars.next() {
+        if c == '{' {
+            let mut tag_block = String::new();
+            for tc in chars.by_ref() {
+                if tc == '}' {
+                    break;
+                }
+                tag_block.push(tc);
+            }
+            // Detect ASS vector drawing mode (`\p1`..`\p9` on, `\p0` off).
+            if let Some(next_draw) = detect_ass_drawing_toggle(&tag_block) {
+                drawing_mode = next_draw;
+            }
+            continue;
+        }
+        if drawing_mode {
+            continue;
+        }
+        if c == '\\' {
+            match chars.peek().copied() {
+                Some('N' | 'n') => {
+                    chars.next();
+                    out.push('\n');
+                }
+                Some('h') => {
+                    chars.next();
+                    out.push('\u{00A0}');
+                }
+                _ => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn detect_ass_drawing_toggle(tag_block: &str) -> Option<bool> {
+    let mut result = None;
+    let bytes = tag_block.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'\\' && bytes[i + 1] == b'p' && bytes[i + 2].is_ascii_digit() {
+            // Ensure this is `\p<digits>` and not `\pos(...)` or `\pbo...`.
+            let prev_ok = i == 0 || bytes[i - 1] != b'\\';
+            if prev_ok {
+                result = Some(bytes[i + 2] != b'0');
+            }
+        }
+        i += 1;
+    }
+    result
 }
 
 fn parse_subtitle_tags(suffix: &str) -> (String, String) {
@@ -979,5 +1220,79 @@ mod tests {
             path: movies.join("Orbit Drift (2024).de.srt"),
         };
         assert_eq!(load_subtitle_vtt(&big_sub), Err(SubtitleLoadError::TooLarge));
+    }
+
+    #[test]
+    fn ass_to_webvtt_strips_tags_handles_newlines_commas_drawings_and_centiseconds() {
+        let ass = "\u{FEFF}[Script Info]\r\nTitle: Synthetic Sample\r\n\r\n\
+                   [Events]\r\n\
+                   Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n\
+                   Dialogue: 0,0:00:01.25,0:00:04.50,Default,,0,0,0,,{\\an8\\i1}Hello, world!{\\i0}\\NSecond\\nline\\hhere\r\n\
+                   Dialogue: 0,0:01:05.05,0:01:07.99,Signs,,0,0,0,,{\\p1}m 0 0 l 100 100{\\p0}\r\n\
+                   Dialogue: 0,1:02:03.4,1:02:05.00,Default,,0,0,0,,{unclosed tag should not panic\r\n\
+                   Dialogue: 0,bad,0:00:02.00,Default,,0,0,0,,Skipped\r\n\
+                   Dialogue: 0,0:00:06.00,0:00:08.50,Default,,0,0,0,,Clean cue, with comma.\r\n";
+
+        let vtt = ass_to_webvtt(ass);
+        assert!(vtt.starts_with("WEBVTT\n\n"));
+        assert!(!vtt.contains('\u{FEFF}'));
+        assert!(!vtt.contains('\r'));
+        assert!(!vtt.contains("\\an8"));
+        assert!(!vtt.contains("m 0 0"));
+        assert!(vtt.contains(
+            "00:00:01.250 --> 00:00:04.500\nHello, world!\nSecond\nline\u{00A0}here\n\n"
+        ));
+        assert!(vtt.contains("00:00:06.000 --> 00:00:08.500\nClean cue, with comma.\n\n"));
+    }
+
+    #[test]
+    fn discover_sidecar_subtitles_supports_ass_and_ssa_and_loads_vtt() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("Anime");
+        fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("Star Drift (2025).mkv");
+        fs::write(&media, b"video").unwrap();
+        fs::write(
+            dir.join("Star Drift (2025).ja.ass"),
+            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: 0,0:00:02.10,0:00:05.20,Default,,0,0,0,,{\\b1}Launch{\\b0}\\NNow\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Star Drift (2025).en.ssa"),
+            "[Events]\nFormat: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n\
+             Dialogue: Marked=0,0:00:03.00,0:00:06.50,Default,,0,0,0,,Ready.\n",
+        )
+        .unwrap();
+
+        let subs = discover_sidecar_subtitles(root.path(), &media);
+        assert_eq!(subs.len(), 2);
+        let ja = subs.iter().find(|s| s.lang == "ja").expect("ja ass");
+        let en = subs.iter().find(|s| s.lang == "en").expect("en ssa");
+        assert_eq!(ja.format, SubtitleFormat::Ass);
+        assert_eq!(en.format, SubtitleFormat::Ass);
+        let ja_vtt = load_subtitle_vtt(ja).unwrap();
+        assert!(ja_vtt.contains("00:00:02.100 --> 00:00:05.200\nLaunch\nNow\n\n"));
+        let en_vtt = load_subtitle_vtt(en).unwrap();
+        assert!(en_vtt.contains("00:00:03.000 --> 00:00:06.500\nReady.\n\n"));
+    }
+
+    #[test]
+    fn media_session_reads_into_a_reused_buffer_and_counts_bytes() {
+        let data: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
+        let stream = LexisStream::from_reader(Box::new(std::io::Cursor::new(data.clone())));
+        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let mut buf = vec![0u8; 16_384];
+        let mut offset = 0;
+        loop {
+            let n = session.read_into(offset, &mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            assert_eq!(&buf[..n], &data[offset as usize..offset as usize + n]);
+            offset += n as u64;
+        }
+        assert_eq!(offset, 40_000);
+        assert_eq!(session.bytes_read(), 40_000);
     }
 }

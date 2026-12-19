@@ -1,6 +1,7 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
+use crate::chapters;
 use crate::media_bridge::{
     self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles,
 };
@@ -169,6 +170,7 @@ pub fn dispatch(
         ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
+        ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
         ("GET", ["api", "subtitles", session_id, idx_str]) => {
@@ -1386,7 +1388,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ctx.core.pause_pass(true);
     ctx.core.pause_artwork(true);
 
-    let stream = match ctx.core.open_stream_direct(file_id) {
+    let mut stream = match ctx.core.open_stream_direct(file_id) {
         Ok(s) => s,
         Err(e) => {
             ctx.core.pause_scan(false);
@@ -1394,6 +1396,14 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
             ctx.core.pause_artwork(false);
             return ApiResponse::core_err(e);
         }
+    };
+
+    let chapters = chapters::extract_chapters(&mut stream);
+    let prefs = ctx.store.load_prefs();
+    let preferred_subtitle_lang = if prefs.subtitles_enabled {
+        prefs.preferred_subtitle_lang
+    } else {
+        "off".to_string()
     };
 
     let subtitles = match ctx.core.local_file_location(file_id).ok().flatten() {
@@ -1493,8 +1503,18 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "skip_marks": skip_marks,
         "next_episode": next_episode,
         "subtitles": opened.subtitles,
+        "chapters": chapters,
+        "preferred_audio_lang": prefs.preferred_audio_lang,
+        "preferred_subtitle_lang": preferred_subtitle_lang,
         "media": detail.and_then(|d| d.media),
     }))
+}
+
+fn handle_play_stats(ctx: &Arc<AppContext>, session_id: &str) -> ApiResponse {
+    let Some(session) = ctx.media.get_session(session_id) else {
+        return ApiResponse::err(404, "session_not_found", "playback session not active");
+    };
+    ApiResponse::ok(&json!({ "bytes_read": session.bytes_read() }))
 }
 
 #[derive(Deserialize, Default)]
