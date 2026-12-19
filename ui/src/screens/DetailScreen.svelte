@@ -4,7 +4,7 @@
   import { restoreFocus } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleMedia } from '../lib/types.ts';
+  import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import PosterCard from '../components/PosterCard.svelte';
 
@@ -19,10 +19,13 @@
 
   let { lang, titleId, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
 
-  type Section = 'episodes' | 'cast' | 'similar' | 'info';
+  type Section = 'episodes' | 'cast' | 'saga' | 'similar' | 'info';
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
+  let saga = $state<TitleItem[]>([]);
+  // a film's same genre and same people, after its closest in kind
+  let alike = $state<TitleItem[]>([]);
   let loading = $state(true);
   let error = $state('');
   let backdropFailed = $state(false);
@@ -40,8 +43,18 @@
     chosenFile = null;
     chosen = null;
     deferred = false;
+    saga = [];
+    alike = [];
     try {
       const res = await api.detail(id);
+      if (res.item.kind === 'movie') {
+        const more = (rail: 'genre' | 'cast' | 'saga') => api.detailMore(id, rail).then((r) => r.items, () => []);
+        void Promise.all([more('saga'), more('genre'), more('cast')]).then(([s, g, c]) => {
+          if (titleId !== id) return;
+          saga = s;
+          alike = [...g, ...c];
+        });
+      }
       episodes = res.episodes;
       if (res.item.kind === 'show' && episodes.length === 0) {
         episodes = (await api.episodes(id).catch(() => null))?.episodes ?? [];
@@ -92,6 +105,24 @@
 
   $effect(() => {
     void loadDetail(titleId);
+  });
+
+  // TMDB is asked on the first open: the answer is read again until it lands
+  $effect(() => {
+    if (data?.trailer?.state !== 'fetching') return;
+    const id = data.item.id;
+    const again = setTimeout(async () => {
+      const trailer = (await api.detail(id).catch(() => null))?.trailer;
+      if (trailer && data?.item.id === id) data.trailer = trailer;
+    }, 1000);
+    return () => clearTimeout(again);
+  });
+  let trailerKey = $derived(data?.trailer?.state === 'ready' ? data.trailer.youtube_key : undefined);
+
+  // The closest in kind first, then the same genre, then the same people, each once and none of the saga.
+  let related = $derived.by(() => {
+    const seen = new Set(saga.map((i) => i.id));
+    return [...(data?.similar ?? []), ...alike].filter((i) => !seen.has(i.id) && seen.add(i.id));
   });
 
   let seasons = $derived(Array.from(new Set(episodes.map((e) => e.season ?? 0))).sort((a, b) => (a || 1e9) - (b || 1e9)));
@@ -155,7 +186,8 @@
     if (!data) return [];
     const out: Section[] = data.item.kind === 'show' && episodes.length > 0 ? ['episodes'] : [];
     if (people.length > 0) out.push('cast');
-    if (data.similar.length > 0) out.push('similar');
+    if (saga.length > 0) out.push('saga');
+    if (related.length > 0) out.push('similar');
     out.push('info');
     return out;
   });
@@ -164,6 +196,7 @@
   const SECTION_LABEL: Record<Section, string> = {
     episodes: 'detail.sectionEpisodes',
     cast: 'detail.sectionCast',
+    saga: 'detail.sectionSaga',
     similar: 'detail.sectionSimilar',
     info: 'detail.sectionInfo',
   };
@@ -180,6 +213,13 @@
     fact('detail.directedBy', names(d.directors));
     fact('detail.writing', names(d.writers));
     fact('detail.music', names(d.composers));
+    fact(
+      'detail.tone',
+      d.tones
+        .map((t) => translate(lang, `tone.${t}`))
+        .map((w) => w[0].toUpperCase() + w.slice(1))
+        .join(', '),
+    );
     for (const [key, score] of [
       ['detail.critics', d.critics],
       ['detail.audience', d.audience],
@@ -282,9 +322,10 @@
   });
 </script>
 
-{#snippet glyph(name: 'play' | 'plus' | 'check' | 'eye' | 'eye-fill' | 'more')}
+{#snippet glyph(name: 'play' | 'trailer' | 'plus' | 'check' | 'eye' | 'eye-fill' | 'more')}
   <svg viewBox="0 0 28 28" aria-hidden="true" class={`g-${name}`}>
     {#if name === 'play'}<path d="M8 4.5v19l15-9.5z" />
+    {:else if name === 'trailer'}<rect x="3" y="6" width="22" height="16" rx="3" /><path d="M12 10.5v7l6-3.5z" />
     {:else if name === 'plus'}<path d="M14 5v18M5 14h18" />
     {:else if name === 'check'}<path d="M5 14.5l6 6L23 8" />
     {:else if name === 'more'}<circle cx="6" cy="14" r="2.3" /><circle cx="14" cy="14" r="2.3" /><circle cx="22" cy="14" r="2.3" />
@@ -338,6 +379,19 @@
               <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
               <span class="left">{translate(lang, 'detail.remaining', { time: formatDuration(resumeOf - resumeAt, lang) })}</span>
             {/if}
+          </button>
+        {/if}
+        {#if trailerKey}
+          {@const key = trailerKey}
+          <button
+            type="button"
+            class="round"
+            data-focus-key="detail:trailer"
+            aria-label={translate(lang, 'detail.trailer')}
+            onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
+          >
+            {@render glyph('trailer')}
+            <span class="name">{translate(lang, 'detail.trailer')}</span>
           </button>
         {/if}
         <button
@@ -459,13 +513,13 @@
               </button>
             {/each}
           </div>
-        {:else if shown === 'similar'}
+        {:else if shown === 'saga' || shown === 'similar'}
           <div class="rail" data-focus-section>
-            {#each data.similar as item (item.id)}
+            {#each shown === 'saga' ? saga : related as item (item.id)}
               <PosterCard
                 {item}
                 {lang}
-                focusKey={`detail:similar:${item.id}`}
+                focusKey={`detail:${shown}:${item.id}`}
                 onOpen={() => onOpenTitle(item.id, { surface: 'detail' })}
               />
             {/each}

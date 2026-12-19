@@ -51,6 +51,19 @@ const hits = [
   { item: films[2], reason: { kind: 'cast', who: 'Ann Example' } },
 ];
 
+// a film with a trailer, a tone and two others in its saga, one of them also its genre's
+const detail = {
+  item: films[1],
+  detail: {
+    overview: null, genres: ['Drama'], cast: [], has_poster: false, tmdb_id: 7, watched: false, plays: 0, in_watchlist: false,
+    resume_file_id: null, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 0, directors: [], writers: [],
+    composers: [], critics: null, audience: null, media: null, verdict: null, tones: ['gripping', 'mind'], versions: [],
+  },
+  episodes: [], up_next: null, after_this: null, evidence: null, similar: [films[5]], taste: null,
+  trailer: { state: 'ready', youtube_key: 'abc123' },
+};
+const more: Record<string, unknown[]> = { saga: [films[2], films[3]], genre: [films[3], films[4]], cast: [] };
+
 const sources = {
   sources: [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null }],
   modules: [],
@@ -85,6 +98,11 @@ before(async () => {
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
+            }
+            if (url.pathname.startsWith('/api/detail/1')) {
+              res.setHeader('content-type', 'application/json');
+              const rail = url.searchParams.get('rail') ?? '';
+              return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : detail));
             }
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
@@ -261,6 +279,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('m');
     assert.equal(await page.run(`document.querySelector('.query').value`), 'fm', 'a key typed on a focused key edits the query');
     assert.equal(await page.run(`window.backs`), 0, 'backspace on the keyboard deletes, it does not leave');
+    await page.close();
+  });
+
+  it('draws the trailer, the tone and the saga a title has', async () => {
+    const page = await open('detail');
+    await page.until(`document.querySelectorAll('.tabs .tab').length === 3`);
+    const tabs = `[...document.querySelectorAll('.tabs .tab')]`;
+    assert.deepEqual(await page.run(`${tabs}.map((t) => t.textContent.trim())`), ['In the Same Collection', 'Related', 'Details']);
+    const names = `[...document.querySelectorAll('.section .card .title')].map((c) => c.textContent)`;
+    assert.deepEqual(await page.run(names), ['Film 002', 'Film 003']);
+    await page.run(`${tabs}[1].click()`);
+    assert.deepEqual(await page.run(names), ['Film 005', 'Film 004'], 'related leaves out the saga, each title once');
+    await page.run(`${tabs}[2].click()`);
+    const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Tone')?.querySelector('dd').textContent`;
+    assert.equal(await page.run(tone), 'Gripping, Mind-bending');
+    assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
     await page.close();
   });
 

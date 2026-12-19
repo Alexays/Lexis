@@ -226,6 +226,8 @@ export function createApiClient(config: ApiClientConfig) {
     },
 
     detail: (titleId: number) => request<DetailResponse>('GET', `/api/detail/${titleId}`),
+    detailMore: (titleId: number, rail: 'genre' | 'cast' | 'saga') =>
+      request<{ items: TitleItem[] }>('GET', `/api/detail/${titleId}/more?rail=${rail}&media_kind=movie`),
     episodes: (titleId: number) =>
       request<{ episodes: EpisodeRef[]; up_next: EpisodeRef | null }>(
         'GET',
