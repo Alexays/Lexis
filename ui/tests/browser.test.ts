@@ -536,6 +536,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('keeps a focused source row on its panel glass with a white ring, as tvOS does', async () => {
+    const page = await open('settings');
+    await page.until(`!!document.querySelector('.source')`);
+    await page.run(`document.querySelector('.source').focus()`);
+    await sleep(200);
+    const got = await page.run(`(() => {
+      const s = getComputedStyle(document.querySelector('.source'));
+      const t = getComputedStyle(document.body);
+      const flat = (v) => v.replace(/ /g, '');
+      return [flat(s.backgroundColor) === flat(t.getPropertyValue('--glass-panel').trim()), s.borderTopColor, s.boxShadow, s.transform];
+    })()`);
+    assert.deepEqual(got, [true, 'rgb(244, 241, 250)', 'rgb(244, 241, 250) 0px 0px 0px 2px inset', 'matrix(1.04, 0, 0, 1.04, 0, 0)']);
+    await page.close();
+  });
+
   it('sets video and audio between the sources and the language, each switch on what the host keeps', async () => {
     const page = await open('settings&system');
     await page.until(`!!document.querySelector('.cat')`);

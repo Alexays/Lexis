@@ -598,7 +598,7 @@
         <p class="muted">{translate(lang, 'settings.noSources')}</p>
       {/if}
       {#each sources as src (src.id)}
-        <button type="button" class="source lit" class:failed={src.last_error} onclick={() => (depth = src.id)}>
+        <button type="button" class="source ringed" class:failed={src.last_error} onclick={() => (depth = src.id)}>
           <span class="well">{@render glyph(src.module === 'local' ? GLYPH_FOLDER : PANES[0][1])}</span>
           <span class="source-text">
             <span class="source-name">{src.name || src.id}</span>

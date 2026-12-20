@@ -83,6 +83,7 @@
   --focus-lift: 1.08;
   --focus-wide: 1.04;
   --focus-tab: 1.06;
+  --focus-ring: 3px;
   --shadow-rest: 0 7px 14px rgba(0, 0, 0, 0.38);
   --shadow-focus: 0 28px 46px rgba(0, 0, 0, 0.74);
 
@@ -262,6 +263,22 @@ img {
   background: var(--lit);
   color: var(--on-white);
   border-color: var(--lit);
+  transform: scale(var(--focus-wide));
+}
+
+/* tvOS's interactive panel glass: it keeps its tint under the focus and wears a white ring at its edge, over any
+   component's own border */
+.ringed {
+  outline: none;
+  transition:
+    transform var(--dur-focus) ease-out,
+    border-color var(--dur-focus) ease-out,
+    box-shadow var(--dur-focus) ease-out;
+}
+
+.ringed:is(:focus-visible, :hover):not(#_) {
+  border-color: var(--white);
+  box-shadow: inset 0 0 0 calc(var(--focus-ring) - 1px) var(--white);
   transform: scale(var(--focus-wide));
 }
 
