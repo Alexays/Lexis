@@ -347,6 +347,30 @@ All 18 attachment checks passed. These checks cover metadata only.
 The renderer cannot count frames lost before submission. Both paths submitted PTS zero in all runs. The opening picture was
 unobserved twice on the ordered path, which remains experimental.
 
+#### Library behind the video
+
+On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis
+`41fa43eb` with the same app hiding the covered main element. Use
+the muted 3840×2160 HEVC PQ remux with DTS-HD MA, two five-second
+waits in steady mode and the process sampler below. Alternate order
+for four pairs with fresh libraries. One-minute load was 16.99–22.56.
+After each resource sample, read the main element's client rect count,
+descendant count and video bounding box.
+
+| Median over three completed runs per build | Inert | Hidden |
+| --- | ---: | ---: |
+| Main client rects | 1 | 0 |
+| CPU (%) | 3.66 | 3.64 |
+| Power (mW) | 128.35 | 125.66 |
+| Max sampled (MiB) | 383.72 | 421.83 |
+| Startup drops by run | 1, 2, 2 | 3, 1, 1 |
+
+One launch per build timed out before video appeared (pairs one and
+two respectively), leaving two complete pairs. All 18 samples kept
+94 descendants and a 1920×1080 CSS pixel video box. No later drops
+were recorded. Only the disappearance of the covered layout box was
+consistent. Resource savings remain unproven.
+
 ### Continuous playback on macOS, 2026-12-20
 
 Use the same muted UI and a fresh output directory for each run. The count

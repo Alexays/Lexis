@@ -967,13 +967,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
     await page.until(`!!${play}`);
     queued = true;
-    await page.run(`${play}.focus(); ${play}.click()`);
-    await page.until(`!!document.querySelector('.scrubber')`);
+    const y = await page.run<number>(`${play}.focus(); window.scrollTo(0, 120); window.scrollY`);
+    assert.ok(y > 0);
+    await page.press('Enter');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    assert.ok(await page.run(`(() => {
+      const player = document.querySelector('.player-root');
+      const r = player.getBoundingClientRect();
+      return r.left === 0 && r.top === 0 && r.right === innerWidth && r.bottom === innerHeight &&
+        getComputedStyle(player).backgroundColor === 'rgb(0, 0, 0)';
+    })()`), 'the player covers the viewport');
+    assert.equal(await page.run(`document.querySelector('main').getClientRects().length`), 0, 'no layout under the film');
     await page.press('Escape');
     await sleep(100);
     assert.ok(await page.run(`!!document.querySelector('.scrubber')`), 'the first menu hides the controls, the film goes on');
     await page.press('Escape');
-    await page.until(`!document.querySelector('.scrubber') && document.activeElement?.closest('.actions') !== null`);
+    await page.until(`!document.querySelector('.scrubber') && document.activeElement === ${play}`);
+    assert.equal(await page.run(`window.scrollY`), y, 'back at the same position');
     await page.press('Escape');
     await page.until(`document.querySelector('main > div:not([hidden]) .t-row-title')?.textContent === 'Up Next'`);
     await sleep(100);

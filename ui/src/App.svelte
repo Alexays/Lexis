@@ -221,8 +221,7 @@
     </div>
   {/if}
 
-  <!-- inert under a film: the page it was started from survives, and nothing under it answers the remote -->
-  <main class="stage" inert={playSession !== null}>
+  <main class="stage" hidden={playSession !== null}>
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
     <div hidden={stack.length > 1}>
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
