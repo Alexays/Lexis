@@ -1214,6 +1214,8 @@
     </div>
   {/if}
 
+  <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
+  <div class="scrim" class:hidden={!hudVisible && layer === 'none' && !playError && !asking}></div>
   <div class="hud" class:hidden={!hudVisible && layer === 'none' && !playError} class:shifted={tabOpen} class:bar-only={barOnly}>
     <div class="chrome">
       {#if session.subtitle}
@@ -1525,15 +1527,20 @@
   }
 
   /* the native player's measures: title row 802, bar 903, times 925, pills 968, a tab's band 794 once the rest moves up 284 */
-  .hud {
+  .hud,
+  .scrim {
     position: absolute;
     inset: 0;
-    background: linear-gradient(to top, rgba(11, 11, 15, 0.86), rgba(11, 11, 15, 0.5) 230px, transparent 460px) bottom / 100% 460px no-repeat;
     transition: opacity var(--dur-overlay-out) var(--ease-calm);
     pointer-events: none;
   }
 
-  .hud.hidden {
+  .scrim {
+    background: linear-gradient(to top, rgba(11, 11, 15, 0.86), rgba(11, 11, 15, 0.5) 230px, transparent 460px) bottom / 100% 460px no-repeat;
+  }
+
+  .hud.hidden,
+  .scrim.hidden {
     opacity: 0;
   }
 

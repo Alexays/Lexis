@@ -748,6 +748,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(focused), 'Like');
     await page.press('Escape');
     assert.ok(await page.run(`!!document.querySelector('.hud.hidden') && !!document.querySelector('.ask')`), 'back hides the controls, the question stays');
+    await sleep(600);
+    const scrim = `(() => {
+      const a = document.querySelector('.ask').getBoundingClientRect();
+      return [...document.querySelectorAll('.player-root *')].some((e) => {
+        let o = 1;
+        for (let n = e; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+        const r = e.getBoundingClientRect();
+        return getComputedStyle(e).backgroundImage.includes('gradient') && o > 0.9 && r.top <= a.top && r.bottom >= a.bottom;
+      });
+    })()`;
+    assert.ok(await page.run(scrim), 'the foot stays darkened under the question, whatever the picture');
     await page.run(`document.activeElement.click()`);
     await page.until(`document.querySelector('.ask span')?.textContent === 'For tomorrow night'`);
     assert.deepEqual(posted.at(-1), { path: '/api/verdict', body: { title_id: 1, verdict: 'up' } });
