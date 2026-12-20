@@ -151,3 +151,49 @@ unchanged. Relaunch selected the first matching language even though
 the last tagged choice was Stereo. These timings end at the track list
 update. This muted test cannot establish audible switch latency, lossless
 DTS-HD decoding, lip sync or device output quality.
+
+### From Play to the first video callback
+
+Reuse each of the six profiles above for two fresh processes. Run the
+default engine first for TrueHD and pass `--jitless` first for DTS-HD MA.
+Alternate the two films for three pairs each. Keep the same muted UI and
+host builds. Home and the detail page load before the timer starts.
+
+From DevTools, run this in the page once the Play button is ready. Read
+`window.first` after the callback. Require zero frames at registration,
+one frame at callback, PTS zero, an AppSource URL and a muted video.
+
+```js
+const play = document.querySelector('button[data-focus-key="detail:play"]');
+const observer = new MutationObserver(() => {
+  const video = document.querySelector('video');
+  if (!video) return;
+  observer.disconnect();
+  const mount = performance.now() - start;
+  const before = video.getVideoPlaybackQuality().totalVideoFrames;
+  video.requestVideoFrameCallback((_, meta) => {
+    window.first = {
+      ms: performance.now() - start, mount, before,
+      pts: meta.mediaTime, count: meta.presentedFrames,
+      src: video.currentSrc.startsWith('stitch-source:'), muted: video.muted
+    };
+  });
+});
+observer.observe(document.body, { childList: true, subtree: true });
+const start = performance.now();
+play.click();
+```
+
+All 12 callbacks met the checks. The chart shows median milliseconds for
+each interval and the independently measured total, with concurrent builds
+on the same Mac. Each block represents about 5 ms.
+
+```text
+             Video added      From insertion to callback    Total
+Default      ███       14.3   ████████████████████████ 118.0   131.7
+Without JIT  ███████████ 53.6 ████████████████████████ 118.6   175.6
+```
+
+The observer records when the video element becomes discoverable. The
+callback reports a frame to JavaScript. Neither measures display scanout.
+These are macOS runs. The same sequence still needs a device measurement.
