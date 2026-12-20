@@ -17,9 +17,7 @@
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { restoreFocus } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang, LaunchSurface, LibraryLetter, TitleItem } from '../lib/types.ts';
   import Menu from '../components/Menu.svelte';
@@ -38,43 +36,61 @@
   let unwatched = $state(savedLibraryView.unwatched);
   let uhd = $state(savedLibraryView.uhd);
 
-  let items = $state<TitleItem[]>([]);
+  // One slot per page once the count lands; a page is read when its slot nears the screen, and pages
+  // far from the one read last are let go, so a long library keeps a bounded window.
+  let pages = $state.raw<(TitleItem[] | null)[]>([]);
   let total = $state<number | null>(null);
   let letters = $state<LibraryLetter[]>([]);
   let genres = $state<string[]>([]);
-  let loading = $state(true);
-  let sentinel = $state<HTMLElement>();
+  let grid = $state<HTMLElement>();
 
   const PAGE_SIZE = 64;
-  // a filter changed under a page in flight: the stale page is dropped
+  const KEPT_PAGES = 3;
+  // a page asked for under a filter since left is dropped when it lands
   let generation = 0;
+  const asked = new Set<number>();
 
-  async function fetchFrom(offset: number, limit: number) {
-    const asked = generation;
-    loading = true;
+  async function read(page: number) {
+    if (asked.has(page)) return;
+    asked.add(page);
+    const gen = generation;
     try {
-      const res = await api.library({ kind, sort, genre, unwatched, uhd, offset, limit });
-      if (asked !== generation) return;
-      items = offset === 0 ? res.items : [...items, ...res.items];
-      total = res.total;
-      letters = res.letters;
-      if (res.facets) genres = res.facets.genres;
+      const res = await api.library({ kind, sort, genre, unwatched, uhd, offset: page * PAGE_SIZE, limit: PAGE_SIZE });
+      if (gen !== generation) return;
+      let next = pages;
+      if (page === 0) {
+        total = res.total;
+        letters = res.letters;
+        if (res.facets) genres = res.facets.genres;
+        next = Array.from({ length: Math.ceil(res.total / PAGE_SIZE) }, () => null);
+        asked.clear();
+        asked.add(0);
+      }
+      pages = next.map((p, i) => {
+        if (i === page) return res.items;
+        if (p && Math.abs(i - page) > KEPT_PAGES) {
+          asked.delete(i);
+          return null;
+        }
+        return p;
+      });
     } catch {
-      if (asked === generation && offset === 0) {
-        items = [];
+      if (gen !== generation) return;
+      asked.delete(page);
+      if (page === 0) {
+        pages = [];
         total = 0;
       }
-    } finally {
-      if (asked === generation) loading = false;
     }
   }
 
-  async function jump(offset: number) {
-    if (offset >= items.length) await fetchFrom(items.length, offset - items.length + PAGE_SIZE);
-    await tick();
-    const card = document.querySelectorAll<HTMLElement>('.library-grid > *')[offset];
-    // a fifth down rather than flush, clear of the bar
-    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.2 });
+  // a letter scrolls to its row, a fifth down rather than flush, clear of the bar; its page is read on arrival
+  function jump(offset: number) {
+    const card = grid?.querySelector<HTMLElement>(':scope > :not(.slot)');
+    if (!grid || !card) return;
+    const pitch = card.offsetHeight + parseFloat(getComputedStyle(grid).rowGap);
+    const top = grid.getBoundingClientRect().top + window.scrollY + Math.floor(offset / 8) * pitch;
+    window.scrollTo({ top: top - window.innerHeight * 0.2, behavior: 'instant' });
   }
 
   $effect(() => {
@@ -83,24 +99,20 @@
     savedLibraryView.unwatched = unwatched;
     savedLibraryView.uhd = uhd;
     generation++;
-    void fetchFrom(0, PAGE_SIZE).then(async () => {
-      await tick();
-      restoreFocus('library');
-    });
+    asked.clear();
+    void read(0);
   });
 
-  // the next page is read as the grid nears its end, never ahead of the remote
   $effect(() => {
-    if (!sentinel) return;
+    void pages;
+    if (!grid) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !loading && total !== null && items.length < total) {
-          void fetchFrom(items.length, PAGE_SIZE);
-        }
+        for (const e of entries) if (e.isIntersecting) void read(Number((e.target as HTMLElement).dataset.page));
       },
-      { rootMargin: '0px 0px 800px 0px' },
+      { rootMargin: '800px 0px' },
     );
-    observer.observe(sentinel);
+    for (const slot of grid.querySelectorAll('.slot')) observer.observe(slot);
     return () => observer.disconnect();
   });
 
@@ -166,7 +178,7 @@
 
   {#if total === null}
     <p class="t-label">{translate(lang, 'common.loading')}</p>
-  {:else if items.length === 0}
+  {:else if total === 0}
     <div class="empty-box glass-panel">
       <h2 class="t-headline">
         {translate(lang, filtered ? 'library.filterEmpty' : 'library.emptyTitle')}
@@ -176,18 +188,23 @@
       {/if}
     </div>
   {:else}
-    <div class="library-grid">
-      {#each items as item (`${item.kind}-${item.id}`)}
-        <PosterCard
-          {item}
-          {lang}
-          focusKey={`library:${item.kind}-${item.id}`}
-          caption={false}
-          onOpen={() => onOpenTitle(item.id, { surface: 'library' })}
-        />
+    <div class="library-grid" bind:this={grid}>
+      {#each pages as page, p}
+        {#if page}
+          {#each page as item (`${item.kind}-${item.id}`)}
+            <PosterCard
+              {item}
+              {lang}
+              focusKey={`library:${item.kind}-${item.id}`}
+              caption={false}
+              onOpen={() => onOpenTitle(item.id, { surface: 'library' })}
+            />
+          {/each}
+        {:else}
+          <div class="slot" data-page={p} style:--rows={Math.ceil(Math.min(PAGE_SIZE, total - p * PAGE_SIZE) / 8)}></div>
+        {/if}
       {/each}
     </div>
-    <div class="sentinel" bind:this={sentinel}></div>
   {/if}
 
   {#if sort === 'name' && letters.length > 1}
@@ -252,10 +269,13 @@
     grid-template-columns: repeat(8, 1fr);
     gap: var(--s40) var(--s24);
     margin-right: calc(var(--s40) + var(--s16));
+    container-type: inline-size;
   }
 
-  .sentinel {
-    height: 1px;
+  /* a page not read holds its rows' exact height, so a letter lands where its cards will be */
+  .slot {
+    grid-column: 1 / -1;
+    height: calc(var(--rows) * (100cqi - 7 * var(--s24)) / 8 * 1.5 + (var(--rows) - 1) * var(--s40));
   }
 
   .letters {
