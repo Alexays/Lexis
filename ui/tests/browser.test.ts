@@ -1127,6 +1127,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await empty.close();
   });
 
+  it('lands a title on Play, its default focus, over the summary above it', async () => {
+    const page = await open('detail&title=4');
+    await page.until(`!!document.querySelector('.overview')`);
+    await page.until(`document.activeElement !== document.body`);
+    assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'detail:play');
+    await page.close();
+  });
+
   it('keeps the remote on the bar when a tab screen reads nothing, with no Back', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);

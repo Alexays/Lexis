@@ -366,9 +366,11 @@
       <div class="actions" data-focus-section>
         {#if startFile !== null}
           {@const file = startFile}
+          <!-- svelte-ignore a11y_autofocus -->
           <button
             type="button"
             class="play"
+            autofocus
             data-focus-key="detail:play"
             aria-label={resuming ? `${playLabel}, ${formatTimecode(resumeAt)}` : playLabel}
             onclick={() => data && onPlay(data.item.id, file, playSurface)}

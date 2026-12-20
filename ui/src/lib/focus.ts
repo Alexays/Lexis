@@ -234,7 +234,7 @@ export function screenRead(root: HTMLElement, busy: boolean) {
 }
 
 /**
- * A level pushed over the tabs lands the remote on its first item once its screen is first read, or on a Back it
+ * A level pushed over the tabs lands the remote on its autofocus item, else its first, once its screen is first read, or on a Back it
  * gets when it has none, unless the remote is already somewhere live. A tab level (no onBack) leaves it on the bar.
  */
 export function levelBack(level: HTMLElement, params: { label: string; onBack: (() => void) | null; shown: boolean }) {
@@ -244,7 +244,8 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
   const land = () => {
     owed = !params.shown;
     if (!params.onBack || owed) return;
-    let first = level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    // autofocus marks a screen's default focus (tvOS .defaultFocus)
+    let first = level.querySelector<HTMLElement>('[autofocus]') ?? level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
     if (!first) {
       first = back = document.createElement('button');
       back.type = 'button';
