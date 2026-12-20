@@ -464,6 +464,31 @@ the zero-drop requirement. A separate `muted 100` run hit all 100
 target timestamps, median 72.25 ms and p95 98.7 ms. This checks the
 video callback timestamp without comparing displayed pixels.
 
+#### Clock restart after buffering
+
+Use Lexis `9da20c73` with local engine changes corresponding to
+Stitch `e4c84357aa` and `2ec397287e`. Alternate
+three pairs in the same debug setup as above with fresh profiles,
+the muted 4K HDR remux and `steady 2`. Keep both binaries beside the
+same helpers and ICU data. One preliminary baseline launch outside
+that directory timed out before the first reading. The six paired
+launches produced all three readings each. Load ranged from 18.10
+to 25.92.
+
+| Clock restart | Initial drops by run | Median | Later drops | Median media progress (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Previous | 0, 2, 3 | 2 | 0 | 11356.95 |
+| Single anchor | 0, 2, 2 | 2 | 0 | 11373.07 |
+
+No corruption was reported. Both builds had a median 278 additional
+frames between the first and last readings. The deterministic unit
+test delayed readiness by 100 ms and found two anchors and a 100 ms
+early start before the fix, then one anchor at or after readiness.
+This fixes a clock error without a demonstrated reduction in initial
+frame loss. A separate muted 100-seek check with the single anchor
+matched all timestamps (median 73.05 ms, p95 101.6 ms). It did not
+test pixels or physical audio sync.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis

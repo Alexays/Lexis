@@ -4,9 +4,11 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 
 ## Architecture
 
-- **`core/` (`lexis-core`)**: Unchanged Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
+- **`core/` (`lexis-core`)**: Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
   - The native window loads its assets and API from a private HTTPS origin on the Stitch profile. It needs no HTTP listener, session token, launch redirect or login cookie.
+  - The native origin stays stable for the same absolute profile path and cookie key. Moving the profile or rotating its key gives the UI a new local storage area. Memory profiles get a fresh origin each time.
+  - Only a host without a Stitch profile can read playback bytes via the authenticated range endpoint. The native UI uses the opaque media source and retains access to playback statistics.
   - `--headless-api`, `--dev-origin` or an explicit `--port` selects the development server on `127.0.0.1`. It validates `Host` and `Origin` and requires a per-launch 128-bit session token for API access.
   - Static SPA hosting for `ui/dist` (automatically picked up when present, or passed via `--ui-dir`).
   - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, discovers sibling `.srt`/`.vtt`/`.ass`/`.ssa` sidecar subtitles inside the local media root (bounded to 4 MiB, converted on the fly to WebVTT at `GET /api/subtitles/:session_id/:idx`), reads MKV (SeekHead + Chapters) and MP4 (`chpl`) chapters with a few bounded reads, and pauses background scans/artwork passes until `POST /api/stop`.
