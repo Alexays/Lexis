@@ -7,6 +7,7 @@ use crate::store::{constant_time_eq, random_token_128};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,7 +70,11 @@ impl LoopbackServer {
                                 if flag.load(Ordering::Acquire) {
                                     break;
                                 }
-                                handle_request(&st, req);
+                                // a panic in one request answers it 500 (the request's drop)
+                                // and keeps the worker serving the next
+                                let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                                    handle_request(&st, req);
+                                }));
                             }
                             Err(_) => break,
                         }

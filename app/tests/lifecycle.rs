@@ -2,13 +2,14 @@ use lexis_app::api::AppContext;
 use lexis_app::media_bridge::{MediaRegistry, MediaSession};
 use lexis_app::server::{LoopbackServer, ServerConfig};
 use lexis_app::store::FileHostStore;
-use lexis_core::api::LexisCore;
+use lexis_core::api::{HostStore, LexisCore};
 use lexis_core::ffi::LexisStream;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct TestHarness {
     _data_dir: tempfile::TempDir,
@@ -19,6 +20,11 @@ struct TestHarness {
 
 impl TestHarness {
     fn new() -> Self {
+        Self::serving(|store| store)
+    }
+
+    /// A harness whose core keeps its settings in `core_store(the harness's store)`.
+    fn serving(core_store: impl FnOnce(Arc<FileHostStore>) -> Arc<dyn HostStore>) -> Self {
         let data_dir = tempfile::tempdir().expect("temp data dir");
         let media_dir = tempfile::tempdir().expect("temp media dir");
 
@@ -64,7 +70,11 @@ impl TestHarness {
 
         let store = Arc::new(FileHostStore::open(data_dir.path()).unwrap());
         let cache = data_dir.path().join("cache");
-        let core = LexisCore::new(cache.to_string_lossy().into_owned(), store.clone()).unwrap();
+        let core = LexisCore::new(
+            cache.to_string_lossy().into_owned(),
+            core_store(store.clone()),
+        )
+        .unwrap();
         let media = Arc::new(MediaRegistry::new());
         let ctx = Arc::new(AppContext {
             core,
@@ -174,6 +184,43 @@ fn unauthorized_and_foreign_origin_requests_are_rejected() {
     assert_eq!(html_resp.status(), 200);
     let html = html_resp.into_string().unwrap();
     assert!(html.contains("#0B0B0F") && html.contains("Lexis"));
+}
+
+/// The app's store as a bug in a handler meets it: every use panics while armed.
+struct Faulty(Arc<FileHostStore>);
+static FAULTY: AtomicBool = AtomicBool::new(false);
+
+impl HostStore for Faulty {
+    fn get(&self, key: String) -> Option<Vec<u8>> {
+        assert!(!FAULTY.load(Ordering::SeqCst), "a handler bug");
+        self.0.get(key)
+    }
+
+    fn set(&self, key: String, value: Vec<u8>) {
+        assert!(!FAULTY.load(Ordering::SeqCst), "a handler bug");
+        self.0.set(key, value);
+    }
+}
+
+#[test]
+fn a_panicking_handler_answers_500_and_leaves_the_server_serving() {
+    let h = TestHarness::serving(|store| Arc::new(Faulty(store)));
+    let root = h.media_dir.path().to_string_lossy().into_owned();
+    FAULTY.store(true, Ordering::SeqCst);
+    // more panics than the server has workers: each answers its own request only
+    for _ in 0..12 {
+        let failed = h
+            .agent
+            .post(&h.url("/api/sources/local"))
+            .set("X-Lexis-Token", &h.server.token)
+            .send_json(json!({ "root": root }));
+        assert!(
+            matches!(failed, Err(ureq::Error::Status(500, _))),
+            "{failed:?}"
+        );
+    }
+    FAULTY.store(false, Ordering::SeqCst);
+    h.post_json("/api/sources/local", json!({ "root": root }));
 }
 
 #[test]
