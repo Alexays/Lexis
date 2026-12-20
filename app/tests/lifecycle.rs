@@ -375,10 +375,12 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         "/api/taste/mute",
         json!({ "leader_title_id": movie_id, "muted": true }),
     );
-    let after = muted["changes"]
-        .as_u64()
-        .expect("the mute answers the count");
+    let after = h.get_json("/api/sources")["changes"].as_u64().unwrap();
     assert!(after > before, "{before} -> {after}");
+    assert!(
+        muted["changes"].as_u64().is_some_and(|n| n > before),
+        "the mute answers the count"
+    );
     let waited = h.get_json(&format!("/api/changes?since={before}"));
     assert!(waited["changes"].as_u64().unwrap() > before);
 
