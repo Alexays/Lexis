@@ -347,6 +347,48 @@ All 18 attachment checks passed. These checks cover metadata only.
 The renderer cannot count frames lost before submission. Both paths submitted PTS zero in all runs. The opening picture was
 unobserved twice on the ordered path, which remains experimental.
 
+#### First picture and clock release
+
+Compare the muted Svelte UI with a minimal page that calls the same
+library and play APIs and sets muted before assigning the source.
+Use A's clock hold and read native counters at 6.5 and 8 seconds.
+In four alternating pairs without surface sampling, the minimal page
+lost 0, 1, 1, 1 frames and Svelte lost 3, 1, 3, 1. One additional
+Svelte launch timed out before renderer creation.
+
+In three more pairs, log layer attachment, first nonempty bounds,
+transaction flush and clock anchor. Sample layer visibility at 120 Hz
+and match luma for six seconds from the first surface. One-minute
+load ranged from 15.00 to 17.09. All six flushes finished 17.74–69.61 ms
+before the anchor. The minimal page missed 12 of 435 expected pictures
+with five native drops. Svelte missed 3 of 433 with one native drop.
+The ordering reversed between experiments. Neither Svelte nor late
+layer attachment is required for a loss.
+
+On the decoded path, rotate three release conditions over three
+rounds. For the two experimental conditions, tag samples by index
+and forward the original consumption notification once. Measure
+medians from renderer acquisition, including short runs. Check the
+first surface against the reference and require six seconds of media
+progress at eight seconds.
+
+| Release condition | First surface (ms) | Clock anchor (ms) | First indices | Native drops | Progress passed |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Original notification | 230.99 | 200.32 | 0, 1, 0 | 2 | 3/3 |
+| Sample zero consumed | 249.69 | 229.04 | 0, 0, 0 | 2 | 3/3 |
+| Also require a readable surface | 3317.51 | 3317.59 | 0, 0, 0 | 0 | 1/3 |
+
+Waiting for readback guarantees an observation by construction. Two
+starts stalled for over three seconds after the ready notification.
+The shorter playback window makes the zero drops incomparable.
+In a separate 11-second control with this condition, shorten the UI
+controls timeout from 3200 to 800 ms in a diagnostic bundle. The first surface preceded the controls disappearing in all five
+completed launches. Neither setting reproduced the stall. Unpaired
+median first surface was 254.42 ms
+(three original) and 308.76 ms (two shortened, one more timed out
+before renderer creation). Each setting still lost frames. No timing
+change was adopted.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis
