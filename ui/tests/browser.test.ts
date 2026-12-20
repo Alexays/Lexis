@@ -965,6 +965,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('anchors the hero to its reason, with no band when it has nothing to say', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.hero-overview')`);
+    await sleep(300);
+    const hero = await page.run(`(() => {
+      const h = document.querySelector('.hero');
+      const box = h.getBoundingClientRect();
+      const overview = h.querySelector('.hero-overview').getBoundingClientRect();
+      return [!!h.querySelector('.hero-band'), box.height, box.bottom - overview.bottom, getComputedStyle(h.querySelector('.hero-meta')).whiteSpace];
+    })()`);
+    assert.deepEqual(hero, [false, 364, 0, 'pre']);
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);

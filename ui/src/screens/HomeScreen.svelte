@@ -338,6 +338,8 @@
           <h1 class="t-display hero-title" use:fitDisplay={heroItem.name}>{heroItem.name}</h1>
           <p class="hero-meta t-tabular">{heroMeta}</p>
           <p class="hero-overview">{shown?.detail.overview ?? ''}</p>
+          <!-- nothing to say, no band: the words above it come down to the reason, as tvOS lays an empty one out -->
+          {#if (heroDoor && n === 0) || shown?.evidence}
           <div class="hero-band">
             {#if heroDoor && n === 0}
               <button type="button" class="taste-door lit" data-focus-key="home:taste" onclick={onOpenTaste}>
@@ -347,6 +349,7 @@
               <span>{formatEvidence(shown.evidence, lang)}</span>
             {/if}
           </div>
+          {/if}
         </section>
       {/if}
     {/snippet}
@@ -472,11 +475,14 @@
 
   /* The room open over the reason under the remote: fixed bands, so a title change never moves the
      rails, and in place of the gap between two reasons. */
+  /* the bands' declared heights, the words held at the foot: a missing band lowers what is above it */
   .hero {
     width: 1120px;
+    height: calc(180px + 36px + 56px + 44px + 3 * var(--s16));
     margin: 0 var(--gutter) calc(72px - var(--s24));
     display: flex;
     flex-direction: column;
+    justify-content: flex-end;
     gap: var(--s16);
   }
 
@@ -511,6 +517,7 @@
     margin: 0;
     max-width: 1120px;
     height: 180px;
+    padding-bottom: 12px;
     display: flex;
     align-items: flex-end;
     white-space: nowrap;
@@ -526,7 +533,7 @@
     height: 36px;
     font-size: var(--type-body);
     color: var(--text-secondary);
-    white-space: nowrap;
+    white-space: pre;
     overflow: hidden;
     text-overflow: ellipsis;
   }
