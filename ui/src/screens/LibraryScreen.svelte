@@ -220,7 +220,8 @@
 
 <style>
   .library-screen {
-    padding: var(--nav-height) var(--gutter) var(--s64);
+    /* the last row keeps the air its band owns, then the grid run-out */
+    padding: var(--nav-height) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
   /* the bar band's run-out above, and the taller line box SwiftUI gives the display face below */

@@ -99,6 +99,8 @@ let longName = false;
 let tasteCase: 'empty' | 'long' | null = null;
 // set while the hero names the taste it comes from
 let door = false;
+// the titles a pushed row reads, none by default
+let rowFilms: unknown[] = [];
 // screens whose chunk the server fails (true, or after -ms) or answers late (ms), as after a host update or on a slow link
 const chunks: Record<string, true | number> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
@@ -137,6 +139,7 @@ before(async () => {
             }
             if (chunk) return void setTimeout(next, chunk);
             if (url.pathname === '/api/library') return void library(url, res);
+            if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
             if (url.pathname === '/api/home') {
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
               const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
@@ -329,6 +332,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
   afterEach(() => {
     queued = moody = longName = door = false;
+    rowFilms = [];
     tonight = tasteCase = null;
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
@@ -1100,6 +1104,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
     assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
     await full.close();
+  });
+
+  it('keeps under the last grid row the band its cards own and the grid run-out', async () => {
+    const under = (screen: string) =>
+      `(() => { const f = [...document.querySelectorAll('${screen} .frame')].at(-1); return Math.round(document.querySelector('${screen}').getBoundingClientRect().bottom - f.getBoundingClientRect().bottom); })()`;
+    const library = await open('library');
+    await library.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    await library.run(`document.querySelectorAll('.pills .pill')[3].click()`);
+    await library.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
+    await library.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 3`);
+    assert.equal(await library.run(under('.library-screen')), 40 + 82, 'a library row and its 40, then the run-out');
+    await library.close();
+    rowFilms = films.slice(0, 10);
+    const row = await open('row');
+    await row.until(`document.querySelectorAll('.row-screen .frame').length === 10`);
+    assert.equal(await row.run(under('.row-screen')), 108 + 82, 'a reason card and its caption band, then the run-out');
+    // the second column: the remote lands on the first card, which lifts
+    const pitch = `(() => { const f = document.querySelectorAll('.row-screen .frame'); return Math.round(f[9].getBoundingClientRect().top - f[1].getBoundingClientRect().top); })()`;
+    assert.equal(await row.run(pitch), 294 + 108 + 15 + 16, 'rows a band, the lift inset and s16 apart');
+    await row.close();
   });
 
   it('keeps the note and the run-out under a log longer than the screen', async () => {

@@ -73,6 +73,9 @@
   --poster-w: 196px;
   --poster-h: 294px;
   --poster-caption-h: 72px;
+  /* Theme.Reason.caption, the band under a reason grid's card, and Theme.Layout.gridRunOut, the room under a grid */
+  --reason-caption-h: 108px;
+  --grid-run-out: 82px;
   /* Theme.Poster, a rail's card, and Theme.focusInset, the room kept round it for a lift */
   --rail-poster-w: 300px;
   --rail-poster-h: 450px;
