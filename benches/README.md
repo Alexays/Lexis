@@ -164,6 +164,34 @@ language restores succeeded per revision. These runs show a correctness
 improvement with mixed timing changes. They cannot establish zero
 display drops or physical A/V sync.
 
+#### First native surface after seek
+
+In a separate instrumented run on the same M4 Pro under concurrent load,
+both revisions returned 600/600 correct callback timestamps. The first
+observed picture sometimes showed the following frame.
+
+| Track | Stitch | First picture exact | Median to picture (ms) | Exact after pause |
+| --- | --- | ---: | ---: | ---: |
+| TrueHD | `6391888277` | 278/300 | 53.94 | 189/300 |
+| TrueHD | `1bbad2f642` | 273/300 | 54.06 | 187/300 |
+| DTS-HD MA | `6391888277` | 285/300 | 53.87 | 193/300 |
+| DTS-HD MA | `1bbad2f642` | 284/300 | 54.83 | 195/300 |
+
+For each track, run the same 100 seeded seeks three times per revision,
+starting with the newer revision in pairs one and three. Measure from
+observer readiness to the first change of IOSurface ID or seed reported
+by `copyDisplayedPixelBuffer`. Report the median of three run medians.
+The test observer sleeps 300 µs between samples. Compare the central
+512 × 256 block of 10-bit luma byte for byte with sequential VideoToolbox
+decoding through FFmpeg. All 583 reference crops are distinct. Sample
+again after the callback and pause, which allows time for playback to
+advance.
+
+All 80 first-picture misses were one frame ahead and within 14.82 ms of
+the next timestamp. Sampling can miss an intervening surface. These
+readbacks measure neither physical scanout nor production CPU use.
+The difference of six misses between revisions is inconclusive.
+
 In exploratory runs before the paired comparison, the earlier build
 missed two DTS-HD MA targets in 300 seeks. One TrueHD launch timed out
 before any seek and three completed TrueHD runs returned 300/300 correct
