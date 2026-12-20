@@ -387,25 +387,6 @@
       live = false;
     };
   });
-
-  // Codec capability probe via native HTMLVideoElement.canPlayType
-  let codecProbes = $derived.by(() => {
-    if (typeof document === 'undefined') return [];
-    const v = document.createElement('video');
-    const tests: { label: string; mime: string }[] = [
-      { label: 'H.264 / AVC (MP4)', mime: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' },
-      { label: 'HEVC / H.265 (MP4)', mime: 'video/mp4; codecs="hvc1.1.6.L120.90"' },
-      { label: 'HEVC 10-bit / HDR', mime: 'video/mp4; codecs="hev1.2.4.L150.B0"' },
-      { label: 'AV1 (MP4)', mime: 'video/mp4; codecs="av01.0.08M.08"' },
-      { label: 'VP9 (WebM)', mime: 'video/webm; codecs="vp9, opus"' },
-      { label: 'Dolby Digital (AC-3)', mime: 'video/mp4; codecs="ac-3"' },
-      { label: 'Dolby Digital Plus (E-AC-3)', mime: 'video/mp4; codecs="ec-3"' },
-    ];
-    return tests.map((t) => ({
-      label: t.label,
-      result: v.canPlayType(t.mime) || 'no',
-    }));
-  });
 </script>
 
 {#snippet glyph(d: string)}
@@ -684,7 +665,7 @@
           <p class="muted">{translate(lang, 'settings.tmdbHint')}</p>
           <input class="field" type="password" bind:value={tmdbInput} aria-label={translate(lang, 'settings.tmdbField')} placeholder={translate(lang, 'settings.tmdbField')} />
           <div class="actions row">
-            <button type="submit" class="btn" disabled={busy || !tmdbInput.trim()}>{translate(lang, 'settings.saveTmdb')}</button>
+            <button type="submit" class="btn" disabled={busy}>{translate(lang, 'settings.saveTmdb')}</button>
             {#if sourcesData?.has_tmdb_key}
               <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{translate(lang, 'settings.removeTmdb')}</button>
             {/if}
@@ -712,21 +693,6 @@
             </button>
           </div>
         </div>
-      </div>
-      <div class="setting-card glass-panel">
-        <h3>{translate(lang, 'settings.diagEngine')}</h3>
-        <dl>
-        {#each [
-          ['Lexis Host', `v${bootstrap?.version ?? '0.1.0'}`],
-          ['V8', translate(lang, bootstrap?.capabilities.jitless ? 'settings.diagModeJitless' : 'settings.diagModeJit')],
-          ['Media', translate(lang, bootstrap?.capabilities.app_source ? 'settings.diagAppSource' : 'settings.diagFallbackHttp')],
-          [translate(lang, 'settings.diagHealth'), bootstrap?.health.ok ? 'OK' : 'Degraded'],
-          [translate(lang, 'settings.library'), `${bootstrap?.counts.movies ?? 0} ${translate(lang, 'nav.movies')} · ${bootstrap?.counts.shows ?? 0} ${translate(lang, 'nav.series')}`],
-          ...codecProbes.map((p) => [p.label, p.result]),
-        ] as [name, value] (name)}
-          <div class="kv"><dt>{name}</dt><dd>{value}</dd></div>
-        {/each}
-        </dl>
       </div>
       {#if bootstrap?.tmdb_attribution}
         <p class="muted attrib">{bootstrap.tmdb_attribution}</p>
@@ -1007,24 +973,6 @@
     background: var(--glass-well);
   }
 
-  .kv {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--s16);
-    padding: var(--s16) 0;
-    border-bottom: 1px solid var(--glass-rule);
-    color: var(--text-secondary);
-  }
-
-  .kv dd {
-    color: var(--white);
-  }
-
-  .kv:last-child {
-    border-bottom: none;
-  }
-
   .ok-inline {
     color: var(--accent);
   }
@@ -1128,11 +1076,6 @@
     height: 8px;
     border-radius: 50%;
     background: var(--accent);
-  }
-
-  dl,
-  dd {
-    margin: 0;
   }
 
   .attrib {

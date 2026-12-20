@@ -347,12 +347,6 @@ export default {
   'settings.roomSound': 'Son',
   'settings.roomSoundOther': 'Le son ne sort pas en HDMI : Lexis décode chaque piste, y compris sans perte, sur {channels} {channels|canal|canaux} au plus.',
   'settings.audioDecoded': 'Converti',
-  'settings.diagEngine': 'Moteur & exécution',
-  'settings.diagHealth': 'Santé du serveur',
-  'settings.diagModeJitless': 'Interpréteur uniquement (--jitless)',
-  'settings.diagModeJit': 'JIT actif',
-  'settings.diagAppSource': 'Pont Stitch AppSource',
-  'settings.diagFallbackHttp': 'Repli HTTP Range local',
 
   'player.skipIntro': "Passer l'intro",
   'player.skipRecap': 'Passer le récap',

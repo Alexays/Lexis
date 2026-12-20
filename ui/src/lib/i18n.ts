@@ -353,12 +353,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.roomSound': 'Sound',
     'settings.roomSoundOther': 'The sound does not leave through HDMI: Lexis decodes every track, lossless ones included, for up to {channels} {channels|channel|channels}.',
     'settings.audioDecoded': 'Converted',
-    'settings.diagEngine': 'Runtime & Engine',
-    'settings.diagHealth': 'Backend Health',
-    'settings.diagModeJitless': 'Interpreter only (--jitless)',
-    'settings.diagModeJit': 'JIT enabled',
-    'settings.diagAppSource': 'Stitch AppSource bridge',
-    'settings.diagFallbackHttp': 'Loopback HTTP range fallback',
 
     'player.skipIntro': 'Skip Intro',
     'player.skipRecap': 'Skip Recap',

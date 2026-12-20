@@ -179,12 +179,6 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
       return;
     }
 
-    if (e.key === 'Escape' && editing && active instanceof HTMLElement) {
-      active.blur();
-      e.preventDefault();
-      return;
-    }
-
     // Back is offered to the focused element first: a screen with a depth of its own (a pane, a form)
     // takes it by cancelling the 'back' event, else the app goes back a level.
     if (e.key === 'Escape' || (e.key === 'Backspace' && !editing)) {

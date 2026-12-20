@@ -736,6 +736,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('enters Diagnostics beside its category, backs out of the key field to it, and shows two cards', async () => {
+    const page = await open('settings');
+    await page.until(`!!document.querySelector('.source')`);
+    const label = `document.activeElement.querySelector('.cat-label')?.textContent ?? document.activeElement.textContent.trim()`;
+    await page.run(`[...document.querySelectorAll('.cat')].find((c) => c.textContent.includes('Diagnostics')).focus()`);
+    await page.press('ArrowRight');
+    assert.equal(await page.run(label), 'Save Key', 'the button level with the category, as tvOS lands it');
+    await page.run(`document.querySelector('.pane-content input').focus()`);
+    await page.press('Escape');
+    assert.equal(await page.run(label), 'Diagnostics', 'back from the field lands its category');
+    assert.equal(await page.run(`window.backs`), 0);
+    assert.equal(await page.run(`document.querySelectorAll('.pane-content .setting-card').length`), 2);
+    await page.close();
+  });
+
   it('goes back from an empty search field', async () => {
     const page = await open('search');
     await page.until(`!!document.querySelector('.key')`);
