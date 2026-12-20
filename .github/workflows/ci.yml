@@ -11,6 +11,28 @@ jobs:
         working-directory: core
     steps:
       - uses: actions/checkout@v4
+      # The workspace takes the engine by path (app/Cargo.toml), so cargo reads
+      # it for any member: check it out where the paths name it, at the rev
+      # recorded there (app/build.rs refuses another).
+      - &engine
+        name: check out the engine at the recorded rev
+        working-directory: ${{ github.workspace }}
+        env:
+          STITCH_DEPLOY_KEY: ${{ secrets.STITCH_DEPLOY_KEY }}
+        run: |
+          rev=$(sed -n 's/^rev = "\([0-9a-f]*\)"/\1/p' app/Cargo.toml)
+          dir=$(sed -n 's|^stitch-sdk = { path = "\(.*\)/crates/stitch-sdk".*|\1|p' app/Cargo.toml)
+          test -n "$rev" && test -n "$dir"
+          key="$RUNNER_TEMP/stitch_deploy_key"
+          printf '%s\n' "$STITCH_DEPLOY_KEY" > "$key"
+          chmod 600 "$key"
+          sudo mkdir -p "$dir"
+          sudo chown "$(id -u):$(id -g)" "$dir"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          git -C "$dir" init -q
+          git -C "$dir" fetch -q --depth 1 git@github.com:Alexays/Stitch.git "$rev"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          rm -f "$key"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -24,6 +46,7 @@ jobs:
         working-directory: player
     steps:
       - uses: actions/checkout@v4
+      - *engine
       # the image's default Xcode stops at the tvOS 27.0 SDK; the app targets 27.1
       - run: sudo xcode-select -s /Applications/Xcode_27.2.app
       - uses: dtolnay/rust-toolchain@stable
