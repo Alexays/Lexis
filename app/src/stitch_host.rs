@@ -47,52 +47,27 @@ pub struct HelperBinaries {
     pub gpu: PathBuf,
 }
 
-/// Resolves `stitch-media`, `stitch-rtc`, and `stitch-gpu`
-/// from `--stitch-bin-dir`, `STITCH_BIN_DIR`, beside the current executable, or
-/// local Stitch build directories.
+/// Use a single build for all three programs. An incomplete override must fail closed.
 pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, String> {
     let helper = std::env::current_exe().map_err(|e| format!("this executable's path: {e}"))?;
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = explicit_dir {
-        candidates.push(dir.to_path_buf());
-    }
-    if let Some(env_dir) = std::env::var_os("STITCH_BIN_DIR") {
-        candidates.push(PathBuf::from(env_dir));
-    }
-    if let Some(parent) = helper.parent() {
-        candidates.push(parent.to_path_buf());
-    }
-    // Check common Stitch developer target directories on PSSD if present.
-    if let Ok(entries) = std::fs::read_dir("/Volumes/PSSD/stitch.noindex") {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let s = name.to_string_lossy();
-            if s.starts_with("target-Stitch-") {
-                candidates.push(entry.path().join("release"));
-                candidates.push(entry.path().join("debug"));
-            }
-        }
-    }
-
-    for dir in &candidates {
-        let media = dir.join("stitch-media");
-        let rtc = dir.join("stitch-rtc");
-        let gpu = dir.join("stitch-gpu");
-        if media.is_file() && rtc.is_file() && gpu.is_file() {
-            return Ok(HelperBinaries {
-                helper: helper.clone(),
-                media,
-                rtc,
-                gpu,
-            });
-        }
-    }
-
-    Err(format!(
-        "could not locate Stitch helpers (stitch-media, stitch-rtc, stitch-gpu); \
-         pass --stitch-bin-dir or set STITCH_BIN_DIR (searched {} locations)",
-        candidates.len()
-    ))
+    let dir = explicit_dir
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("STITCH_BIN_DIR").map(PathBuf::from))
+        .or_else(|| helper.parent().map(Path::to_path_buf))
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or("missing executable directory")?;
+    let program = |name| {
+        let path = dir.join(name);
+        path.is_file().then_some(path).ok_or_else(|| {
+            format!("missing {name} in the selected Stitch build, check --stitch-bin-dir or STITCH_BIN_DIR")
+        })
+    };
+    Ok(HelperBinaries {
+        helper,
+        media: program("stitch-media")?,
+        rtc: program("stitch-rtc")?,
+        gpu: program("stitch-gpu")?,
+    })
 }
 
 /// Returns whether JITless V8 mode is requested via CLI flag or `STITCH_ENGINE_JITLESS`.
@@ -320,6 +295,23 @@ fn load_or_create_cookie_key(profile_dir: &Path) -> Result<[u8; 32], String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_incomplete_helper_directory_never_falls_back_to_another_build() {
+        assert_eq!(
+            super::locate_helpers(Some(std::path::Path::new(""))).unwrap_err(),
+            "missing executable directory"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["stitch-media", "stitch-rtc"] {
+            std::fs::write(dir.path().join(name), []).unwrap();
+        }
+        let locate = || super::locate_helpers(Some(dir.path()));
+        assert!(locate().unwrap_err().contains("missing stitch-gpu"));
+        let gpu = dir.path().join("stitch-gpu");
+        std::fs::write(&gpu, []).unwrap();
+        assert_eq!(locate().unwrap().gpu, gpu);
+    }
+
     #[test]
     fn pages_get_the_system_time_zone() {
         // Stitch reads `TZ` or /etc/localtime for an empty zone, as a browser does.
