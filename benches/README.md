@@ -121,12 +121,13 @@ displayed pixels or audio sync.
 
 ### Matroska with audio tracks
 
-Use a disposable build of the player UI with the boolean `muted` attribute
-before `src={mediaSrc}` in PlayerScreen.svelte. The UI must mute playback
-before loading the source. The driver checks this state only after playback
-begins. Use an empty output directory path on the same volume as the file.
+Build a separate player with `muted` before the video source. The audio
+drivers require this build's marker before launch and verify the element
+during playback. Use a fresh output path on the same volume as the file.
 
 ```sh
+node ui/bench.mjs
+MUTED_UI="$PWD/ui/dist-muted"
 node --test benches/*.test.mjs
 node benches/seek.mjs "$LEXIS" "$MUTED_UI" "$PSSD/seek-1" muted 100 "$REMUX"
 ```
@@ -360,6 +361,56 @@ in the DTS core, DTS-HD MA and TrueHD fixtures.
 ```sh
 cargo test -p stitch-embed --lib a_decoded_track_feeds_its_renderer_the_reference_pcm
 ```
+
+## Delayed Jellyfin catalogue and episode playback on macOS
+
+Use Node 22.4+, ffprobe, the host and matching helpers from the same
+engine revision, and a cached Lexis embedding model. Keep the system
+runtime temporary directory for helper IPC. The local Matroska clip
+must contain audio and live on the same volume as the output.
+Build the muted UI as above. Each run needs a fresh profile.
+
+```sh
+for i in 1 2 3; do
+  node benches/jellyfin.mjs "$LEXIS" "$MUTED_UI" "$OUT/jellyfin-$i" "$REMUX" "$MODEL"
+done
+```
+
+A loopback fixture serves one series with one episode. It withholds the
+catalogue until Series displays an empty grid. The driver visits the tab
+once. `catalogueMs` runs from releasing the response to clicking the first
+card, including a 50 ms polling interval. The server requires its synthetic
+access token in a header. The driver checks the request URLs and the first
+video source for that token. Reports omit URLs and credentials.
+
+`first.ms` measures Play to the first callback. It must report PTS zero
+and one presented frame, with zero before registration. The video must
+stay muted and retain the same selected track. Each seek compares the
+first callback with the preceding or equal ffprobe packet PTS within
+0.5 ms. `ranges` lists the offsets served with HTTP 206. A seek can hit
+cached data, so `rangeIndex` only marks where its observation began.
+These measurements cover local HTTP playback and callback timing.
+They exclude hardware scanout, speaker output and real server latency.
+
+### Loopback results, 2026-12-20
+
+Lexis `9784024e`, Stitch `946fd98d3c`, optimized dev profile on an M4 Pro
+under concurrent builds. Use the same 600.021 s HEVC Main 10 PQ remuxes
+with PGS and three audio tracks. Alternate TrueHD first, then DTS-HD MA
+for three pairs. Times in ms are medians of three runs. Seek time is
+the median of the three per-run medians.
+
+| First track | Catalogue to card | Play to first callback | Seek | Correct PTS |
+| --- | ---: | ---: | ---: | ---: |
+| TrueHD | 466.7 | 98.1 | 86.1 | 9/9 |
+| DTS-HD MA | 470.2 | 96.6 | 88.9 | 9/9 |
+
+All six profiles reached frame one at PTS zero. Each served 59–66 range
+responses. The control host with Stitch `434274efd8` reached the first
+frame but lacked `audioTracks` in all six runs, preventing a paired seek
+comparison. On a separate 4.021 s four-track clip, the first run reported
+frame 96 at 3.962 s after 5,489.9 ms. Three repeats reached frame one.
+This failure remains unresolved.
 
 ## Apple TV comparison protocol
 

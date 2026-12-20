@@ -25,3 +25,4 @@ __pycache__/
 # Svelte 5 frontend dependencies and build output
 /ui/node_modules/
 /ui/dist/
+/ui/dist-muted/

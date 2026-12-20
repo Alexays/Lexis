@@ -1,6 +1,6 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
-import { media, remux } from './remux.mjs';
+import { media, remux, requireMuted } from './remux.mjs';
 import { playFrame, stableSelection } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -15,6 +15,7 @@ const muted = steady || mode === 'muted';
 const modes = file ? ['playing', 'muted', 'steady'] : ['paused', 'playing', 'canvas'];
 if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
   throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|muted|steady [1..238] [clip.mkv]');
+if (muted) requireMuted(ui);
 const out = resolve(dir);
 const playing = mode !== 'paused';
 const canvas = mode === 'canvas';

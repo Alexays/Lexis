@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { linkSync } from 'node:fs';
+import { existsSync, linkSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+export function requireMuted(ui) {
+  if (!existsSync(resolve(ui, '.muted'))) throw new Error('audio bench requires a muted UI from node ui/bench.mjs');
+}
 
 export function media(input, output, muted = false) {
   const file = resolve(input);
