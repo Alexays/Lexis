@@ -586,6 +586,26 @@ on the published revision. The short clip took longer to start in all
 three pairs. These runs test callback accuracy on a loopback fixture.
 They cannot establish startup parity or measure the first visible frame.
 
+#### Short clip with balanced launch order
+
+Repeat just the 4.021 s fixture in six fresh pairs. Start with the control
+in odd pairs and the published build in even pairs. Leave
+`STITCH_ENGINE_JITLESS` unset. Before Play, sample the page clock seven
+times via DevTools. In the existing observer, record elapsed time on video
+insertion as well as on the first callback. One-minute load averages
+ranged from 19.65 to 22.08 on the M4 Pro.
+
+| Median (ms) | Control | Published | Paired difference |
+| --- | ---: | ---: | ---: |
+| Play to video insertion | 6.35 | 7.20 | +0.85 |
+| Play to first callback | 117.60 | 111.75 | −3.30 |
+| Seek | 42.55 | 38.40 | −3.80 |
+
+All 12 starts and 36 seeks returned the expected timestamps. Each
+build had the faster first callback in three pairs. The earlier startup
+slowdown did not recur consistently. Keep both series separate because
+the order, scope and instrumentation changed.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
