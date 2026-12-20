@@ -31,6 +31,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.sourcesSummaryFailing': '{n} {n|source|sources}, {failed} failing',
 
     'common.retry': 'Try Again',
+    'common.back': 'Back',
     'common.notLoaded': 'This screen could not be loaded.',
     'common.cancel': 'Cancel',
     'common.loading': 'Loading',

@@ -22,7 +22,7 @@ if (screen === 'app') {
   const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
   mount(DetailScreen, { target: document.body, props });
 } else if (screen === 'person') {
-  mount(PersonScreen, { target: document.body, props: { lang: 'en', personId: 5, personName: 'Ann Example', onOpenTitle: () => {} } });
+  mount(PersonScreen, { target: document.body, props: { lang: 'en', personId: Number(new URLSearchParams(location.search).get('person') ?? 5), personName: 'Ann Example', onOpenTitle: () => {}, onBack: () => (window as unknown as { backs: number }).backs++ } });
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });

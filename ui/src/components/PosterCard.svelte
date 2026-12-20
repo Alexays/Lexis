@@ -14,6 +14,8 @@
     focusKey?: string;
     /** False in a grid, where the name is written on the placeholder instead. */
     caption?: boolean;
+    /** The caption shown under the remote alone, the name written on the placeholder meanwhile. */
+    reveal?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
   }
@@ -27,6 +29,7 @@
     left = '',
     focusKey,
     caption = true,
+    reveal = false,
     onOpen,
     onFocusItem,
   }: Props = $props();
@@ -68,6 +71,7 @@
     type="button"
     class="card"
     class:landscape
+    class:reveal
     data-focusable="true"
     data-focus-key={focusKey}
     onclick={() => onOpen(item)}
@@ -78,7 +82,7 @@
       <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
       <div class="fallback" aria-hidden="true">
         <span class="monogram">{initials}</span>
-        {#if !caption}<span class="fallback-title">{item.name}</span>{/if}
+        {#if !caption || reveal}<span class="fallback-title">{item.name}</span>{/if}
       </div>
       {#if !imgFailed}
         <img
@@ -253,7 +257,22 @@
 
   .card:hover .caption,
   .card:focus-visible .caption {
-    transform: translateY(15px);
+    transform: translateY(calc(var(--poster-h) * 0.05));
+  }
+
+  .reveal .caption {
+    opacity: 0;
+    transition:
+      transform var(--dur-focus) ease-out,
+      opacity var(--dur-focus) ease-out;
+  }
+
+  .reveal:is(:hover, :focus-visible) .caption {
+    opacity: 1;
+  }
+
+  .reveal .title:not(.long) + .meta {
+    font-size: var(--type-caption);
   }
 
   /* a name steps down to fit its one line, as tvOS fits it: about half an em a letter */

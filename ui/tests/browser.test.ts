@@ -199,6 +199,7 @@ before(async () => {
               const directed = films.slice(10, 15);
               return void json(res, { person_id: 5, name: 'Ann Example', acted_in: [films[10]], directed, wrote: films.slice(20, 22), scored: [] });
             }
+            if (url.pathname === '/api/person/6') return void json(res, { person_id: 6, name: 'Bo Example', acted_in: [], directed: [], wrote: [], scored: [] });
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
               const body = url.pathname === '/api/search' ? { hits, relaxed: false } : { filters: nobody, items: [] };
@@ -320,6 +321,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(head, { name: 108, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
     const rails = await page.run(`[...document.querySelectorAll('.row-band')].map((r) => r.querySelector('h2').textContent + ' ' + r.querySelectorAll('.card').length)`);
     assert.deepEqual(rails, ['Directing  ·  5 5', 'Writing 2']);
+    // the library's poster, its name on the placeholder, its caption shown under the remote alone
+    const card = `document.querySelector('.row-band .card')`;
+    const look = `[...(({ width, height }) => [width, height])(${card}.querySelector('.frame').getBoundingClientRect()), getComputedStyle(${card}.querySelector('.caption')).opacity, ${card}.querySelector('.fallback').textContent.includes('Film 010')]`;
+    assert.deepEqual(await page.run(look), [300, 450, '0', true]);
+    await page.run(`${card}.focus()`);
+    await sleep(400);
+    assert.equal(await page.run(`getComputedStyle(${card}.querySelector('.caption')).opacity`), '1');
     await page.close();
   });
 
@@ -844,6 +852,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.mood').click()`);
     await page.until(`!!document.querySelector('main > div:not([hidden]) .row-screen')`);
     assert.equal(await page.run(`document.querySelector('main > div:not([hidden]) .row-screen h1').textContent`), 'Light');
+    await page.close();
+  });
+
+  it('offers Back on a person with nothing in the library, the remote on it', async () => {
+    const page = await open('person&person=6');
+    await page.until(`!!document.querySelector('.person-head button')`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
+    await page.run(`document.activeElement.click()`);
+    assert.equal(await page.run(`window.backs`), 1);
     await page.close();
   });
 

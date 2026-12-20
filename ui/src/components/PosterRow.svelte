@@ -17,6 +17,8 @@
     lane?: number;
     /** How the remote enters the rail from outside, as focus.ts reads a section's value: by geometry when unset. */
     entry?: 'head';
+    /** The library's poster, as tvOS's Rail: its name on the placeholder, its caption shown under the remote alone. */
+    poster?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
@@ -32,6 +34,7 @@
     focusPrefix = '',
     lane,
     entry,
+    poster = false,
     onOpen,
     onFocusItem,
     onSeeAll,
@@ -47,7 +50,7 @@
   }
 </script>
 
-<section class="row-band" data-lane={lane}>
+<section class="row-band" class:poster data-lane={lane}>
   <div class="row-header">
     <div class="row-headings">
       <h2 class="t-row-title">{title}</h2>
@@ -69,6 +72,7 @@
           ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })
           : ''}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
+        reveal={poster}
         {onOpen}
         {onFocusItem}
       />
@@ -110,6 +114,7 @@
 
   .row-headings h2 {
     margin: 0;
+    white-space: pre;
   }
 
   .row-sub {
@@ -126,6 +131,16 @@
     padding: 15px var(--gutter);
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
+  }
+
+  /* Theme.Poster, and the room Theme.focusInset keeps around it for a lift */
+  .poster {
+    --poster-w: 300px;
+    --poster-h: 450px;
+  }
+
+  .poster .rail {
+    padding-block: 27px;
   }
 
   .rail::-webkit-scrollbar {

@@ -263,7 +263,7 @@
             onOpenPerson={openPerson}
           />
         {:else if route.name === 'person'}
-          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} />
+          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} onBack={goBack} />
         {:else if route.name === 'row'}
           <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
         {/if}
