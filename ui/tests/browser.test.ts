@@ -1044,6 +1044,35 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('samples playback only for visible stats and stops polling on pause', async () => {
+    const page = await open('player&chapters');
+    await page.until(`document.querySelector('video')?.readyState >= 2`);
+    await page.run(`import('/src/lib/api.ts').then(({ api }) => {
+      const v = document.querySelector('video');
+      v.pause();
+      v.play = async () => {};
+      window.quality = window.reads = 0;
+      v.getVideoPlaybackQuality = () => ({totalVideoFrames: ++quality, droppedVideoFrames: 0});
+      api.playStats = async () => ({bytes_read: ++reads});
+      v.dispatchEvent(new Event('loadedmetadata'));
+      window.hiddenReads = quality;
+      const timers = new Map();
+      let id = 0;
+      window.setInterval = fn => { timers.set(++id, fn); return id; };
+      window.clearInterval = key => timers.delete(key);
+      window.tickStats = () => [...timers.values()].forEach(fn => fn());
+    })`);
+    await page.press('i');
+    await page.until(`!!document.querySelector('.stats') && reads > 0`);
+    const before = await page.run<number>('reads');
+    assert.deepEqual(await page.run(`tickStats(); [hiddenReads, reads - ${before}]`), [0, 0]);
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('play'))`);
+    assert.equal(await page.run(`const n = reads; tickStats(); reads - n`), 1);
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('pause'))`);
+    assert.equal(await page.run(`const m = reads; tickStats(); reads - m`), 0);
+    await page.close();
+  });
+
   it('marks a pause beside the time played', async () => {
     const page = await open('player&chapters');
     await page.until(`!!document.querySelector('video')`);

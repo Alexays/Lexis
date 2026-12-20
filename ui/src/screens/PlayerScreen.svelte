@@ -675,7 +675,6 @@
       currentTime = v.currentTime;
     }
     syncTracks();
-    sampleQuality();
     void v.play().catch(() => {});
   }
 
@@ -839,7 +838,7 @@
 
   // Samples the bytes served once a second, only while the Stats tab is open.
   $effect(() => {
-    if (layer !== 'stats') return;
+    if (layer !== 'stats' || playError) return;
     const sid = session.session_id;
     let cancelled = false;
     let last: { bytes: number; at: number } | null = null;
@@ -860,7 +859,7 @@
         .catch(() => {});
     };
     poll();
-    const timer = window.setInterval(poll, 1000);
+    const timer = playing ? window.setInterval(poll, 1000) : undefined;
     return () => {
       cancelled = true;
       window.clearInterval(timer);
