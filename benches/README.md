@@ -89,3 +89,32 @@ a median of run medians of 97.55 ms, but returned the next timestamp on
 requests 79 and 82 in every run (294/300 correct). The latter target was
 only 19 microseconds before the next frame. Preserve the measured duration
 when reproducing this boundary.
+
+### First callback after a seek, 2026-12-20
+
+Using the same 600.016 s file and command above, compare three fresh
+processes per helper, 100 seeks per process. Check that the ordered
+`(frame, target, pts)` triples match across all six reports. The first
+callback was late on 40 requests before the change. It matched the
+expected PTS on every request after the change, including the 19 µs
+boundary. Each block below represents one late callback.
+
+```text
+Run    Previous helper          With first-frame delivery
+ 1     ███████████████  15       0
+ 2     █████████         9       0
+ 3     ████████████████ 16       0
+```
+
+| First callback | Matching PTS | Median (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Previous | 260/300 | 69.7 | 99.0 |
+| First-frame delivery | 300/300 | 71.6 | 105.3 |
+
+Each latency column gives the median of the three run statistics. The runs
+were sequential on an M4 Pro under concurrent builds. The host, demuxer,
+UI and source were unchanged. The host used an experimental seek renderer
+(Stitch `stitch-embed/src/media.rs` blob `ed6ad57e9c`). The helper switched
+from `stitch-webapi/src/media.rs` blob `c71698e804` to `03e4c8c255`.
+This mode measures the callback timestamp only. It cannot verify the
+displayed pixels or audio sync.
