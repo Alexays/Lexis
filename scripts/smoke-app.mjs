@@ -1,6 +1,6 @@
 // Launches a built Lexis.app on made-up media, waits for the home screen's first card, counts the
 // viewports the page was laid out at, checks the menu's Settings route and the session, samples the
-// idle cost of the app and its helpers, then quits it. A work dir with data from a run before is a
+// idle cost of the app and its helpers, then quits it. A work dir with an existing library index is a
 // warm launch; --fullscreen opens it full screen, as a first run does.
 // Usage: node scripts/smoke-app.mjs [--fullscreen] <Lexis.app> <work dir> [idle seconds]
 import { execFileSync, spawn } from 'node:child_process';
@@ -14,14 +14,17 @@ if (!app || !work) throw new Error('usage: node scripts/smoke-app.mjs [--fullscr
 const idleSeconds = Number(idleArg ?? 10);
 const data = resolve(work, 'data');
 const media = resolve(work, 'media');
-const warm = existsSync(data);
+const warm = existsSync(join(data, 'cache', 'index.sqlite'));
 if (!warm) {
   for (const [dir, files] of [
     ['Movies', ['Harbor Lights (2019).mkv', 'Glass Orchard (2021).mkv', 'The Ninth Wave (2011).mkv']],
     ['Shows/Signal Line/Season 01', ['Signal Line S01E01.mkv', 'Signal Line S01E02.mkv']],
   ]) {
     mkdirSync(join(media, dir), { recursive: true });
-    for (const file of files) writeFileSync(join(media, dir, file), Buffer.alloc(4096));
+    for (const file of files) {
+      const path = join(media, dir, file);
+      if (!existsSync(path)) writeFileSync(path, Buffer.alloc(4096), { flag: 'wx' });
+    }
   }
   mkdirSync(data, { recursive: true });
 }

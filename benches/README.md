@@ -358,3 +358,33 @@ Keep the system temporary directory for the running app.
 scripts/bundle-macos.sh "$out"
 node scripts/smoke-app.mjs "$out/Lexis.app" "$out/pair-1" 5
 ```
+
+### First launch with a cached model, 2026-12-20
+
+To separate the network transfer from indexing, copy only the model
+directory from a completed run into each new profile before its first
+launch. A cold run here means the library database does not exist.
+On APFS, use the same volume for both directories.
+
+```sh
+mkdir -p "$pair/data/cache"
+cp -cR "$completed/data/cache/model" "$pair/data/cache/"
+node scripts/smoke-app.mjs "$app" "$pair" 5
+node scripts/smoke-app.mjs "$app" "$pair" 5
+```
+
+With only the model cache present, the old driver skipped fixture creation
+and timed out on the home screen in all three trials. The revised driver
+completed all three pairs. Release Lexis `4dba4a80`, Stitch `1bbad2f642`,
+M4 Pro under concurrent load. Each row gives the median of three launches.
+
+| Library | First card | Index wait | Idle CPU | Idle footprint |
+| --- | ---: | ---: | ---: | ---: |
+| New | 166 ms | 1,007 ms | 0.1% | 194 MiB |
+| Reopened | 159 ms | 1 ms | 0.1% | 92 MiB |
+
+The slowest first card took 952 ms. All six five-second idle samples
+reported zero wakeups per second and no processes remained after exit.
+Separate runs without a cached model waited 95.983 s for indexing once
+and exceeded the 120 s limit once while fetching weights. Keep these
+outcomes separate when measuring a first install.
