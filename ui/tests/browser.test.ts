@@ -622,6 +622,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('marks a pause beside the time played', async () => {
+    const page = await open('player&chapters');
+    await page.until(`!!document.querySelector('video')`);
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('play'))`);
+    assert.equal(await page.run(`!!document.querySelector('.time-now .mark')`), false, 'no mark while playing');
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('pause'))`);
+    await page.until(`!!document.querySelector('.time-now .mark')`);
+    assert.ok(await page.run(`!!document.querySelector('.time-now .mark')`));
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);

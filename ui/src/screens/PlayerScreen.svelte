@@ -58,6 +58,8 @@
   let containerEl = $state<HTMLDivElement | null>(null);
 
   let playing = $state(false);
+  // a pause the viewer made, marked beside the time played as tvOS does; not a film still loading or ended
+  let paused = $state(false);
   let currentTime = $state(0);
   let duration = $state(0);
   let muted = $state(false);
@@ -645,6 +647,7 @@
 
   function handlePlay() {
     playing = true;
+    paused = false;
     playError = '';
     if (videoEl) {
       videoEl.playbackRate = playbackSpeed;
@@ -654,6 +657,7 @@
 
   function handlePause() {
     playing = false;
+    paused = !videoEl?.ended;
     reportProgress('paused', true);
     hudVisible = true;
     if (hideHudTimer !== null) {
@@ -1152,7 +1156,11 @@
           />
         </div>
         <div class="times t-tabular">
-          <span class="time-now">{formatTimecode(currentTime)}</span>
+          <span class="time-now"
+            >{formatTimecode(currentTime)}{#if paused}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"
+                ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
+              >{/if}</span
+          >
           <span class="time-end">-{formatTimecode(Math.max(0, duration - currentTime))}</span>
         </div>
       </div>
@@ -1543,6 +1551,16 @@
   .time-end {
     position: absolute;
     right: 0;
+  }
+
+  .mark {
+    width: 35px;
+    height: 35px;
+    margin: -4px 0 0 10px;
+    vertical-align: middle;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
   }
 
   .pills {
