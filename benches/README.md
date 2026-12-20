@@ -489,6 +489,52 @@ frame loss. A separate muted 100-seek check with the single anchor
 matched all timestamps (median 73.05 ms, p95 101.6 ms). It did not
 test pixels or physical audio sync.
 
+#### Synchronizer startup on the private app origin
+
+On the M4 Pro, use the same muted 4K HEVC PQ remux with DTS-HD MA,
+a fresh profile and the optimized dev host built from the source
+later committed as Stitch `2ec397287e`.
+Trace the AVFoundation synchronizer calls in the host and sample
+changed surfaces as in “First six seconds without seeking”. Time the
+first surface from renderer access. Compare source indices by luma
+over the next six seconds and read cumulative native drops separately
+at the first valid measurement at or after six seconds from renderer
+access. The measurements include concurrent builds.
+
+Rotate ABC, BCA, CAB under concurrent builds.
+A uses the standard explicit host-time anchor. B skips redundant
+zero-time stops and sets just the rate when the clock is still at
+zero and the requested anchor is due. C enables AVFoundation's
+automatic wait for sufficient data before zero-position rate requests.
+
+| Variant | Median first surface | Missing indices | Native drops by run |
+| --- | ---: | ---: | --- |
+| A · Explicit anchor | 167.46 ms | 8/439 | 0, 2, 2 |
+| B · Rate only | 191.13 ms | 9/440 | 1, 1, 3 |
+| C · Automatic wait | 157.26 ms | 1/436 | 0, 0, 1 |
+
+B removed all time jumps and still lost frames. C started the clock
+in its third run before any enqueue completed. The first enqueue
+finished 59 ms after the request. Sampling gaps before the first
+surface reached 75 ms, so a missing index alone cannot establish
+a presentation loss. These diagnostic variants do not measure
+physical display output or audio sync.
+
+Repeat with six alternating pairs at one-minute loads of 23.66–36.45.
+Keep automatic waiting enabled for both arms. Exclude internal setter
+calls with invalid media or host times when reconstructing the requested
+clock. Compare the effective rate notification with the request.
+
+| Automatic wait | Median first surface | Missing indices | Native drops by run |
+| --- | ---: | ---: | --- |
+| Explicit anchor | 201.01 ms | 16/877 | 2, 1, 1, 0, 0, 2 |
+| Rate only | 210.73 ms | 11/877 | 0, 0, 2, 1, 2, 2 |
+
+All twelve effective rate notifications arrived within 0.1 ms of
+the request, including five requests with zero completed enqueues.
+Neither setting reliably waits for the first picture. Keep the
+existing synchronizer policy.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis
@@ -739,6 +785,27 @@ first callback with the preceding or equal ffprobe packet PTS within
 cached data, so `rangeIndex` only marks where its observation began.
 These measurements cover local HTTP playback and callback timing.
 They exclude hardware scanout, speaker output and real server latency.
+
+### Private app origin, 2026-12-21
+
+Run the loopback Jellyfin fixture on an M4 Pro with the optimized
+dev host built from the source later committed as Lexis `21327641`
+and Stitch `2ec397287e`. The app UI
+uses the private origin. Alternate the two 600.021 s remuxes below,
+TrueHD first, for three pairs with fresh profiles. Concurrent builds
+put one-minute loads at 28.64–31.18. Times are medians in ms, using
+the median of three per-run medians for seek.
+
+| First track | Catalogue to card | Play to first callback | Seek | Correct PTS |
+| --- | ---: | ---: | ---: | ---: |
+| TrueHD | 476.4 | 121.3 | 104.6 | 9/9 |
+| DTS-HD MA | 490.0 | 192.1 | 99.3 | 9/9 |
+
+All six first callbacks reported frame one at PTS zero. Each run
+served 36–47 ranges. The synthetic token never appeared in the
+checked URLs. These runs exercise the native integration with a
+local fixture. Comparing them with the earlier loopback measurements
+cannot isolate the cost of switching origins.
 
 ### Loopback results, 2026-12-20
 
