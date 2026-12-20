@@ -108,13 +108,13 @@ if (firstCard === null) fail('no card on the home screen in 30 s');
 // null when the launch's document came before DevTools did (a fast warm launch)
 const viewports = await evaluate('globalThis.__viewports ?? null');
 if (new Set(viewports ?? []).size > 1) fail(`the launch laid the page out at ${viewports.join(', ')}`);
-const page = await evaluate(
-  "JSON.stringify({ url: location.href, entry: performance.getEntriesByType('navigation')[0]?.name ?? '', origin: location.origin })",
-).then(JSON.parse);
-if (page.url.includes('token') || page.entry.includes('token')) fail(`the token shows in the page: ${JSON.stringify(page)}`);
+const origin = await evaluate(
+  "[location.href, performance.getEntriesByType('navigation')[0]?.name ?? ''].some(url => url.includes('token')) ? null : location.origin",
+);
+if (!origin) fail('the launch did not return a token-free origin');
 // the session is the page's cookie: the API answers the page, and nobody without it
 const own = await evaluate("fetch('/api/bootstrap').then((r) => r.status)");
-const stranger = (await fetch(`${page.origin}/api/bootstrap`)).status;
+const stranger = (await fetch(`${origin}/api/bootstrap`)).status;
 if (own !== 200 || stranger !== 401) fail(`the API answered the page ${own} and a request without its cookie ${stranger}`);
 
 const settingsOpen = async () => {
