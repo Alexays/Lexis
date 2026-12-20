@@ -402,6 +402,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('opens the summary reader from the remote clear of the overscan inset, with no ring round it', async () => {
+    const page = await open('detail&title=4');
+    await page.until(`!!document.querySelector('.overview')`);
+    await page.run(`document.querySelector('.overview').focus()`);
+    await page.press(' ');
+    await page.until(`document.querySelector('.reader').open`);
+    const got = await page.run<{ focused: boolean; outline: string; top: number }>(`(() => {
+      const r = document.querySelector('.reader');
+      return { focused: r.matches(':focus-visible'), outline: getComputedStyle(r).outlineStyle, top: r.querySelector('h2').getBoundingClientRect().top };
+    })()`);
+    assert.ok(got.focused, 'the remote is on the reader');
+    assert.equal(got.outline, 'none', 'no ring: tvOS draws none round a focused scroll view');
+    assert.equal(got.top, 60 + 64, 'the safe area, then the reader s64');
+    await page.close();
+  });
+
   it('opens a menu on its first line, the choice in use ticked', async () => {
     const page = await open('library');
     await page.until(`document.querySelectorAll('.pills .pill').length > 4`);

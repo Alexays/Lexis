@@ -65,6 +65,8 @@
 
   /* Layout (Theme.Layout); --nav-height is the bar band less its 24 point run-out */
   --gutter: 80px;
+  /* tvOS's safe area at the top and bottom of a 1080p screen (focus.ts OVERSCAN) */
+  --overscan: 60px;
   --pill-top: 60px;
   --pill-height: 76px;
   --pill-padding: 28px;
@@ -339,7 +341,7 @@ img {
 .level-back {
   position: fixed;
   right: var(--gutter);
-  bottom: var(--pill-top);
+  bottom: var(--overscan);
 }
 
 .btn:disabled {
@@ -373,8 +375,9 @@ img {
   background: rgba(16, 16, 20, 0.85);
 }
 
-/* Focus visibility for generic focusable tiles */
-[data-focusable]:focus-visible {
+/* Focus visibility for generic focusable tiles; a dialog holding the remote is a tvOS scroll view, which draws no ring */
+[data-focusable]:focus-visible,
+dialog:focus-visible {
   outline: none;
 }
 

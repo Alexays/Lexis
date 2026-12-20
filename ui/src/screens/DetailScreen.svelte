@@ -660,7 +660,7 @@
     height: 100vh;
     max-height: none;
     margin: 0;
-    padding: var(--s64) calc((100vw - 1200px) / 2);
+    padding: calc(var(--overscan) + var(--s64)) calc((100vw - 1200px) / 2);
     border: none;
     background: rgba(11, 11, 15, 0.94);
     color: var(--text);
@@ -670,6 +670,11 @@
 
   .reader h2 {
     margin: 0 0 var(--s24);
+  }
+
+  /* tvOS spaces the 34 point lines 6 apart under each line, so the first one has no leading above it */
+  .reader p {
+    margin: calc((34px - 40px) / 2) 0 0;
   }
 
   .error {
