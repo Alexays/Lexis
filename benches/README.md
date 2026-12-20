@@ -278,3 +278,33 @@ a decoded click or a callback alone cannot establish output sync or visible
 seek accuracy. A case passes only with all metrics measured, no playback
 failure, no wrong frame, zero drops, the A/V bound met, and Lexis matching or
 beating Infuse on every metric (median paired difference ≤ 0).
+
+## Standalone macOS launch and idle, 2026-12-20
+
+Release bundle built from the integrated Lexis sources (helper selection
+in `fbc64493`) and Stitch `434274efd8` on an M4 Pro with other builds
+running. The ad-hoc signed app occupied 148,836 KiB. Three pairs of
+windowed launches using the smoke script gave median times of **311 ms**
+with fresh data and **249 ms** on relaunch to detect a Home card. The
+first fresh launch took 1,919 ms. All six runs checked Settings, the
+session and shutdown. A fresh data directory does not clear OS caches.
+
+The previous three-second delay sampled indexing in all three trials
+with a cached search model and a fresh database. Use the script's
+scan and pass completion checks before taking the idle sample. With
+the same five mock media files and a copy of the same model cache per
+trial, the median wait for indexing after the navigation checks was
+36.377 s (range 34.717–43.261 s). The app and helpers then measured
+0.0%, 0.0% and 0.1% CPU across five-second windows, zero idle wakeups
+and 193 MiB median physical footprint. The earlier 403 MiB median
+included indexing. The difference reflects the measurement window.
+No process survived shutdown in either series.
+
+From the Lexis root with the pinned build environment, use a new
+directory for each pair and repeat the same command for the warm run.
+Keep the system temporary directory for the running app.
+
+```sh
+scripts/bundle-macos.sh "$out"
+node scripts/smoke-app.mjs "$out/Lexis.app" "$out/pair-1" 5
+```

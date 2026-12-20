@@ -136,6 +136,17 @@ await evaluate("history.replaceState(null, '', '/#settings'); setTimeout(() => l
 await sleep(100);
 if (!(await settingsOpen())) fail('a load on #settings did not open Settings');
 await home();
+
+// A scan can still be building the search index after the first card appears.
+const idleStart = performance.now();
+const deadline = setTimeout(() => fail('indexing did not finish in 120 s'), 120_000);
+while (!(await evaluate(
+  "fetch('/api/bootstrap').then(r => r.json()).then(b => b.scan_progress === null && b.pass_run.phase === 'done')",
+))) {
+  await sleep(500);
+}
+clearTimeout(deadline);
+const index_wait_ms = Math.round(performance.now() - idleStart);
 ws.close();
 
 // idle: the app and every helper it started, over the last idleSeconds
@@ -171,5 +182,5 @@ const left = helpers.filter((pid) => {
   }
 });
 for (const pid of left) process.kill(pid, 'SIGKILL');
-console.log(JSON.stringify({ launch: warm ? 'warm' : 'cold', fullscreen, first_card_ms: Math.round(firstCard), viewports, ...idle, left_running: left.length }));
+console.log(JSON.stringify({ launch: warm ? 'warm' : 'cold', fullscreen, first_card_ms: Math.round(firstCard), viewports, index_wait_ms, ...idle, left_running: left.length }));
 process.exit(left.length === 0 ? 0 : 1);
