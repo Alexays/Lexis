@@ -87,8 +87,11 @@ const served: Record<string, number> = {};
 let hostChanges = 0;
 // set while a test plays a real clip: the home then holds it part way through
 let queued = false;
+// set while a test offers moods: one of three films and one of one
+let moody = false;
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
+const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
 const json = (res: ServerResponse, body: unknown) => {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify(body));
@@ -116,7 +119,7 @@ before(async () => {
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/home') {
-              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: queued ? [started] : [], moods: [], review: [] };
+              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
               return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -801,6 +804,24 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!document.querySelector('.ask')`);
     assert.deepEqual(posted.at(-1), { path: '/api/tonight/queue', body: { title_id: 7 } });
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote goes back to the bar');
+    await page.close();
+  });
+
+  it('offers the moods under the head of the home, a tile each that opens its row', async () => {
+    moody = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.mood')`);
+    const heads = await page.run<string[]>(`[...document.querySelectorAll('.bands h2')].map((h) => h.textContent.trim())`);
+    assert.deepEqual(heads.slice(0, 3), ['New Arrivals', 'Something Else in Mind?', 'New Arrivals']);
+    const tiles = await page.run(`[...document.querySelectorAll('.mood')].map((t) => [t.innerText.replace(/\\s+/g, ' ').trim(), t.offsetWidth, t.offsetHeight, t.querySelectorAll('img').length])`);
+    assert.deepEqual(tiles, [
+      ['Light Laughs without the effort', 340, 290, 3],
+      ['Chills Lights off', 340, 290, 1],
+    ]);
+    await page.run(`document.querySelector('.mood').click()`);
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .row-screen')`);
+    assert.equal(await page.run(`document.querySelector('main > div:not([hidden]) .row-screen h1').textContent`), 'Light');
+    moody = false;
     await page.close();
   });
 

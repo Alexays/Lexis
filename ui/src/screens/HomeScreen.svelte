@@ -32,6 +32,7 @@
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
     onOpenTaste: () => void;
+    onPlay: (titleId: number, fileId: number) => void;
   }
 
   let {
@@ -43,6 +44,7 @@
     onOpenRow,
     onOpenSettings,
     onOpenTaste,
+    onPlay,
   }: Props = $props();
 
   let home = $state<HomeResponse | null>(kept);
@@ -279,6 +281,24 @@
     return out;
   });
   let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
+
+  // The moods close the head of the screen: under the list when the core deals one, else under the evening.
+  let moodAt = $derived(Math.max(laid.map((l) => l.reason.type === 'watchlist' || !l.key.startsWith('home:row-')).lastIndexOf(true), 0));
+  // the shuffle's tile, drawn with the evening's films and each mood's first, plays one of the evening's
+  let randomIds = $derived.by(() => {
+    const cards = home?.tonight?.cards ?? [];
+    if (cards.length === 0) return [];
+    const ids = cards.map((c) => c.item.id);
+    for (const m of home?.moods ?? []) if (m.title_ids[0] !== undefined && !ids.includes(m.title_ids[0])) ids.push(m.title_ids[0]);
+    return ids;
+  });
+  function playSomething() {
+    const playable = (home?.tonight?.cards ?? []).filter((c) => c.item.first_file_id != null);
+    const card = playable[Math.floor(Math.random() * playable.length)];
+    if (card?.item.first_file_id != null) onPlay(card.item.id, card.item.first_file_id);
+  }
+  // each mood's card in its own colour, as a hue; the shuffle's is its own
+  const HUES: Record<string, number> = { light: 42, gripping: 4, moving: 330, chills: 205, escape: 150, mind: 265, cosy: 24 };
 </script>
 
 <svelte:window onfocusin={onFocusIn} />
@@ -342,6 +362,22 @@
       {/if}
     {/snippet}
 
+    <!-- a mood as a card in its own colour: its name, what it is for, and three of its posters along the foot -->
+    {#snippet tile(name: string, line: string, ids: number[])}
+      <span class="mood-name">
+        {#if ids === randomIds}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3" /></svg>
+        {/if}
+        {name}
+      </span>
+      <span class="mood-line">{translate(lang, line)}</span>
+      <span class="mood-posters">
+        {#each ids.slice(0, 3) as id (id)}
+          <span><img src={api.artworkUrl('poster', id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
+        {/each}
+      </span>
+    {/snippet}
+
     <div class="bands">
       {#each laid as l, i (i)}
         {@render hero(i)}
@@ -389,6 +425,30 @@
           onFocusItem={selectHero}
           onSeeAll={() => onOpenRow(l.title, l.reason)}
         />
+        {#if i === moodAt && home.moods.length > 0}
+          <!-- ideas right under the head of the screen, for when none of it calls -->
+          <section class="moods">
+            <h2 class="t-row-title">{translate(lang, 'mood.title')}</h2>
+            <div class="mood-rail" data-focus-section>
+              {#each home.moods as mood (mood.key)}
+                {@const name = translate(lang, `mood.${mood.key}`)}
+                <button
+                  type="button"
+                  class="mood"
+                  style:--hue={HUES[mood.key] ?? 256}
+                  onclick={() => onOpenRow(name, { type: 'mood', key: mood.key })}
+                >
+                  {@render tile(name, `moodLine.${mood.key}`, mood.title_ids)}
+                </button>
+              {/each}
+              {#if randomIds.length > 0}
+                <button type="button" class="mood shuffle" onclick={playSomething}>
+                  {@render tile(translate(lang, 'home.random'), 'moodLine.random', randomIds)}
+                </button>
+              {/if}
+            </div>
+          </section>
+        {/if}
       {/each}
       <p class="home-end t-label">{translate(lang, 'home.end')}</p>
     </div>
@@ -514,6 +574,138 @@
     flex-direction: column;
     gap: var(--s24);
     padding: calc(var(--nav-height) + var(--s24)) 0 var(--s64);
+  }
+
+  .moods {
+    margin-top: calc(var(--s8) - var(--s24));
+  }
+
+  .moods h2 {
+    margin: 0;
+    padding: 0 var(--gutter);
+  }
+
+  .mood-rail {
+    display: flex;
+    gap: var(--s24);
+    overflow-x: auto;
+    padding: 32px var(--gutter);
+    scrollbar-width: none;
+  }
+
+  /* tvOS's MoodTile: hue, saturation 0.45 and brightness 0.3 (0.42 focused) in HSB, said in HSL */
+  .mood {
+    flex: none;
+    position: relative;
+    width: 340px;
+    height: 290px;
+    padding: var(--s24);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s8);
+    border: 0;
+    border-radius: var(--radius-card);
+    background: hsl(var(--hue) 29% 23%);
+    color: var(--white);
+    text-align: left;
+    transition:
+      transform var(--dur-focus) ease-out,
+      background-color var(--dur-focus) ease-out;
+  }
+
+  .mood.shuffle {
+    background: hsl(256 29% 20%);
+  }
+
+  .mood:focus-visible,
+  .mood:hover {
+    outline: none;
+    transform: scale(1.1);
+    background: hsl(var(--hue) 29% 33%);
+  }
+
+  .mood.shuffle:focus-visible,
+  .mood.shuffle:hover {
+    background: hsl(256 29% 28%);
+  }
+
+  .mood-name {
+    display: flex;
+    align-items: center;
+    gap: var(--s16);
+    font-family: var(--font-display);
+    font-size: var(--type-headline);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .mood-name svg {
+    width: 34px;
+    height: 34px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+
+  .mood-line {
+    font-size: var(--type-caption);
+    color: rgb(255 255 255 / 0.75);
+    white-space: nowrap;
+  }
+
+  .mood-posters {
+    position: absolute;
+    left: var(--s24);
+    bottom: var(--s24);
+    display: flex;
+    gap: 10px;
+  }
+
+  .mood-posters span {
+    width: 88px;
+    height: 132px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--bg-2);
+    box-shadow: 0 6px 10px rgb(0 0 0 / 0.5);
+    transition: transform var(--dur-focus) ease-out;
+  }
+
+  .mood-posters img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* under the remote the posters rise and sway, each on its own beat; at rest they hold still */
+  .mood:focus-visible .mood-posters span {
+    transform: translateY(-7px);
+    animation: sway 3.2s ease-in-out infinite alternate;
+  }
+
+  .mood:focus-visible .mood-posters span:nth-child(2) {
+    --tilt: -2.5deg;
+    animation-duration: 3.9s;
+  }
+
+  .mood:focus-visible .mood-posters span:nth-child(3) {
+    animation-duration: 4.6s;
+  }
+
+  @keyframes sway {
+    from {
+      transform: translateY(-7px) rotate(calc(-1 * var(--tilt, 2.5deg)));
+    }
+    to {
+      transform: translateY(-17px) rotate(var(--tilt, 2.5deg));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mood:focus-visible .mood-posters span {
+      animation: none;
+    }
   }
 
   .home-end {

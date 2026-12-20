@@ -209,6 +209,7 @@
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
             onOpenTaste={() => pushRoute({ name: 'taste' })}
+            onPlay={(tid, fid) => void startPlayback(tid, fid, { surface: 'surprise' }, true)}
           />
         {:else if route.name === 'movies' || route.name === 'series'}
           <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
