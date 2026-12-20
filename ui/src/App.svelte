@@ -192,6 +192,13 @@
     return () => cancelIdleCallback(idle);
   });
 
+  // the app menu's Settings (Cmd+,) comes as a move to #settings; a film playing keeps the screen
+  function onHashChange() {
+    if (location.hash !== '#settings') return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    if (playSession === null) void selectTab('settings');
+  }
+
   $effect(() => {
     return attachSpatialNavigation({
       onBack: goBack,
@@ -199,6 +206,8 @@
     });
   });
 </script>
+
+<svelte:window onhashchange={onHashChange} />
 
 <div class="app-shell">
   {#if playErrorToast || chunkFailed}

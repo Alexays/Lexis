@@ -8,6 +8,8 @@
 //! loop until close.
 
 use crate::media_bridge::MediaRegistry;
+use crate::store::FileHostStore;
+use lexis_core::api::HostStore;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,10 +17,13 @@ use stitch_sdk::window::{
     ActivationPolicy, Rect, TitlebarStyle, Vibrancy, Window, WindowApp, WindowConfig, WindowEvent,
 };
 use stitch_sdk::{
-    ColorScheme, DispatchMode, EngineConfig, EngineHandle, Environment, PolicyToggle,
+    ColorScheme, DispatchMode, EngineConfig, EngineHandle, Environment, Navigate, PolicyToggle,
     ProfileConfig, ProfileHandle, ProfileOptions, SitePolicy, SitePolicyUpdate, ViewConfig,
     ViewHandle, ViewState,
 };
+
+/// Whether the window was windowed when last left: it opens full screen, as a TV app, until then.
+const WINDOWED_KEY: &str = "lexis.windowed";
 
 pub struct StitchLaunchConfig {
     pub launch_url: String,
@@ -28,6 +33,7 @@ pub struct StitchLaunchConfig {
     pub jitless: bool,
     pub devtools: bool,
     pub media: Arc<MediaRegistry>,
+    pub store: Arc<FileHostStore>,
 }
 
 /// Discovered paths for the four Stitch sandboxed helper executables.
@@ -110,7 +116,6 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         WindowApp::new(ActivationPolicy::Regular)
             .map_err(|e| format!("failed to initialize macOS WindowApp: {e}"))?,
     );
-    app.install_standard_menu_bar();
 
     let window = Rc::new(
         Window::new(&WindowConfig {
@@ -123,17 +128,14 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             resizable: true,
             closable: true,
             miniaturizable: true,
+            frame_name: Some("Lexis".to_string()),
         })
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
     );
 
-    let mut engine_cfg = EngineConfig::new(
-        &helpers.helper,
-        &helpers.media,
-        &helpers.rtc,
-        &helpers.gpu,
-    )
-    .dispatch(DispatchMode::MainQueue);
+    let mut engine_cfg =
+        EngineConfig::new(&helpers.helper, &helpers.media, &helpers.rtc, &helpers.gpu)
+            .dispatch(DispatchMode::MainQueue);
     engine_cfg.jitless = jitless;
 
     let engine = EngineHandle::create(&engine_cfg)
@@ -213,6 +215,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     let win_weak = Rc::downgrade(&window);
     let app_weak = Rc::downgrade(&app);
     let view_handle = view.handle();
+    let store = Arc::clone(&cfg.store);
     window.on_event(move |ev| match ev {
         WindowEvent::Resize { width, height } => {
             if let Some(w) = win_weak.upgrade() {
@@ -225,7 +228,22 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
                 a.stop();
             }
         }
-        WindowEvent::Focus(_) | WindowEvent::Fullscreen(_) => {}
+        WindowEvent::Fullscreen(full) => {
+            store.set(
+                WINDOWED_KEY.to_string(),
+                if full { vec![] } else { vec![1] },
+            );
+        }
+        WindowEvent::Focus(_) => {}
+    });
+
+    // Settings opens the page's own Settings, as the page's route for it says.
+    let settings_url = format!("{}/#settings", cfg.origin);
+    app.on_settings(move || {
+        let _ = view_handle.navigate(Navigate::Load {
+            url: &settings_url,
+            replace: false,
+        });
     });
 
     let app_term = Rc::downgrade(&app);
@@ -236,6 +254,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     });
 
     window.focus();
+    if cfg.store.get(WINDOWED_KEY.to_string()).is_none() {
+        window.toggle_fullscreen();
+    }
     app.run();
 
     // Clean teardown order: detach media streams, drop view, profile, engine, window.
