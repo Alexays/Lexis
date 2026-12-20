@@ -48,7 +48,7 @@
     jitless: boolean;
     onPlayNext: (titleId: number, fileId: number) => void;
     /** A new session for the same file, from this position (ms): a failed one may be dead. */
-    onRetry: (atMs: number) => void;
+    onRetry: (atMs: number | undefined) => void;
     /** Handed the stop's answer, which says how far the host's changes count went. */
     onClose: (stopped: Promise<{ changes?: number }>) => void;
   }
@@ -413,11 +413,10 @@
 
   function reportProgress(state: 'playing' | 'paused' | 'stopped', force = false) {
     const v = videoEl;
-    const pos = v ? v.currentTime : currentTime;
-    const dur =
-      v && Number.isFinite(v.duration) && v.duration > 0
-        ? v.duration
-        : session.duration_ms / 1000;
+    // a stream that never opened reached no position: the host keeps the one it has
+    if (!v || v.readyState < 1) return;
+    const pos = v.currentTime;
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : session.duration_ms / 1000;
     if (!Number.isFinite(pos) || dur <= 0) return;
 
     const now = Date.now();
@@ -432,7 +431,7 @@
     if (stoppedSent) return Promise.resolve({});
     stoppedSent = true;
     const v = videoEl;
-    const pos = v ? v.currentTime : currentTime;
+    const pos = v && v.readyState >= 1 ? v.currentTime : NaN;
     const dur =
       v && Number.isFinite(v.duration) && v.duration > 0
         ? v.duration
@@ -441,7 +440,7 @@
       .stop({
         sessionId: session.session_id,
         fileId: session.file_id,
-        positionSecs: Number.isFinite(pos) ? pos : 0,
+        positionSecs: Number.isFinite(pos) ? pos : undefined,
         durationSecs: dur > 0 ? dur : undefined,
       })
       .catch(() => ({}));
@@ -814,7 +813,8 @@
 
   // the panel stays, the remote on it, until the new session replaces this one
   function retryPlay() {
-    onRetry(Math.round((videoEl?.currentTime ?? 0) * 1000));
+    // from where it failed; one that never opened starts where this session would have
+    onRetry(videoEl && videoEl.readyState >= 1 ? Math.round(videoEl.currentTime * 1000) : session.start_ms);
   }
 
   // Up Next countdown runs ONLY during the final 10s when showUpNext is true

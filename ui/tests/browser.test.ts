@@ -87,6 +87,9 @@ const served: Record<string, number> = {};
 let hostChanges = 0;
 // set while a test plays a real clip: the home then holds it part way through
 let queued = false;
+// what the next play answers: its stream and the host's resume point
+let stream = '';
+let resumeMs = 0;
 // set while a test offers moods: one of three films and one of one
 let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
@@ -143,16 +146,23 @@ before(async () => {
             if (url.pathname === '/api/play') {
               // a session of its own per play, its stream named by it, as the host does
               const id = `s${served[url.pathname]}`;
-              const session = { url: `${queued ? '/tests/browser/chapters.webm' : '/media/none.mkv'}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
+              const session = { url: `${stream || (queued ? '/tests/browser/chapters.webm' : '/media/none.mkv')}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
                 posted.push({ path: url.pathname, body: JSON.parse(body) });
-                setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: 0 }), 200);
+                setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: resumeMs }), 200);
               });
             }
-            if (url.pathname === '/api/stop') return void json(res, { stopped: true, changes: ++hostChanges });
+            if (url.pathname === '/api/stop') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                json(res, { stopped: true, changes: ++hostChanges });
+              });
+            }
             if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, changes: ++hostChanges });
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
             if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
@@ -186,7 +196,7 @@ before(async () => {
               const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/watch'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -437,7 +447,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(await page.run(`!!document.querySelector('.failure')`), 'a click on the picture keeps the panel');
     await page.press(' ');
     await sleep(100);
-    assert.deepEqual(await page.run(`window.retries`), [0], 'space presses Try Again, from where the film failed');
+    assert.deepEqual(await page.run(`window.retries.map(String)`), ['undefined'], 'space presses Try Again, where the session starts: the film never opened');
     await page.close();
   });
 
@@ -462,6 +472,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(Math.abs((await page.run<number>(`document.querySelector('video').currentTime`)) - 2) < 0.5, 'from where it failed');
     assert.equal(await page.run(`!!document.querySelector('.failure')`), false);
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote is on the bar');
+    await page.close();
+  });
+
+  it('tries a film that never opened again from the resume point, and writes no position it never reached', async () => {
+    queued = true;
+    stream = '/media/none.mkv';
+    resumeMs = 60_000;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    await page.until(`!!${play}`);
+    const before = posted.length;
+    await page.run(`${play}.focus(); ${play}.click()`);
+    await page.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
+    assert.equal(await page.run(`document.querySelector('video').readyState`), 0, 'it failed before it opened');
+    stream = '/tests/browser/long.webm';
+    await page.press(' ');
+    await page.until(`document.querySelector('video')?.src.includes('long.webm') && document.querySelector('video').readyState >= 1`);
+    await sleep(300);
+    assert.ok((await page.run<number>(`document.querySelector('video').currentTime`)) >= 59, 'from the resume point');
+    const written = posted.slice(before).filter((p) => (p.path === '/api/stop' || p.path === '/api/watch') && (p.body as { position_secs?: number }).position_secs !== undefined);
+    assert.ok(written.every((p) => (p.body as { position_secs: number }).position_secs >= 59), JSON.stringify(written));
+    stream = '';
+    resumeMs = 0;
     await page.close();
   });
 
