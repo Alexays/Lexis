@@ -568,6 +568,24 @@ Median times in ms under concurrent builds follow the same method.
 | TrueHD | 107.1 → 108.6 | 87.2 → 87.2 |
 | DTS-HD MA | 112.0 → 101.0 | 90.5 → 86.0 |
 
+### Published Stitch revision on loopback
+
+Repeat the same three pairs against `946fd98d3c` with the published
+`9b3db6aac2` and matching helper programs on the internal SSD. Both
+builds returned frame one at PTS zero in 9/9 launches and matched
+27/27 seek timestamps. The table gives medians in ms under concurrent builds.
+
+| Clip | Play to first callback | Seek |
+| --- | ---: | ---: |
+| 4.021 s | 108.5 → 177.9 | 43.0 → 38.7 |
+| TrueHD | 116.3 → 115.1 | 84.6 → 84.8 |
+| DTS-HD MA | 130.7 → 109.0 | 85.4 → 86.3 |
+
+The slowest first callbacks took 1,664.7 ms on the control and 443 ms
+on the published revision. The short clip took longer to start in all
+three pairs. These runs test callback accuracy on a loopback fixture.
+They cannot establish startup parity or measure the first visible frame.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
