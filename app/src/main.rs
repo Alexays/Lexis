@@ -217,6 +217,7 @@ fn run_main() -> Result<(), String> {
             devtools: cli.devtools,
             media,
             store,
+            settings: server.settings.clone(),
         });
         server.stop();
         res

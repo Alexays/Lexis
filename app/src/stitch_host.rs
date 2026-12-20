@@ -8,6 +8,7 @@
 //! loop until close.
 
 use crate::media_bridge::MediaRegistry;
+use crate::server::SettingsRequest;
 use crate::store::FileHostStore;
 use lexis_core::api::HostStore;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ pub struct StitchLaunchConfig {
     pub devtools: bool,
     pub media: Arc<MediaRegistry>,
     pub store: Arc<FileHostStore>,
+    pub settings: SettingsRequest,
 }
 
 /// The four Stitch sandboxed programs: the helper is this executable (see `main`).
@@ -115,9 +117,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             .map_err(|e| format!("failed to initialize macOS WindowApp: {e}"))?,
     );
 
+    let fullscreen = cfg.store.get(WINDOWED_KEY.to_string()).is_none();
     let window = Rc::new(
         Window::new(&WindowConfig {
-    let fullscreen = cfg.store.get(WINDOWED_KEY.to_string()).is_none();
             title: "Lexis".to_string(),
             width: 1280.0,
             height: 720.0,
@@ -128,9 +130,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             closable: true,
             miniaturizable: true,
             frame_name: Some("Lexis".to_string()),
+            fullscreen,
         })
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
-            fullscreen,
     );
 
     let mut engine_cfg =
@@ -237,13 +239,17 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         WindowEvent::Focus(_) => {}
     });
 
-    // Settings opens the page's own Settings, as the page's route for it says.
+    // Settings opens the page's own, at #settings: a move within the page once it has its
+    // document, else the launch's redirect carries it.
     let settings_url = format!("{}/#settings", cfg.origin);
+    let settings = cfg.settings.clone();
     app.on_settings(move || {
-        let _ = view_handle.navigate(Navigate::Load {
-            url: &settings_url,
-            replace: false,
-        });
+        if settings.ask() {
+            let _ = view_handle.navigate(Navigate::Load {
+                url: &settings_url,
+                replace: false,
+            });
+        }
     });
 
     let app_term = Rc::downgrade(&app);

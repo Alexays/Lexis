@@ -106,6 +106,22 @@ impl TestHarness {
         format!("{}{}", self.server.origin, path)
     }
 
+    /// Sends `request` as it is and reads the whole answer.
+    fn raw(&self, request: &str) -> String {
+        let mut sock = TcpStream::connect(("127.0.0.1", self.server.port)).unwrap();
+        sock.write_all(request.as_bytes()).unwrap();
+        let mut out = String::new();
+        sock.read_to_string(&mut out).unwrap();
+        out
+    }
+
+    fn get_page(&self, path: &str) -> String {
+        let port = self.server.port;
+        self.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ))
+    }
+
     fn get_json(&self, path: &str) -> Value {
         let resp = self
             .agent
@@ -224,15 +240,42 @@ fn a_panicking_handler_answers_500_and_leaves_the_server_serving() {
 }
 
 #[test]
+fn settings_asked_during_the_launch_ride_its_redirect() {
+    let h = TestHarness::new();
+    let settings = &h.server.settings;
+    let token = &h.server.token;
+    // asked before the launch load answers: no load of its own, which would replace the launch
+    assert!(!settings.ask());
+    assert!(!settings.ask());
+    let launch = h.get_page(&format!("/?token={token}")).to_ascii_lowercase();
+    assert!(launch.starts_with("http/1.1 303 "), "{launch}");
+    assert!(launch.contains("\r\nlocation: /#settings\r\n"), "{launch}");
+    // the page then has its document, and the caller moves it to #settings itself
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+    assert!(settings.ask());
+}
+
+#[test]
+fn settings_asked_between_the_launch_and_its_document_ride_the_document() {
+    let h = TestHarness::new();
+    let settings = &h.server.settings;
+    let launch = h
+        .get_page(&format!("/?token={}", h.server.token))
+        .to_ascii_lowercase();
+    assert!(launch.contains("\r\nlocation: /\r\n"), "{launch}");
+    assert!(!settings.ask());
+    let page = h.get_page("/").to_ascii_lowercase();
+    assert!(page.starts_with("http/1.1 303 ") && page.contains("\r\nlocation: /#settings\r\n"));
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+    assert!(settings.ask());
+    // a reload asks nothing more of the session
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+}
+
+#[test]
 fn launch_url_trades_its_token_for_a_loopback_cookie() {
     let h = TestHarness::new();
-    let raw = |request: String| {
-        let mut sock = TcpStream::connect(("127.0.0.1", h.server.port)).unwrap();
-        sock.write_all(request.as_bytes()).unwrap();
-        let mut out = String::new();
-        sock.read_to_string(&mut out).unwrap();
-        out
-    };
+    let raw = |request: String| h.raw(&request);
     let host = format!("127.0.0.1:{}", h.server.port);
 
     // the launch URL sets the cookie and sends the page on without the token

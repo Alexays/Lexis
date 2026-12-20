@@ -192,12 +192,14 @@
     return () => cancelIdleCallback(idle);
   });
 
-  // the app menu's Settings (Cmd+,) comes as a move to #settings; a film playing keeps the screen
+  // the app menu's Settings (Cmd+,) comes as #settings: a move to it, or a load on it (asked during
+  // the launch, or a reload); a film playing keeps the screen
   function onHashChange() {
     if (location.hash !== '#settings') return;
     history.replaceState(history.state, '', location.pathname + location.search);
     if (playSession === null) void selectTab('settings');
   }
+  onHashChange();
 
   $effect(() => {
     return attachSpatialNavigation({
