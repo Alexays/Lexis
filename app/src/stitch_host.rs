@@ -26,6 +26,7 @@ pub struct StitchLaunchConfig {
     pub profile_dir: PathBuf,
     pub stitch_bin_dir: Option<PathBuf>,
     pub jitless: bool,
+    pub devtools: bool,
     pub media: Arc<MediaRegistry>,
 }
 
@@ -186,6 +187,30 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         initial_state,
     ))
     .map_err(|e| format!("failed to create Stitch view: {e}"))?;
+
+    if cfg.devtools {
+        // A driven window is never made key (that would take the user's keyboard): Stitch takes
+        // it as key, so the page gets focus once its view has the window's keys.
+        stitch_embed::key_windows_for_tests(true);
+        let mut url = stitch_embed::StitchText {
+            text: std::ptr::null(),
+            length: 0,
+        };
+        // SAFETY: no origin (only a client without a web origin is let in), a writable text
+        // Stitch lends for the view's lifetime.
+        let status = unsafe {
+            stitch_embed::stitch_devtools_serve(view.handle().raw(), std::ptr::null(), 0, &mut url)
+        };
+        if status != stitch_embed::StitchStatus::Ok {
+            return Err(format!("failed to serve DevTools: {status:?}"));
+        }
+        // SAFETY: Stitch filled `url` with a readable UTF-8 text.
+        let url = unsafe { std::slice::from_raw_parts(url.text, url.length) };
+        println!(
+            "{}",
+            serde_json::json!({ "devtools": String::from_utf8_lossy(url) })
+        );
+    }
 
     let child = window
         .mount_view(&view.handle(), Rect::new(0.0, 0.0, cw, ch))

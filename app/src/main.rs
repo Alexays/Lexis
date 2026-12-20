@@ -17,6 +17,7 @@ struct CliArgs {
     port: u16,
     jitless: bool,
     headless_api: bool,
+    devtools: bool,
 }
 
 fn parse_args() -> Result<CliArgs, String> {
@@ -31,6 +32,7 @@ fn parse_args() -> Result<CliArgs, String> {
         Ok("1" | "true" | "TRUE" | "yes")
     );
     let mut headless_api = false;
+    let mut devtools = false;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -63,6 +65,7 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "--jitless" => jitless = true,
             "--headless-api" => headless_api = true,
+            "--devtools" => devtools = true,
             "--help" | "-h" => {
                 println!(
                     "Usage: lexis [OPTIONS]\n\
@@ -75,7 +78,8 @@ fn parse_args() -> Result<CliArgs, String> {
                        --port <port>           Loopback HTTP port (0 = ephemeral)\n\
                        --dev-origin <origin>   Extra allowed CORS origin for UI dev server\n\
                        --jitless               Run Stitch V8 in interpreter-only mode\n\
-                       --headless-api          Run loopback API only without opening a window\n"
+                       --headless-api          Run loopback API only without opening a window\n\
+                       --devtools              Serve the page to a DevTools client (URL on stdout), window taken as key\n"
                 );
                 std::process::exit(0);
             }
@@ -99,6 +103,7 @@ fn parse_args() -> Result<CliArgs, String> {
         port,
         jitless,
         headless_api,
+        devtools,
     })
 }
 
@@ -196,6 +201,7 @@ fn run_main() -> Result<(), String> {
             profile_dir: cli.data_dir.join("stitch-profile"),
             stitch_bin_dir: cli.stitch_bin_dir,
             jitless: cli.jitless,
+            devtools: cli.devtools,
             media,
         });
         server.stop();
