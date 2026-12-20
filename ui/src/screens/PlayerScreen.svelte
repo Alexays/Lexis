@@ -115,6 +115,8 @@
   let sleep = $state(0);
   let sleepTimer: number | null = null;
   let playError = $state('');
+  let playErrorDetail = $state('');
+  let failEl = $state<HTMLDivElement | null>(null);
   let statusBanner = $state('');
 
   let subtitleSize = $state<SubtitleSize>(initialPrefs.subtitleSize);
@@ -795,9 +797,22 @@
     }
   });
 
-  function handleError() {
+  // the panel owns the remote while it is up, Try Again under it
+  async function handleError() {
     playError = translate(lang, 'player.failed');
-    hudVisible = true;
+    playErrorDetail = videoEl?.error?.message ?? '';
+    hudVisible = false;
+    await tick();
+    failEl?.querySelector('button')?.focus();
+  }
+
+  function retryPlay() {
+    const v = videoEl;
+    if (!v) return;
+    const at = v.currentTime;
+    playError = '';
+    v.load();
+    v.currentTime = at;
   }
 
   // Up Next countdown runs ONLY during the final 10s when showUpNext is true
@@ -954,6 +969,10 @@
           e.preventDefault();
           const shown = hudVisible;
           const active = document.activeElement;
+          if (failEl) {
+            moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, failEl);
+            break;
+          }
           if (askEl?.contains(active) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             bumpHud();
             moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', askEl);
@@ -1206,17 +1225,19 @@
   {/if}
 
   {#if playError}
-    <div class="error-overlay glass-raised">
-      <p>{playError}</p>
-      <button type="button" class="btn btn-primary" onclick={exitPlayer}>
-        {translate(lang, 'player.back')}
-      </button>
+    <div class="failure glass-panel" bind:this={failEl}>
+      <p class="message">{playError}</p>
+      {#if playErrorDetail}<p class="why">{playErrorDetail}</p>{/if}
+      <div class="failure-actions">
+        <button type="button" class="btn btn-primary" onclick={retryPlay}>{translate(lang, 'common.retry')}</button>
+        <button type="button" class="btn" onclick={exitPlayer}>{translate(lang, 'common.back')}</button>
+      </div>
     </div>
   {/if}
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
-  <div class="scrim" class:hidden={!hudVisible && layer === 'none' && !playError && !asking}></div>
-  <div class="hud" class:hidden={!hudVisible && layer === 'none' && !playError} class:shifted={tabOpen} class:bar-only={barOnly}>
+  <div class="scrim" class:hidden={(!hudVisible && layer === 'none' && !asking) || !!playError}></div>
+  <div class="hud" class:hidden={(!hudVisible && layer === 'none') || !!playError} class:shifted={tabOpen} class:bar-only={barOnly}>
     <div class="chrome">
       {#if session.subtitle}
         <span class="context">{session.subtitle}</span>
@@ -2092,21 +2113,46 @@
     gap: 8px;
   }
 
-  .error-overlay {
+  .failure {
     position: absolute;
     z-index: 25;
-    padding: 24px 28px;
-    max-width: 640px;
-    text-align: center;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: max-content;
+    max-width: 1000px;
+    padding: 40px;
+    border-radius: 18px;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 14px;
+    gap: var(--s16);
   }
 
-  .error-overlay p {
+  .failure p {
     margin: 0;
-    color: var(--text);
+  }
+
+  .message {
+    font-size: var(--type-body);
+    color: var(--white);
+  }
+
+  .why {
+    color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .failure-actions {
+    display: flex;
+    gap: 20px;
+    padding-top: var(--s16);
+  }
+
+  .failure .btn {
+    font-size: var(--type-body);
   }
 
   .status-pill {

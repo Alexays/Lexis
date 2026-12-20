@@ -403,13 +403,30 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens the player tab under the focus and closes it on the way back to the bar', async () => {
+  it('says why a film failed in a panel that owns the remote, and tries again or goes back', async () => {
     const page = await open('player');
+    await page.until(`!!document.querySelector('.failure') && document.activeElement?.textContent.trim() === 'Try Again'`);
+    const shown = `[...document.querySelectorAll('.failure p, .failure button')].map((e) => e.textContent.trim()).filter(Boolean).length + '/' + document.querySelector('.hud').classList.contains('hidden')`;
+    assert.equal(await page.run(shown), '4/true', 'the message, why, Try Again and Back, the controls hidden');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
+    await page.press('ArrowLeft');
+    await page.run(`document.querySelector('video').addEventListener('loadstart', () => (window.retried = true))`);
+    await page.run(`document.activeElement.click()`);
+    await page.until(`window.retried === true`);
+    assert.equal(await page.run(`window.retried === true`), true, 'Try Again loads the film again');
+    await page.close();
+  });
+
+  it('opens the player tab under the focus and closes it on the way back to the bar', async () => {
+    const page = await open('player&chapters');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const focused = `document.activeElement.textContent.trim()`;
     await page.press('ArrowDown');
     assert.equal(await page.run(focused), 'Info');
     assert.ok(await page.run(`!!document.querySelector('.band .actions')`), 'the Info tab is open');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(focused), 'Chapters');
     await page.press('ArrowRight');
     assert.equal(await page.run(focused), 'Picture');
     await page.press('ArrowDown');
