@@ -186,7 +186,7 @@ before(async () => {
               const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -526,13 +526,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.source')`);
     await page.run(`document.querySelector('.cat').focus()`);
     await page.press('ArrowDown');
-    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Language');
+    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Video & Audio');
     await page.press('ArrowUp');
     await page.run(`document.querySelector('.source').click()`);
     assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Films');
     await page.press('Escape');
     assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Sources');
     assert.equal(await page.run(`window.backs`), 0, 'back closed the source, not the screen');
+    await page.close();
+  });
+
+  it('sets video and audio between the sources and the language, each switch on what the host keeps', async () => {
+    const page = await open('settings&system');
+    await page.until(`!!document.querySelector('.cat')`);
+    const cats = await page.run<string[][]>(`[...document.querySelectorAll('.sidebar > .cat')].map((c) => [c.querySelector('.cat-label').textContent, c.querySelector('.cat-sub').textContent])`);
+    assert.deepEqual(cats.slice(0, 3).map(([label]) => label), ['Sources', 'Video & Audio', 'Language']);
+    assert.equal(cats[1][1], 'Automatic', 'the category says what the audio output is set to');
+    await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
+    await page.until(`document.querySelector('.pane-title')?.textContent === 'Video & Audio'`);
+    const rows = await page.run(`[...document.querySelectorAll('.setting')].map((s) => [s.querySelector('.setting-label').textContent, [...s.querySelectorAll('.chip')].map((c) => (c.getAttribute('aria-current') ? '*' : '') + c.textContent.trim())])`);
+    assert.deepEqual(rows, [
+      ['Upscaling', ['*On', 'Off']],
+      ['Neural upscaling', ['On', '*Off']],
+      ['Dolby Vision', ['*Dolby Vision', 'HDR10']],
+      ['Audio Output', ['*Automatic', 'Converted']],
+    ]);
+    assert.match(await page.run(`document.querySelectorAll('.pane-content .setting-card')[1].innerText`), /^Sound\n+The sound does not leave through HDMI: Lexis decodes every track, lossless ones included, for up to \d+ channels?\.$/);
+    const before = posted.length;
+    await page.run(`[...document.querySelectorAll('.setting')][3].querySelectorAll('.chip')[1].click()`);
+    await sleep(200);
+    assert.deepEqual(posted.slice(before), [{ path: '/api/prefs', body: { audio_route: 'decoded' } }]);
     await page.close();
   });
 
@@ -610,6 +633,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.proposals .cat').click()`);
     assert.equal(await page.run(`window.stats`), 1);
     await page.run(`document.querySelector('.cat').focus()`);
+    await page.press('ArrowDown');
     await page.press('ArrowDown');
     await page.press('ArrowRight');
     assert.ok(await page.run(`!!document.activeElement.closest('.pane-content')`), 'in the Language pane');

@@ -29,12 +29,13 @@
     ['en', 'English'],
   ]);
 
-  type Pane = 'sources' | 'language' | 'recommendations' | 'diagnostics';
+  type Pane = 'sources' | 'room' | 'language' | 'recommendations' | 'diagnostics';
   const GLYPH_LIST = 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01';
   const GLYPH_PLUS = 'M12 5v14M5 12h14';
   const GLYPH_FOLDER = 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z';
   const PANES: [Pane, string][] = [
     ['sources', 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01'],
+    ['room', 'M3 4h18v12H3zM8 20h8M12 16v4'],
     ['language', 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c3.5 3.5 3.5 14.5 0 18M12 3c-3.5 3.5-3.5 14.5 0 18'],
     ['recommendations', 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M17 5h4'],
     ['diagnostics', 'M3 12h4l3-8 4 16 3-8h4'],
@@ -251,18 +252,9 @@
     }
   }
 
-  async function setReach(reach: StepAsideReach) {
+  async function setPref(patch: Parameters<typeof api.patchPrefs>[0]) {
     try {
-      await api.patchPrefs({ step_aside_reach: reach });
-      await onRefreshBootstrap();
-    } catch {
-      // Ignore
-    }
-  }
-
-  async function setPasses(passes: number) {
-    try {
-      await api.patchPrefs({ tonight_passes: passes });
+      await api.patchPrefs(patch);
       await onRefreshBootstrap();
     } catch {
       // Ignore
@@ -289,6 +281,8 @@
         if (failed > 0) return translate(lang, 'settings.sourcesSummaryFailing', { n, failed });
         return translate(lang, sources.some((s) => !s.last_scan) ? 'settings.sourcesSummaryPending' : 'settings.sourcesSummary', { n });
       }
+      case 'room':
+        return translate(lang, bootstrap?.prefs.audio_route === 'decoded' ? 'settings.audioDecoded' : 'settings.audioBitstream');
       case 'language':
         return languageNames.find(([c]) => c === language)?.[1] ?? '';
       case 'recommendations': {
@@ -374,6 +368,19 @@
     return () => {
       live = false;
     };
+  });
+
+  // the channels the output takes, read once the pane is shown: a page decodes every track, Dolby included
+  let outputChannels = $state(0);
+  $effect(() => {
+    if (pane !== 'room' || outputChannels || typeof AudioContext !== 'function') return;
+    try {
+      const ctx = new AudioContext();
+      outputChannels = ctx.destination.maxChannelCount;
+      void ctx.close();
+    } catch {
+      // an engine without Web Audio says nothing of the output
+    }
   });
 
   // Codec capability probe via native HTMLVideoElement.canPlayType
@@ -630,7 +637,7 @@
           'settings.stepAsideCaption',
           (['close', 'default', 'far'] as const).map((r) => [r, translate(lang, `settings.stepAside${r[0].toUpperCase()}${r.slice(1)}`)]),
           bootstrap?.step_aside_reach,
-          (r) => setReach(r as StepAsideReach),
+          (r) => setPref({ step_aside_reach: r as StepAsideReach }),
         )}
         <hr />
         {@render setting(
@@ -638,8 +645,43 @@
           'settings.passesCaption',
           ['1', '3', '5'].map((p) => [p, p]),
           String(bootstrap?.tonight_passes),
-          (p) => setPasses(Number(p)),
+          (p) => setPref({ tonight_passes: Number(p) }),
         )}
+      </div>
+    {:else if pane === 'room'}
+      {@const prefs = bootstrap?.prefs}
+      {@const onOff = [['true', translate(lang, 'settings.videoUpscalingOn')], ['false', translate(lang, 'settings.videoUpscalingOff')]]}
+      <h2 class="pane-title">{translate(lang, 'settings.room')}</h2>
+      <div class="setting-card glass-panel">
+        {@render setting('settings.videoUpscaling', 'settings.videoCaption', onOff, prefs && String(prefs.upscaling), (v) =>
+          setPref({ upscaling: v === 'true' }),
+        )}
+        <hr />
+        {@render setting('settings.videoNeuralUpscaling', 'settings.videoNeuralUpscalingCaption', onOff, prefs && String(prefs.neural_upscaling), (v) =>
+          setPref({ neural_upscaling: v === 'true' }),
+        )}
+        <hr />
+        {@render setting(
+          'settings.videoDolbyVision',
+          'settings.videoDolbyVisionCaption',
+          [['true', translate(lang, 'settings.videoDolbyVisionOn')], ['false', translate(lang, 'settings.videoDolbyVisionOff')]],
+          prefs && String(prefs.dolby_vision),
+          (v) => setPref({ dolby_vision: v === 'true' }),
+        )}
+        <hr />
+        {@render setting(
+          'settings.audioOutput',
+          'settings.audioCaption',
+          [['system', translate(lang, 'settings.audioBitstream')], ['decoded', translate(lang, 'settings.audioDecoded')]],
+          prefs?.audio_route,
+          (v) => setPref({ audio_route: v as 'system' | 'decoded' }),
+        )}
+      </div>
+      <!-- a page reads neither the HDMI route nor the last film's sound: only the channels the output takes -->
+      <div class="setting-card glass-panel">
+        <h3>{translate(lang, 'settings.roomSound')}</h3>
+        {#if outputChannels}<p class="muted">{translate(lang, 'settings.roomSoundOther', { channels: outputChannels })}</p>{/if}
+        {#if prefs?.audio_route === 'decoded'}<p class="muted">{translate(lang, 'settings.roomSoundConverted')}</p>{/if}
       </div>
     {:else if pane === 'language'}
       <h2 class="pane-title">{translate(lang, 'settings.language')}</h2>

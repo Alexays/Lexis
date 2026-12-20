@@ -259,6 +259,19 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(prefs["prefs"]["language"], json!("fr"));
     assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
     assert_eq!(prefs["tonight_passes"], json!(5));
+    // the video and audio switches default to what Lexis would choose, and keep a choice
+    for key in ["upscaling", "neural_upscaling", "dolby_vision"] {
+        assert_eq!(prefs["prefs"][key], json!(true), "{key}");
+    }
+    assert_eq!(prefs["prefs"]["audio_route"], json!("system"));
+    let prefs = h.post_json(
+        "/api/prefs",
+        json!({ "upscaling": false, "neural_upscaling": false, "dolby_vision": false, "audio_route": "decoded" }),
+    );
+    for key in ["upscaling", "neural_upscaling", "dolby_vision"] {
+        assert_eq!(prefs["prefs"][key], json!(false), "{key}");
+    }
+    assert_eq!(prefs["prefs"]["audio_route"], json!("decoded"));
 
     // 2. Add local folder source & scan synchronously
     let added = h.post_json(
