@@ -21,13 +21,17 @@
   --on-white: #0b0b0f;
   --error: #ff6b6b;
 
-  /* 3-storey glass ladder (Theme.Glass) */
-  --glass-panel: rgba(244, 241, 250, 0.05);
-  --glass-control: rgba(244, 241, 250, 0.08);
-  --glass-raised: rgba(244, 241, 250, 0.16);
-  --glass-accented: rgba(182, 156, 255, 0.18);
+  /* 3-storey glass ladder: Theme.Glass's tint (panel 0.05, control 0.08, raised 0.16, accent 0.18) over the
+     system glass, which lifts the canvas like white at 0.087 (measured): 1 - 0.913 * (1 - tint) */
+  --glass-panel: rgba(244, 241, 250, 0.13);
+  --glass-control: rgba(244, 241, 250, 0.16);
+  --glass-raised: rgba(244, 241, 250, 0.23);
+  --glass-accented: rgba(201, 181, 255, 0.25);
   --glass-rule: rgba(244, 241, 250, 0.08);
   --glass-well: rgba(11, 11, 15, 0.55);
+  /* LitGlass: white or the accent at 0.82 over the control glass, which brightens under the focus (measured) */
+  --lit: rgba(244, 241, 250, 0.88);
+  --lit-accent: rgba(182, 156, 255, 0.89);
 
   /* Radii (Theme.Radius) */
   --radius-badge: 6px;
@@ -251,15 +255,15 @@ img {
 }
 
 :is(.lit, .btn, .chip):is(:focus-visible, :hover):not(#_) {
-  background: var(--white);
+  background: var(--lit);
   color: var(--on-white);
-  border-color: var(--white);
+  border-color: var(--lit);
   transform: scale(var(--focus-wide));
 }
 
 .btn-primary,
 .chip.active {
-  background: rgba(182, 156, 255, 0.82);
+  background: var(--lit-accent);
   color: var(--on-accent);
   border-color: transparent;
 }

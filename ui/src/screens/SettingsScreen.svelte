@@ -793,7 +793,7 @@
   }
 
   .cat[aria-current] {
-    background: var(--accent);
+    background: var(--lit-accent);
     color: var(--on-accent);
   }
 

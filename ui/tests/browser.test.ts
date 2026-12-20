@@ -1037,4 +1037,44 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('draws the glass and the lit fills as light as tvOS does over the canvas, every ink on them readable', async () => {
+    const page = await open('taste');
+    await page.until(`document.querySelectorAll('.facet .btn').length === 2 && document.activeElement.tagName === 'BUTTON'`);
+    await sleep(300);
+    const colours = await page.run<Record<string, string>>(`(() => {
+      const root = getComputedStyle(document.documentElement);
+      const vars = Object.fromEntries(['bg-0', 'glass-panel', 'glass-raised', 'lit-accent', 'text', 'text-secondary', 'text-muted', 'on-white', 'on-accent'].map((v) => [v, root.getPropertyValue('--' + v).trim()]));
+      const [lit, rest] = document.querySelectorAll('.facet .btn');
+      return { ...vars, rest: getComputedStyle(rest).backgroundColor, lit: getComputedStyle(lit).backgroundColor };
+    })()`);
+    const rgba = (c: string) => {
+      const hex = /^#(..)(..)(..)$/.exec(c);
+      if (hex) return [...hex.slice(1).map((h) => parseInt(h, 16)), 1];
+      return [...(/rgba?\(([^)]+)\)/.exec(c)?.[1].split(',').map(Number) ?? []), 1].slice(0, 4);
+    };
+    const canvas = rgba(colours['bg-0']);
+    const over = (c: string) => {
+      const [r, g, b, a] = rgba(c);
+      return [r, g, b].map((v, i) => Math.round(v * a + canvas[i] * (1 - a)));
+    };
+    // the simulator's pixels over the canvas: a pill at rest, a settings panel, the bar, a focused and a selected pill
+    const tvos = { rest: '#303034', 'glass-panel': '#2b2b2f', 'glass-raised': '#403f45', lit: '#d9d6de', 'lit-accent': '#a38de3' };
+    for (const [k, want] of Object.entries(tvos)) {
+      const got = over(colours[k]);
+      assert.ok(got.every((v, i) => Math.abs(v - rgba(want)[i]) <= 3), `${k}: ${got} vs ${want}`);
+    }
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (ink: string, on: string) => {
+      const [x, y] = [lum(over(colours[ink])), lum(over(colours[on]))];
+      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    };
+    for (const [ink, on] of [
+      ['text', 'rest'], ['text-secondary', 'rest'], ['text', 'glass-raised'], ['text-secondary', 'glass-raised'],
+      ['text-muted', 'glass-panel'], ['on-white', 'lit'], ['on-accent', 'lit-accent'],
+    ]) assert.ok(contrast(ink, on) >= 4.5, `${ink} on ${on}: ${contrast(ink, on).toFixed(2)}`);
+    await page.close();
+  });
 });

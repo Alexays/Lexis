@@ -758,7 +758,7 @@
     display: grid;
     place-items: center;
     border-radius: 50%;
-    background: var(--glass-raised);
+    background: var(--glass-control);
     color: var(--text);
   }
 
