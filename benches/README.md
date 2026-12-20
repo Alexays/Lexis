@@ -187,10 +187,23 @@ decoding through FFmpeg. All 583 reference crops are distinct. Sample
 again after the callback and pause, which allows time for playback to
 advance.
 
-All 80 first-picture misses were one frame ahead and within 14.82 ms of
-the next timestamp. Sampling can miss an intervening surface. These
-readbacks measure neither physical scanout nor production CPU use.
-The difference of six misses between revisions is inconclusive.
+First-picture miss rate by time left until the next video PTS. Each bar
+represents the number of misses divided by attempts in that bin. Each of
+the 100 targets occurs six times per revision. Bins include their upper
+bound. One block represents about two percentage points.
+
+```text
+Time left    6391888277                  1bbad2f642
+ 0–5 ms      ██████████████  18/66   27%  ███████████████  20/66   30%
+ 5–10 ms     ████████████    13/54   24%  ███████████      12/54   22%
+10–15 ms     ████             6/84    7%  ███████          11/84   13%
+  >15 ms                      0/396   0%                    0/396   0%
+```
+
+All 80 misses were one frame ahead and within 14.82 ms of the next PTS.
+Sampling can miss an intervening surface. These readbacks measure neither
+physical scanout nor production CPU use. The difference of six misses
+between revisions is inconclusive.
 
 In exploratory runs before the paired comparison, the earlier build
 missed two DTS-HD MA targets in 300 seeks. One TrueHD launch timed out
