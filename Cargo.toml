@@ -15,9 +15,10 @@ incremental = false
 [profile.dev.package.web_atoms]
 incremental = false
 
+# Stitch's embedder profile, with thin LTO: fat LTO of the app and the engine together runs out of
+# a build's memory. A panic unwinds, so the engine turns one in a call into an error status.
 [profile.release]
-codegen-units = 1
-lto = "fat"
+lto = "thin"
 
 [patch.crates-io]
 cssparser = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/cssparser/crate" }

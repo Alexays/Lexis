@@ -8,6 +8,9 @@
 //! loop until close.
 
 use crate::media_bridge::MediaRegistry;
+use crate::server::SettingsRequest;
+use crate::store::FileHostStore;
+use lexis_core::api::HostStore;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,10 +18,13 @@ use stitch_sdk::window::{
     ActivationPolicy, Rect, TitlebarStyle, Vibrancy, Window, WindowApp, WindowConfig, WindowEvent,
 };
 use stitch_sdk::{
-    ColorScheme, DispatchMode, EngineConfig, EngineHandle, Environment, PolicyToggle,
+    ColorScheme, DispatchMode, EngineConfig, EngineHandle, Environment, Navigate, PolicyToggle,
     ProfileConfig, ProfileHandle, ProfileOptions, SitePolicy, SitePolicyUpdate, ViewConfig,
     ViewHandle, ViewState,
 };
+
+/// Whether the window was windowed when last left: it opens full screen, as a TV app, until then.
+const WINDOWED_KEY: &str = "lexis.windowed";
 
 pub struct StitchLaunchConfig {
     pub launch_url: String,
@@ -28,9 +34,11 @@ pub struct StitchLaunchConfig {
     pub jitless: bool,
     pub devtools: bool,
     pub media: Arc<MediaRegistry>,
+    pub store: Arc<FileHostStore>,
+    pub settings: SettingsRequest,
 }
 
-/// Discovered paths for the four Stitch sandboxed helper executables.
+/// The four Stitch sandboxed programs: the helper is this executable (see `main`).
 #[derive(Debug, Clone)]
 pub struct HelperBinaries {
     pub helper: PathBuf,
@@ -39,10 +47,11 @@ pub struct HelperBinaries {
     pub gpu: PathBuf,
 }
 
-/// Resolves `stitch-helper`, `stitch-media`, `stitch-rtc`, and `stitch-gpu`
+/// Resolves `stitch-media`, `stitch-rtc`, and `stitch-gpu`
 /// from `--stitch-bin-dir`, `STITCH_BIN_DIR`, beside the current executable, or
 /// local Stitch build directories.
 pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, String> {
+    let helper = std::env::current_exe().map_err(|e| format!("this executable's path: {e}"))?;
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = explicit_dir {
         candidates.push(dir.to_path_buf());
@@ -50,9 +59,7 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     if let Some(env_dir) = std::env::var_os("STITCH_BIN_DIR") {
         candidates.push(PathBuf::from(env_dir));
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
+    if let Some(parent) = helper.parent() {
         candidates.push(parent.to_path_buf());
     }
     // Check common Stitch developer target directories on PSSD if present.
@@ -68,13 +75,12 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     }
 
     for dir in &candidates {
-        let helper = dir.join("stitch-helper");
         let media = dir.join("stitch-media");
         let rtc = dir.join("stitch-rtc");
         let gpu = dir.join("stitch-gpu");
-        if helper.is_file() && media.is_file() && rtc.is_file() && gpu.is_file() {
+        if media.is_file() && rtc.is_file() && gpu.is_file() {
             return Ok(HelperBinaries {
-                helper,
+                helper: helper.clone(),
                 media,
                 rtc,
                 gpu,
@@ -83,7 +89,7 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     }
 
     Err(format!(
-        "could not locate Stitch helpers (stitch-helper, stitch-media, stitch-rtc, stitch-gpu); \
+        "could not locate Stitch helpers (stitch-media, stitch-rtc, stitch-gpu); \
          pass --stitch-bin-dir or set STITCH_BIN_DIR (searched {} locations)",
         candidates.len()
     ))
@@ -110,8 +116,8 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         WindowApp::new(ActivationPolicy::Regular)
             .map_err(|e| format!("failed to initialize macOS WindowApp: {e}"))?,
     );
-    app.install_standard_menu_bar();
 
+    let fullscreen = cfg.store.get(WINDOWED_KEY.to_string()).is_none();
     let window = Rc::new(
         Window::new(&WindowConfig {
             title: "Lexis".to_string(),
@@ -123,8 +129,8 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             resizable: true,
             closable: true,
             miniaturizable: true,
-            frame_name: None,
-            fullscreen: false,
+            frame_name: Some("Lexis".to_string()),
+            fullscreen,
         })
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
     );
@@ -173,7 +179,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         zoom_percent: tv_zoom_percent(cw),
         ..ViewState::new(cw as f32, ch as f32, window.backing_scale() as f32)
     };
-    let (view, _view_rx) = ViewHandle::create_owned(&ViewConfig::new(
+    let (view, _) = ViewHandle::create_owned(&ViewConfig::new(
         profile.handle(),
         &cfg.launch_url,
         initial_state,
@@ -211,6 +217,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     let win_weak = Rc::downgrade(&window);
     let app_weak = Rc::downgrade(&app);
     let view_handle = view.handle();
+    let store = Arc::clone(&cfg.store);
     window.on_event(move |ev| match ev {
         WindowEvent::Resize { width, height } => {
             if let Some(w) = win_weak.upgrade() {
@@ -223,7 +230,26 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
                 a.stop();
             }
         }
-        WindowEvent::Focus(_) | WindowEvent::Fullscreen(_) => {}
+        WindowEvent::Fullscreen(full) => {
+            store.set(
+                WINDOWED_KEY.to_string(),
+                if full { vec![] } else { vec![1] },
+            );
+        }
+        WindowEvent::Focus(_) => {}
+    });
+
+    // Settings opens the page's own, at #settings: a move within the page once it has its
+    // document, else the launch's redirect carries it.
+    let settings_url = format!("{}/#settings", cfg.origin);
+    let settings = cfg.settings.clone();
+    app.on_settings(move || {
+        if settings.ask() {
+            let _ = view_handle.navigate(Navigate::Load {
+                url: &settings_url,
+                replace: false,
+            });
+        }
     });
 
     let app_term = Rc::downgrade(&app);
@@ -233,7 +259,10 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         }
     });
 
-    window.focus();
+    // a window opening full screen shows itself as it enters full screen, after the launch
+    if !fullscreen {
+        window.focus();
+    }
     app.run();
 
     // Clean teardown order: detach media streams, drop view, profile, engine, window.

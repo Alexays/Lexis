@@ -2,13 +2,14 @@ use lexis_app::api::AppContext;
 use lexis_app::media_bridge::{MediaRegistry, MediaSession};
 use lexis_app::server::{LoopbackServer, ServerConfig};
 use lexis_app::store::FileHostStore;
-use lexis_core::api::LexisCore;
+use lexis_core::api::{HostStore, LexisCore};
 use lexis_core::ffi::LexisStream;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct TestHarness {
     _data_dir: tempfile::TempDir,
@@ -20,6 +21,11 @@ struct TestHarness {
 
 impl TestHarness {
     fn new() -> Self {
+        Self::serving(|store| store)
+    }
+
+    /// A harness whose core keeps its settings in `core_store(the harness's store)`.
+    fn serving(core_store: impl FnOnce(Arc<FileHostStore>) -> Arc<dyn HostStore>) -> Self {
         let data_dir = tempfile::tempdir().expect("temp data dir");
         let media_dir = tempfile::tempdir().expect("temp media dir");
 
@@ -65,7 +71,11 @@ impl TestHarness {
 
         let store = Arc::new(FileHostStore::open(data_dir.path()).unwrap());
         let cache = data_dir.path().join("cache");
-        let core = LexisCore::new(cache.to_string_lossy().into_owned(), store.clone()).unwrap();
+        let core = LexisCore::new(
+            cache.to_string_lossy().into_owned(),
+            core_store(store.clone()),
+        )
+        .unwrap();
         let media = Arc::new(MediaRegistry::new());
         let ctx = Arc::new(AppContext {
             core: core.clone(),
@@ -96,6 +106,22 @@ impl TestHarness {
 
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.server.origin, path)
+    }
+
+    /// Sends `request` as it is and reads the whole answer.
+    fn raw(&self, request: &str) -> String {
+        let mut sock = TcpStream::connect(("127.0.0.1", self.server.port)).unwrap();
+        sock.write_all(request.as_bytes()).unwrap();
+        let mut out = String::new();
+        sock.read_to_string(&mut out).unwrap();
+        out
+    }
+
+    fn get_page(&self, path: &str) -> String {
+        let port = self.server.port;
+        self.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        ))
     }
 
     fn get_json(&self, path: &str) -> Value {
@@ -178,16 +204,80 @@ fn unauthorized_and_foreign_origin_requests_are_rejected() {
     assert!(html.contains("#0B0B0F") && html.contains("Lexis"));
 }
 
+/// The app's store as a bug in a handler meets it: every use panics while armed.
+struct Faulty(Arc<FileHostStore>);
+static FAULTY: AtomicBool = AtomicBool::new(false);
+
+impl HostStore for Faulty {
+    fn get(&self, key: String) -> Option<Vec<u8>> {
+        assert!(!FAULTY.load(Ordering::SeqCst), "a handler bug");
+        self.0.get(key)
+    }
+
+    fn set(&self, key: String, value: Vec<u8>) {
+        assert!(!FAULTY.load(Ordering::SeqCst), "a handler bug");
+        self.0.set(key, value);
+    }
+}
+
+#[test]
+fn a_panicking_handler_answers_500_and_leaves_the_server_serving() {
+    let h = TestHarness::serving(|store| Arc::new(Faulty(store)));
+    let root = h.media_dir.path().to_string_lossy().into_owned();
+    FAULTY.store(true, Ordering::SeqCst);
+    // more panics than the server has workers: each answers its own request only
+    for _ in 0..12 {
+        let failed = h
+            .agent
+            .post(&h.url("/api/sources/local"))
+            .set("X-Lexis-Token", &h.server.token)
+            .send_json(json!({ "root": root }));
+        assert!(
+            matches!(failed, Err(ureq::Error::Status(500, _))),
+            "{failed:?}"
+        );
+    }
+    FAULTY.store(false, Ordering::SeqCst);
+    h.post_json("/api/sources/local", json!({ "root": root }));
+}
+
+#[test]
+fn settings_asked_during_the_launch_ride_its_redirect() {
+    let h = TestHarness::new();
+    let settings = &h.server.settings;
+    let token = &h.server.token;
+    // asked before the launch load answers: no load of its own, which would replace the launch
+    assert!(!settings.ask());
+    assert!(!settings.ask());
+    let launch = h.get_page(&format!("/?token={token}")).to_ascii_lowercase();
+    assert!(launch.starts_with("http/1.1 303 "), "{launch}");
+    assert!(launch.contains("\r\nlocation: /#settings\r\n"), "{launch}");
+    // the page then has its document, and the caller moves it to #settings itself
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+    assert!(settings.ask());
+}
+
+#[test]
+fn settings_asked_between_the_launch_and_its_document_ride_the_document() {
+    let h = TestHarness::new();
+    let settings = &h.server.settings;
+    let launch = h
+        .get_page(&format!("/?token={}", h.server.token))
+        .to_ascii_lowercase();
+    assert!(launch.contains("\r\nlocation: /\r\n"), "{launch}");
+    assert!(!settings.ask());
+    let page = h.get_page("/").to_ascii_lowercase();
+    assert!(page.starts_with("http/1.1 303 ") && page.contains("\r\nlocation: /#settings\r\n"));
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+    assert!(settings.ask());
+    // a reload asks nothing more of the session
+    assert!(h.get_page("/").starts_with("HTTP/1.1 200 "));
+}
+
 #[test]
 fn launch_url_trades_its_token_for_a_loopback_cookie() {
     let h = TestHarness::new();
-    let raw = |request: String| {
-        let mut sock = TcpStream::connect(("127.0.0.1", h.server.port)).unwrap();
-        sock.write_all(request.as_bytes()).unwrap();
-        let mut out = String::new();
-        sock.read_to_string(&mut out).unwrap();
-        out
-    };
+    let raw = |request: String| h.raw(&request);
     let host = format!("127.0.0.1:{}", h.server.port);
 
     // the launch URL sets the cookie and sends the page on without the token

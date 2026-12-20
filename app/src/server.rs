@@ -7,14 +7,38 @@ use crate::store::{constant_time_eq, random_token_128};
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread::JoinHandle;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const WORKER_THREADS: usize = 8;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+const DOCUMENT_PENDING: u8 = 0;
+const SETTINGS_ASKED: u8 = 1;
+const DOCUMENT_SERVED: u8 = 2;
+
+/// The app menu's Settings. Asked before the page has its document, it rides the launch's
+/// redirect as `#settings`, which the page opens at load: the launch load is never replaced.
+#[derive(Clone)]
+pub struct SettingsRequest(Arc<AtomicU8>);
+
+impl SettingsRequest {
+    /// Asks for Settings; true once the page has its document (and its session cookie), when the
+    /// caller moves the page to `#settings` itself.
+    pub fn ask(&self) -> bool {
+        let asked = (self.0).compare_exchange(
+            DOCUMENT_PENDING,
+            SETTINGS_ASKED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        asked == Err(DOCUMENT_SERVED)
+    }
+}
 
 pub struct ServerConfig {
     pub port: u16,
@@ -26,6 +50,7 @@ pub struct LoopbackServer {
     pub port: u16,
     pub origin: String,
     pub token: String,
+    pub settings: SettingsRequest,
     server: Arc<Server>,
     shutdown: Arc<AtomicBool>,
     workers: Vec<JoinHandle<()>>,
@@ -46,6 +71,7 @@ impl LoopbackServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         let ui_dir = config.ui_dir.and_then(|p| fs::canonicalize(p).ok());
         let dev_origin = config.dev_origin;
+        let settings = SettingsRequest(Arc::new(AtomicU8::new(DOCUMENT_PENDING)));
 
         let shared = Arc::new(SharedState {
             ctx,
@@ -53,6 +79,7 @@ impl LoopbackServer {
             token: token.clone(),
             ui_dir,
             dev_origin,
+            settings: settings.clone(),
         });
 
         let mut workers = Vec::with_capacity(WORKER_THREADS);
@@ -69,7 +96,11 @@ impl LoopbackServer {
                                 if flag.load(Ordering::Acquire) {
                                     break;
                                 }
-                                handle_request(&st, req);
+                                // a panic in one request answers it 500 (the request's drop)
+                                // and keeps the worker serving the next
+                                let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                                    handle_request(&st, req);
+                                }));
                             }
                             Err(_) => break,
                         }
@@ -83,6 +114,7 @@ impl LoopbackServer {
             port,
             origin,
             token,
+            settings,
             server,
             shutdown,
             workers,
@@ -123,6 +155,7 @@ struct SharedState {
     token: String,
     ui_dir: Option<PathBuf>,
     dev_origin: Option<String>,
+    settings: SettingsRequest,
 }
 
 fn header_value<'a>(req: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -289,24 +322,37 @@ fn handle_request(st: &SharedState, mut req: Request) {
     }
     // The launch URL's token becomes a cookie the page's own requests carry, so no
     // artwork or media URL in the page holds it and a reload stays signed in.
-    if query
+    let launch = query
         .get("token")
-        .is_some_and(|t| constant_time_eq(t.as_bytes(), st.token.as_bytes()))
-    {
-        let resp = ApiResponse {
-            status: 303,
-            content_type: "text/plain; charset=utf-8",
-            headers: vec![
-                ("Location", path.to_string()),
-                (
+        .is_some_and(|t| constant_time_eq(t.as_bytes(), st.token.as_bytes()));
+    if launch || (path == "/" && *req.method() == Method::Get) {
+        // the page has its document once the request following the launch's redirect asks for
+        // it: that one carries the cookie
+        let asked = (st.settings.0).fetch_update(Ordering::AcqRel, Ordering::Acquire, |s| {
+            Some(match s {
+                SETTINGS_ASKED => DOCUMENT_PENDING,
+                _ if launch => s,
+                _ => DOCUMENT_SERVED,
+            })
+        }) == Ok(SETTINGS_ASKED);
+        if launch || asked {
+            let fragment = if asked { "#settings" } else { "" };
+            let mut headers = vec![("Location", format!("{path}{fragment}"))];
+            if launch {
+                headers.push((
                     "Set-Cookie",
                     format!("lexis={}; Path=/; HttpOnly; SameSite=Strict", st.token),
-                ),
-            ],
-            body: Vec::new(),
-        };
-        respond(req, resp, cors_origin.as_deref());
-        return;
+                ));
+            }
+            let resp = ApiResponse {
+                status: 303,
+                content_type: "text/plain; charset=utf-8",
+                headers,
+                body: Vec::new(),
+            };
+            respond(req, resp, cors_origin.as_deref());
+            return;
+        }
     }
     let static_resp = serve_static(st.ui_dir.as_deref(), path);
     respond(req, static_resp, cors_origin.as_deref());

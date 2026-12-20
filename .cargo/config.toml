@@ -1,0 +1,11 @@
+# Chained fixups, which ld leaves out below macOS 12: the system applies them as it pages the
+# executable in, which keeps its constant data clean in the app and in each page helper. No strip:
+# rustc strips with rust-objcopy, which misaligns a chained fixups image's string pool, and the
+# loader then refuses a proc macro (scripts/bundle-macos.sh strips with Apple's strip).
+[target.'cfg(target_vendor = "apple")']
+rustflags = ["-Clink-arg=-Wl,-fixup_chains", "-Cstrip=none"]
+
+# As Stitch builds: aws-lc seeds its DRBG from the operating system (getentropy, the kernel's
+# CSPRNG) instead of CPU jitter entropy, whose start-up sampling delays the first TLS connection.
+[env]
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"

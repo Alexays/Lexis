@@ -83,15 +83,21 @@ fn parse_args() -> Result<CliArgs, String> {
                 );
                 std::process::exit(0);
             }
+            // the process serial number an older Finder passes to an app it launches
+            other if other.starts_with("-psn_") => {}
             other => return Err(format!("unknown argument: {other}")),
         }
     }
 
     if ui_dir.is_none() {
-        let default_ui = PathBuf::from("ui/dist");
-        if default_ui.is_dir() {
-            ui_dir = Some(default_ui);
-        }
+        // the app bundle's Contents/Resources/ui, then a source tree's build
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/ui")));
+        ui_dir = bundled
+            .into_iter()
+            .chain([PathBuf::from("ui/dist")])
+            .find(|dir| dir.is_dir());
     }
 
     Ok(CliArgs {
@@ -125,11 +131,21 @@ fn ensure_media_dir_source(core: &LexisCore, media_dir: &PathBuf) -> Result<(), 
     Ok(())
 }
 
-fn main() {
+#[cfg(feature = "stitch")]
+#[global_allocator]
+static ALLOCATOR: stitch_sys::allocator::Allocator = stitch_sys::allocator::Allocator;
+
+fn main() -> std::process::ExitCode {
+    // This executable is also its engine's page helper, started under that name.
+    #[cfg(feature = "stitch")]
+    if let Some(code) = stitch_helper::main() {
+        return code;
+    }
     if let Err(err) = run_main() {
         eprintln!("lexis: {err}");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 fn run_main() -> Result<(), String> {
@@ -158,7 +174,7 @@ fn run_main() -> Result<(), String> {
     let media = Arc::new(MediaRegistry::new());
     let ctx = Arc::new(AppContext {
         core: Arc::clone(&core),
-        store,
+        store: Arc::clone(&store),
         media: Arc::clone(&media),
         jitless: cli.jitless,
     });
@@ -200,6 +216,8 @@ fn run_main() -> Result<(), String> {
             jitless: cli.jitless,
             devtools: cli.devtools,
             media,
+            store,
+            settings: server.settings.clone(),
         });
         server.stop();
         res
