@@ -1,6 +1,7 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
+import { sampleUsage, usage } from './usage.mjs';
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
-import { media, remux, requireMuted } from './remux.mjs';
+import { cacheModel, media, remux, requireMuted } from './remux.mjs';
 import { playFrame, stableSelection } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -21,6 +22,7 @@ const playing = mode !== 'paused';
 const canvas = mode === 'canvas';
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
+if (process.env.LEXIS_MODEL) cacheModel(process.env.LEXIS_MODEL, out);
 const clip = file && (steady ? media : remux)(file, out, muted);
 const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8 };
 // Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
@@ -94,7 +96,9 @@ try {
     await until(read + '.frames > 0');
     for (let i = 0; i <= +count; i++) {
       if (i) await sleep(5000);
-      rows.push(await freshSnapshot(() => evaluate(read), sleep));
+      const row = await freshSnapshot(() => evaluate(read), sleep);
+      if (process.env.LEXIS_USAGE) row.resources = sampleUsage(process.env.LEXIS_USAGE, app.pid);
+      rows.push(row);
     }
   } else for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
@@ -164,6 +168,7 @@ function seekSummary() {
 }
 
 const summary = { source, mode, ...(steady ? playbackWindow(rows) : seekSummary()) };
+if (steady && process.env.LEXIS_USAGE) summary.resources = usage(rows.map(r => r.resources));
 writeFileSync(out + '/report.json', JSON.stringify({ summary, rows }, null, 2));
 console.log(summary);
 if (steady ? summary.totalDrops || summary.totalCorrupt : summary.wrongTime || summary.wrongPixels)

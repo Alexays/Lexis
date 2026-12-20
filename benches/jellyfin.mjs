@@ -1,13 +1,13 @@
 // node benches/jellyfin.mjs <lexis> <muted ui/dist> <new directory> <clip.mkv> <cached model directory>
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants, cpSync, createReadStream, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { remux, requireMuted } from './remux.mjs';
+import { cacheModel, remux, requireMuted } from './remux.mjs';
 import { playFrame, stableSelection } from './play-frame.mjs';
 
 const [binary, ui, dir, file, model] = process.argv.slice(2);
@@ -53,11 +53,7 @@ const server = createServer(async (req, res) => {
   pipeline(createReadStream(file, { start, end }), res, () => {});
 });
 
-// Node can fall back to copying the full model even on APFS.
-const cache = out + '/data/cache';
-mkdirSync(cache, { recursive: true });
-if (process.platform === 'darwin') execFileSync('/bin/cp', ['-cR', resolve(model), cache + '/model']);
-else cpSync(model, cache + '/model', { recursive: true, mode: constants.COPYFILE_FICLONE });
+cacheModel(model, out);
 writeFileSync(out + '/data/store.json', JSON.stringify({ 'lexis.windowed': '01' }));
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');

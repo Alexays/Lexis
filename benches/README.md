@@ -303,6 +303,52 @@ drops. No corrupted frames were reported. The counters cover the renderer
 through its last sample. They cannot establish physical display timing,
 audio sync or sustained performance over the entire film.
 
+#### Process CPU, energy and footprint
+
+The optional macOS probe runs outside Lexis. It takes one snapshot of
+the host and its descendants at each accepted renderer reading. Build
+it once with the system SDK. Use a fresh output directory and keep
+the model cache and output on the same APFS volume.
+
+```sh
+xcrun clang -O2 -Wall -Wextra -Werror benches/usage-macos.c -o "$OUT/usage"
+LEXIS_USAGE="$OUT/usage" LEXIS_MODEL="$MODEL" node benches/seek.mjs \
+  "$LEXIS" "$MUTED_UI" "$OUT/steady-1" steady 6 "$REMUX"
+```
+
+Each row stores PID, process start ticks, monotonic ns, user plus system
+CPU ns, energy nJ, physical footprint bytes and package idle wakeups.
+Use the first and last readings per process, dividing each delta by
+that process's elapsed time before summing rates. CPU is percent of a
+single core. Power is the kernel's process energy estimate per second
+in mW. A zero total energy delta yields null. Memory is the largest
+sampled sum of footprints, which may miss peaks. Reject a changed
+process tree or decreasing counters. Short-lived processes between
+samples can escape observation. These figures exclude display power
+and work assigned to system services. Zero package wakes cannot prove
+that a process is idle.
+
+On an M4 Pro, use the muted DTS-HD MA remux, optimized dev builds,
+internal SSD, fresh profiles and a cloned model cache. Compare
+`946fd98d3c` with `2a08d52ba9`, candidate first for pairs one and
+three. All 12 runs included five processes. The short series used
+a prototype with the same counter reader and three intervals.
+The longer series used the command above. Each row gives medians
+of three runs, except drops which sum all three runs. A nonzero
+drop count failed the playback check and stayed in the table.
+
+| Intervals | Stitch | Window (s) | CPU (%) | Power (mW) | Max sampled (MiB) | End (MiB) | Initial + later drops |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 946fd98d3c | 17.03 | 4.43 | 115.82 | 460.21 | 413.96 | 3 + 1 |
+| 3 | 2a08d52ba9 | 16.74 | 5.21 | 136.90 | 547.15 | 417.47 | 3 + 0 |
+| 6 | 946fd98d3c | 33.37 | 2.25 | 66.83 | 397.33 | 377.99 | 7 + 0 |
+| 6 | 2a08d52ba9 | 33.09 | 2.28 | 65.89 | 432.94 | 411.19 | 4 + 4 |
+
+The first long candidate run accounted for all four later drops.
+Its playback overlapped another instrumented player. Builds ran
+concurrently during both series. These figures exercise the probe
+under load and do not establish an efficiency gain or a memory bound.
+
 ## Audio selection and language on relaunch (macOS)
 
 On an M4 Pro with concurrent builds, use Lexis host `bcbf483d`, Svelte UI

@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync } from 'node:fs';
+import { constants, cpSync, existsSync, linkSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+// Node can fall back to copying the full model even on APFS.
+export function cacheModel(model, out) {
+  const cache = out + '/data/cache';
+  mkdirSync(cache, { recursive: true });
+  if (process.platform === 'darwin') execFileSync('/bin/cp', ['-cR', resolve(model), cache + '/model']);
+  else cpSync(model, cache + '/model', { recursive: true, mode: constants.COPYFILE_FICLONE });
+}
 
 export function requireMuted(ui) {
   if (!existsSync(resolve(ui, '.muted'))) throw new Error('audio bench requires a muted UI from node ui/bench.mjs');
