@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Lexis.app in <out dir>: the release host, the helper programs and ICU data of the Stitch
-# tree cargo resolves for it, and the built UI, ad-hoc signed. Prints the bundle's path and size.
+# Builds Lexis.app in <out dir>: the release host (also the page helper), the other Stitch programs
+# and ICU data of the Stitch tree cargo resolves for it, and the built UI, ad-hoc signed. Prints the bundle's path and size.
 # Usage: scripts/bundle-macos.sh <out dir> [cargo arguments for the host build...]
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,13 +16,13 @@ import json, os, sys
 embed = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "stitch-embed")
 print(os.path.dirname(os.path.dirname(os.path.dirname(embed["manifest_path"]))))')
 (cd "$stitch" && CARGO_TARGET_DIR=$target cargo build --release --locked \
-  -p stitch-helper -p stitch-media -p stitch-rtc -p stitch-gpu)
+  -p stitch-media -p stitch-rtc -p stitch-gpu)
 
 app=$out/Lexis.app
 /bin/rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 /bin/cp -f "$target/release/lexis" "$app/Contents/MacOS/Lexis"
-for program in stitch-helper stitch-media stitch-rtc stitch-gpu; do
+for program in stitch-media stitch-rtc stitch-gpu; do
   /bin/cp -f "$target/release/$program" "$app/Contents/MacOS/$program"
 done
 /bin/cp -f "$STITCH_ICU_DATA" "$app/Contents/Resources/icudtl.dat"
@@ -52,7 +52,9 @@ cat >"$app/Contents/Info.plist" <<EOF
 </plist>
 EOF
 plutil -lint -s "$app/Contents/Info.plist"
-for program in stitch-helper stitch-media stitch-rtc stitch-gpu; do
+# Apple's strip, not rustc's: rustc's misaligns a chained fixups image (.cargo/config.toml).
+strip -x "$app/Contents/MacOS/"*
+for program in stitch-media stitch-rtc stitch-gpu; do
   codesign --force --sign - "$app/Contents/MacOS/$program"
 done
 codesign --force --sign - "$app"

@@ -15,9 +15,11 @@ incremental = false
 [profile.dev.package.web_atoms]
 incremental = false
 
+# Fat LTO (one codegen unit) needs more than a 10 GB build slot. A panic aborts, as in Stitch's
+# own programs: this executable is also its page helper.
 [profile.release]
-codegen-units = 1
-lto = "fat"
+lto = "thin"
+panic = "abort"
 
 [patch.crates-io]
 cssparser = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/cssparser/crate" }

@@ -36,7 +36,7 @@ pub struct StitchLaunchConfig {
     pub store: Arc<FileHostStore>,
 }
 
-/// Discovered paths for the four Stitch sandboxed helper executables.
+/// The four Stitch sandboxed programs: the helper is this executable (see `main`).
 #[derive(Debug, Clone)]
 pub struct HelperBinaries {
     pub helper: PathBuf,
@@ -45,10 +45,11 @@ pub struct HelperBinaries {
     pub gpu: PathBuf,
 }
 
-/// Resolves `stitch-helper`, `stitch-media`, `stitch-rtc`, and `stitch-gpu`
+/// Resolves `stitch-media`, `stitch-rtc`, and `stitch-gpu`
 /// from `--stitch-bin-dir`, `STITCH_BIN_DIR`, beside the current executable, or
 /// local Stitch build directories.
 pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, String> {
+    let helper = std::env::current_exe().map_err(|e| format!("this executable's path: {e}"))?;
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = explicit_dir {
         candidates.push(dir.to_path_buf());
@@ -56,9 +57,7 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     if let Some(env_dir) = std::env::var_os("STITCH_BIN_DIR") {
         candidates.push(PathBuf::from(env_dir));
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
+    if let Some(parent) = helper.parent() {
         candidates.push(parent.to_path_buf());
     }
     // Check common Stitch developer target directories on PSSD if present.
@@ -74,13 +73,12 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     }
 
     for dir in &candidates {
-        let helper = dir.join("stitch-helper");
         let media = dir.join("stitch-media");
         let rtc = dir.join("stitch-rtc");
         let gpu = dir.join("stitch-gpu");
-        if helper.is_file() && media.is_file() && rtc.is_file() && gpu.is_file() {
+        if media.is_file() && rtc.is_file() && gpu.is_file() {
             return Ok(HelperBinaries {
-                helper,
+                helper: helper.clone(),
                 media,
                 rtc,
                 gpu,
@@ -89,7 +87,7 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     }
 
     Err(format!(
-        "could not locate Stitch helpers (stitch-helper, stitch-media, stitch-rtc, stitch-gpu); \
+        "could not locate Stitch helpers (stitch-media, stitch-rtc, stitch-gpu); \
          pass --stitch-bin-dir or set STITCH_BIN_DIR (searched {} locations)",
         candidates.len()
     ))

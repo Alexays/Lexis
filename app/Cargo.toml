@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 default = ["stitch"]
-stitch = ["dep:stitch-sdk", "dep:stitch-embed"]
+stitch = ["dep:stitch-sdk", "dep:stitch-embed", "dep:stitch-helper", "dep:stitch-sys"]
 
 [dependencies]
 lexis-core = { path = "../core" }
@@ -20,6 +20,8 @@ serde_json = "1"
 tiny_http = "0.12"
 stitch-sdk = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sdk", optional = true }
 stitch-embed = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
+stitch-helper = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-helper", optional = true }
+stitch-sys = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sys", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

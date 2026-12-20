@@ -21,6 +21,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -163,11 +164,11 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "aws-lc-rs"
-version = "1.20.0"
+version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
 dependencies = [
- "aws-lc-sys 0.48.0",
+ "aws-lc-sys",
  "zeroize",
 ]
 
@@ -181,18 +182,6 @@ dependencies = [
  "cmake",
  "dunce",
  "fs_extra",
- "pkg-config",
-]
-
-[[package]]
-name = "aws-lc-sys"
-version = "0.48.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
-dependencies = [
- "cc",
- "cmake",
- "dunce",
  "pkg-config",
 ]
 
@@ -705,7 +694,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1824,7 +1813,9 @@ dependencies = [
  "serde",
  "serde_json",
  "stitch-embed",
+ "stitch-helper",
  "stitch-sdk",
+ "stitch-sys",
  "tempfile",
  "tiny_http",
  "ureq",
@@ -3535,7 +3526,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "aws-lc-rs",
- "aws-lc-sys 0.47.0",
+ "aws-lc-sys",
  "bitflags",
  "block2",
  "brotli-decompressor",
@@ -3594,6 +3585,33 @@ dependencies = [
  "zerofrom",
  "zerotrie",
  "zerovec",
+]
+
+[[package]]
+name = "stitch-helper"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "percent-encoding",
+ "rayon",
+ "stitch-bindings",
+ "stitch-cpu",
+ "stitch-dom",
+ "stitch-engine",
+ "stitch-extensions",
+ "stitch-filter",
+ "stitch-gpu",
+ "stitch-hack",
+ "stitch-html",
+ "stitch-inspect",
+ "stitch-ipc",
+ "stitch-js",
+ "stitch-json",
+ "stitch-link",
+ "stitch-loader",
+ "stitch-paint",
+ "stitch-sys",
+ "stitch-webapi",
 ]
 
 [[package]]
@@ -3914,7 +3932,7 @@ name = "stitch-webapi"
 version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
- "aws-lc-sys 0.47.0",
+ "aws-lc-sys",
  "encoding_rs",
  "euclid",
  "fearless_simd",
@@ -4049,7 +4067,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

@@ -131,11 +131,21 @@ fn ensure_media_dir_source(core: &LexisCore, media_dir: &PathBuf) -> Result<(), 
     Ok(())
 }
 
-fn main() {
+#[cfg(feature = "stitch")]
+#[global_allocator]
+static ALLOCATOR: stitch_sys::allocator::Allocator = stitch_sys::allocator::Allocator;
+
+fn main() -> std::process::ExitCode {
+    // This executable is also its engine's page helper, started under that name.
+    #[cfg(feature = "stitch")]
+    if let Some(code) = stitch_helper::main() {
+        return code;
+    }
     if let Err(err) = run_main() {
         eprintln!("lexis: {err}");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
+    std::process::ExitCode::SUCCESS
 }
 
 fn run_main() -> Result<(), String> {
