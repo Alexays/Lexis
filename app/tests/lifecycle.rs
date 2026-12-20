@@ -13,6 +13,7 @@ use std::sync::Arc;
 struct TestHarness {
     _data_dir: tempfile::TempDir,
     media_dir: tempfile::TempDir,
+    core: Arc<LexisCore>,
     server: LoopbackServer,
     agent: ureq::Agent,
 }
@@ -67,7 +68,7 @@ impl TestHarness {
         let core = LexisCore::new(cache.to_string_lossy().into_owned(), store.clone()).unwrap();
         let media = Arc::new(MediaRegistry::new());
         let ctx = Arc::new(AppContext {
-            core,
+            core: core.clone(),
             store,
             media,
             jitless: true,
@@ -87,6 +88,7 @@ impl TestHarness {
         Self {
             _data_dir: data_dir,
             media_dir,
+            core,
             server,
             agent,
         }
@@ -395,6 +397,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     );
 
     // 6. Playback via /api/play -> byte range read -> /api/stop
+    let old = h.post_json("/api/play", json!({ "item_id": movie_id }));
     let play = h.post_json("/api/play", json!({ "item_id": movie_id }));
     let play_url = play["url"].as_str().unwrap().to_string();
     let session_id = play["session_id"].as_str().unwrap().to_string();
@@ -500,6 +503,58 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let play_stats = h.get_json(&format!("/api/play/{session_id}/stats"));
     assert_eq!(play_stats["bytes_read"], json!(32));
 
+    // A delayed stop from before a retry cannot overwrite the current resume point.
+    let stale = h.post_json(
+        "/api/stop",
+        json!({ "session_id": old["session_id"], "file_id": old["file_id"], "position_secs": 450.0, "duration_secs": 6000.0 }),
+    );
+    assert_eq!(stale["stopped"], false);
+    assert_eq!(
+        h.get_json(&format!("/api/detail/{movie_id}"))["detail"]["resume_position_secs"],
+        json!(120.0)
+    );
+
+    for (id, file) in [
+        (&old["session_id"], movie_file_id),
+        (&play["session_id"], -1),
+    ] {
+        let ignored = h.post_json(
+            "/api/watch",
+            json!({ "action": "report", "session_id": id, "file_id": file, "position_secs": 330.0, "duration_secs": 6000.0 }),
+        );
+        assert_eq!(ignored["ok"], false);
+        assert_eq!(
+            h.get_json(&format!("/api/detail/{movie_id}"))["detail"]["resume_position_secs"],
+            json!(120.0)
+        );
+    }
+
+    let wrong_file = h.post_json(
+        "/api/stop",
+        json!({ "session_id": session_id, "file_id": -1, "position_secs": 450.0, "duration_secs": 6000.0 }),
+    );
+    assert_eq!(wrong_file["stopped"], false);
+
+    // A replacement that fails to open leaves the current stream and its scan pause intact.
+    h.agent
+        .post(&h.url("/api/play"))
+        .set("X-Lexis-Token", &h.server.token)
+        .send_json(json!({ "item_id": movie_id, "file_id": -1 }))
+        .unwrap_err()
+        .into_response()
+        .unwrap();
+    let core = h.core.clone();
+    let (ready, start) = std::sync::mpsc::sync_channel(0);
+    let (done, scan) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        ready.send(()).unwrap();
+        let _ = done.send(core.scan_all(false));
+    });
+    start.recv().unwrap();
+    let parked = scan
+        .recv_timeout(std::time::Duration::from_millis(150))
+        .is_err();
+
     // Stop unregisters and closes the stream cleanly, and answers a count past the
     // one the home was read at: a screen holding older data reads it again.
     let home_at = h.get_json("/api/home")["changes"].as_u64().unwrap();
@@ -509,6 +564,13 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     );
     assert_eq!(stop["stopped"], json!(true));
     assert!(stop["ticket"].as_u64().unwrap() > home_at);
+    assert!(
+        parked,
+        "a failed replacement resumed scanning during playback"
+    );
+    scan.recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap()
+        .unwrap();
     let gone_stats = h
         .agent
         .get(&h.url(&format!("/api/play/{session_id}/stats")))
@@ -585,7 +647,7 @@ fn media_registry_replaces_previous_session_so_handles_stay_bounded() {
 
     let sess2 = reg.get_session(&o2.session_id).unwrap();
     assert_eq!(sess2.read_at(0, 64).unwrap(), b"second-stream");
-    assert!(reg.stop(Some(&o2.session_id)));
+    assert!(reg.stop(Some(&o2.session_id), None));
     assert!(sess2.is_closed());
     assert!(!reg.has_active());
 }
@@ -647,7 +709,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     assert!(opened2.is_stitch_source);
     assert_ne!(opened1.url, opened2.url);
 
-    assert!(reg.stop(Some(&opened2.session_id)));
+    assert!(reg.stop(Some(&opened2.session_id), None));
     assert!(!reg.has_active());
 
     reg.detach_stitch_profile();

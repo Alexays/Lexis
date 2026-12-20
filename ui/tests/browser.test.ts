@@ -540,6 +540,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('video')?.src.includes('long.webm') && document.querySelector('video').readyState >= 1`);
     await sleep(300);
     assert.ok((await page.run<number>(`document.querySelector('video').currentTime`)) >= 59, 'from the resume point');
+    const sessionId = new URL(await page.run<string>(`document.querySelector('video').src`)).searchParams.get('session');
     // the film closes on a stop that writes where it was: every position written is past the resume point
     // the controls go first, the film on the next press
     for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) {
@@ -549,6 +550,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!document.querySelector('.scrubber')`);
     await sleep(300);
     const written = posted.slice(before).filter((p) => (p.path === '/api/stop' || p.path === '/api/watch') && (p.body as { position_secs?: number }).position_secs !== undefined);
+    assert.ok(written.some((p) => p.path === '/api/watch'));
+    assert.ok(written.every((p) => (p.body as { session_id?: string }).session_id === sessionId), 'all progress belongs to the retry');
     assert.ok(written.some((p) => p.path === '/api/stop'), JSON.stringify(written));
     assert.ok(written.every((p) => (p.body as { position_secs: number }).position_secs >= 59), JSON.stringify(written));
     await page.close();

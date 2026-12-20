@@ -400,7 +400,7 @@
       return;
     }
     lastReportedWall = now;
-    void api.reportWatch(session.file_id, pos, dur, state).catch(() => {});
+    void api.reportWatch(session.session_id, session.file_id, pos, dur, state).catch(() => {});
   }
 
   function sendStopOnce(): Promise<{ ticket?: number }> {

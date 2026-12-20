@@ -862,6 +862,7 @@ fn handle_stats_interest(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 #[serde(tag = "action", rename_all = "snake_case")]
 enum WatchRequest {
     Report {
+        session_id: Option<String>,
         file_id: i64,
         position_secs: f64,
         duration_secs: f64,
@@ -897,13 +898,24 @@ fn handle_watch(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     let res = match req {
         WatchRequest::Report {
+            session_id,
             file_id,
             position_secs,
             duration_secs,
             state,
-        } => ctx
-            .core
-            .report_playback(file_id, position_secs, duration_secs, state),
+        } => {
+            let _transition = ctx.media.transition.lock();
+            if let Some(id) = session_id
+                && ctx
+                    .media
+                    .get_session(&id)
+                    .is_none_or(|s| s.file_id() != file_id)
+            {
+                return ApiResponse::ok(&json!({ "ok": false }));
+            }
+            ctx.core
+                .report_playback(file_id, position_secs, duration_secs, state)
+        }
         WatchRequest::MarkWatched { title_id, watched } => ctx.core.mark_watched(title_id, watched),
         WatchRequest::MarkEpisodesWatched { file_ids, watched } => {
             ctx.core.mark_episodes_watched(file_ids, watched)
@@ -1414,6 +1426,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Err(resp) => return resp,
     };
 
+    let _transition = ctx.media.transition.lock();
     let (title_id, file_id) = match (req.item_id, req.file_id) {
         (Some(tid), Some(fid)) => (tid, fid),
         (None, Some(fid)) => {
@@ -1474,12 +1487,15 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ctx.core.pause_pass(true);
     ctx.core.pause_artwork(true);
 
+    let failed = |response| {
+        if !ctx.media.has_active() {
+            ctx.core.playback_ended();
+        }
+        response
+    };
     let mut stream = match ctx.core.open_stream_direct(file_id) {
         Ok(s) => s,
-        Err(e) => {
-            ctx.core.playback_ended();
-            return ApiResponse::core_err(e);
-        }
+        Err(e) => return failed(ApiResponse::core_err(e)),
     };
 
     let chapters = chapters::extract_chapters(&mut stream);
@@ -1497,10 +1513,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 
     let opened = match ctx.media.open(title_id, file_id, stream, subtitles) {
         Ok(o) => o,
-        Err(msg) => {
-            ctx.core.playback_ended();
-            return ApiResponse::err(500, "stream_register_failed", msg);
-        }
+        Err(msg) => return failed(ApiResponse::err(500, "stream_register_failed", msg)),
     };
 
     let item = ctx.core.title_item(title_id).ok().flatten();
@@ -1615,12 +1628,16 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    let _transition = ctx.media.transition.lock();
+    let stopped = ctx.media.stop(req.session_id.as_deref(), req.file_id);
+    if !stopped {
+        return ApiResponse::ok(&json!({ "stopped": false, "ticket": ctx.core.taste_ticket() }));
+    }
     if let (Some(fid), Some(pos), Some(dur)) = (req.file_id, req.position_secs, req.duration_secs) {
         let _ = ctx
             .core
             .report_playback(fid, pos, dur, PlaybackState::Stopped);
     }
-    let stopped = ctx.media.stop(req.session_id.as_deref());
     // a film played through kicked the taste: the home it lands on waits for the ticket
     let ticket = ctx.core.playback_ended();
     ApiResponse::ok(&json!({ "stopped": stopped, "ticket": ticket }))

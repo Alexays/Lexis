@@ -264,6 +264,7 @@ export function createApiClient(config: ApiClientConfig) {
       }),
 
     reportWatch: (
+      sessionId: string,
       fileId: number,
       positionSecs: number,
       durationSecs: number,
@@ -271,6 +272,7 @@ export function createApiClient(config: ApiClientConfig) {
     ) =>
       request<{ ok: boolean }>('POST', '/api/watch', {
         action: 'report',
+        session_id: sessionId,
         file_id: fileId,
         position_secs: positionSecs,
         duration_secs: durationSecs,

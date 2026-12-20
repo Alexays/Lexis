@@ -185,13 +185,6 @@ pub struct OpenedPlayback {
     pub subtitles: Vec<SubtitleTrackInfo>,
 }
 
-#[derive(Clone)]
-struct StitchTarget {
-    profile_raw: u64,
-    #[cfg_attr(not(feature = "stitch"), allow(dead_code))]
-    origin: String,
-}
-
 struct ActivePlayback {
     session: Arc<MediaSession>,
     stitch_registration: Option<StitchRegistration>,
@@ -235,13 +228,16 @@ impl ActivePlayback {
 #[derive(Default)]
 struct RegistryState {
     active: Option<ActivePlayback>,
-    stitch: Option<StitchTarget>,
+    stitch: Option<(u64, String)>,
 }
 
 /// Owns at most one active playback session at a time, binding it to the
 /// live Stitch `ProfileHandle` when running inside the native Stitch host.
 #[derive(Default)]
 pub struct MediaRegistry {
+    // HTTP workers serialize session changes and their effects on background work.
+    // Range reads use only state, even while the next file is opening.
+    pub(crate) transition: Mutex<()>,
     state: Mutex<RegistryState>,
 }
 
@@ -253,10 +249,7 @@ impl MediaRegistry {
     /// Binds this registry to a live Stitch profile and UI origin (`http://127.0.0.1:<port>`).
     pub fn attach_stitch_profile(&self, profile_raw: u64, origin: String) {
         let mut state = self.state.lock();
-        state.stitch = Some(StitchTarget {
-            profile_raw,
-            origin,
-        });
+        state.stitch = Some((profile_raw, origin));
     }
 
     /// Detaches from the Stitch profile and tears down any active playback session.
@@ -295,49 +288,40 @@ impl MediaRegistry {
             .map_err(|e| format!("failed to measure media stream: {e}"))?;
         let file_size = session.size();
 
-        let (previous, stitch_target) = {
-            let mut state = self.state.lock();
-            (state.active.take(), state.stitch.clone())
-        };
-        if let Some(previous) = previous {
+        // A profile cannot detach between registering its source and publishing the session.
+        let mut state = self.state.lock();
+        if let Some(previous) = state.active.take() {
             previous.teardown();
         }
 
-        let (url, is_stitch_source, stitch_registration) = match stitch_target {
-            Some(target) => {
-                #[cfg(feature = "stitch")]
-                {
-                    let (source_url, ctx) = register_stitch_media_source(
-                        target.profile_raw,
-                        &target.origin,
-                        &session_id,
-                        Arc::clone(&session),
-                    )?;
-                    let full_url = format!("{source_url}/{session_id}");
-                    (
-                        full_url,
-                        true,
-                        Some(StitchRegistration {
-                            profile_raw: target.profile_raw,
-                            source_url,
-                            ctx,
-                        }),
-                    )
-                }
-                #[cfg(not(feature = "stitch"))]
-                {
-                    let _ = target;
-                    (format!("/api/media/{session_id}"), false, None)
-                }
+        let (url, is_stitch_source, stitch_registration) = match &state.stitch {
+            #[cfg(feature = "stitch")]
+            Some((profile_raw, origin)) => {
+                let (source_url, ctx) = register_stitch_media_source(
+                    *profile_raw,
+                    origin,
+                    &session_id,
+                    Arc::clone(&session),
+                )?;
+                (
+                    format!("{source_url}/{session_id}"),
+                    true,
+                    Some(StitchRegistration {
+                        profile_raw: *profile_raw,
+                        source_url,
+                        ctx,
+                    }),
+                )
             }
-            None => (format!("/api/media/{session_id}"), false, None),
+            _ => (format!("/api/media/{session_id}"), false, None),
         };
 
-        self.state.lock().active = Some(ActivePlayback {
+        state.active = Some(ActivePlayback {
             session,
             stitch_registration,
         });
 
+        drop(state);
         Ok(OpenedPlayback {
             session_id,
             url,
@@ -347,23 +331,17 @@ impl MediaRegistry {
         })
     }
 
-    /// Stops the active session (or only the session matching `session_id` if provided).
-    pub fn stop(&self, session_id: Option<&str>) -> bool {
-        let removed = {
-            let mut state = self.state.lock();
-            let matches = match (state.active.as_ref(), session_id) {
-                (Some(_), None) => true,
-                (Some(active), Some(id)) => active.session.session_id() == id,
-                (None, _) => false,
-            };
-            if matches { state.active.take() } else { None }
+    /// Stop only the playback identified by all supplied fields.
+    pub fn stop(&self, session_id: Option<&str>, file_id: Option<i64>) -> bool {
+        let mut state = self.state.lock();
+        let Some(active) = state.active.take_if(|a| {
+            session_id.is_none_or(|id| a.session.session_id() == id)
+                && file_id.is_none_or(|id| a.session.file_id() == id)
+        }) else {
+            return false;
         };
-        if let Some(active) = removed {
-            active.teardown();
-            true
-        } else {
-            false
-        }
+        active.teardown();
+        true
     }
 
     /// Returns the active session if its opaque `session_id` matches.
