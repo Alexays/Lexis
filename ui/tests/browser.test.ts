@@ -571,6 +571,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const after = Object.entries(served).filter(([k]) => k.startsWith('/api/detail/')).reduce((n, [, v]) => n + v, 0);
     assert.equal(after - before, 2, 'a sweep of five reads its first step and the card it ends on');
     assert.equal(await page.run(`document.querySelector('.hero-title').textContent`), 'Film 015');
+    assert.equal(await page.run(`document.querySelector('.hero-meta').textContent`), 'Drama  ·  Gripping, mind-bending  ·  2000', 'the tones are said in the line');
     await page.press('ArrowDown');
     await sleep(100);
     const lane = await page.run<{ hero: number; heroBottom: number; row: number }>(

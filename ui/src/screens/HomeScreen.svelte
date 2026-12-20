@@ -204,6 +204,8 @@
     [
       shown?.detail.directors[0]?.name,
       shown?.detail.genres[0],
+      // the tones are one fact, said as a list inside the line's own dots
+      shown?.detail.tones.map((t) => translate(lang, `tone.${t}`)).join(', ').replace(/^./, (c) => c.toUpperCase()),
       heroItem?.year,
       shown?.detail.runtime_secs ? formatDuration(shown.detail.runtime_secs, lang) : '',
     ]
