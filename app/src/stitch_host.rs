@@ -138,16 +138,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
 
     let engine = EngineHandle::create(&engine_cfg)
         .map_err(|e| format!("failed to start Stitch engine: {e}"))?;
-    let _ = engine.set_environment(&Environment {
-        dark: true,
-        reduced_motion: false,
-        increased_contrast: false,
-        low_power: jitless,
-        accent_rgba: 0,
-        highlight_rgba: 0,
-        inactive_highlight_rgba: 0,
-        time_zone: "UTC",
-    });
+    let _ = engine.set_environment(&page_environment(jitless));
 
     std::fs::create_dir_all(&cfg.profile_dir)
         .map_err(|e| format!("failed to create Stitch profile directory: {e}"))?;
@@ -252,6 +243,20 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// The pages' environment: dark, and the system time zone a browser gives them.
+fn page_environment(low_power: bool) -> Environment<'static> {
+    Environment {
+        dark: true,
+        reduced_motion: false,
+        increased_contrast: false,
+        low_power,
+        accent_rgba: 0,
+        highlight_rgba: 0,
+        inactive_highlight_rgba: 0,
+        time_zone: "",
+    }
+}
+
 /// Loads or generates the 32-byte key Stitch requires for persistent profile cookie storage.
 fn load_or_create_cookie_key(profile_dir: &Path) -> Result<[u8; 32], String> {
     use std::io::Read;
@@ -273,4 +278,13 @@ fn load_or_create_cookie_key(profile_dir: &Path) -> Result<[u8; 32], String> {
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     }
     Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pages_get_the_system_time_zone() {
+        // Stitch reads `TZ` or /etc/localtime for an empty zone, as a browser does.
+        assert_eq!(super::page_environment(false).time_zone, "");
+    }
 }
