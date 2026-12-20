@@ -34,9 +34,8 @@ pub struct LoopbackServer {
 impl LoopbackServer {
     pub fn start(ctx: Arc<AppContext>, config: ServerConfig) -> Result<Self, String> {
         let addr = format!("127.0.0.1:{}", config.port);
-        let server = Arc::new(
-            Server::http(&addr).map_err(|e| format!("failed to bind {addr}: {e}"))?,
-        );
+        let server =
+            Arc::new(Server::http(&addr).map_err(|e| format!("failed to bind {addr}: {e}"))?);
         let port = server
             .server_addr()
             .to_ip()
@@ -45,9 +44,7 @@ impl LoopbackServer {
         let origin = format!("http://127.0.0.1:{port}");
         let token = random_token_128();
         let shutdown = Arc::new(AtomicBool::new(false));
-        let ui_dir = config
-            .ui_dir
-            .and_then(|p| fs::canonicalize(p).ok());
+        let ui_dir = config.ui_dir.and_then(|p| fs::canonicalize(p).ok());
         let dev_origin = config.dev_origin;
 
         let shared = Arc::new(SharedState {
@@ -392,7 +389,11 @@ fn serve_static(ui_dir: Option<&Path>, path: &str) -> ApiResponse {
         return fallback_status_page();
     }
 
-    ApiResponse::err(404, "asset_not_found", format!("static asset not found: {path}"))
+    ApiResponse::err(
+        404,
+        "asset_not_found",
+        format!("static asset not found: {path}"),
+    )
 }
 
 fn mime_for_path(path: &Path) -> &'static str {

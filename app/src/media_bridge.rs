@@ -629,13 +629,15 @@ pub fn discover_sidecar_subtitles(media_root: &Path, media_file: &Path) -> Vec<S
     found
         .into_iter()
         .enumerate()
-        .map(|(idx, (label, lang, _name, format, path))| SidecarSubtitle {
-            id: format!("sidecar-{idx}"),
-            label,
-            lang,
-            format,
-            path,
-        })
+        .map(
+            |(idx, (label, lang, _name, format, path))| SidecarSubtitle {
+                id: format!("sidecar-{idx}"),
+                label,
+                lang,
+                format,
+                path,
+            },
+        )
         .collect()
 }
 
@@ -1063,7 +1065,8 @@ fn parse_bcp47_tag(tag: &str) -> Option<(String, String)> {
         Some(_) => return None,
         None => (tag, None),
     };
-    if !(2..=3).contains(&primary_raw.len()) || !primary_raw.chars().all(|c| c.is_ascii_alphabetic())
+    if !(2..=3).contains(&primary_raw.len())
+        || !primary_raw.chars().all(|c| c.is_ascii_alphabetic())
     {
         return None;
     }
@@ -1082,7 +1085,10 @@ fn parse_bcp47_tag(tag: &str) -> Option<(String, String)> {
             } else {
                 r.to_ascii_uppercase()
             };
-            Some((format!("{iso2}-{norm_region}"), format!("{name} ({norm_region})")))
+            Some((
+                format!("{iso2}-{norm_region}"),
+                format!("{name} ({norm_region})"),
+            ))
         }
         None => Some((iso2.to_string(), name.to_string())),
     }
@@ -1147,7 +1153,9 @@ mod tests {
         assert!(!vtt.contains('\u{FEFF}'));
         assert!(!vtt.contains('\r'));
         assert!(vtt.contains("00:00:01.250 --> 00:00:04.500\nHello world!\nSecond line.\n\n"));
-        assert!(vtt.contains("01:02:03.500 --> 01:02:05.050 align:center\n<i>Whispered line</i>\n\n"));
+        assert!(
+            vtt.contains("01:02:03.500 --> 01:02:05.050 align:center\n<i>Whispered line</i>\n\n")
+        );
     }
 
     #[test]
@@ -1157,7 +1165,10 @@ mod tests {
                    2\n00:99:00,000 --> 00:00:05,000\nBad minute\n\n\
                    3\n00:00:02,000 --> 00:00:04,000\nValid cue\n";
         let vtt = srt_to_webvtt(srt);
-        assert_eq!(vtt, "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nValid cue\n\n");
+        assert_eq!(
+            vtt,
+            "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\nValid cue\n\n"
+        );
     }
 
     #[test]
@@ -1185,8 +1196,11 @@ mod tests {
         )
         .unwrap();
         // Unrelated sibling must be ignored.
-        fs::write(movies.join("Other Movie.en.srt"), "1\n00:00:01,000 --> 00:00:02,000\nNo\n")
-            .unwrap();
+        fs::write(
+            movies.join("Other Movie.en.srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nNo\n",
+        )
+        .unwrap();
         // Oversized (> 4 MiB) subtitle must be skipped.
         let oversized = vec![b'a'; (MAX_SUBTITLE_BYTES + 16) as usize];
         fs::write(movies.join("Orbit Drift (2024).de.srt"), &oversized).unwrap();
@@ -1219,7 +1233,10 @@ mod tests {
             format: SubtitleFormat::Srt,
             path: movies.join("Orbit Drift (2024).de.srt"),
         };
-        assert_eq!(load_subtitle_vtt(&big_sub), Err(SubtitleLoadError::TooLarge));
+        assert_eq!(
+            load_subtitle_vtt(&big_sub),
+            Err(SubtitleLoadError::TooLarge)
+        );
     }
 
     #[test]

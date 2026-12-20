@@ -332,8 +332,14 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         }),
     );
     let detail_after_watch = h.get_json(&format!("/api/detail/{movie_id}"));
-    assert_eq!(detail_after_watch["detail"]["resume_file_id"], json!(movie_file_id));
-    assert_eq!(detail_after_watch["detail"]["resume_position_secs"], json!(120.0));
+    assert_eq!(
+        detail_after_watch["detail"]["resume_file_id"],
+        json!(movie_file_id)
+    );
+    assert_eq!(
+        detail_after_watch["detail"]["resume_position_secs"],
+        json!(120.0)
+    );
 
     h.post_json(
         "/api/watch",
@@ -412,7 +418,9 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(en_resp.content_type().contains("text/vtt"));
     let en_vtt = en_resp.into_string().unwrap();
     assert!(en_vtt.starts_with("WEBVTT\n\n"));
-    assert!(en_vtt.contains("00:00:01.200 --> 00:00:04.800\nWelcome aboard.\nOrbit check complete."));
+    assert!(
+        en_vtt.contains("00:00:01.200 --> 00:00:04.800\nWelcome aboard.\nOrbit check complete.")
+    );
 
     let fr_resp = h
         .agent
