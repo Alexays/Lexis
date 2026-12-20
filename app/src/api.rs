@@ -308,7 +308,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
     let tonight = ctx.core.tonight(tz).ok().flatten();
     let evening = ctx.core.evening(tz).ok();
     let queue = ctx.core.queue(20).unwrap_or_default();
-    let watchlist = ctx.core.watchlist(30).unwrap_or_default();
     let moods = ctx.core.moods().unwrap_or_default();
     let review = ctx.core.evening_review(tz).unwrap_or_default();
 
@@ -318,7 +317,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "tonight": tonight,
         "evening": evening,
         "queue": queue,
-        "watchlist": watchlist,
         "moods": moods,
         "review": review,
         "library_changed": ctx.core.take_library_changed(),
