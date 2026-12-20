@@ -554,6 +554,33 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('does not save track labels as preferred languages', async () => {
+    const page = await open('player&chapters');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`import('/src/lib/api.ts').then(({ api }) => {
+      window.saved = [];
+      api.patchPrefs = async patch => window.saved.push(patch);
+      Object.defineProperty(document.querySelector('video'), 'audioTracks', { value: [
+        { language: 'eng', label: 'Main', enabled: true },
+        { language: '', label: 'Director commentary', enabled: false },
+        { language: 'fra', label: 'Stereo', enabled: false },
+      ] });
+    })`);
+    await page.press('a');
+    assert.equal(await page.run(`document.querySelector('video').audioTracks[1].enabled`), true);
+    await page.press('a');
+    await page.run(`document.querySelector('video').addTextTrack('subtitles', 'Off screen').mode = 'disabled'`);
+    await page.press('c');
+    assert.equal(await page.run(`document.querySelector('video').textTracks[0].mode`), 'showing');
+    await page.press('c');
+    assert.deepEqual(await page.run('window.saved'), [
+      { preferred_audio_lang: 'fr' },
+      { subtitles_enabled: true, preferred_subtitle_lang: '' },
+      { subtitles_enabled: false, preferred_subtitle_lang: 'off' },
+    ]);
+    await page.close();
+  });
+
   it('opens the player tab under the focus and closes it on the way back to the bar', async () => {
     const page = await open('player&chapters');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);

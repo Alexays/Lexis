@@ -293,36 +293,14 @@
 
     if (!autoAudioApplied && preferredAudioLang && audioTracks.length > 0 && v.audioTracks) {
       const match = matchPreferredTrack(audioTracks, preferredAudioLang);
-      if (match !== -1) {
-        const target = audioTracks[match];
-        for (let i = 0; i < v.audioTracks.length; i++) {
-          v.audioTracks[i].enabled = i === target.index;
-        }
-        autoAudioApplied = true;
-      }
+      if (match !== -1) enableAudio(v.audioTracks, audioTracks[match].index);
     }
 
     if (!autoSubApplied && preferredSubtitleLang && textTracks.length > 0) {
-      if (preferredSubtitleLang === 'off') {
-        for (let i = 0; i < v.textTracks.length; i++) {
-          const tr = v.textTracks[i];
-          if (tr.kind === 'subtitles' || tr.kind === 'captions') {
-            tr.mode = 'disabled';
-          }
-        }
-        autoSubApplied = true;
-      } else {
+      if (preferredSubtitleLang === 'off') enableSubtitle(v.textTracks, null);
+      else {
         const match = matchPreferredTrack(textTracks, preferredSubtitleLang);
-        if (match !== -1) {
-          const target = textTracks[match];
-          for (let i = 0; i < v.textTracks.length; i++) {
-            const tr = v.textTracks[i];
-            if (tr.kind === 'subtitles' || tr.kind === 'captions') {
-              tr.mode = i === target.index ? 'showing' : 'disabled';
-            }
-          }
-          autoSubApplied = true;
-        }
+        if (match !== -1) enableSubtitle(v.textTracks, textTracks[match].index);
       }
     }
   }
@@ -609,17 +587,16 @@
     bumpHud();
   }
 
-  function selectAudio(index: number) {
-    const at = videoEl?.audioTracks;
-    if (!at) return;
+  function enableAudio(tracks: AudioTrackListLike, index: number) {
     autoAudioApplied = true;
-    let chosenLang = '';
-    for (let i = 0; i < at.length; i++) {
-      at[i].enabled = i === index;
-      if (i === index) {
-        chosenLang = normalizeLangCode(at[i].language || at[i].label);
-      }
-    }
+    for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === index;
+  }
+
+  function selectAudio(index: number) {
+    const tracks = videoEl?.audioTracks;
+    if (!tracks?.[index]) return;
+    enableAudio(tracks, index);
+    const chosenLang = normalizeLangCode(tracks[index].language);
     if (chosenLang) {
       void api.patchPrefs({ preferred_audio_lang: chosenLang }).catch(() => {});
     }
@@ -655,27 +632,24 @@
     }
   }
 
-  function selectSubtitle(index: number | null) {
-    const tt = videoEl?.textTracks;
-    if (!tt) return;
+  function enableSubtitle(tracks: TextTrackList, index: number | null) {
     autoSubApplied = true;
-    let chosenLang = 'off';
-    for (let i = 0; i < tt.length; i++) {
-      if (tt[i].kind === 'subtitles' || tt[i].kind === 'captions') {
-        const enable = index === i;
-        tt[i].mode = enable ? 'showing' : 'disabled';
-        if (enable) {
-          chosenLang = normalizeLangCode(tt[i].language || tt[i].label) || tt[i].label;
-          if (subtitleOffset !== 0) {
-            applyCueTimingOffset(tt[i].cues as ArrayLike<CueLike> | null, subtitleOffset, cueOriginals);
-          }
-        }
+    for (let i = 0; i < tracks.length; i++) {
+      const track = tracks[i];
+      if (track.kind === 'subtitles' || track.kind === 'captions') {
+        track.mode = i === index ? 'showing' : 'disabled';
       }
     }
+  }
+
+  function selectSubtitle(index: number | null) {
+    const tracks = videoEl?.textTracks;
+    if (!tracks || (index !== null && !tracks[index])) return;
+    enableSubtitle(tracks, index);
     void api
       .patchPrefs({
-        subtitles_enabled: chosenLang !== 'off',
-        preferred_subtitle_lang: chosenLang,
+        subtitles_enabled: index !== null,
+        preferred_subtitle_lang: index === null ? 'off' : normalizeLangCode(tracks[index].language),
       })
       .catch(() => {});
     syncTracks();
