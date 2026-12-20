@@ -226,3 +226,32 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   window.addEventListener('keydown', onKeyDown);
   return () => window.removeEventListener('keydown', onKeyDown);
 }
+
+/**
+ * A level of the app's stack whose screen is read (its aria-busy turns false) lands the remote on its first item,
+ * or on a Back it gets when it has none, unless the remote is already in it. Watched only until that first read.
+ */
+export function levelBack(level: HTMLElement, { label, onBack }: { label: string; onBack: () => void }) {
+  let back: HTMLButtonElement | null = null;
+  const watch = new MutationObserver(() => {
+    if (level.querySelector('[aria-busy="true"]')) return;
+    watch.disconnect();
+    let first = level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    if (!first) {
+      first = back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'btn level-back';
+      back.textContent = label;
+      back.onclick = onBack;
+      level.append(back);
+    }
+    if (!level.hidden && !level.contains(document.activeElement)) first.focus({ preventScroll: true });
+  });
+  watch.observe(level, { subtree: true, attributeFilter: ['aria-busy'] });
+  return {
+    destroy() {
+      watch.disconnect();
+      back?.remove();
+    },
+  };
+}

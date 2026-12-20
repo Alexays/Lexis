@@ -532,6 +532,8 @@ export interface PlayResponse {
   subtitle: string | null;
   duration_ms: number;
   resume_ms: number;
+  /** Set by the app, not the host: where to start, exactly (0 from the start, a retry where it failed). */
+  start_ms?: number;
   intro: SkipWindow | null;
   recap: SkipWindow | null;
   credits: SkipWindow | null;

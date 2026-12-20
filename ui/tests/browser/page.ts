@@ -1,13 +1,20 @@
 // A screen mounted alone in a real browser, its API answered by the test server.
 import { mount } from 'svelte';
 import '../../src/lib/theme.css';
-import { attachSpatialNavigation } from '../../src/lib/focus.ts';
+import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
 import App from '../../src/App.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
 import PersonScreen from '../../src/screens/PersonScreen.svelte';
 import SearchScreen from '../../src/screens/SearchScreen.svelte';
+
+// a level of the app's stack, as App holds a pushed screen: Back (counted in window.backs) when it has nothing to focus
+function level() {
+  const at = document.body.appendChild(document.createElement('div'));
+  levelBack(at, { label: 'Back', onBack: () => (window as unknown as { backs: number }).backs++ });
+  return at;
+}
 
 // the player and Settings load on demand, as the app loads them, so a test can fail their chunk
 const screen = new URLSearchParams(location.search).get('screen');
@@ -22,13 +29,13 @@ if (screen === 'app') {
   const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
   mount(DetailScreen, { target: document.body, props });
 } else if (screen === 'person') {
-  mount(PersonScreen, { target: document.body, props: { lang: 'en', personId: Number(new URLSearchParams(location.search).get('person') ?? 5), personName: 'Ann Example', onOpenTitle: () => {}, onBack: () => (window as unknown as { backs: number }).backs++ } });
+  mount(PersonScreen, { target: level(), props: { lang: 'en', personId: Number(new URLSearchParams(location.search).get('person') ?? 5), personName: 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
 } else if (screen === 'taste') {
   const { default: TasteScreen } = await import('../../src/screens/TasteScreen.svelte');
-  mount(TasteScreen, { target: document.body, props: { lang: 'en' } });
+  mount(TasteScreen, { target: level(), props: { lang: 'en' } });
 } else if (screen === 'settings') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked
@@ -63,10 +70,12 @@ if (screen === 'app') {
     }),
   };
   const { default: PlayerScreen } = await import('../../src/screens/PlayerScreen.svelte');
-  mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
+  // a retry lands in window.retries, the position asked for
+  const onRetry = (at: number) => (window as unknown as { retries: number[] }).retries.push(at);
+  mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onRetry, onClose: () => {} } });
 }
 // counts the presses that reached the screen's back
-Object.assign(window, { backs: 0, stats: 0, picked: [] });
+Object.assign(window, { backs: 0, stats: 0, picked: [], retries: [] });
 if (screen !== 'app') attachSpatialNavigation({
   onBack: () => {
     (window as unknown as { backs: number }).backs++;

@@ -2,7 +2,7 @@
   import { api } from './lib/api.ts';
   import { loadCatalog, translate } from './lib/i18n.ts';
   import { tick } from 'svelte';
-  import { attachSpatialNavigation } from './lib/focus.ts';
+  import { attachSpatialNavigation, levelBack } from './lib/focus.ts';
   import type {
     BootstrapResponse,
     HomeReason,
@@ -112,7 +112,7 @@
       try {
         await loadSettings();
       } catch {
-        chunkFailed = true;
+        if (selecting === tab) chunkFailed = true;
         return;
       }
       if (selecting !== tab) return;
@@ -160,7 +160,7 @@
 
   // a second press while the first is being answered starts nothing
   let starting = false;
-  async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, fromStart = false) {
+  async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) {
     if (starting) return;
     starting = true;
     playErrorToast = '';
@@ -171,7 +171,7 @@
       chunkFailed = false;
       if (surface) void api.recordLaunch(titleId, surface).catch(() => {});
       const res = await api.play({ titleId, fileId });
-      playSession = fromStart ? { ...res, resume_ms: 0 } : res;
+      playSession = startMs === undefined ? res : { ...res, start_ms: startMs };
     } catch (err) {
       if (PlayerScreen) playErrorToast = err instanceof Error ? err.message : String(err);
       else chunkFailed = true;
@@ -215,7 +215,7 @@
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
     </div>
     {#each stack as { id, route }, i (id)}
-      <div hidden={i !== stack.length - 1}>
+      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: goBack }}>
         {#if route.name === 'home'}
           <HomeScreen
             {lang}
@@ -226,7 +226,7 @@
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
             onOpenTaste={() => pushRoute({ name: 'taste' })}
-            onPlay={(tid, fid) => void startPlayback(tid, fid, { surface: 'surprise' }, true)}
+            onPlay={(tid, fid) => void startPlayback(tid, fid, { surface: 'surprise' }, 0)}
           />
         {:else if route.name === 'movies' || route.name === 'series'}
           <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
@@ -263,7 +263,7 @@
             onOpenPerson={openPerson}
           />
         {:else if route.name === 'person'}
-          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} onBack={goBack} />
+          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} />
         {:else if route.name === 'row'}
           <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
         {/if}
@@ -277,6 +277,7 @@
       session={playSession}
       jitless={bootstrap?.capabilities.jitless ?? false}
       onPlayNext={(tid, fid) => void startPlayback(tid, fid, { surface: 'queue' })}
+      onRetry={(at) => playSession && void startPlayback(playSession.title_id, playSession.file_id, undefined, at)}
       onClose={closePlayer}
     />
   {/if}

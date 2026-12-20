@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -13,7 +12,6 @@
 
   let data = $state<TasteResponse | null>(null);
   let loaded = $state(false);
-  let screen = $state<HTMLElement>();
 
   async function load() {
     try {
@@ -72,14 +70,11 @@
   };
 
   $effect(() => {
-    void load().then(async () => {
-      await tick();
-      screen?.querySelector<HTMLElement>('button')?.focus();
-    });
+    void load();
   });
 </script>
 
-<div class="taste-screen" bind:this={screen}>
+<div class="taste-screen" aria-busy={!loaded}>
   <header class="head">
     <h1 class="t-display">{translate(lang, 'taste.title')}</h1>
     <span class="trailing">{translate(lang, 'taste.head')}</span>
@@ -97,7 +92,7 @@
             <div class="facet-head">
               <h2 class="t-title">{translate(lang, 'taste.ledBy', { title: facet.leader })}</h2>
               {#if moved}<span class="shift" style:color={moved.tone}>{moved.text}</span>{/if}
-              <button type="button" class="btn" onclick={() => contest(facet.leader_id, !facet.muted)}>
+              <button type="button" class="btn btn-fit" onclick={() => contest(facet.leader_id, !facet.muted)}>
                 {translate(lang, facet.muted ? 'taste.unmute' : 'taste.less')}
               </button>
             </div>
@@ -119,7 +114,7 @@
             <span class="what">{translate(lang, eventKeys[ev.kind], { title: ev.title })}</span>
           </div>
         {:else}
-          <p class="avoid">{translate(lang, 'taste.empty')}</p>
+          <p class="quiet">{translate(lang, 'taste.empty')}</p>
         {/each}
       </section>
     </div>
@@ -132,7 +127,7 @@
   /* the two columns (1080 + 104 + 640) are wider than the screen less two gutters: tvOS centres the overflow,
      which leaves 48 points each side */
   .taste-screen {
-    height: 100vh;
+    min-height: 100vh;
     padding: var(--s64) 48px var(--s40);
     display: flex;
     flex-direction: column;
@@ -158,6 +153,7 @@
   .trailing,
   .shift,
   .avoid,
+  .quiet,
   .note,
   .empty {
     color: var(--text-muted);
@@ -198,15 +194,12 @@
   }
 
   /* a plain label in the filled control: no frame of its own under the padding */
-  .facet-head .btn {
-    min-height: 0;
-  }
 
   .bar {
     height: 8px;
     margin-top: var(--s16);
     border-radius: var(--radius-pill);
-    background: rgba(244, 241, 250, 0.1);
+    background: var(--glass-control);
   }
 
   .fill {
@@ -224,6 +217,7 @@
   }
 
   .avoid,
+  .quiet,
   .note,
   .empty {
     margin: 0;

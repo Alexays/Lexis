@@ -114,7 +114,10 @@
 
   .row-headings h2 {
     margin: 0;
+    max-width: 100%;
     white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .row-sub {
@@ -133,14 +136,13 @@
     scrollbar-width: none;
   }
 
-  /* Theme.Poster, and the room Theme.focusInset keeps around it for a lift */
   .poster {
-    --poster-w: 300px;
-    --poster-h: 450px;
+    --poster-w: var(--rail-poster-w);
+    --poster-h: var(--rail-poster-h);
   }
 
   .poster .rail {
-    padding-block: 27px;
+    padding-block: var(--focus-inset);
   }
 
   .rail::-webkit-scrollbar {

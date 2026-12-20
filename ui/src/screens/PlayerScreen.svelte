@@ -47,11 +47,13 @@
     session: PlayResponse;
     jitless: boolean;
     onPlayNext: (titleId: number, fileId: number) => void;
+    /** A new session for the same file, from this position (ms): a failed one may be dead. */
+    onRetry: (atMs: number) => void;
     /** Handed the stop's answer, which says how far the host's changes count went. */
     onClose: (stopped: Promise<{ changes?: number }>) => void;
   }
 
-  let { lang, session, jitless, onPlayNext, onClose }: Props = $props();
+  let { lang, session, jitless, onPlayNext, onRetry, onClose }: Props = $props();
 
   const initialPrefs = loadPlayerPrefs();
 
@@ -453,6 +455,7 @@
   }
 
   function togglePlay() {
+    if (playError) return;
     const v = videoEl;
     if (!v) return;
     if (v.paused) {
@@ -695,8 +698,11 @@
     if (!v) return;
     duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : session.duration_ms / 1000;
     v.playbackRate = playbackSpeed;
-    if (session.resume_ms > 5000 && session.resume_ms / 1000 < duration - 10) {
-      v.currentTime = session.resume_ms / 1000;
+    // a start the app asked for is kept to the millisecond; the host's resume point only when it is worth one
+    const resume = session.resume_ms > 5000 && session.resume_ms / 1000 < duration - 10 ? session.resume_ms : 0;
+    const start = (session.start_ms ?? resume) / 1000;
+    if (start > 0) {
+      v.currentTime = start;
       currentTime = v.currentTime;
     }
     syncTracks();
@@ -806,13 +812,9 @@
     failEl?.querySelector('button')?.focus();
   }
 
+  // the panel stays, the remote on it, until the new session replaces this one
   function retryPlay() {
-    const v = videoEl;
-    if (!v) return;
-    const at = v.currentTime;
-    playError = '';
-    v.load();
-    v.currentTime = at;
+    onRetry(Math.round((videoEl?.currentTime ?? 0) * 1000));
   }
 
   // Up Next countdown runs ONLY during the final 10s when showUpNext is true
@@ -837,6 +839,8 @@
     upNextDismissed = false;
     lastReportedWall = 0;
     detail = null;
+    // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
+    queueMicrotask(() => barEl?.focus());
   });
 
   // the summary and genre the Info tab shows, read the first time it opens
@@ -922,6 +926,19 @@
   $effect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // the failure panel is modal: the arrows and Tab move between its buttons, back leaves, Enter and space are
+      // the focused button's own, and every other key goes nowhere
+      if (failEl) {
+        const move = e.key === 'Tab' ? (e.shiftKey ? 'left' : 'right') : e.key.startsWith('Arrow') ? e.key.slice(5).toLowerCase() : null;
+        if (move) {
+          e.preventDefault();
+          moveSpatialFocus(move as Direction, failEl);
+        } else if (e.key === 'Escape' || e.key === 'Backspace') {
+          e.preventDefault();
+          exitPlayer();
+        }
+        return;
+      }
       switch (e.key) {
         case 'Escape':
         case 'Backspace':
@@ -938,7 +955,7 @@
             void setAsking(null);
           } else if (layer !== 'none') {
             closeLayer();
-          } else if (hudVisible && !playError) {
+          } else if (hudVisible) {
             // as the remote's menu: the controls go first, the film on the next press
             if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
             hideHudTimer = null;
@@ -969,10 +986,6 @@
           e.preventDefault();
           const shown = hudVisible;
           const active = document.activeElement;
-          if (failEl) {
-            moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, failEl);
-            break;
-          }
           if (askEl?.contains(active) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             bumpHud();
             moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', askEl);
@@ -2121,8 +2134,7 @@
     transform: translate(-50%, -50%);
     width: max-content;
     max-width: 1000px;
-    padding: 40px;
-    border-radius: 18px;
+    padding: var(--s40);
     display: flex;
     flex-direction: column;
     gap: var(--s16);

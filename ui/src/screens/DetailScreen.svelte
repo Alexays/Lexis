@@ -13,7 +13,7 @@
     /** The host's changes count a write answered: a title read before it is read again. */
     changes?: number;
     originSurface?: LaunchSurface;
-    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, fromStart?: boolean) => void;
+    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personId: number | undefined, personName: string) => void;
   }
@@ -275,7 +275,7 @@
     const items: MenuItem[] = [];
     if (resuming && startFile !== null) {
       const file = startFile;
-      items.push({ label: translate(lang, 'detail.playFromStart'), run: () => onPlay(id, file, playSurface, true) });
+      items.push({ label: translate(lang, 'detail.playFromStart'), run: () => onPlay(id, file, playSurface, 0) });
     }
     if (d.versions.length > 1 && !upNext) {
       items.push({ label: translate(lang, 'detail.versions') });

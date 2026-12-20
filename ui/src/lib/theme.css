@@ -73,6 +73,10 @@
   --poster-w: 196px;
   --poster-h: 294px;
   --poster-caption-h: 72px;
+  /* Theme.Poster, a rail's card, and Theme.focusInset, the room kept round it for a lift */
+  --rail-poster-w: 300px;
+  --rail-poster-h: 450px;
+  --focus-inset: 27px;
   --landscape-w: 400px;
 
   /* Depth & focus (Theme.Focus / Theme.Depth) */
@@ -301,6 +305,19 @@ img {
 
 .btn-sm {
   padding: 12px 20px;
+}
+
+/* sized by its label alone, as a plain SwiftUI Button */
+.btn-fit {
+  min-height: 0;
+}
+
+/* a stack level read with nothing to focus (focus.ts levelBack): clear of the overscan inset, in a corner no
+   screen writes in */
+.level-back {
+  position: fixed;
+  right: var(--gutter);
+  bottom: var(--pill-top);
 }
 
 .btn:disabled {

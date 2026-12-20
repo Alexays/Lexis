@@ -92,7 +92,9 @@ let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
-// screens whose chunk the server fails (true) or answers late (ms), as after a host update or on a slow link
+// the taste the host answers: nothing yet (slowly), a log longer than a screen, else two tastes
+let tasteCase: 'empty' | 'long' | null = null;
+// screens whose chunk the server fails (true, or after -ms) or answers late (ms), as after a host update or on a slow link
 const chunks: Record<string, true | number> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
@@ -123,9 +125,10 @@ before(async () => {
             const url = new URL(req.url ?? '/', 'http://test');
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             const chunk = chunks[url.pathname];
-            if (chunk === true) {
+            // a negative wait fails after that long
+            if (chunk === true || (typeof chunk === 'number' && chunk < 0)) {
               res.statusCode = 500;
-              return void res.end();
+              return void setTimeout(() => res.end(), chunk === true ? 0 : -chunk);
             }
             if (chunk) return void setTimeout(next, chunk);
             if (url.pathname === '/api/library') return void library(url, res);
@@ -136,7 +139,9 @@ before(async () => {
             }
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
-              const session = { url: queued ? '/tests/browser/chapters.webm' : '/media/none.mkv', session_id: 's', file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
+              // a session of its own per play, its stream named by it, as the host does
+              const id = `s${served[url.pathname]}`;
+              const session = { url: `${queued ? '/tests/browser/chapters.webm' : '/media/none.mkv'}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
               let body = '';
               req.on('data', (c) => (body += c));
@@ -201,6 +206,8 @@ before(async () => {
             }
             // two tastes, one with all a profile can say, and a log of a film finished half a minute ago
             if (url.pathname === '/api/taste') {
+              if (tasteCase === 'empty') return void setTimeout(() => json(res, { profile: { facets: [], avoid: [] }, facets: [], ledger: [] }), 100);
+              const log = tasteCase === 'long' ? 40 : 1;
               const lead = { genres: ['Mystery', 'Drama'], keywords: ['harbours'], directors: ['Ann Example'], decade_from: 2010, decade_to: 2010, tones: ['mind'] };
               return void json(res, {
                 profile: { facets: [{ leader_id: 3, leader: 'Film 003', share: 0.5, ...lead }], avoid: ['Horror'] },
@@ -208,7 +215,7 @@ before(async () => {
                   { leader_id: 3, leader: 'Film 003', weight: 1, muted: false, shift: 0.12 },
                   { leader_id: 4, leader: 'Film 004', weight: 0.25, muted: true, shift: null },
                 ],
-                ledger: [{ at: Math.floor(Date.now() / 1000) - 30, kind: 'finished', title: 'Film 003' }],
+                ledger: Array.from({ length: log }, () => ({ at: Math.floor(Date.now() / 1000) - 30, kind: 'finished', title: 'Film 003' })),
               });
             }
             if (url.pathname === '/api/person/6') return void json(res, { person_id: 6, name: 'Bo Example', acted_in: [], directed: [], wrote: [], scored: [] });
@@ -286,9 +293,10 @@ async function open(screen: string) {
   const until = async (expression: string) => {
     for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
   };
-  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77 };
+  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77, ' ': 32, i: 73, Tab: 9 };
   const press = async (key: string) => {
-    const k = { key, code: key, windowsVirtualKeyCode: codes[key] };
+    // a space carries its text, which is what activates a focused button
+    const k = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key], ...(key === ' ' && { text: ' ' }) };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
@@ -305,7 +313,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
   afterEach(() => {
     queued = moody = longName = false;
-    tonight = null;
+    tonight = tasteCase = null;
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
 
@@ -333,11 +341,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(head, { name: 108, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
     const rails = await page.run(`[...document.querySelectorAll('.row-band')].map((r) => r.querySelector('h2').textContent + ' ' + r.querySelectorAll('.card').length)`);
     assert.deepEqual(rails, ['Directing  ·  5 5', 'Writing 2']);
-    // the library's poster, its name on the placeholder, its caption shown under the remote alone
+    // the library's poster, its name on the placeholder, its caption shown under the remote alone; the remote
+    // lands on the first one, as tvOS's default focus
     const card = `document.querySelector('.row-band .card')`;
-    const look = `[...(({ width, height }) => [width, height])(${card}.querySelector('.frame').getBoundingClientRect()), getComputedStyle(${card}.querySelector('.caption')).opacity, ${card}.querySelector('.fallback').textContent.includes('Film 010')]`;
+    assert.equal(await page.run(`document.activeElement === ${card}`), true, 'the remote on the first card');
+    const rest = `document.querySelectorAll('.row-band .card')[1]`;
+    const look = `[...(({ width, height }) => [width, height])(${rest}.querySelector('.frame').getBoundingClientRect()), getComputedStyle(${rest}.querySelector('.caption')).opacity, ${rest}.querySelector('.fallback').textContent.includes('Film 011')]`;
     assert.deepEqual(await page.run(look), [300, 450, '0', true]);
-    await page.run(`${card}.focus()`);
     await sleep(400);
     assert.equal(await page.run(`getComputedStyle(${card}.querySelector('.caption')).opacity`), '1');
     await page.close();
@@ -411,10 +421,44 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowRight');
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
     await page.press('ArrowLeft');
-    await page.run(`document.querySelector('video').addEventListener('loadstart', () => (window.retried = true))`);
-    await page.run(`document.activeElement.click()`);
-    await page.until(`window.retried === true`);
-    assert.equal(await page.run(`window.retried === true`), true, 'Try Again loads the film again');
+    // the panel is modal: the player's keys, Tab and a click on the picture go nowhere
+    for (const key of ['i', 'm']) {
+      await page.press(key);
+      assert.equal(await page.run(`document.activeElement.textContent.trim() + '/' + !!document.querySelector('.band')`), 'Try Again/false', `${key} stays in the panel`);
+    }
+    await page.press('Tab');
+    await page.press('Tab');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back', 'Tab moves between the buttons, and no further');
+    await page.press('ArrowLeft');
+    await page.run(`document.querySelector('video').click()`);
+    assert.ok(await page.run(`!!document.querySelector('.failure')`), 'a click on the picture keeps the panel');
+    await page.press(' ');
+    await sleep(100);
+    assert.deepEqual(await page.run(`window.retries`), [0], 'space presses Try Again, from where the film failed');
+    await page.close();
+  });
+
+  it('tries a failed film again in a new session, from where it failed, the remote on the bar', async () => {
+    queued = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    await page.until(`!!${play}`);
+    const plays = served['/api/play'] ?? 0;
+    await page.run(`${play}.focus(); ${play}.click()`);
+    await page.until(`document.querySelector('video')?.readyState >= 1`);
+    // the stream drops two seconds in
+    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 2; v.dispatchEvent(new Event('error')); })()`);
+    await page.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
+    await page.press(' ');
+    await page.press(' ');
+    await page.until(`document.querySelector('video')?.src.includes('session=s${plays + 2}') && document.querySelector('video').readyState >= 1`);
+    await sleep(400);
+    assert.equal(served['/api/play'], plays + 2, 'one new session for the retry');
+    assert.ok(Math.abs((await page.run<number>(`document.querySelector('video').currentTime`)) - 2) < 0.5, 'from where it failed');
+    assert.equal(await page.run(`!!document.querySelector('.failure')`), false);
+    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote is on the bar');
     await page.close();
   });
 
@@ -906,10 +950,66 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('offers Back on a person with nothing in the library, the remote on it', async () => {
     const page = await open('person&person=6');
-    await page.until(`!!document.querySelector('.person-head button')`);
+    await page.until(`document.activeElement?.classList.contains('level-back')`);
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
     await page.run(`document.activeElement.click()`);
     assert.equal(await page.run(`window.backs`), 1);
+    await page.close();
+  });
+
+  it('offers Back on a screen left with nothing to focus once read, and only then', async () => {
+    tasteCase = 'empty';
+    const page = await open('taste');
+    await sleep(50);
+    assert.equal(await page.run(`!!document.querySelector('.level-back')`), false, 'nothing while it is read');
+    await page.until(`document.activeElement?.classList.contains('level-back')`);
+    const box = await page.run<[number, string]>(`[document.activeElement.getBoundingClientRect().top, getComputedStyle(document.activeElement).bottom]`);
+    assert.ok(box[0] >= 60 && box[1] === '60px', `on the screen, clear of the overscan inset (${box})`);
+    await page.close();
+    tasteCase = null;
+    const full = await open('taste');
+    await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
+    assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
+    await full.close();
+  });
+
+  it('keeps the note and the run-out under a log longer than the screen', async () => {
+    tasteCase = 'long';
+    const page = await open('taste');
+    await page.until(`document.querySelectorAll('.entry').length === 40`);
+    const [ledger, note, screen] = await page.run<number[]>(`['.ledger', '.note', '.taste-screen'].map((s, i) => { const r = document.querySelector(s).getBoundingClientRect(); return i === 1 ? r.top : r.bottom; })`);
+    assert.ok(note >= ledger, `note ${note} under the log ${ledger}`);
+    assert.ok(screen >= ledger + 40, `the screen holds the log and its run-out (${screen}, log ${ledger})`);
+    await page.close();
+  });
+
+  it('draws the screens from the theme tokens, and cuts a long row title with an ellipsis', async () => {
+    const page = await open('taste');
+    await page.until(`document.querySelectorAll('.facet').length === 2`);
+    const taste = await page.run<string[]>(`[getComputedStyle(document.querySelector('.facet .bar')).backgroundColor, getComputedStyle(document.body).getPropertyValue('--glass-control').trim()]`);
+    assert.equal(taste[0].replace(/ /g, ''), taste[1].replace(/ /g, ''), 'the bar track is the control glass');
+    await page.close();
+    const player = await open('player');
+    await player.until(`!!document.querySelector('.failure')`);
+    const failure = await player.run(`(() => { const s = getComputedStyle(document.querySelector('.failure')); return s.borderRadius + ' ' + s.paddingTop; })()`);
+    assert.equal(failure, '16px 40px', 'the panel radius and the rhythm');
+    await player.close();
+    const person = await open('person');
+    await person.until(`!!document.querySelector('.row-band h2')`);
+    const title = await person.run(`(() => { const s = getComputedStyle(document.querySelector('.row-band h2')); return s.overflow + ' ' + s.textOverflow; })()`);
+    assert.equal(title, 'hidden ellipsis');
+    await person.close();
+  });
+
+  it('says nothing of a Settings that failed after another tab was pressed', async () => {
+    chunks['/src/screens/SettingsScreen.svelte'] = -400;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`document.querySelector('.bar [aria-label="Settings"]').click()`);
+    await sleep(50);
+    await page.run(`document.querySelector('.bar .tab:not([aria-label])').click()`);
+    await sleep(700);
+    assert.equal(await page.run(`!!document.querySelector('.toast')`), false);
     await page.close();
   });
 

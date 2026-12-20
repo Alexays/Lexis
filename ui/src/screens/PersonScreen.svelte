@@ -9,10 +9,9 @@
     personId?: number;
     personName: string;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
-    onBack: () => void;
   }
 
-  let { lang, personId, personName, onOpenTitle, onBack }: Props = $props();
+  let { lang, personId, personName, onOpenTitle }: Props = $props();
 
   let person = $state<PersonDetail | null>(null);
   let loading = $state(true);
@@ -72,7 +71,7 @@
   });
 </script>
 
-<div class="person-screen">
+<div class="person-screen" aria-busy={loading}>
   <header class="person-head">
     <span class="disc">
       <span class="initials">{name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
@@ -89,11 +88,6 @@
         <p class="count t-tabular">
           {total > 0 ? translate(lang, 'person.inLibrary', { count: total }) : translate(lang, 'person.nothingHere')}
         </p>
-        {#if total === 0}
-          <!-- the page has no rail to land on: the remote needs somewhere -->
-          <!-- svelte-ignore a11y_autofocus -->
-          <button type="button" class="btn back" autofocus onclick={onBack}>{translate(lang, 'common.back')}</button>
-        {/if}
       {/if}
     </div>
   </header>
@@ -164,9 +158,5 @@
 
   .count {
     color: var(--text-secondary);
-  }
-
-  .back {
-    margin-top: var(--s24);
   }
 </style>
