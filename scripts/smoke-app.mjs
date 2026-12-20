@@ -1,13 +1,16 @@
-// Launches a built Lexis.app on made-up media, waits for the home screen's first card, checks the
-// menu's Settings route and that the session token stays out of the page, samples the idle cost of
-// the app and its helpers, then quits it. A work dir with data from a run before is a warm launch.
-// Usage: node scripts/smoke-app.mjs <Lexis.app> <work dir> [idle seconds]
+// Launches a built Lexis.app on made-up media, waits for the home screen's first card, counts the
+// viewports the page was laid out at, checks the menu's Settings route and the session, samples the
+// idle cost of the app and its helpers, then quits it. A work dir with data from a run before is a
+// warm launch; --fullscreen opens it full screen, as a first run does.
+// Usage: node scripts/smoke-app.mjs [--fullscreen] <Lexis.app> <work dir> [idle seconds]
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const [app, work, idleArg] = process.argv.slice(2);
-if (!app || !work) throw new Error('usage: node scripts/smoke-app.mjs <Lexis.app> <work dir> [idle seconds]');
+const args = process.argv.slice(2);
+const fullscreen = args[0] === '--fullscreen';
+const [app, work, idleArg] = args.slice(fullscreen ? 1 : 0);
+if (!app || !work) throw new Error('usage: node scripts/smoke-app.mjs [--fullscreen] <Lexis.app> <work dir> [idle seconds]');
 const idleSeconds = Number(idleArg ?? 10);
 const data = resolve(work, 'data');
 const media = resolve(work, 'media');
@@ -21,9 +24,13 @@ if (!warm) {
     for (const file of files) writeFileSync(join(media, dir, file), Buffer.alloc(4096));
   }
   mkdirSync(data, { recursive: true });
-  // windowed, so a run never takes the screen full screen
-  writeFileSync(join(data, 'store.json'), JSON.stringify({ 'lexis.windowed': '01' }));
 }
+const store = join(data, 'store.json');
+const stored = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {};
+// windowed unless asked, so a run never takes the screen full screen
+if (fullscreen) delete stored['lexis.windowed'];
+else stored['lexis.windowed'] = '01';
+writeFileSync(store, JSON.stringify(stored));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const started = performance.now();
@@ -73,12 +80,20 @@ ws.addEventListener('message', (e) => {
   pending.get(m.id)?.(m);
   pending.delete(m.id);
 });
-const evaluate = (expression) =>
+const send = (method, params) =>
   new Promise((r) => {
     const i = ++id;
-    pending.set(i, (m) => r(m.result?.result?.value));
-    ws.send(JSON.stringify({ id: i, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+    pending.set(i, r);
+    ws.send(JSON.stringify({ id: i, method, params }));
   });
+const evaluate = (expression) =>
+  send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }).then((m) => m.result?.result?.value);
+// every viewport the launch's document is laid out at: one when the window's size is final at once
+await send('Page.addScriptToEvaluateOnNewDocument', {
+  source:
+    "window.__viewports = [innerWidth + 'x' + innerHeight];" +
+    "addEventListener('resize', () => __viewports.push(innerWidth + 'x' + innerHeight));",
+});
 
 let firstCard = null;
 while (performance.now() - started < 30_000) {
@@ -90,22 +105,37 @@ while (performance.now() - started < 30_000) {
 }
 if (firstCard === null) fail('no card on the home screen in 30 s');
 
+const viewports = await evaluate('globalThis.__viewports ?? null');
+if (viewports === null) fail('DevTools came after the launch document: its viewports are unknown');
+if (new Set(viewports).size > 1) fail(`the launch laid the page out at ${viewports.join(', ')}`);
 const page = await evaluate(
-  "JSON.stringify({ search: location.search, cookie: document.cookie, url: location.href })",
+  "JSON.stringify({ url: location.href, entry: performance.getEntriesByType('navigation')[0]?.name ?? '', origin: location.origin })",
 ).then(JSON.parse);
-if (page.search.includes('token') || page.cookie.includes('lexis')) fail(`the token shows in the page: ${JSON.stringify(page)}`);
+if (page.url.includes('token') || page.entry.includes('token')) fail(`the token shows in the page: ${JSON.stringify(page)}`);
+// the session is the page's cookie: the API answers the page, and nobody without it
+const own = await evaluate("fetch('/api/bootstrap').then((r) => r.status)");
+const stranger = (await fetch(`${page.origin}/api/bootstrap`)).status;
+if (own !== 200 || stranger !== 401) fail(`the API answered the page ${own} and a request without its cookie ${stranger}`);
 
+const settingsOpen = async () => {
+  for (let i = 0; i < 500; i++) {
+    const tab = await evaluate(
+      "location.hash === '' && (document.querySelector('nav [aria-current=\"page\"]')?.getAttribute('aria-label') ?? '')",
+    );
+    if (typeof tab === 'string' && /settings|r.glages/i.test(tab)) return true;
+    await sleep(10);
+  }
+  return false;
+};
+const home = () => evaluate("document.querySelectorAll('nav button.tab')[1]?.click()");
+// the menu's Settings: a move to #settings, then a load on it (asked during the launch, a reload)
 await evaluate("location.hash = 'settings'");
-let settings = false;
-for (let i = 0; i < 200 && !settings; i++) {
-  await sleep(10);
-  settings = await evaluate(
-    "location.hash === '' && (document.querySelector('nav [aria-current=\"page\"]')?.getAttribute('aria-label') ?? '')",
-  ).then((tab) => typeof tab === 'string' && /settings|r.glages/i.test(tab));
-}
-if (!settings) fail('#settings did not open Settings');
-// back to the home screen, the second tab
-await evaluate("document.querySelectorAll('nav button.tab')[1]?.click()");
+if (!(await settingsOpen())) fail('a move to #settings did not open Settings');
+await home();
+await evaluate("history.replaceState(null, '', '/#settings'); setTimeout(() => location.reload())");
+await sleep(100);
+if (!(await settingsOpen())) fail('a load on #settings did not open Settings');
+await home();
 ws.close();
 
 // idle: the app and every helper it started, over the last idleSeconds
@@ -141,5 +171,5 @@ const left = helpers.filter((pid) => {
   }
 });
 for (const pid of left) process.kill(pid, 'SIGKILL');
-console.log(JSON.stringify({ launch: warm ? 'warm' : 'cold', first_card_ms: Math.round(firstCard), ...idle, left_running: left.length }));
+console.log(JSON.stringify({ launch: warm ? 'warm' : 'cold', fullscreen, first_card_ms: Math.round(firstCard), viewports, ...idle, left_running: left.length }));
 process.exit(left.length === 0 ? 0 : 1);
