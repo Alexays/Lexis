@@ -732,6 +732,8 @@ mod tests {
 
         let server = library();
         let media = media_dir();
+        let movies_dir = media.path().join("Movies");
+        filetime::set_file_mtime(&movies_dir, filetime::FileTime::from_unix_time(1000, 0)).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let store = Arc::new(MemStore::default());
         let core =
@@ -778,6 +780,7 @@ mod tests {
 
         // a rescan of both sources rewrites every row and drops none: the
         // shared title must not lose one of its two files
+        filetime::set_file_mtime(&movies_dir, filetime::FileTime::from_unix_time(1001, 0)).unwrap();
         let again = core.scan_all(false).unwrap();
         assert_eq!(again.files_removed, 0);
         assert_eq!(again.files_upserted, 4);
