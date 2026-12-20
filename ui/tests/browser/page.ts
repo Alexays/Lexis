@@ -39,6 +39,9 @@ if (screen === 'app') {
 } else if (screen === 'taste') {
   const { default: TasteScreen } = await import('../../src/screens/TasteScreen.svelte');
   mount(TasteScreen, { target: level(), props: { lang: 'en', onChanges: () => {} } });
+} else if (screen === 'stats') {
+  const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
+  mount(StatsScreen, { target: level(), props: { lang: 'en' } });
 } else if (screen === 'settings') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked

@@ -81,9 +81,9 @@
 </script>
 
 <div class="taste-screen" use:screenRead={!loaded}>
-  <header class="head">
+  <header class="section-head">
     <h1 class="t-display">{translate(lang, 'taste.title')}</h1>
-    <span class="trailing">{translate(lang, 'taste.head')}</span>
+    <span>{translate(lang, 'taste.head')}</span>
   </header>
 
   {#if loaded && (data?.facets.length ?? 0) === 0}
@@ -139,24 +139,6 @@
     flex-direction: column;
   }
 
-  /* the taller line box SwiftUI gives the display face, then the rule under the head */
-  .head {
-    padding: 10px 0 var(--s16);
-    border-bottom: 1px solid var(--hairline);
-    display: flex;
-    align-items: last baseline;
-    justify-content: space-between;
-    gap: var(--s24);
-  }
-
-  .head h1 {
-    margin: 0;
-    padding-bottom: 11px;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .trailing,
   .shift,
   .avoid,
   .quiet,
@@ -165,7 +147,6 @@
     color: var(--text-muted);
   }
 
-  .trailing,
   .shift {
     white-space: nowrap;
   }

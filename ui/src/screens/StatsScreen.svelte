@@ -1,9 +1,9 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
-  import { formatDuration } from '../lib/format.ts';
+  import { formatTimecode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { Lang, RecoStats } from '../lib/types.ts';
+  import type { Lang, RecoStats, SurfaceStat } from '../lib/types.ts';
 
   interface Props {
     lang: Lang;
@@ -11,246 +11,149 @@
 
   let { lang }: Props = $props();
 
-  let days = $state<number>(30);
-  let stats = $state<RecoStats | null>(null);
-  let loading = $state(true);
+  const DAYS = [7, 30, 90];
 
-  async function loadStats(windowDays: number) {
-    loading = true;
-    try {
-      stats = await api.stats(windowDays);
-    } catch {
-      stats = null;
-    } finally {
-      loading = false;
-    }
-  }
+  let windows = $state.raw<RecoStats[] | null>(null);
+  let encoder = $state('');
+  let loaded = $state(false);
 
   $effect(() => {
-    void loadStats(days);
+    void (async () => {
+      const [stats, sources] = await Promise.all([
+        Promise.all(DAYS.map((d) => api.stats(d))).catch(() => null),
+        api.sources().catch(() => null),
+      ]);
+      windows = stats;
+      encoder = sources?.encoder ?? '';
+      loaded = true;
+    })();
   });
 
-  let finishRate = $derived(
-    stats && stats.launches > 0 ? Math.round((stats.finished / stats.launches) * 100) : 0,
-  );
-  let trioRate = $derived(
-    stats && stats.trio_evenings > 0
-      ? Math.round((stats.trio_accepted / stats.trio_evenings) * 100)
-      : 0,
-  );
+  // the longest window holds every surface the shorter ones do; a home row is named by the kind of its reason
+  let surfaces = $derived(windows?.[DAYS.length - 1].surfaces ?? []);
+  const name = (row: SurfaceStat) => {
+    const surface = translate(lang, `stats.surface.${row.surface}`);
+    return row.detail ? `${surface}, ${translate(lang, `stats.reason.${row.detail}`)}` : surface;
+  };
+
+  // the other encoder, and the pass that re-embeds the library with it
+  async function switchEncoder() {
+    const next = encoder === 'base' ? 'small' : 'base';
+    try {
+      encoder = (await api.downloadEmbeddings(next)).encoder;
+    } catch {
+      // the switch was refused: the encoder in use stays shown
+    }
+  }
 </script>
 
-<div class="stats-screen" use:screenRead={loading}>
-  <header class="head">
-    <div>
-      <span class="t-label">{translate(lang, 'stats.head')}</span>
-      <h1 class="t-title">{translate(lang, 'stats.title')}</h1>
-    </div>
+{#snippet line(label: string, cells: string[], head = false)}
+  <div role="row" class={['line', head && 'head']} tabindex={head ? undefined : 0}>
+    <span role="rowheader">{label}</span>
+    {#each cells as cell, i (i)}<span role={head ? 'columnheader' : 'cell'} class="t-tabular">{cell}</span>{/each}
+  </div>
+{/snippet}
 
-    <div class="window-tabs">
-      {#each [7, 30, 90] as d (d)}
-        <button
-          type="button"
-          class="chip t-tabular"
-          class:active={days === d}
-          onclick={() => (days = d)}
-        >
-          {translate(lang, 'stats.days', { n: d })}
-        </button>
-      {/each}
-    </div>
+<div class="stats-screen" use:screenRead={!loaded}>
+  <header class="section-head">
+    <h1 class="t-display">{translate(lang, 'stats.title')}</h1>
+    <span>{translate(lang, 'stats.head')}</span>
   </header>
 
-  {#if loading}
-    <p class="t-label">{translate(lang, 'common.loading')}</p>
-  {:else if !stats || (stats.launches === 0 && stats.trio_evenings === 0)}
-    <div class="empty glass-panel">
-      <p>{translate(lang, 'stats.noData')}</p>
-    </div>
-  {:else}
-    <div class="kpi-grid">
-      <div class="kpi glass-panel">
-        <span class="t-label">{translate(lang, 'stats.launches')}</span>
-        <strong class="kpi-val t-tabular">{stats.launches}</strong>
-      </div>
-
-      <div class="kpi glass-panel">
-        <span class="t-label">{translate(lang, 'stats.finished')}</span>
-        <strong class="kpi-val t-tabular">
-          {stats.finished}
-          <span class="kpi-sub">({finishRate}%)</span>
-        </strong>
-      </div>
-
-      <div class="kpi glass-panel">
-        <span class="t-label">{translate(lang, 'stats.trio')}</span>
-        <strong class="kpi-val t-tabular">
-          {stats.trio_accepted}/{stats.trio_evenings}
-          {#if stats.trio_evenings > 0}
-            <span class="kpi-sub">({trioRate}%)</span>
-          {/if}
-        </strong>
-      </div>
-
-      <div class="kpi glass-panel">
-        <span class="t-label">{translate(lang, 'stats.decision')}</span>
-        <strong class="kpi-val t-tabular">
-          {stats.median_decision_secs != null
-            ? formatDuration(stats.median_decision_secs, lang)
-            : '-'}
-        </strong>
-      </div>
-
-      <div class="kpi glass-panel">
-        <span class="t-label">{translate(lang, 'stats.deferrals')}</span>
-        <strong class="kpi-val t-tabular">{stats.deferrals_per_evening.toFixed(1)}</strong>
-      </div>
+  {#if windows}
+    <div class="table" role="table" aria-label={translate(lang, 'stats.title')}>
+      {@render line('', DAYS.map((n) => translate(lang, 'stats.days', { n })), true)}
+      {@render line(translate(lang, 'stats.launches'), windows.map((w) => String(w.launches)))}
+      {@render line(translate(lang, 'stats.finished'), windows.map((w) => `${w.finished} / ${w.launches}`))}
+      {@render line(translate(lang, 'stats.trio'), windows.map((w) => `${w.trio_accepted} / ${w.trio_evenings}`))}
+      {@render line(
+        translate(lang, 'stats.decision'),
+        windows.map((w) => (w.median_decision_secs == null ? '-' : formatTimecode(w.median_decision_secs))),
+      )}
+      {@render line(
+        translate(lang, 'stats.deferrals'),
+        windows.map((w) => w.deferrals_per_evening.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })),
+      )}
+      {#if surfaces.length > 0}
+        {@render line(translate(lang, 'stats.bySurface'), DAYS.map(() => ''), true)}
+      {/if}
+      {#each surfaces as row (`${row.surface}-${row.detail}`)}
+        {@render line(
+          name(row),
+          windows.map((w) => {
+            const found = w.surfaces.find((s) => s.surface === row.surface && s.detail === row.detail);
+            return `${found?.finished ?? 0} / ${found?.launched ?? 0}`;
+          }),
+        )}
+      {/each}
     </div>
 
-    {#if stats.surfaces.length > 0}
-      <section class="surfaces">
-        <h2 class="t-label">{translate(lang, 'stats.bySurface')}</h2>
-        <div class="surface-list glass-panel">
-          {#each stats.surfaces as s (`${s.surface}-${s.detail}`)}
-            {@const pct = s.launched > 0 ? Math.round((s.finished / s.launched) * 100) : 0}
-            <div class="surface-row">
-              <div class="surface-name">
-                <strong>{s.surface}</strong>
-                {#if s.detail}
-                  <span class="detail">{s.detail}</span>
-                {/if}
-              </div>
-              <div class="surface-bar">
-                <div class="surface-fill" style:width={`${Math.max(4, pct)}%`}></div>
-              </div>
-              <span class="surface-num t-tabular">
-                {s.finished} / {s.launched}
-              </span>
-            </div>
-          {/each}
-        </div>
-      </section>
+    {#if encoder}
+      <button type="button" class="btn encoder" onclick={switchEncoder}>
+        <span>{translate(lang, 'stats.encoder')}</span>
+        <span>{translate(lang, `stats.encoder.${encoder}`)}</span>
+      </button>
+      <p class="note">{translate(lang, 'stats.encoder.note')}</p>
     {/if}
   {/if}
 </div>
 
 <style>
   .stats-screen {
-    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) var(--s64);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s24);
-    max-width: 1080px;
+    padding: var(--s64) var(--gutter);
   }
 
-  .head {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--s16);
+  .table {
+    padding-top: var(--s40);
   }
 
-  .head h1 {
-    margin: 4px 0 0;
-  }
-
-  .window-tabs {
-    display: flex;
-    gap: 8px;
-  }
-
-  .kpi-grid {
+  /* SwiftUI's line boxes for the body and label faces, the rule drawn over the line's last point */
+  .line {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-    gap: var(--s16);
+    grid-template-columns: 1fr repeat(3, 260px);
+    padding: var(--s16);
+    font-size: var(--type-body);
+    line-height: 35px;
+    color: var(--text);
+    border-radius: var(--radius-card);
+    box-shadow: inset 0 -1px 0 var(--glass-rule);
+    outline: none;
+    white-space: nowrap;
   }
 
-  .kpi {
-    padding: 18px 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .kpi-val {
-    font-family: var(--font-display);
-    font-size: 30px;
-    font-weight: 700;
-    color: var(--white);
-    line-height: 1.1;
-  }
-
-  .kpi-sub {
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--accent);
-    margin-left: 4px;
-  }
-
-  .surfaces {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .surfaces h2 {
-    margin: 0;
-  }
-
-  .surface-list {
-    overflow: hidden;
-  }
-
-  .surface-row {
-    display: grid;
-    grid-template-columns: minmax(180px, 1.3fr) 1fr auto;
-    align-items: center;
-    gap: 16px;
-    padding: 13px 18px;
-    border-bottom: 1px solid var(--glass-rule);
-    font-size: 14px;
-  }
-
-  .surface-row:last-child {
-    border-bottom: none;
-  }
-
-  .surface-name {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .detail {
-    font-size: 12.5px;
-    color: var(--text-muted);
-  }
-
-  .surface-bar {
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: var(--glass-control);
-    overflow: hidden;
-  }
-
-  .surface-fill {
-    height: 100%;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-  }
-
-  .surface-num {
-    font-size: 13px;
-    color: var(--text-secondary);
-    min-width: 58px;
+  .line > span + span {
     text-align: right;
   }
 
-  .empty {
-    padding: var(--s40);
-    text-align: center;
-    color: var(--text-secondary);
+  .line:is(:focus-visible, :hover) {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .head {
+    font-size: var(--type-label);
+    font-weight: 600;
+    line-height: 24px;
+    color: var(--text-muted);
+  }
+
+  .line + .head {
+    margin-top: var(--s40);
+  }
+
+  .encoder {
+    width: 100%;
+    margin-top: var(--s40);
+    justify-content: space-between;
+    font-size: var(--type-body);
+  }
+
+  .note {
+    margin: var(--s16) 0 0;
+    color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
   }
 </style>

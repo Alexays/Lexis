@@ -199,6 +199,29 @@ img {
   font-variant-numeric: tabular-nums;
 }
 
+/* SectionHead: the display title in the taller line box SwiftUI gives it, a caption on its last baseline at the
+   right, the rule under them */
+.section-head {
+  padding: 10px 0 var(--s16);
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: last baseline;
+  justify-content: space-between;
+  gap: var(--s24);
+}
+
+.section-head h1 {
+  margin: 0;
+  padding-bottom: 11px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.section-head span {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 /* Glass surfaces */
 .glass-panel {
   background: var(--glass-panel);

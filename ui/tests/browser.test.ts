@@ -76,7 +76,7 @@ const sources = {
   pass_progress: { total: 0, described: 0, linked: 0, embedded: 0 },
   pass_run: { phase: 'done' },
   has_tmdb_key: false,
-  encoder: '',
+  encoder: 'small',
   queued_writes: 0,
 };
 
@@ -170,6 +170,20 @@ before(async () => {
               });
             }
             if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, ticket: ++hostChanges });
+            // a window's launches are its days; a home row of the saga is in the longest window alone
+            if (url.pathname === '/api/stats') {
+              const d = Number(url.searchParams.get('days'));
+              const surfaces = d === 90 ? [{ surface: 'row', detail: 'saga', launched: 3, finished: 2 }] : [];
+              return void json(res, { launches: d, finished: d - 1, surfaces, trio_evenings: 2, trio_accepted: 1, median_decision_secs: d === 7 ? null : 75, deferrals_per_evening: 0.5 });
+            }
+            if (url.pathname === '/api/embeddings/download') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                json(res, { encoder: JSON.parse(body).model });
+              });
+            }
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
             if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
               const rail = url.searchParams.get('rail') ?? '';
@@ -318,15 +332,18 @@ async function open(screen: string) {
   };
   const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77, ' ': 32, i: 73, Tab: 9 };
   const press = async (key: string) => {
-    // a space carries its text, which is what activates a focused button
-    const k = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key], ...(key === ' ' && { text: ' ' }) };
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
+    // Chrome activates a focused button on the character sent with Enter or Space.
+    const k = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key] };
+    const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k, text });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
   const close = async () => {
     ws.close();
     await fetch(`http://${devtools}/json/close/${tab.id}`);
   };
+  // The first import compiles the fixture and its dependencies. Start focus deadlines once it is mounted.
+  await until(`location.pathname === '/test.html' && document.body && import('/tests/browser/page.ts').then(() => true)`);
   return { run, until, press, close };
 }
 
@@ -1212,6 +1229,34 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('reads the proposals as one table of the three windows, the remote down its lines, the encoder switched under it', async () => {
+    const page = await open('stats');
+    await page.until(`document.querySelectorAll('.stats-screen .line').length === 8`);
+    const text = await page.run<string[][]>(`[...document.querySelectorAll('.stats-screen .line')].map((l) => [...l.children].map((c) => c.textContent.trim()))`);
+    assert.deepEqual(text, [
+      ['', '7 days', '30 days', '90 days'],
+      ['Launches', '7', '30', '90'],
+      ['Finished within three days', '6 / 7', '29 / 30', '89 / 90'],
+      ['Evenings the trio was taken up', '1 / 2', '1 / 2', '1 / 2'],
+      ['Median time to choose', '-', '1:15', '1:15'],
+      ['Passes per evening', '0.5', '0.5', '0.5'],
+      ['BY SURFACE, FINISHED / LAUNCHED', '', '', ''],
+      ['Home row, saga', '0 / 0', '0 / 0', '2 / 3'],
+    ]);
+    // tvOS's table: under the head's rule, a 56 point head line then 67 point lines, 260 point cells to the gutter
+    const box = await page.run<number[]>(`(() => { const l = document.querySelectorAll('.stats-screen .line'); const c = l[1].lastElementChild.getBoundingClientRect(); return [l[0].getBoundingClientRect().top, l[1].getBoundingClientRect().top, l[1].getBoundingClientRect().height, c.right, c.width].map(Math.round); })()`);
+    assert.deepEqual(box, [250, 306, 67, 1824, 260]);
+    assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Launches', 'the remote on the first line');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Finished within three days');
+    for (let i = 0; i < 6; i++) await page.press('ArrowDown');
+    assert.equal(await page.run(`document.activeElement.textContent.replace(/\\s+/g, ' ').trim()`), 'Encoder Small (default)');
+    await page.press('Enter');
+    await page.until(`document.activeElement.textContent.includes('Base, 1.1 GB')`);
+    assert.deepEqual(posted.filter((p) => p.path === '/api/embeddings/download').at(-1)?.body, { model: 'base' });
+    await page.close();
+  });
+
   it('draws the screens from the theme tokens, and cuts a long row title with an ellipsis', async () => {
     const page = await open('taste');
     await page.until(`document.querySelectorAll('.facet').length === 2`);
@@ -1389,8 +1434,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       const box = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; };
       const text = (e) => e?.textContent.trim() ?? '';
       return {
-        head: getComputedStyle(document.querySelector('.head h1')).textTransform,
-        rule: Math.round(document.querySelector('.head').getBoundingClientRect().bottom),
+        head: getComputedStyle(document.querySelector('.section-head h1')).textTransform,
+        rule: Math.round(document.querySelector('.section-head').getBoundingClientRect().bottom),
         first: box(document.querySelector('.facet')),
         facets: [...document.querySelectorAll('.facet')].map((f) => [
           text(f.querySelector('h2')), text(f.querySelector('.shift')), Math.round(f.querySelector('.fill').getBoundingClientRect().width),
