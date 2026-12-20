@@ -271,6 +271,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('opens a menu on its first line, the choice in use ticked', async () => {
+    const page = await open('library');
+    await page.until(`document.querySelectorAll('.pills .pill').length > 4`);
+    await page.run(`document.querySelectorAll('.pills .pill')[4].click()`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Recently Added');
+    assert.equal(await page.run(`document.querySelector('dialog[open] [aria-checked="true"]').textContent.trim()`), 'Title');
+    await page.run(`document.querySelector('dialog[open]').close()`);
+    await page.close();
+  });
+
   it('lands a letter on its titles, reading only the pages near it, each once', async () => {
     const page = await open('library');
     await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);

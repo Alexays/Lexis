@@ -29,7 +29,8 @@
     dialog.style.left = `${r.left}px`;
     dialog.style.top = `${r.bottom + 16}px`;
     dialog.showModal();
-    (dialog.querySelector<HTMLElement>('[aria-checked="true"]') ?? dialog.querySelector<HTMLElement>('button'))?.focus();
+    // on its first line, as the system menu opens; the choice in use only ticked
+    dialog.querySelector('button')?.focus();
   }
 
   function pick(item: MenuItem) {
