@@ -70,16 +70,6 @@ impl Source for PlexSource {
     /// `file_path` is a Plex Part key ("/library/parts/123/1/file.mkv"), the
     /// path `catalogue()` stored in the files table.
     fn open(&self, file_path: &str) -> Result<Box<dyn ReadSeek>, SourceError> {
-        // `--log-source` on the process prints the part's full address, token
-        // included: a measurement switch, for playing the same file outside
-        // the app.
-        if std::env::args().any(|a| a == "--log-source") {
-            eprintln!(
-                "[lexis-core] source: {}?X-Plex-Token={}",
-                self.client.part_url(file_path),
-                self.client.token()
-            );
-        }
         let reader = RangeReader::open(
             self.client.stream_agent(),
             self.client.part_url(file_path),
@@ -1739,21 +1729,42 @@ mod tests {
         assert!(matches!(err, SourceError::Io(_)));
     }
 
+    const TEST_TOKEN: &str = "fixture-plex-credential";
+
     #[test]
     fn open_streams_a_part_by_its_plex_key() {
         let data = body(1000);
         let server = range_server(data.clone());
-        let src = PlexSource::new("plex1", &server.base_url, "tok", "install");
+        let src = PlexSource::new("plex1", &server.base_url, TEST_TOKEN, "install");
         assert_eq!(src.id(), "plex1");
 
-        let mut stream = src.open("/library/parts/501/1/Dune.mkv").unwrap();
+        let mut stream = src.open("/library/parts/501/1/Orbit.mkv").unwrap();
         let mut out = Vec::new();
         stream.read_to_end(&mut out).unwrap();
         assert_eq!(out, data);
 
         let req = &server.requests()[0];
-        assert_eq!(req.url, "/library/parts/501/1/Dune.mkv");
-        assert_eq!(req.header("X-Plex-Token"), Some("tok"));
+        assert_eq!(req.url, "/library/parts/501/1/Orbit.mkv");
+        assert_eq!(req.header("X-Plex-Token"), Some(TEST_TOKEN));
+    }
+
+    #[test]
+    fn opening_a_plex_part_keeps_credentials_and_paths_off_stderr() {
+        // Exercise the real process arguments and stderr without redirecting parallel tests.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--nocapture",
+                "open_streams_a_part_by_its_plex_key",
+                "--",
+                "--log-source",
+            ])
+            .output()
+            .unwrap();
+        assert!(child.status.success());
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        let err = String::from_utf8_lossy(&child.stderr);
+        assert!(!err.contains(TEST_TOKEN), "credential on stderr");
+        assert!(!err.contains("/library/parts/"), "media path on stderr");
     }
 
     #[test]
