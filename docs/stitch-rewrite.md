@@ -29,28 +29,40 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 
 ## Build & Run
 
-Keep build outputs and caches on your build volume:
+Use a detached Stitch checkout beside the Lexis repository. Both the SDK and
+the patched crates come from that checkout. Set `STITCH_ARCHIVES_ROOT` to
+the directory containing the pinned archives if it differs from
+`$HOME/Projects/stitch-build/archives`. From the Lexis repository root, run
 
 ```bash
-export CARGO_TARGET_DIR=/Volumes/PSSD/stitch.noindex/target-Lexis-stitch
-export TMPDIR=/Volumes/PSSD/stitch.noindex/tmp/Lexis-stitch
-export npm_config_cache=/Volumes/PSSD/stitch.noindex/scratch/lexis-npm-cache
+rev=$(awk -F'"' '/^rev = / {print $2}' app/Cargo.toml)
+git -C ../Stitch worktree add --detach "$PWD/../stitch-engine-ref" "$rev"
+
+runtime_tmp=$TMPDIR
+build_root="$HOME/Projects/stitch-build/lexis-local"
+export CARGO_TARGET_DIR="$build_root/target"
+export CARGO_INCREMENTAL=0
+export TMPDIR="$build_root/tmp/"
+export npm_config_cache="$build_root/npm-cache"
+mkdir -p "$TMPDIR"
 
 # 1. Build the Svelte 5 UI
 cd ui
-npm install
+npm ci
 npm run check && npm test && npm run build
 
-# 2. Build and test the Rust host + core (and matching Stitch 271a1fe48b helpers)
+# 2. Build and test the Rust host + core
 cd ..
 source scripts/stitch-env.sh
 cargo test --workspace
-cargo build -p lexis-app --bin lexis
+cargo build --locked -p lexis-app --bin lexis
+(cd ../stitch-engine-ref && cargo build --locked -p stitch-media -p stitch-rtc -p stitch-gpu)
 
 # 3. Launch native Stitch window (supports --jitless for V8 interpreter-only mode).
 # Note: keep the default system TMPDIR at runtime so macOS Seatbelt allows Stitch helper IPC;
 # keep --data-dir, --media-dir, --ui-dir, and CARGO_TARGET_DIR on your build volume.
-"$CARGO_TARGET_DIR/debug/lexis" \
+TMPDIR="$runtime_tmp" "$CARGO_TARGET_DIR/debug/lexis" \
+  --data-dir "$build_root/data" \
   --ui-dir "$PWD/ui/dist" \
   --stitch-bin-dir "$CARGO_TARGET_DIR/debug" \
   --media-dir /path/to/your/media \

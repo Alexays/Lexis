@@ -6,7 +6,7 @@ license = "MIT"
 
 # the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
 [package.metadata.engine]
-rev = "434274efd863e4ec79a7b166aad4f0894baad9f0"
+rev = "946fd98d3c8d036d04cb53b581ed9340e53e55f9"
 
 [[bin]]
 name = "lexis"
@@ -22,10 +22,10 @@ parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
-stitch-sdk = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sdk", optional = true }
-stitch-embed = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
-stitch-helper = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-helper", optional = true }
-stitch-sys = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sys", optional = true }
+stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", optional = true }
+stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
+stitch-helper = { path = "../../stitch-engine-ref/crates/stitch-helper", optional = true }
+stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

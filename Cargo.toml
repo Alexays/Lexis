@@ -21,14 +21,14 @@ incremental = false
 lto = "thin"
 
 [patch.crates-io]
-cssparser = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/cssparser/crate" }
-harfrust = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/harfrust/crate" }
-html5ever = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/html5ever/crate" }
-rayon-core = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/rayon-core/crate" }
-rustls = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/rustls/crate" }
-ruzstd = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/ruzstd/crate" }
-url = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/url/crate" }
-web_atoms = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/web_atoms/crate" }
-wgpu = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/wgpu/crate" }
-xml5ever = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/xml5ever/crate" }
-zune-jpeg = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/third_party/zune-jpeg/crate" }
+cssparser = { path = "../stitch-engine-ref/third_party/cssparser/crate" }
+harfrust = { path = "../stitch-engine-ref/third_party/harfrust/crate" }
+html5ever = { path = "../stitch-engine-ref/third_party/html5ever/crate" }
+rayon-core = { path = "../stitch-engine-ref/third_party/rayon-core/crate" }
+rustls = { path = "../stitch-engine-ref/third_party/rustls/crate" }
+ruzstd = { path = "../stitch-engine-ref/third_party/ruzstd/crate" }
+url = { path = "../stitch-engine-ref/third_party/url/crate" }
+web_atoms = { path = "../stitch-engine-ref/third_party/web_atoms/crate" }
+wgpu = { path = "../stitch-engine-ref/third_party/wgpu/crate" }
+xml5ever = { path = "../stitch-engine-ref/third_party/xml5ever/crate" }
+zune-jpeg = { path = "../stitch-engine-ref/third_party/zune-jpeg/crate" }

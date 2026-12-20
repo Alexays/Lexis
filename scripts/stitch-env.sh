@@ -3,7 +3,7 @@
 # never recompile C++ engine dependencies. Source this before running cargo.
 set -euo pipefail
 
-ARCHIVES_ROOT="${STITCH_ARCHIVES_ROOT:-/Users/alex/Projects/stitch-build/archives}"
+ARCHIVES_ROOT="${STITCH_ARCHIVES_ROOT:-$HOME/Projects/stitch-build/archives}"
 ARCH="$(uname -m)"
 
 if [ "$ARCH" = "x86_64" ]; then
@@ -24,7 +24,7 @@ export STITCH_ANGLE_ARCHIVE="${STITCH_ANGLE_ARCHIVE:-$ARCHIVES_ROOT/angle-archiv
 export STITCH_WEBRTC_ARCHIVE="${STITCH_WEBRTC_ARCHIVE:-$ARCHIVES_ROOT/webrtc-archives/webrtc-${WEBRTC_SHA}.tar.gz}"
 
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
-V8_BINDING="$(ls "$CARGO_HOME_DIR"/registry/src/*/v8-152.2.0/gen/src_binding_ptrcomp_release_aarch64-apple-darwin.rs 2>/dev/null | head -n 1 || true)"
+V8_BINDING="$(ls "$CARGO_HOME_DIR"/registry/src/*/v8-152.2.0/gen/src_binding_ptrcomp_release_${ARCH/arm64/aarch64}-apple-darwin.rs 2>/dev/null | head -n 1 || true)"
 if [ -n "$V8_BINDING" ]; then
   export RUSTY_V8_SRC_BINDING_PATH="${RUSTY_V8_SRC_BINDING_PATH:-$V8_BINDING}"
 fi
