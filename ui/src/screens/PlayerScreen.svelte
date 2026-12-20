@@ -65,7 +65,16 @@
   let muted = $state(false);
   let volume = $state(1);
   let hudVisible = $state(true);
-  type Tab = 'info' | 'chapters' | 'picture' | 'stats';
+  // tvOS's remote on a playing film: a press skips 10 s, a hold scans faster every 8 ticks of 250 ms; a run lands as
+  // one seek once the presses settle. The mark beside the time says which (speed 0 a skip); from a hidden overlay
+  // the bar comes alone.
+  const SCAN_STEPS = [15, 30, 60];
+  let scrub = $state<number | null>(null);
+  let mark = $state<{ back: boolean; speed: number } | null>(null);
+  let barOnly = $state(false);
+  let settleTimer: number | null = null;
+  let holdTimer: number | null = null;
+  type Tab ='info' | 'chapters' | 'picture' | 'stats';
   const TAB_KEYS: Record<Tab, string> = {
     info: 'player.info',
     chapters: 'player.tabChapters',
@@ -197,8 +206,58 @@
       hideHudTimer = window.setTimeout(() => {
         hudVisible = false;
         hideHudTimer = null;
+        barOnly = false;
+        if (holdTimer === null) mark = null;
       }, 3200);
     }
+  }
+
+  // one press of left or right on a playing film; a paused film moves at once
+  function tap(back: boolean) {
+    if (holdTimer !== null) return;
+    if (!playing) return seekBy(back ? -10 : 10);
+    if (!hudVisible) barOnly = true;
+    bumpHud();
+    mark = { back, speed: 0 };
+    moveScrub(back ? -10 : 10);
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(commitScrub, 300);
+  }
+
+  function hold(back: boolean) {
+    if (holdTimer !== null) return;
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    settleTimer = null;
+    let ticks = 0;
+    const tick = () => {
+      const rung = Math.min(Math.floor(ticks++ / 8), SCAN_STEPS.length - 1);
+      mark = { back, speed: rung + 2 };
+      moveScrub(back ? -SCAN_STEPS[rung] : SCAN_STEPS[rung]);
+      bumpHud();
+    };
+    tick();
+    holdTimer = window.setInterval(tick, 250);
+  }
+
+  function release() {
+    if (holdTimer === null) return;
+    window.clearInterval(holdTimer);
+    holdTimer = null;
+    mark = null;
+    commitScrub();
+  }
+
+  function moveScrub(delta: number) {
+    const max = Number.isFinite(videoEl?.duration) ? (videoEl?.duration ?? 0) : duration;
+    scrub = Math.max(0, Math.min(max, (scrub ?? currentTime) + delta));
+  }
+
+  function commitScrub() {
+    settleTimer = null;
+    if (scrub === null) return;
+    const at = scrub;
+    scrub = null;
+    seekTo(at);
   }
 
   function applyOffsetToTextTracks() {
@@ -793,7 +852,14 @@
         case 'Escape':
         case 'Backspace':
           e.preventDefault();
-          if (layer !== 'none') {
+          barOnly = false;
+          if (scrub !== null) {
+            // nothing was sought yet: the film stays where it was
+            if (settleTimer !== null) window.clearTimeout(settleTimer);
+            settleTimer = null;
+            scrub = null;
+            mark = null;
+          } else if (layer !== 'none') {
             closeLayer();
           } else if (hudVisible && !playError) {
             // as the remote's menu: the controls go first, the film on the next press
@@ -805,9 +871,11 @@
           }
           break;
         case 'Enter':
+          barOnly = false;
           if (document.activeElement === barEl) {
             e.preventDefault();
-            togglePlay();
+            if (scrub !== null) commitScrub();
+            else togglePlay();
           }
           break;
         case ' ':
@@ -823,12 +891,17 @@
         case 'ArrowDown': {
           e.preventDefault();
           const shown = hudVisible;
-          bumpHud();
           const active = document.activeElement;
           const onBar = active === barEl || !containerEl?.contains(active);
-          if (onBar && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-            seekBy(e.key === 'ArrowLeft' ? -10 : 10);
-          } else if (!shown || !containerEl?.contains(active)) {
+          if ((onBar || !shown) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+            if (e.repeat) hold(e.key === 'ArrowLeft');
+            else tap(e.key === 'ArrowLeft');
+            barEl?.focus();
+            break;
+          }
+          barOnly = false;
+          bumpHud();
+          if (!shown || !containerEl?.contains(active)) {
             barEl?.focus();
           } else if (e.key === 'ArrowUp' && active instanceof HTMLElement && active.dataset.tab) {
             closeLayer();
@@ -929,22 +1002,50 @@
       }
     }
 
+    // the release of a held arrow ends its scan and lands it
+    function onKeyUp(e: KeyboardEvent) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') release();
+    }
+
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
       if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      if (holdTimer !== null) window.clearInterval(holdTimer);
       sendStopOnce();
     };
   });
-  let played = $derived(duration > 0 ? Math.min(1, currentTime / duration) : 0);
+  let shownTime = $derived(scrub ?? currentTime);
+  let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
 </script>
 
 <svelte:document onfullscreenchange={() => (fullscreen = document.fullscreenElement !== null)} />
 
 {#snippet choice(label: string, selected: boolean, pick: () => void)}
   <button type="button" class="lit opt" aria-current={selected || undefined} onclick={pick}>{label}</button>
+{/snippet}
+
+<!-- a skip is a ten-second arrow round its number, a scan a circled pair of triangles with its speed outside -->
+{#snippet stateMark(m: { back: boolean; speed: number })}
+  {#if m.back && m.speed}<span class="speed">{m.speed}×</span>{/if}<svg
+    class="mark"
+    data-mark={`${m.speed ? 'scan' : 'skip'}-${m.back ? 'back' : 'forward'}`}
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    {#if m.speed}
+      <circle cx="12" cy="12" r="10.5" /><path class="fill" d={m.back ? 'M11.5 8v8l-5-4zM17.5 8v8l-5-4z' : 'M6.5 8v8l5-4zM12.5 8v8l5-4z'} />
+    {:else}
+      <g transform={m.back ? 'matrix(-1 0 0 1 24 0)' : undefined}
+        ><path d="M12 1.5A10.5 10.5 0 1 1 3.4 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
+      ><text x="12" y="15.6">10</text>
+    {/if}
+  </svg>{#if !m.back && m.speed}<span class="speed">{m.speed}×</span>{/if}
 {/snippet}
 
 {#snippet glyph(d: string)}
@@ -972,6 +1073,9 @@
     onplay={handlePlay}
     onpause={handlePause}
     onended={handleEnded}
+    onseeked={() => {
+      if (holdTimer === null && settleTimer === null) mark = null;
+    }}
     onerror={handleError}
     onclick={togglePlay}
   >
@@ -1043,7 +1147,7 @@
     </div>
   {/if}
 
-  <div class="hud" class:hidden={!hudVisible && layer === 'none' && !playError} class:shifted={tabOpen}>
+  <div class="hud" class:hidden={!hudVisible && layer === 'none' && !playError} class:shifted={tabOpen} class:bar-only={barOnly}>
     <div class="chrome">
       {#if session.subtitle}
         <span class="context">{session.subtitle}</span>
@@ -1150,18 +1254,19 @@
             min="0"
             max={duration > 0 ? duration : 1}
             step="0.5"
-            value={currentTime}
+            value={shownTime}
             aria-label="Seek"
             oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
           />
         </div>
         <div class="times t-tabular">
-          <span class="time-now"
-            >{formatTimecode(currentTime)}{#if paused}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"
+          <span class="time-now" class:leads={mark?.back}
+            >{#if mark?.back}{@render stateMark(mark)}{/if}{formatTimecode(shownTime)}{#if mark && !mark.back}{@render
+                stateMark(mark)}{:else if paused && !mark}<svg class="mark" data-mark="paused" viewBox="0 0 24 24" aria-hidden="true"
                 ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
               >{/if}</span
           >
-          <span class="time-end">-{formatTimecode(Math.max(0, duration - currentTime))}</span>
+          <span class="time-end">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
         </div>
       </div>
 
@@ -1561,6 +1666,33 @@
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
+  }
+
+  .leads .mark {
+    margin: -4px 10px 0 0;
+  }
+
+  .mark .fill,
+  .mark text {
+    fill: currentColor;
+    stroke: none;
+  }
+
+  .mark text {
+    font-size: 8px;
+    font-weight: 700;
+    text-anchor: middle;
+  }
+
+  .speed {
+    margin: 0 8px;
+  }
+
+  /* a skip or a scan from a hidden overlay draws the bar alone */
+  .hud.bar-only .context,
+  .hud.bar-only .title-row,
+  .hud.bar-only .pills {
+    visibility: hidden;
   }
 
   .pills {

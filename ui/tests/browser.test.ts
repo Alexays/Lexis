@@ -633,6 +633,39 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('skips with the bar alone and a mark, scans on a hold, and lands each run as one seek', async () => {
+    const page = await open('player');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`(() => { const v = document.querySelector('video'); Object.defineProperty(v, 'duration', { value: 120 });
+      window.seeks = []; Object.defineProperty(v, 'currentTime', { get: () => 0, set: (t) => window.seeks.push(t) });
+      v.dispatchEvent(new Event('play')); })()`);
+    await page.press('Escape');
+    const mark = `document.querySelector('.time-now .mark')?.dataset.mark ?? null`;
+    const now = `[...document.querySelector('.time-now').childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join('').trim()`;
+    await page.press('ArrowRight');
+    await page.press('ArrowRight');
+    assert.ok(await page.run(`!!document.querySelector('.hud.bar-only')`), 'a skip from a hidden overlay draws the bar alone');
+    assert.equal(await page.run(mark), 'skip-forward');
+    assert.equal(await page.run(now), '0:20');
+    await page.until(`window.seeks.length > 0`);
+    assert.deepEqual(await page.run(`window.seeks`), [20], 'two presses, one seek');
+    await page.press('ArrowLeft');
+    const order = `(() => { const n = [...document.querySelector('.time-now').childNodes];
+      return n.findIndex((c) => c.nodeName === 'svg') < n.findIndex((c) => c.nodeType === 3 && c.textContent.includes(':')); })()`;
+    assert.ok(await page.run(order), 'a mark back leads the time');
+    await page.press('Escape');
+    assert.equal(await page.run(mark), null, 'back drops a skip not yet landed');
+    await page.run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true }))`);
+    assert.equal(await page.run(mark), 'scan-back');
+    assert.equal(await page.run(`document.querySelector('.time-now .speed').textContent`), '2×');
+    await page.run(`dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft' }))`);
+    assert.equal(await page.run(mark), null, 'the release ends the scan');
+    assert.equal(await page.run(`window.seeks.length`), 2, 'and lands it');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(`!!document.querySelector('.hud.bar-only')`), false, 'any other press brings the whole overlay');
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
