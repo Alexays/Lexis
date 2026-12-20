@@ -20,12 +20,6 @@ pub struct HostPrefs {
     pub preferred_subtitle_lang: String,
     pub autoplay_next: bool,
     pub skip_intro: bool,
-    /// "system" sends Dolby as it is where the output takes it; "decoded" always decodes.
-    pub audio_route: String,
-    pub upscaling: bool,
-    pub neural_upscaling: bool,
-    /// Dolby Vision where a film has it; false plays its HDR10 base.
-    pub dolby_vision: bool,
 }
 
 impl Default for HostPrefs {
@@ -37,10 +31,6 @@ impl Default for HostPrefs {
             preferred_subtitle_lang: String::new(),
             autoplay_next: true,
             skip_intro: true,
-            audio_route: "system".to_string(),
-            upscaling: true,
-            neural_upscaling: true,
-            dolby_vision: true,
         }
     }
 }

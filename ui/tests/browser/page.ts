@@ -43,7 +43,7 @@ if (screen === 'app') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked
   const system = new URLSearchParams(location.search).has('system');
-  const bootstrap = system ? ({ language: 'system', prefs: { language: 'system', upscaling: true, neural_upscaling: false, dolby_vision: true, audio_route: 'system' } } as never) : null;
+  const bootstrap = system ? ({ language: 'system', prefs: { language: 'system' } } as never) : null;
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
   const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats };
   const { default: SettingsScreen } = await import('../../src/screens/SettingsScreen.svelte');

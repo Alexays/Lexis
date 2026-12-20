@@ -1245,14 +1245,6 @@ struct PrefsPatch {
     #[serde(default)]
     skip_intro: Option<bool>,
     #[serde(default)]
-    audio_route: Option<String>,
-    #[serde(default)]
-    upscaling: Option<bool>,
-    #[serde(default)]
-    neural_upscaling: Option<bool>,
-    #[serde(default)]
-    dolby_vision: Option<bool>,
-    #[serde(default)]
     step_aside_reach: Option<String>,
     #[serde(default)]
     tonight_passes: Option<u32>,
@@ -1288,21 +1280,6 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     }
     if let Some(v) = patch.skip_intro {
         prefs.skip_intro = v;
-    }
-    if let Some(v) = patch.audio_route {
-        if !matches!(v.as_str(), "system" | "decoded") {
-            return ApiResponse::err(400, "invalid_audio_route", "audio routes: system, decoded");
-        }
-        prefs.audio_route = v;
-    }
-    if let Some(v) = patch.upscaling {
-        prefs.upscaling = v;
-    }
-    if let Some(v) = patch.neural_upscaling {
-        prefs.neural_upscaling = v;
-    }
-    if let Some(v) = patch.dolby_vision {
-        prefs.dolby_vision = v;
     }
     if let Some(reach) = patch.step_aside_reach
         && let Err(e) = ctx.core.set_step_aside_reach(reach)

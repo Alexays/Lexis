@@ -586,26 +586,34 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('sets video and audio between the sources and the language, each switch on what the host keeps', async () => {
+  it('shows in Video & Audio only what the player honors: the sound the output takes', async () => {
     const page = await open('settings&system');
     await page.until(`!!document.querySelector('.cat')`);
     const cats = await page.run<string[][]>(`[...document.querySelectorAll('.sidebar > .cat')].map((c) => [c.querySelector('.cat-label').textContent, c.querySelector('.cat-sub').textContent])`);
     assert.deepEqual(cats.slice(0, 3).map(([label]) => label), ['Sources', 'Video & Audio', 'Language']);
-    assert.equal(cats[1][1], 'Automatic', 'the category says what the audio output is set to');
+    assert.equal(cats[1][1], 'Converted', 'a page decodes every track');
     await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
     await page.until(`document.querySelector('.pane-title')?.textContent === 'Video & Audio'`);
-    const rows = await page.run(`[...document.querySelectorAll('.setting')].map((s) => [s.querySelector('.setting-label').textContent, [...s.querySelectorAll('.chip')].map((c) => (c.getAttribute('aria-current') ? '*' : '') + c.textContent.trim())])`);
-    assert.deepEqual(rows, [
-      ['Upscaling', ['*On', 'Off']],
-      ['Neural upscaling', ['On', '*Off']],
-      ['Dolby Vision', ['*Dolby Vision', 'HDR10']],
-      ['Audio Output', ['*Automatic', 'Converted']],
-    ]);
-    assert.match(await page.run(`document.querySelectorAll('.pane-content .setting-card')[1].innerText`), /^Sound\n+The sound does not leave through HDMI: Lexis decodes every track, lossless ones included, for up to \d+ channels?\.$/);
-    const before = posted.length;
-    await page.run(`[...document.querySelectorAll('.setting')][3].querySelectorAll('.chip')[1].click()`);
-    await sleep(200);
-    assert.deepEqual(posted.slice(before), [{ path: '/api/prefs', body: { audio_route: 'decoded' } }]);
+    assert.equal(await page.run(`document.querySelectorAll('.pane-content .setting').length`), 0, 'no switch the player cannot honor');
+    await page.until(`/channel/.test(document.querySelector('.pane-content .setting-card')?.innerText ?? '')`);
+    assert.match(await page.run(`document.querySelector('.pane-content .setting-card').innerText`), /^Sound\n+The sound does not leave through HDMI: Lexis decodes every track, lossless ones included, for up to \d+ channels?\.$/);
+    await page.close();
+  });
+
+  it('asks the audio output for its channels once, however often Settings opens', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`(() => { window.made = 0; const A = AudioContext; window.AudioContext = class extends A { constructor(...a) { super(...a); window.made++; } }; })()`);
+    const tab = (name: string) => `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === '${name}' || t.textContent.includes('${name}')).click()`;
+    for (let i = 0; i < 2; i++) {
+      await page.run(tab('Settings'));
+      await page.until(`document.querySelectorAll('.sidebar > .cat').length > 1`);
+      await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
+      await page.until(`/channel/.test(document.querySelector('.pane-content .setting-card')?.innerText ?? '')`);
+      await page.run(tab('Home'));
+      await page.until(`!document.querySelector('.sidebar')`);
+    }
+    assert.equal(await page.run(`window.made`), 1);
     await page.close();
   });
 
@@ -1025,29 +1033,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('offers Back on a person with nothing in the library, the remote on it', async () => {
-    const page = await open('person&person=6');
-    await page.until(`document.activeElement?.classList.contains('level-back')`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
-    await page.run(`document.activeElement.click()`);
-    assert.equal(await page.run(`window.backs`), 1);
-    await page.close();
-  });
-
-  it('offers Back on a screen left with nothing to focus once read, and only then', async () => {
-    tasteCase = 'empty';
-    const page = await open('taste');
-    await sleep(50);
-    assert.equal(await page.run(`!!document.querySelector('.level-back')`), false, 'nothing while it is read');
-    await page.until(`document.activeElement?.classList.contains('level-back')`);
-    const box = await page.run<[number, string]>(`[document.activeElement.getBoundingClientRect().top, getComputedStyle(document.activeElement).bottom]`);
-    assert.ok(box[0] >= 60 && box[1] === '60px', `on the screen, clear of the overscan inset (${box})`);
-    await page.close();
-    tasteCase = null;
-    const full = await open('taste');
-    await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
-    assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
-    await full.close();
   it('lands the remote on a pushed screen once it is read, whatever it read', async () => {
     chunks['/api/detail/9'] = true;
     const failed = await open('detail&title=9');
@@ -1073,6 +1058,29 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('offers Back on a person with nothing in the library, the remote on it', async () => {
+    const page = await open('person&person=6');
+    await page.until(`document.activeElement?.classList.contains('level-back')`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
+    await page.run(`document.activeElement.click()`);
+    assert.equal(await page.run(`window.backs`), 1);
+    await page.close();
+  });
+
+  it('offers Back on a screen left with nothing to focus once read, and only then', async () => {
+    tasteCase = 'empty';
+    const page = await open('taste');
+    await sleep(50);
+    assert.equal(await page.run(`!!document.querySelector('.level-back')`), false, 'nothing while it is read');
+    await page.until(`document.activeElement?.classList.contains('level-back')`);
+    const box = await page.run<[number, string]>(`[document.activeElement.getBoundingClientRect().top, getComputedStyle(document.activeElement).bottom]`);
+    assert.ok(box[0] >= 60 && box[1] === '60px', `on the screen, clear of the overscan inset (${box})`);
+    await page.close();
+    tasteCase = null;
+    const full = await open('taste');
+    await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
+    assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
+    await full.close();
   });
 
   it('keeps the note and the run-out under a log longer than the screen', async () => {

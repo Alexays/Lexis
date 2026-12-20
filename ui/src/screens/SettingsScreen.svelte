@@ -1,3 +1,21 @@
+<script module lang="ts">
+  // read the first time the Sound card shows, once per app: an AudioContext starts the audio output
+  let channelsRead: number | undefined;
+  function outputChannels(): number {
+    if (channelsRead === undefined) {
+      channelsRead = 0;
+      try {
+        const ctx = new AudioContext();
+        channelsRead = ctx.destination.maxChannelCount;
+        void ctx.close();
+      } catch {
+        // an engine without Web Audio says nothing of the output
+      }
+    }
+    return channelsRead;
+  }
+</script>
+
 <script lang="ts">
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
@@ -282,7 +300,7 @@
         return translate(lang, sources.some((s) => !s.last_scan) ? 'settings.sourcesSummaryPending' : 'settings.sourcesSummary', { n });
       }
       case 'room':
-        return translate(lang, bootstrap?.prefs.audio_route === 'decoded' ? 'settings.audioDecoded' : 'settings.audioBitstream');
+        return translate(lang, 'settings.audioDecoded');
       case 'language':
         return languageNames.find(([c]) => c === language)?.[1] ?? '';
       case 'recommendations': {
@@ -368,19 +386,6 @@
     return () => {
       live = false;
     };
-  });
-
-  // the channels the output takes, read once the pane is shown: a page decodes every track, Dolby included
-  let outputChannels = $state(0);
-  $effect(() => {
-    if (pane !== 'room' || outputChannels || typeof AudioContext !== 'function') return;
-    try {
-      const ctx = new AudioContext();
-      outputChannels = ctx.destination.maxChannelCount;
-      void ctx.close();
-    } catch {
-      // an engine without Web Audio says nothing of the output
-    }
   });
 
   // Codec capability probe via native HTMLVideoElement.canPlayType
@@ -649,39 +654,12 @@
         )}
       </div>
     {:else if pane === 'room'}
-      {@const prefs = bootstrap?.prefs}
-      {@const onOff = [['true', translate(lang, 'settings.videoUpscalingOn')], ['false', translate(lang, 'settings.videoUpscalingOff')]]}
+      {@const channels = outputChannels()}
       <h2 class="pane-title">{translate(lang, 'settings.room')}</h2>
-      <div class="setting-card glass-panel">
-        {@render setting('settings.videoUpscaling', 'settings.videoCaption', onOff, prefs && String(prefs.upscaling), (v) =>
-          setPref({ upscaling: v === 'true' }),
-        )}
-        <hr />
-        {@render setting('settings.videoNeuralUpscaling', 'settings.videoNeuralUpscalingCaption', onOff, prefs && String(prefs.neural_upscaling), (v) =>
-          setPref({ neural_upscaling: v === 'true' }),
-        )}
-        <hr />
-        {@render setting(
-          'settings.videoDolbyVision',
-          'settings.videoDolbyVisionCaption',
-          [['true', translate(lang, 'settings.videoDolbyVisionOn')], ['false', translate(lang, 'settings.videoDolbyVisionOff')]],
-          prefs && String(prefs.dolby_vision),
-          (v) => setPref({ dolby_vision: v === 'true' }),
-        )}
-        <hr />
-        {@render setting(
-          'settings.audioOutput',
-          'settings.audioCaption',
-          [['system', translate(lang, 'settings.audioBitstream')], ['decoded', translate(lang, 'settings.audioDecoded')]],
-          prefs?.audio_route,
-          (v) => setPref({ audio_route: v as 'system' | 'decoded' }),
-        )}
-      </div>
-      <!-- a page reads neither the HDMI route nor the last film's sound: only the channels the output takes -->
+      <!-- a page decodes every track and reads neither the HDMI route nor the last film's sound: only the channels the output takes -->
       <div class="setting-card glass-panel">
         <h3>{translate(lang, 'settings.roomSound')}</h3>
-        {#if outputChannels}<p class="muted">{translate(lang, 'settings.roomSoundOther', { channels: outputChannels })}</p>{/if}
-        {#if prefs?.audio_route === 'decoded'}<p class="muted">{translate(lang, 'settings.roomSoundConverted')}</p>{/if}
+        {#if channels}<p class="muted">{translate(lang, 'settings.roomSoundOther', { channels })}</p>{/if}
       </div>
     {:else if pane === 'language'}
       <h2 class="pane-title">{translate(lang, 'settings.language')}</h2>

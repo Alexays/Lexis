@@ -14,10 +14,6 @@ export interface HostPrefs {
   preferred_subtitle_lang: string;
   autoplay_next: boolean;
   skip_intro: boolean;
-  audio_route: 'system' | 'decoded';
-  upscaling: boolean;
-  neural_upscaling: boolean;
-  dolby_vision: boolean;
 }
 
 export interface SourceInfo {
