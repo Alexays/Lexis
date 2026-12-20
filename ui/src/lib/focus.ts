@@ -143,7 +143,11 @@ export function moveSpatialFocus(
   const next = sectionEntry(picked, active);
 
   next.focus({ preventScroll: true });
-  next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  // tvOS's scroll view: an item reaching into the 60 point overscan inset is scrolled to the middle (as far as the
+  // content goes), which leaves a lifted card room to grow; one clear of it stays put
+  const box = next.getBoundingClientRect();
+  const block = box.top < 60 || box.bottom > window.innerHeight - 60 ? 'center' : 'nearest';
+  next.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
   return true;
 }
 

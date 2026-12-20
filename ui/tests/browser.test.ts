@@ -721,6 +721,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('scrolls a card that leaves the overscan inset to the middle of the screen, and no other', async () => {
+    const page = await open('library');
+    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
+    const at = `(() => { const r = document.activeElement.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, y: scrollY }; })()`;
+    for (let i = 0; i < 4; i++) {
+      const before = await page.run<{ y: number }>(`scrollY`);
+      await page.press('ArrowDown');
+      await sleep(50);
+      const card = await page.run<{ top: number; bottom: number; y: number }>(at);
+      assert.ok(card.top >= 60 && card.bottom <= 1020, `down ${i + 1}: clear of the overscan inset (${card.top}-${card.bottom})`);
+      if (card.y !== before) assert.ok(Math.abs((card.top + card.bottom) / 2 - 540) <= 1, `down ${i + 1}: a scroll centres the card (${card.top}-${card.bottom})`);
+    }
+    const y = await page.run<number>(`scrollY`);
+    await page.press('ArrowUp');
+    await sleep(50);
+    assert.equal(await page.run(`scrollY`), y, 'a card already clear of the inset does not scroll');
+    await page.close();
+  });
+
   it('never scrolls the page on an arrow that has nowhere to go', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
