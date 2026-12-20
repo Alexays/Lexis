@@ -25,6 +25,7 @@ export default {
   'settings.sourcesSummaryFailing': '{n} {n|source|sources}, {failed} en échec',
 
   'common.retry': 'Réessayer',
+  'common.notLoaded': "Cet écran n'a pas pu être chargé.",
   'common.cancel': 'Annuler',
   'common.loading': 'Chargement',
   'common.series': 'Séries',

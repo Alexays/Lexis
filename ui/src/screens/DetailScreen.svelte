@@ -96,10 +96,6 @@
   }
 
   let screenEl = $state<HTMLElement>();
-  let titleEl = $state<HTMLElement>();
-  $effect(() => {
-    if (titleEl && data) fitDisplay(titleEl);
-  });
   $effect(() => {
     if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
@@ -342,7 +338,7 @@
 
 <div class="detail-screen" bind:this={screenEl}>
   <div class="column">
-    <h1 class="t-display title" bind:this={titleEl}>{data?.item.name ?? ''}</h1>
+    <h1 class="t-display title" use:fitDisplay={data?.item.name ?? ''}>{data?.item.name ?? ''}</h1>
     {#if loading}
       <div class="placeholder" aria-label={translate(lang, 'common.loading')}>
         <span style:width="520px"></span><span style:width="880px"></span><span style:width="640px"></span>

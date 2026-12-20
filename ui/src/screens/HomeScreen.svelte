@@ -58,10 +58,6 @@
   // The reason the hero's room is open over: it follows the remote down the screen.
   let lane = $state(0);
   let room = $state<HTMLElement>();
-  let titleEl = $state<HTMLElement>();
-  $effect(() => {
-    if (titleEl && heroItem) fitDisplay(titleEl);
-  });
 
   async function loadHome() {
     loading = true;
@@ -284,18 +280,11 @@
 
   // The moods close the head of the screen: under the list when the core deals one, else under the evening.
   let moodAt = $derived(Math.max(laid.map((l) => l.reason.type === 'watchlist' || !l.key.startsWith('home:row-')).lastIndexOf(true), 0));
-  // the shuffle's tile, drawn with the evening's films and each mood's first, plays one of the evening's
-  let randomIds = $derived.by(() => {
-    const cards = home?.tonight?.cards ?? [];
-    if (cards.length === 0) return [];
-    const ids = cards.map((c) => c.item.id);
-    for (const m of home?.moods ?? []) if (m.title_ids[0] !== undefined && !ids.includes(m.title_ids[0])) ids.push(m.title_ids[0]);
-    return ids;
-  });
+  // the shuffle's tile, drawn with the evening's films it can play, plays one of them: none, no tile
+  let playable = $derived((home?.tonight?.cards ?? []).filter((c) => c.item.first_file_id != null));
   function playSomething() {
-    const playable = (home?.tonight?.cards ?? []).filter((c) => c.item.first_file_id != null);
     const card = playable[Math.floor(Math.random() * playable.length)];
-    if (card?.item.first_file_id != null) onPlay(card.item.id, card.item.first_file_id);
+    onPlay(card.item.id, card.item.first_file_id!);
   }
   // each mood's card in its own colour, as a hue; the shuffle's is its own
   const HUES: Record<string, number> = { light: 42, gripping: 4, moving: 330, chills: 205, escape: 150, mind: 265, cosy: 24 };
@@ -346,7 +335,7 @@
     {#snippet hero(n: number)}
       {#if heroItem && n === lane}
         <section class="hero" bind:this={room}>
-          <h1 class="t-display hero-title" bind:this={titleEl}>{heroItem.name}</h1>
+          <h1 class="t-display hero-title" use:fitDisplay={heroItem.name}>{heroItem.name}</h1>
           <p class="hero-meta t-tabular">{heroMeta}</p>
           <p class="hero-overview">{shown?.detail.overview ?? ''}</p>
           <div class="hero-band">
@@ -363,9 +352,9 @@
     {/snippet}
 
     <!-- a mood as a card in its own colour: its name, what it is for, and three of its posters along the foot -->
-    {#snippet tile(name: string, line: string, ids: number[])}
+    {#snippet tile(name: string, line: string, ids: number[], shuffle = false)}
       <span class="mood-name">
-        {#if ids === randomIds}
+        {#if shuffle}
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3" /></svg>
         {/if}
         {name}
@@ -441,9 +430,9 @@
                   {@render tile(name, `moodLine.${mood.key}`, mood.title_ids)}
                 </button>
               {/each}
-              {#if randomIds.length > 0}
+              {#if playable.length > 0}
                 <button type="button" class="mood shuffle" onclick={playSomething}>
-                  {@render tile(translate(lang, 'home.random'), 'moodLine.random', randomIds)}
+                  {@render tile(translate(lang, 'home.random'), 'moodLine.random', playable.map((c) => c.item.id), true)}
                 </button>
               {/if}
             </div>
@@ -678,10 +667,10 @@
     object-fit: cover;
   }
 
-  /* under the remote the posters rise and sway, each on its own beat; at rest they hold still */
+  /* under the remote the posters rise and sway, each on its own beat, twice, then hold: nothing runs at idle */
   .mood:focus-visible .mood-posters span {
     transform: translateY(-7px);
-    animation: sway 3.2s ease-in-out infinite alternate;
+    animation: sway 3.2s ease-in-out 2 alternate both;
   }
 
   .mood:focus-visible .mood-posters span:nth-child(2) {

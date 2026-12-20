@@ -27,6 +27,9 @@
   let activeTab = $state<TopTab>('home');
   let playSession = $state<PlayResponse | null>(null);
   let playErrorToast = $state('');
+  // a screen's chunk that did not load (a host updated under the page, a dropped link): said in words,
+  // and asked for again on the next press
+  let chunkFailed = $state(false);
   // the newest count of host changes a write answered: screens holding older data read it again
   let changes = $state(0);
 
@@ -101,8 +104,20 @@
     if (top.focus instanceof HTMLElement && top.focus.isConnected) top.focus.focus({ preventScroll: true });
   }
 
+  // the tab pressed last wins over a Settings still loading
+  let selecting: TopTab = 'home';
   async function selectTab(tab: TopTab) {
-    if (tab === 'settings') await loadSettings();
+    selecting = tab;
+    if (tab === 'settings' && !SettingsScreen) {
+      try {
+        await loadSettings();
+      } catch {
+        chunkFailed = true;
+        return;
+      }
+      if (selecting !== tab) return;
+    }
+    chunkFailed = false;
     activeTab = tab;
     stack = [level({ name: tab })];
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -150,14 +165,16 @@
     starting = true;
     playErrorToast = '';
     if (!playSession) leave();
-    if (surface) {
-      void api.recordLaunch(titleId, surface).catch(() => {});
-    }
     try {
-      const [res] = await Promise.all([api.play({ titleId, fileId }), loadPlayer()]);
+      // the player first: a session is started only for a player that can show it
+      if (!PlayerScreen) await loadPlayer();
+      chunkFailed = false;
+      if (surface) void api.recordLaunch(titleId, surface).catch(() => {});
+      const res = await api.play({ titleId, fileId });
       playSession = fromStart ? { ...res, resume_ms: 0 } : res;
     } catch (err) {
-      playErrorToast = err instanceof Error ? err.message : String(err);
+      if (PlayerScreen) playErrorToast = err instanceof Error ? err.message : String(err);
+      else chunkFailed = true;
     } finally {
       starting = false;
     }
@@ -171,7 +188,7 @@
 
   $effect(() => {
     void refreshBootstrap();
-    const idle = requestIdleCallback(() => void loadPlayer());
+    const idle = requestIdleCallback(() => void loadPlayer().catch(() => {}));
     return () => cancelIdleCallback(idle);
   });
 
@@ -184,10 +201,10 @@
 </script>
 
 <div class="app-shell">
-  {#if playErrorToast}
+  {#if playErrorToast || chunkFailed}
     <div class="toast glass-raised" role="alert">
-      <span>{playErrorToast}</span>
-      <button type="button" class="chip" onclick={() => (playErrorToast = '')}>×</button>
+      <span>{chunkFailed ? translate(lang, 'common.notLoaded') : playErrorToast}</span>
+      <button type="button" class="chip" onclick={() => (playErrorToast = '', chunkFailed = false)}>×</button>
     </div>
   {/if}
 

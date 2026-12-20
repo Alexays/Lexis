@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
-import { after, before, describe, it } from 'node:test';
+import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
@@ -89,6 +89,11 @@ let hostChanges = 0;
 let queued = false;
 // set while a test offers moods: one of three films and one of one
 let moody = false;
+// the evening the home deals, none unless a test sets one; a long name heading the first row while set
+let tonight: unknown = null;
+let longName = false;
+// screens whose chunk the server fails (true) or answers late (ms), as after a host update or on a slow link
+const chunks: Record<string, true | number> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
@@ -117,16 +122,28 @@ before(async () => {
           server.middlewares.use((req, res, next) => {
             const url = new URL(req.url ?? '/', 'http://test');
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
+            const chunk = chunks[url.pathname];
+            if (chunk === true) {
+              res.statusCode = 500;
+              return void res.end();
+            }
+            if (chunk) return void setTimeout(next, chunk);
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/home') {
-              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
+              const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
+              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
               return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
             }
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
               const session = { url: queued ? '/tests/browser/chapters.webm' : '/media/none.mkv', session_id: 's', file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
-              return void setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: 0 }), 200);
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: 0 }), 200);
+              });
             }
             if (url.pathname === '/api/stop') return void json(res, { stopped: true, changes: ++hostChanges });
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
@@ -161,7 +178,7 @@ before(async () => {
               const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
-            if (url.pathname === '/api/verdict' || url.pathname === '/api/tonight/queue') {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -272,6 +289,13 @@ async function open(screen: string) {
 const cards = `[...document.querySelectorAll('.library-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
 
 describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
+  // a test that fails half way leaves no fixture set for the next one
+  afterEach(() => {
+    queued = moody = longName = false;
+    tonight = null;
+    for (const k of Object.keys(chunks)) delete chunks[k];
+  });
+
   it('drops a page read for the filter the viewer just left', async () => {
     const page = await open('library');
     await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
@@ -606,7 +630,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
     assert.match(await page.run<string>(`${lane}.querySelector('.left')?.textContent ?? ''`), /left$/);
     assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
-    queued = false;
     await page.close();
   });
 
@@ -821,7 +844,107 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.mood').click()`);
     await page.until(`!!document.querySelector('main > div:not([hidden]) .row-screen')`);
     assert.equal(await page.run(`document.querySelector('main > div:not([hidden]) .row-screen h1').textContent`), 'Light');
-    moody = false;
+    await page.close();
+  });
+
+  it('starts no film the player cannot show, says so in words, and plays on a retry', async () => {
+    chunks['/src/screens/PlayerScreen.svelte'] = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    await page.until(`!!${play}`);
+    const plays = served['/api/play'] ?? 0;
+    await page.run(`${play}.focus(); ${play}.click()`);
+    await page.until(`!!document.querySelector('.toast')`);
+    await sleep(300);
+    assert.equal(served['/api/play'] ?? 0, plays, 'no session started');
+    assert.equal(await page.run(`document.querySelector('.toast span').textContent`), 'This screen could not be loaded.');
+    delete chunks['/src/screens/PlayerScreen.svelte'];
+    await page.run(`${play}.click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    assert.equal(served['/api/play'], plays + 1);
+    await page.close();
+  });
+
+  it('says when Settings cannot load and opens it on a retry', async () => {
+    chunks['/src/screens/SettingsScreen.svelte'] = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    const settings = `document.querySelector('.bar [aria-label="Settings"]')`;
+    await page.run(`${settings}.focus(); ${settings}.click()`);
+    await page.until(`!!document.querySelector('.toast')`);
+    assert.equal(await page.run(`document.querySelector('.toast span').textContent`), 'This screen could not be loaded.');
+    delete chunks['/src/screens/SettingsScreen.svelte'];
+    await page.run(`${settings}.click()`);
+    await page.until(`!!document.querySelector('.cat')`);
+    assert.equal(await page.run(`document.querySelector('.toast')`), null, 'the word goes once it loads');
+    await page.close();
+  });
+
+  it('stays on the tab pressed last while Settings is still loading', async () => {
+    chunks['/src/screens/SettingsScreen.svelte'] = 400;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`document.querySelector('.bar [aria-label="Settings"]').click(); document.querySelector('.bar .tab:not(.round)').click()`);
+    await sleep(900);
+    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Home');
+    assert.equal(await page.run(`document.querySelector('.cat')`), null);
+    await page.close();
+  });
+
+  it('keeps a long title smaller once its screen, read again under another, is shown', async () => {
+    longName = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const shown = `document.querySelector('main > div:not([hidden]) .detail-screen')`;
+    const size = () => page.run<number>(`parseFloat(getComputedStyle(${shown}.querySelector('.title')).fontSize)`);
+    await page.until(`${shown}?.querySelector('.title').textContent.includes('Winding') && ${shown}.querySelectorAll('.tabs .tab').length === 3`);
+    assert.equal(await size(), 72);
+    // another title over it, played and left: the first one is read again while hidden
+    await page.run(`${shown}.querySelectorAll('.tabs .tab')[1].click()`);
+    await page.run(`[...${shown}.querySelectorAll('.section .card')].find((c) => c.textContent.includes('Film 005')).click()`);
+    const play = `${shown}.querySelector('.actions button')`;
+    await page.until(`${shown}?.textContent.includes('Film 005') && !!${play}`);
+    const reads = served['/api/detail/151'];
+    await page.run(`${play}.focus(); ${play}.click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    // the first back hides the controls of a film still loading, and leaves one that failed
+    for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) {
+      await page.press('Escape');
+      await sleep(300);
+    }
+    for (let i = 0; i < 60 && served['/api/detail/151'] === reads; i++) await sleep(50);
+    assert.equal(served['/api/detail/151'], reads + 1, 'read again under the other');
+    await page.press('Escape');
+    await page.until(`${shown}?.querySelector('.title').textContent.includes('Winding')`);
+    await sleep(100);
+    assert.equal(await size(), 72, 'fitted again once shown');
+    await page.close();
+  });
+
+  it('deals the shuffle from the evening films it can play, and plays one of them', async () => {
+    moody = true;
+    const card = (id: number, file: number | null) => ({
+      item: { ...films[id], first_file_id: file }, role: 'safe_bet', seed: '', runtime_secs: 0, episode: false, closeness: 0,
+      resume_file_id: null, resume_position_secs: 0, resume_season: null, resume_episode: null, plays: 0, last_watched_at: 0,
+    });
+    const evening = { more: [], bedtime_minutes: 0, passes_left: 0, gaps: [], afternoon: false };
+    tonight = { ...evening, cards: [card(30, null), card(31, null)] };
+    let page = await open('app');
+    await page.until(`!!document.querySelector('.mood')`);
+    assert.equal(await page.run(`document.querySelectorAll('.mood.shuffle').length`), 0, 'no tile that would play nothing');
+    await page.close();
+    tonight = { ...evening, cards: [card(30, null), card(31, 31)] };
+    page = await open('app');
+    await page.until(`!!document.querySelector('.mood.shuffle')`);
+    assert.equal(await page.run(`document.querySelectorAll('.mood.shuffle img').length`), 1, 'its posters are the films it plays');
+    await page.run(`document.querySelector('.mood.shuffle').click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    const sent = (path: string) => posted.filter((p) => p.path === path).at(-1)?.body;
+    assert.deepEqual(sent('/api/stats/launch'), { title_id: 31, surface: { surface: 'surprise' } });
+    assert.deepEqual(sent('/api/play'), { item_id: 31, file_id: 31 });
     await page.close();
   });
 

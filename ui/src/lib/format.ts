@@ -232,8 +232,21 @@ export function formatFileSize(bytes: number, lang: Lang): string {
   );
 }
 
-// A name one line of the display face cannot hold is set in the wrapped face, as tvOS's ViewThatFits.
-export function fitDisplay(title: HTMLElement) {
-  title.classList.remove('wrapped');
-  title.classList.toggle('wrapped', title.scrollWidth > title.clientWidth);
+// A name one line of the display face cannot hold is set in the wrapped face, as tvOS's ViewThatFits (an action
+// given the name). A hidden title has nothing to measure: it is fitted when its width comes back.
+export function fitDisplay(title: HTMLElement, _name: string) {
+  const fit = () => {
+    if (!title.clientWidth) return;
+    title.classList.remove('wrapped');
+    title.classList.toggle('wrapped', title.scrollWidth > title.clientWidth);
+  };
+  let width = title.clientWidth;
+  const shown = new ResizeObserver(() => {
+    if (title.clientWidth === width) return;
+    width = title.clientWidth;
+    fit();
+  });
+  fit();
+  shown.observe(title);
+  return { update: fit, destroy: () => shown.disconnect() };
 }

@@ -7,10 +7,9 @@ import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
 import PersonScreen from '../../src/screens/PersonScreen.svelte';
-import PlayerScreen from '../../src/screens/PlayerScreen.svelte';
 import SearchScreen from '../../src/screens/SearchScreen.svelte';
-import SettingsScreen from '../../src/screens/SettingsScreen.svelte';
 
+// the player and Settings load on demand, as the app loads them, so a test can fail their chunk
 const screen = new URLSearchParams(location.search).get('screen');
 if (screen === 'app') {
   mount(App, { target: document.body });
@@ -34,6 +33,7 @@ if (screen === 'app') {
   const bootstrap = system ? ({ language: 'system', prefs: { language: 'system' } } as never) : null;
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
   const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats };
+  const { default: SettingsScreen } = await import('../../src/screens/SettingsScreen.svelte');
   mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
   const session = {
@@ -59,6 +59,7 @@ if (screen === 'app') {
       chapters: Array.from({ length: 60 }, (_, i) => ({ title: `Part ${i}`, start_ms: i < 4 ? i * 1000 : 3000 + (i - 3) * 10 })),
     }),
   };
+  const { default: PlayerScreen } = await import('../../src/screens/PlayerScreen.svelte');
   mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
 // counts the presses that reached the screen's back

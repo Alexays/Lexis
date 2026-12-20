@@ -58,10 +58,13 @@
     const restJobs: string[] = [];
     for (const [key, items] of jobs) {
       if (items.length >= 3) continue;
-      const fresh = items.filter((i) => !shown.has(i.id) && shown.add(i.id));
-      if (fresh.length === 0) continue;
-      rest.push(...fresh);
-      restJobs.push(translate(lang, key));
+      const before = rest.length;
+      for (const i of items) {
+        if (shown.has(i.id)) continue;
+        shown.add(i.id);
+        rest.push(i);
+      }
+      if (rest.length > before) restJobs.push(translate(lang, key));
     }
     if (rest.length > 0) out.push({ title: restJobs.join('  ·  '), items: rest });
     return out;
