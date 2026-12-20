@@ -218,7 +218,7 @@
   .line {
     margin: var(--s8) 0 0;
     color: var(--text-secondary);
-    white-space: nowrap;
+    white-space: pre;
     overflow: hidden;
     text-overflow: ellipsis;
   }
