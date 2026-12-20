@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[derive(Default)]
 struct CliArgs {
     data_dir: PathBuf,
     ui_dir: Option<PathBuf>,
@@ -21,51 +22,47 @@ struct CliArgs {
 }
 
 fn parse_args() -> Result<CliArgs, String> {
-    let mut data_dir = default_data_dir();
-    let mut ui_dir: Option<PathBuf> = None;
-    let mut media_dir: Option<PathBuf> = None;
-    let mut stitch_bin_dir: Option<PathBuf> = None;
-    let mut dev_origin: Option<String> = None;
-    let mut port: u16 = 0;
-    let mut jitless = matches!(
-        std::env::var("STITCH_ENGINE_JITLESS").as_deref(),
-        Ok("1" | "true" | "TRUE" | "yes")
-    );
-    let mut headless_api = false;
-    let mut devtools = false;
+    let mut cli = CliArgs {
+        data_dir: default_data_dir(),
+        jitless: matches!(
+            std::env::var("STITCH_ENGINE_JITLESS").as_deref(),
+            Ok("1" | "true" | "TRUE" | "yes")
+        ),
+        ..Default::default()
+    };
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--data-dir" => {
                 let v = args.next().ok_or("--data-dir requires a path")?;
-                data_dir = PathBuf::from(v);
+                cli.data_dir = PathBuf::from(v);
             }
             "--ui-dir" => {
                 let v = args.next().ok_or("--ui-dir requires a path")?;
-                ui_dir = Some(PathBuf::from(v));
+                cli.ui_dir = Some(PathBuf::from(v));
             }
             "--media-dir" => {
                 let v = args.next().ok_or("--media-dir requires a path")?;
-                media_dir = Some(PathBuf::from(v));
+                cli.media_dir = Some(PathBuf::from(v));
             }
             "--stitch-bin-dir" => {
                 let v = args.next().ok_or("--stitch-bin-dir requires a path")?;
-                stitch_bin_dir = Some(PathBuf::from(v));
+                cli.stitch_bin_dir = Some(PathBuf::from(v));
             }
             "--dev-origin" => {
                 let v = args.next().ok_or("--dev-origin requires a URL")?;
-                dev_origin = Some(v);
+                cli.dev_origin = Some(v);
             }
             "--port" => {
                 let v = args.next().ok_or("--port requires a port number")?;
-                port = v
+                cli.port = v
                     .parse::<u16>()
                     .map_err(|_| format!("invalid --port value: {v}"))?;
             }
-            "--jitless" => jitless = true,
-            "--headless-api" => headless_api = true,
-            "--devtools" => devtools = true,
+            "--jitless" => cli.jitless = true,
+            "--headless-api" => cli.headless_api = true,
+            "--devtools" => cli.devtools = true,
             "--help" | "-h" => {
                 println!(
                     "Usage: lexis [OPTIONS]\n\
@@ -87,24 +84,14 @@ fn parse_args() -> Result<CliArgs, String> {
         }
     }
 
-    if ui_dir.is_none() {
+    if cli.ui_dir.is_none() {
         let default_ui = PathBuf::from("ui/dist");
         if default_ui.is_dir() {
-            ui_dir = Some(default_ui);
+            cli.ui_dir = Some(default_ui);
         }
     }
 
-    Ok(CliArgs {
-        data_dir,
-        ui_dir,
-        media_dir,
-        stitch_bin_dir,
-        dev_origin,
-        port,
-        jitless,
-        headless_api,
-        devtools,
-    })
+    Ok(cli)
 }
 
 fn ensure_media_dir_source(core: &LexisCore, media_dir: &PathBuf) -> Result<(), String> {
