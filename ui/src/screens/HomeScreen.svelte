@@ -7,7 +7,7 @@
 
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { api } from '../lib/api.ts';
+  import { api, onIndexed } from '../lib/api.ts';
   import { fitDisplay, formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
@@ -17,7 +17,6 @@
     Lang,
     LaunchSurface,
     SagaPlace,
-    SourcesResponse,
     TitleItem,
   } from '../lib/types.ts';
   import PosterRow from '../components/PosterRow.svelte';
@@ -59,6 +58,7 @@
   let lane = $state(0);
   let room = $state<HTMLElement>();
 
+  let opened = false;
   async function loadHome() {
     loading = true;
     error = '';
@@ -81,8 +81,12 @@
           ];
         }
       }
-      home = kept = data;
-      void api.recordHomeOpen().catch(() => {});
+      home = data;
+      kept = data.rows.length || data.queue.length ? data : null;
+      if (!opened) {
+        opened = true;
+        void api.recordHomeOpen().catch(() => {});
+      }
       if (!heroItem) {
         const first = firstItem(data);
         if (first) land(first);
@@ -180,22 +184,8 @@
 
   // An empty home while the first scan runs is read again once the scan indexes titles or ends.
   $effect(() => {
-    if (!hasSources || loading || !home || home.rows.length || home.queue.length) return;
-    let live = true;
-    const titles = (s: SourcesResponse) => s.sources.reduce((n, x) => n + x.titles, 0);
-    void (async () => {
-      let src = await api.sources();
-      const before = titles(src);
-      if (!src.scan_progress) return;
-      while (live && src.scan_progress && titles(src) === before) {
-        await api.changes(src.changes);
-        src = await api.sources();
-      }
-      if (live) await loadHome();
-    })().catch(() => {});
-    return () => {
-      live = false;
-    };
+    if (loading || home?.scan_changes == null || home.rows.length || home.queue.length) return;
+    return onIndexed(home.scan_changes, loadHome);
   });
 
   let heroBackdropUrl = $derived(backdropId !== null ? api.artworkUrl('backdrop', backdropId) : '');

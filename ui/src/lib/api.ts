@@ -166,6 +166,17 @@ export function createApiClient(config: ApiClientConfig) {
     return parsed as T;
   }
 
+  // A held request occupies a host worker even after its screen closes.
+  const waits = new Map<number, Promise<{ changes: number }>>();
+  function changes(since: number) {
+    const pending = waits.get(since);
+    if (pending) return pending;
+    const wait = request<{ changes: number }>('GET', `/api/changes?since=${since}`)
+      .finally(() => waits.delete(since));
+    waits.set(since, wait);
+    return wait;
+  }
+
   return {
     artworkUrl: (kind: ArtworkKind, id: number) => buildArtworkUrl(kind, id, token, apiBase),
     subtitleUrl: (url: string) => buildSubtitleUrl(url, token, apiBase),
@@ -231,11 +242,11 @@ export function createApiClient(config: ApiClientConfig) {
     trailer: (titleId: number) =>
       request<Pick<DetailResponse, 'changes' | 'trailer'>>('GET', `/api/detail/${titleId}/trailer`),
     /** Answers once the host settles background work after `since` (a held request, never a timer). */
-    changes: (since: number) => request<{ changes: number }>('GET', `/api/changes?since=${since}`),
+    changes,
     /** Answers the count once it reaches a write's ticket: the work that write kicked has landed. */
     async reach(ticket: number): Promise<number> {
       let n = -1;
-      while (n < ticket) n = (await request<{ changes: number }>('GET', `/api/changes?since=${ticket - 1}`)).changes;
+      while (n < ticket) n = (await changes(ticket - 1)).changes;
       return n;
     },
     detailMore: (titleId: number, rail: 'genre' | 'cast' | 'saga') =>
@@ -383,3 +394,19 @@ export const api = createApiClient({
   token: boot.token,
   apiBase: boot.apiBase,
 });
+
+// An empty page can precede the first indexed titles. A cursor from that page
+// also covers a scan finishing before the first wait reaches the host.
+export function onIndexed(since: number, refresh: () => void) {
+  let live = true;
+  void (async () => {
+    while (live) {
+      const { changes } = await api.changes(since);
+      if (changes > since) {
+        if (live) refresh();
+        return;
+      }
+    }
+  })().catch(() => {});
+  return () => { live = false; };
+}

@@ -148,6 +148,42 @@ impl TestHarness {
 }
 
 #[test]
+fn the_first_page_can_wait_for_a_background_scan_started_by_adding_a_source() {
+    let h = TestHarness::new();
+    h.core.pause_scan(true);
+    h.post_json(
+        "/api/sources/local",
+        json!({ "root": h.media_dir.path(), "scan": true }),
+    );
+    let page = h.get_json("/api/library?kind=show");
+    let home = h.get_json("/api/home");
+    let progress = h.get_json("/api/sources")["scan_progress"].clone();
+    let other = tempfile::tempdir().unwrap();
+    let season = other.path().join("Shows/Solar Tide/Season 01");
+    fs::create_dir_all(&season).unwrap();
+    fs::write(season.join("Solar Tide - S01E01.mp4"), b"fixture").unwrap();
+    h.post_json(
+        "/api/sources/local",
+        json!({ "root": other.path(), "scan": true }),
+    );
+    h.core.pause_scan(false);
+    assert_eq!(progress["sources_total"], 1);
+    assert_eq!(page["total"], 0);
+    let mut since = page["scan_changes"].as_u64().unwrap();
+    while h.core.current_scan().is_some() {
+        let next = h
+            .core
+            .wait_changes(since, std::time::Duration::from_secs(5));
+        assert!(next > since);
+        since = next;
+    }
+    let page = h.get_json("/api/library?kind=show");
+    assert_eq!(page["total"], 2);
+    assert!(page["scan_changes"].is_null());
+    assert_eq!(home["scan_changes"], home["changes"]);
+}
+
+#[test]
 fn unauthorized_and_foreign_origin_requests_are_rejected() {
     let h = TestHarness::new();
 

@@ -50,8 +50,8 @@ pub struct ScanProgress {
 pub(super) struct RunningScan {
     progress: Arc<Mutex<ScanProgress>>,
     full: bool,
-    /// A full scan was asked for while this one, which is not, was running.
-    full_owed: bool,
+    repeat: bool,
+    start_pass: bool,
     waiters: Vec<oneshot::Sender<Result<ScanReport, CoreError>>>,
 }
 
@@ -79,63 +79,7 @@ impl LexisCore {
     /// that is a guarantee.
     pub async fn scan(self: Arc<Self>, full: bool) -> Result<ScanReport, CoreError> {
         let (tx, rx) = oneshot::channel();
-        {
-            let mut running = self.running_scan.lock();
-            if let Some(run) = running.as_mut() {
-                // a viewer asking for everything is not answered by a sweep that
-                // believed the stamps: the running scan owes one more, full pass
-                if full && !run.full {
-                    run.full_owed = true;
-                }
-                run.waiters.push(tx);
-            } else {
-                // set here, before the thread runs, so a progress read landing
-                // before it starts already shows the real total
-                let progress = Arc::new(Mutex::new(ScanProgress {
-                    sources_total: self.configs.lock().len() as u32,
-                    ..ScanProgress::default()
-                }));
-                *running = Some(RunningScan {
-                    progress: progress.clone(),
-                    full,
-                    full_owed: false,
-                    waiters: vec![tx],
-                });
-                let this = self.clone();
-                std::thread::Builder::new()
-                    .name("lexis.scan".into())
-                    .spawn(move || {
-                        crate::lower_thread_qos();
-                        let mut result = this.do_scan(&progress, full);
-                        loop {
-                            // read under the guard a waiter joins under, so a full
-                            // scan asked for at the last moment is never lost
-                            let mut running = this.running_scan.lock();
-                            let run = running.as_mut().expect("only this thread ends the scan");
-                            if run.full_owed {
-                                run.full_owed = false;
-                                run.full = true;
-                                drop(running);
-                                *progress.lock() = ScanProgress::default();
-                                result = this.do_scan(&progress, true);
-                                continue;
-                            }
-                            let mut waiters = running.take().expect("checked above").waiters;
-                            drop(running);
-                            this.db.settled();
-                            let last = waiters.pop();
-                            for waiter in waiters {
-                                let _ = waiter.send(result.clone());
-                            }
-                            if let Some(last) = last {
-                                let _ = last.send(result);
-                            }
-                            break;
-                        }
-                    })
-                    .expect("spawn a thread");
-            }
-        }
+        self.begin_scan(full, Some(tx));
         rx.await.expect("the scan thread panicked")
     }
 
@@ -156,6 +100,81 @@ impl LexisCore {
 }
 
 impl LexisCore {
+    /// Publish the scan before the host answers an add-source or refresh request.
+    pub fn scan_and_start_pass(self: &Arc<Self>, full: bool) {
+        self.begin_scan(full, None);
+    }
+
+    fn begin_scan(
+        self: &Arc<Self>,
+        full: bool,
+        waiter: Option<oneshot::Sender<Result<ScanReport, CoreError>>>,
+    ) {
+        let mut running = self.running_scan.lock();
+        if let Some(run) = running.as_mut() {
+            // A background request may have added a source after this
+            // scan took its snapshot. A full pass subsumes a sweep.
+            run.repeat |= waiter.is_none() || (full && !run.full);
+            run.full |= full;
+            run.start_pass |= waiter.is_none();
+            run.waiters.extend(waiter);
+        } else {
+            // set here, before the thread runs, so a progress read landing
+            // before it starts already shows the real total
+            let progress = Arc::new(Mutex::new(ScanProgress {
+                sources_total: self.configs.lock().len() as u32,
+                ..ScanProgress::default()
+            }));
+            *running = Some(RunningScan {
+                progress: progress.clone(),
+                full,
+                repeat: false,
+                start_pass: waiter.is_none(),
+                waiters: waiter.into_iter().collect(),
+            });
+            let this = self.clone();
+            std::thread::Builder::new()
+                .name("lexis.scan".into())
+                .spawn(move || {
+                    crate::lower_thread_qos();
+                    let mut result = this.do_scan(&progress, full);
+                    loop {
+                        // read under the guard a waiter joins under, so a full
+                        // scan asked for at the last moment is never lost
+                        let mut running = this.running_scan.lock();
+                        let run = running.as_mut().expect("only this thread ends the scan");
+                        if run.repeat {
+                            run.repeat = false;
+                            let next = run.full;
+                            drop(running);
+                            *progress.lock() = ScanProgress::default();
+                            result = this.do_scan(&progress, next);
+                            continue;
+                        }
+                        let RunningScan {
+                            mut waiters,
+                            start_pass,
+                            ..
+                        } = running.take().expect("checked above");
+                        drop(running);
+                        this.db.settled();
+                        if start_pass {
+                            this.start_pass();
+                        }
+                        let last = waiters.pop();
+                        for waiter in waiters {
+                            let _ = waiter.send(result.clone());
+                        }
+                        if let Some(last) = last {
+                            let _ = last.send(result);
+                        }
+                        break;
+                    }
+                })
+                .expect("spawn a thread");
+        }
+    }
+
     /// Never fails as a whole: a source that broke says so in its own
     /// `per_source` row, and one unreachable source must not hide the rest of
     /// the library. The Result is kept for failures that could yet be global.
@@ -1046,6 +1065,27 @@ mod tests {
             .filter(|r| r.url == "/library/sections")
             .count();
         assert_eq!(pulls, 2, "the full scan owed after the sweep never ran");
+    }
+
+    #[test]
+    fn adding_a_source_during_a_full_scan_keeps_the_full_report() {
+        let media = show_dir();
+        filetime::set_file_mtime(
+            media.path().join("Shows"),
+            filetime::FileTime::from_unix_time(1000, 0),
+        )
+        .unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, _) = scanned_show(&media, &cache);
+        assert_eq!(core.scan_all(false).unwrap().files_upserted, 0);
+        core.pause_scan(true);
+        let full = started(core.clone().scan(true));
+        core.scan_and_start_pass(false);
+        let another = started(core.clone().scan(true));
+        core.pause_scan(false);
+        for pending in [full, another] {
+            assert_eq!(wait(pending).unwrap().files_upserted, 3);
+        }
     }
 
     #[test]

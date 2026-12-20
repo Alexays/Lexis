@@ -24,21 +24,25 @@ const dramas = films.slice(0, 3).map((f) => ({ ...f, id: 1000 + f.id, name: `Dra
 
 const asks: { limit: number; offset: number }[] = [];
 
+let scanning: false | 'home' | 'series' | 'indexed' = false;
+let indexed = Promise.withResolvers<void>();
+
 async function library(url: URL, res: ServerResponse) {
   const offset = Number(url.searchParams.get('offset'));
   const limit = Number(url.searchParams.get('limit'));
   asks.push({ offset, limit });
-  const all = url.searchParams.get('genre') ? dramas : films;
+  const all = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'series' ? [] : films;
   // a later page answers slowly, so a filter can change while it is in flight
   if (offset > 0) await sleep(400);
   res.setHeader('content-type', 'application/json');
   res.end(
     JSON.stringify({
       kind: 'movie',
+      scan_changes: scanning ? 0 : null,
       sort: 'name',
       offset,
       limit,
-      total: all.length,
+      total: scanning === 'series' && !all.length ? 1 : all.length,
       items: all.slice(offset, offset + limit),
       letters: all === films ? [{ letter: 'F', offset: 0 }, { letter: 'M', offset: 150 }] : [],
       facets: { genres: ['Drama'], min_year: 2000, max_year: 2000 },
@@ -143,7 +147,11 @@ before(async () => {
             if (chunk) return void setTimeout(next, chunk);
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
+            if (scanning === 'home' && url.pathname === '/api/bootstrap')
+              return void json(res, { language: 'en', sources: shownSources });
             if (url.pathname === '/api/home') {
+              if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
+                rows: [], queue: [], moods: [], review: [], evening: null, tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
               const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
               return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
@@ -197,12 +205,14 @@ before(async () => {
               return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
             }
             if (url.pathname === '/api/sources') {
+              if (scanning === 'indexed') return void json(res, { ...sources, changes: 1, scan_progress: {} });
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
             }
             // title 2's trailer is still being asked about: it lands once a held wait for changes is answered
             if (url.pathname === '/api/changes') {
               reads.changes++;
+              if (scanning) return void indexed.promise.then(() => json(res, { changes: 1 }));
               return void setTimeout(() => {
                 landed = true;
                 res.setHeader('content-type', 'application/json');
@@ -352,7 +362,9 @@ const cards = `[...document.querySelectorAll('.library-grid [data-focus-key]')].
 describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
   afterEach(() => {
-    queued = moody = longName = door = false;
+    indexed.resolve();
+    indexed = Promise.withResolvers<void>();
+    scanning = queued = moody = longName = door = false;
     rowFilms = [];
     tonight = tasteCase = null;
     stream = '';
@@ -778,6 +790,53 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(2500);
     assert.deepEqual(reads, { detail: 1, changes: 1 }, 'one read of the title and one held wait, nothing at idle after');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'the trailer that landed has its button');
+    await page.close();
+  });
+
+  it('reloads an empty Home if indexing finished before the first wait', async () => {
+    const opens = served['/api/home/open'] ?? 0;
+    scanning = 'home';
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.empty-state button.btn:not(.btn-primary)')`);
+    const empty = served['/api/home'];
+    scanning = false;
+    indexed.resolve();
+    await page.until(`!!document.querySelector('main button.card')`);
+    const requests = served['/api/home/open'] - opens;
+    await page.close();
+    assert.equal(served['/api/home'], empty + 1);
+    assert.equal(requests, 1, 'a scan refresh is not another Home visit');
+  });
+
+  it('fills Series after a scan without opening the tab again or reading at idle', async () => {
+    scanning = 'series';
+    const before = reads.changes;
+    const page = await open('app');
+    await page.run(`document.querySelector('nav button:nth-child(4)').click()`);
+    await page.until(`!!document.querySelector('.library-screen .empty-box')`);
+    const empty = asks.length;
+    scanning = 'indexed';
+    indexed.resolve();
+    await page.until(`!!document.querySelector('.library-grid button.card')`);
+    await sleep(350);
+    assert.equal(asks.length, empty + 1);
+    assert.equal(reads.changes, before + 1);
+    await page.close();
+  });
+
+  it('drops the scan wakeup after a change of filter', async () => {
+    scanning = 'series';
+    const page = await open('library');
+    await page.until(`!!document.querySelector('.library-screen .empty-box')`);
+    await page.run(`document.querySelectorAll('.pills .pill')[3].click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
+    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 3`);
+    const count = asks.length;
+    scanning = false;
+    indexed.resolve();
+    await sleep(400);
+    assert.equal(asks.length, count);
+    assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
     await page.close();
   });
 

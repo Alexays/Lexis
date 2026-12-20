@@ -1,4 +1,4 @@
-use lexis_app::api::{AppContext, spawn_background_scan};
+use lexis_app::api::AppContext;
 use lexis_app::media_bridge::MediaRegistry;
 use lexis_app::server::{LoopbackServer, ServerConfig};
 use lexis_app::store::{FileHostStore, default_data_dir};
@@ -155,7 +155,7 @@ fn run_main() -> Result<(), String> {
     // Warm remote sources and refresh library index off the UI thread.
     core.keep_sources_warm();
     if !core.list_sources().is_empty() {
-        spawn_background_scan(Arc::clone(&core), false);
+        core.scan_and_start_pass(false);
     }
 
     let media = Arc::new(MediaRegistry::new());

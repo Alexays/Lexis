@@ -17,7 +17,7 @@
 </script>
 
 <script lang="ts">
-  import { api } from '../lib/api.ts';
+  import { api, onIndexed } from '../lib/api.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang, LaunchSurface, LibraryLetter, TitleItem } from '../lib/types.ts';
   import Menu from '../components/Menu.svelte';
@@ -48,6 +48,7 @@
   const KEPT_PAGES = 3;
   // a page asked for under a filter since left is dropped when it lands
   let generation = 0;
+  let stopWaiting: (() => void) | undefined;
   const asked = new Set<number>();
 
   async function read(page: number) {
@@ -59,7 +60,14 @@
       if (gen !== generation) return;
       let next = pages;
       if (page === 0) {
-        total = res.total;
+        if (!res.items.length && res.scan_changes != null) {
+          stopWaiting = onIndexed(res.scan_changes, () => {
+            asked.delete(0);
+            void read(0);
+          });
+        }
+        // The count can already include titles absent from this first page.
+        total = res.items.length ? res.total : 0;
         letters = res.letters;
         if (res.facets) genres = res.facets.genres;
         next = Array.from({ length: Math.ceil(res.total / PAGE_SIZE) }, () => null);
@@ -98,9 +106,12 @@
     savedLibraryView.genre = genre;
     savedLibraryView.unwatched = unwatched;
     savedLibraryView.uhd = uhd;
-    generation++;
     asked.clear();
     void read(0);
+    return () => {
+      generation++;
+      stopWaiting?.();
+    };
   });
 
   $effect(() => {

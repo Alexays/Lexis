@@ -301,6 +301,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
     let kind = query.get("kind").and_then(|k| parse_media_kind(k));
     // read before what it covers, so a screen holding it re-reads after any later change
     let changes = ctx.core.changes();
+    let scan_changes = ctx.core.current_scan().map(|_| changes);
     let rows = match ctx.core.browse_rows(kind, tz) {
         Ok(r) => r,
         Err(e) => return ApiResponse::core_err(e),
@@ -313,6 +314,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
 
     ApiResponse::ok(&json!({
         "changes": changes,
+        "scan_changes": scan_changes,
         "rows": rows,
         "tonight": tonight,
         "evening": evening,
@@ -588,6 +590,14 @@ fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> Api
         uhd: query_bool(query, "uhd"),
     };
 
+    // Take the cursor before checking the scan and reading the first page. Even
+    // a scan ending between these steps will wake an empty grid.
+    let scan_changes = if offset == 0 {
+        let changes = ctx.core.changes();
+        ctx.core.current_scan().map(|_| changes)
+    } else {
+        None
+    };
     let items = match ctx.core.browse_titles(kind, filter(), sort, offset, limit) {
         Ok(items) => items,
         Err(e) => return ApiResponse::core_err(e),
@@ -600,6 +610,7 @@ fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> Api
     let facets = ctx.core.library_facets(kind).ok();
 
     ApiResponse::ok(&json!({
+        "scan_changes": scan_changes,
         "kind": kind,
         "sort": sort,
         "offset": offset,
@@ -984,7 +995,7 @@ fn handle_sources_local(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Err(e) => return ApiResponse::core_err(e),
     };
     if req.scan {
-        spawn_background_scan(Arc::clone(&ctx.core), false);
+        ctx.core.scan_and_start_pass(false);
     }
     ApiResponse::ok(&json!({
         "id": id,
@@ -1023,7 +1034,7 @@ fn handle_sources_jellyfin(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Err(e) => return ApiResponse::core_err(e),
     };
     if req.scan {
-        spawn_background_scan(Arc::clone(&ctx.core), false);
+        ctx.core.scan_and_start_pass(false);
     }
     ApiResponse::ok(&json!({
         "id": id,
@@ -1112,7 +1123,7 @@ fn handle_plex_choose(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         .add_from_choice(req.handle, req.choice_id, req.name)
     {
         Ok(id) => {
-            spawn_background_scan(Arc::clone(&ctx.core), false);
+            ctx.core.scan_and_start_pass(false);
             ApiResponse::ok(&json!({
                 "id": id,
                 "sources": ctx.core.list_sources(),
@@ -1167,23 +1178,12 @@ fn handle_sources_scan(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
             Err(e) => ApiResponse::core_err(e),
         }
     } else {
-        spawn_background_scan(Arc::clone(&ctx.core), req.full);
+        ctx.core.scan_and_start_pass(req.full);
         ApiResponse::ok(&json!({
             "started": true,
             "scan_progress": ctx.core.current_scan(),
         }))
     }
-}
-
-/// Runs a library scan on a utility background thread and kicks off metadata +
-/// embedding passes once indexing completes.
-pub fn spawn_background_scan(core: Arc<LexisCore>, full: bool) {
-    let _ = std::thread::Builder::new()
-        .name("lexis.bg.scan".into())
-        .spawn(move || {
-            let _ = core.scan_all(full);
-            core.start_pass();
-        });
 }
 
 #[derive(Deserialize)]

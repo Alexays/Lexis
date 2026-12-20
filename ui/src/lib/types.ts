@@ -208,6 +208,7 @@ export interface Duel {
 }
 
 export interface HomeResponse {
+  scan_changes: number | null;
   rows: HomeRow[];
   tonight: TonightTrio | null;
   evening: EveningState | null;
@@ -248,6 +249,7 @@ export interface LibraryFacets {
 }
 
 export interface LibraryResponse {
+  scan_changes: number | null;
   kind: ApiMediaKind;
   sort: LibrarySort;
   offset: number;

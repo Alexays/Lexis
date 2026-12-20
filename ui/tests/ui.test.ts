@@ -332,3 +332,19 @@ describe('player preferences, subtitle sync, chapters, and buffer helpers', () =
   });
 });
 
+
+it('shares a pending change wait per cursor and releases it after settlement', async () => {
+  let reads = 0;
+  const api = createApiClient({
+    token: '',
+    fetchImpl: async () => {
+      reads++;
+      return Response.json({ changes: 8 });
+    },
+  });
+  const waits = Array.from({ length: 8 }, () => api.changes(6));
+  await Promise.all(waits);
+  assert.equal(reads, 1);
+  await Promise.all([api.changes(6), api.changes(7)]);
+  assert.equal(reads, 3);
+});
