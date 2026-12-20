@@ -9,13 +9,13 @@
     subtitle?: string;
     landscape?: boolean;
     progress?: number;
-    badge?: string;
+    /** What is left of a title part way through, said over its bar while focused. */
+    left?: string;
     focusKey?: string;
     /** False in a grid, where the name is written on the placeholder instead. */
     caption?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
-    onDismiss?: (item: TitleItem) => void;
   }
 
   let {
@@ -24,12 +24,11 @@
     subtitle = '',
     landscape = false,
     progress = 0,
-    badge = '',
+    left = '',
     focusKey,
     caption = true,
     onOpen,
     onFocusItem,
-    onDismiss,
   }: Props = $props();
 
   let imgFailed = $state(false);
@@ -91,14 +90,11 @@
         />
       {/if}
 
-      {#if badge}
-        <span class="corner-badge">{badge}</span>
-      {/if}
-
       {#if progress > 0}
         <div class="progress-veil">
+          {#if left}<span class="left">{left}</span>{/if}
           <div class="progress-track">
-            <div class="progress-fill" style:width={`${Math.max(4, Math.min(100, progress * 100))}%`}></div>
+            <div class="progress-fill" style:width={`${Math.min(100, progress * 100)}%`}></div>
           </div>
         </div>
       {/if}
@@ -119,21 +115,6 @@
       </div>
     {/if}
   </button>
-
-  {#if onDismiss}
-    <button
-      type="button"
-      class="dismiss-btn"
-      title={translate(lang, 'home.dismiss')}
-      aria-label={translate(lang, 'home.dismiss')}
-      onclick={(e) => {
-        e.stopPropagation();
-        onDismiss(item);
-      }}
-    >
-      ×
-    </button>
-  {/if}
 </div>
 
 <style>
@@ -219,32 +200,36 @@
     overflow: hidden;
   }
 
-  .corner-badge {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    padding: 3px 7px;
-    border-radius: var(--radius-badge);
-    background: rgba(11, 11, 15, 0.72);
-    border: 1px solid rgba(244, 241, 250, 0.14);
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--white);
-  }
-
+  /* tvOS ResumeBar: a veil over the lower 42 %, the bar 20 in from the edges, what is left over it on focus */
   .progress-veil {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 18px 12px 10px;
+    height: 42%;
+    padding: 0 20px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: var(--s16);
     background: linear-gradient(to top, rgba(11, 11, 15, 0.82), transparent);
   }
 
+  .left {
+    font-size: var(--type-caption-compact);
+    font-weight: 600;
+    color: var(--white);
+    text-align: left;
+    opacity: 0;
+  }
+
+  .card:hover .left,
+  .card:focus-visible .left {
+    opacity: 1;
+  }
+
   .progress-track {
-    height: 5px;
+    height: 8px;
     border-radius: var(--radius-pill);
     background: rgba(244, 241, 250, 0.22);
     overflow: hidden;
@@ -253,7 +238,7 @@
   .progress-fill {
     height: 100%;
     border-radius: var(--radius-pill);
-    background: var(--white);
+    background: var(--accent);
   }
 
   /* Reserved whether shown or not: a focus moves nothing below it. */
@@ -295,38 +280,5 @@
     line-height: 1.2;
     color: var(--text-muted);
     white-space: nowrap;
-  }
-
-  .dismiss-btn {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    font-size: 16px;
-    line-height: 1;
-    background: rgba(11, 11, 15, 0.78);
-    border: 1px solid rgba(244, 241, 250, 0.16);
-    color: var(--text-secondary);
-    opacity: 0;
-    transition:
-      opacity var(--dur-focus) var(--ease-calm),
-      background-color var(--dur-focus) var(--ease-calm),
-      color var(--dur-focus) var(--ease-calm);
-  }
-
-  .card-wrap:hover .dismiss-btn,
-  .card-wrap:focus-within .dismiss-btn {
-    opacity: 1;
-  }
-
-  .dismiss-btn:hover,
-  .dismiss-btn:focus-visible {
-    outline: none;
-    background: var(--white);
-    color: var(--on-white);
   }
 </style>

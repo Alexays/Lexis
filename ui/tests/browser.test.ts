@@ -84,6 +84,9 @@ let landed = false;
 // requests per path in the whole app, and the host's changes count a stop moves
 const served: Record<string, number> = {};
 let hostChanges = 0;
+// set while a test plays a real clip: the home then holds it part way through
+let queued = false;
+const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 const json = (res: ServerResponse, body: unknown) => {
   res.setHeader('content-type', 'application/json');
@@ -112,12 +115,12 @@ before(async () => {
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/home') {
-              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: [], watchlist: [], moods: [], review: [] };
+              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: queued ? [started] : [], moods: [], review: [] };
               return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
             }
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
-              const session = { url: '/media/none.mkv', session_id: 's', file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
+              const session = { url: queued ? '/tests/browser/chapters.webm' : '/media/none.mkv', session_id: 's', file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
               return void setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: 0 }), 200);
             }
@@ -485,6 +488,33 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(300);
     assert.deepEqual(reads(), { detail: before.detail + 1, home: before.home + 1, play: before.play + 1 }, 'the title and the home read again');
     assert.ok(await page.run(`document.activeElement.closest('.actions') !== null`), 'back on the button the film started from');
+    await page.close();
+  });
+
+  it('leads the home with the film just left, as a poster, with the remote kept on its card', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').focus(); document.activeElement.click()`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    await page.until(`!!${play}`);
+    queued = true;
+    await page.run(`${play}.focus(); ${play}.click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    await page.press('Escape');
+    await sleep(100);
+    assert.ok(await page.run(`!!document.querySelector('.scrubber')`), 'the first menu hides the controls, the film goes on');
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.scrubber') && document.activeElement?.closest('.actions') !== null`);
+    await page.press('Escape');
+    await page.until(`document.querySelector('main > div:not([hidden]) .t-row-title')?.textContent === 'Up Next'`);
+    await sleep(100);
+    const lane = `document.querySelector('main > div:not([hidden]) [data-lane="0"]')`;
+    assert.equal(await page.run(`${lane}.querySelector('.t-row-title').textContent`), 'Up Next');
+    assert.ok(await page.run(`${lane}.contains(document.activeElement) && document.activeElement.textContent.includes('Film 010')`), 'on the card it left, now in the first lane');
+    assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
+    assert.match(await page.run<string>(`${lane}.querySelector('.left')?.textContent ?? ''`), /left$/);
+    assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
+    queued = false;
     await page.close();
   });
 

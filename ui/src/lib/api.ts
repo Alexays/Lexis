@@ -276,12 +276,6 @@ export function createApiClient(config: ApiClientConfig) {
         title_id: titleId,
         watched,
       }),
-    dismissResume: (titleId: number, dismissed = true) =>
-      request<{ ok: boolean }>('POST', '/api/watch', {
-        action: 'dismiss_resume',
-        title_id: titleId,
-        dismissed,
-      }),
     setWatchlist: (titleId: number, on: boolean) =>
       request<{ ok: boolean }>('POST', '/api/watch', {
         action: 'watchlist',

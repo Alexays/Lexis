@@ -791,6 +791,11 @@
           e.preventDefault();
           if (layer !== 'none') {
             closeLayer();
+          } else if (hudVisible && !playError) {
+            // as the remote's menu: the controls go first, the film on the next press
+            if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
+            hideHudTimer = null;
+            hudVisible = false;
           } else {
             exitPlayer();
           }

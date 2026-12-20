@@ -211,7 +211,6 @@ export interface HomeResponse {
   tonight: TonightTrio | null;
   evening: EveningState | null;
   queue: QueueItem[];
-  watchlist: TitleItem[];
   moods: MoodShelf[];
   review: TitleItem[];
   library_changed: boolean;

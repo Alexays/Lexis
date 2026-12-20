@@ -41,7 +41,6 @@ export default {
   'home.dismiss': 'Retirer de la liste',
   'home.end': "Fin de l'accueil",
 
-  'row.continue': 'Reprendre la lecture',
   'row.upNext': 'À suivre',
   'row.watchlist': 'Ma liste',
   'row.emptyWatchlistTitle': 'Votre liste est vide',
@@ -105,7 +104,6 @@ export default {
   'tonight.title': 'Ce soir',
   'tonight.afternoon': 'Cet après-midi',
   'tonight.notTonight': 'Pas ce soir',
-  'tonight.left': 'Il reste {time}',
 
   'mood.light': 'Léger',
   'mood.gripping': 'Haletant',

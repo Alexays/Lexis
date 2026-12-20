@@ -47,7 +47,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'home.dismiss': 'Remove from List',
     'home.end': 'The end of the home',
 
-    'row.continue': 'Continue Watching',
     'row.upNext': 'Up Next',
     'row.watchlist': 'My List',
     'row.emptyWatchlistTitle': 'Your List Is Empty',
@@ -111,7 +110,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'tonight.title': 'Tonight',
     'tonight.afternoon': 'This Afternoon',
     'tonight.notTonight': 'Not Tonight',
-    'tonight.left': '{time} left',
 
     'mood.light': 'Light',
     'mood.gripping': 'Gripping',

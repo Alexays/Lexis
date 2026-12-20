@@ -8,7 +8,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { formatDuration, formatEpisodeCode, formatEvidence, formatHomeReason } from '../lib/format.ts';
+  import { formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
@@ -16,11 +16,10 @@
     HomeReason,
     Lang,
     LaunchSurface,
-    QueueItem,
+    SagaPlace,
     SourcesResponse,
     TitleItem,
   } from '../lib/types.ts';
-  import PosterCard from '../components/PosterCard.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
@@ -30,7 +29,6 @@
     /** The host's changes count a write answered: a home read before it is read again. */
     changes?: number;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
-    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
     onOpenTaste: () => void;
@@ -42,7 +40,6 @@
     scanning,
     changes = 0,
     onOpenTitle,
-    onPlay,
     onOpenRow,
     onOpenSettings,
     onOpenTaste,
@@ -65,7 +62,7 @@
     error = '';
     try {
       const data = await api.home();
-      if (data.rows.length === 0 && data.queue.length === 0 && data.watchlist.length === 0) {
+      if (data.rows.length === 0 && data.queue.length === 0) {
         const [mLib, sLib] = await Promise.all([
           api.library({ kind: 'movie', sort: 'recently_added', limit: 24 }).catch(() => null),
           api.library({ kind: 'show', sort: 'recently_added', limit: 24 }).catch(() => null),
@@ -96,7 +93,7 @@
   }
 
   const firstItem = (data: HomeResponse) =>
-    data.tonight?.cards[0]?.item ?? data.queue[0]?.item ?? data.rows.find((r) => r.items.length > 0)?.items[0] ?? null;
+    data.queue[0]?.item ?? data.tonight?.cards[0]?.item ?? data.rows.find((r) => r.items.length > 0)?.items[0] ?? null;
 
   // A step lands its title at once; a sweep (steps closer than REST) lands once, on the card it ends
   // on, and only then are the backdrop decoded and the detail read.
@@ -151,17 +148,6 @@
 
   $effect(() => () => clearTimeout(settling));
 
-  async function dismissQueue(q: QueueItem) {
-    try {
-      await api.dismissResume(q.item.id, true);
-      if (home) {
-        home = { ...home, queue: home.queue.filter((x) => x.item.id !== q.item.id) };
-      }
-    } catch {
-      // Ignore transient dismiss error
-    }
-  }
-
   async function answerReview(titleId: number, verdict: ApiVerdict | null) {
     try {
       if (verdict) {
@@ -187,7 +173,7 @@
 
   // An empty home while the first scan runs is read again once the scan indexes titles or ends.
   $effect(() => {
-    if (!hasSources || loading || !home || home.rows.length || home.queue.length || home.watchlist.length) return;
+    if (!hasSources || loading || !home || home.rows.length || home.queue.length) return;
     let live = true;
     const titles = (s: SourcesResponse) => s.sources.reduce((n, x) => n + x.titles, 0);
     void (async () => {
@@ -226,16 +212,62 @@
     return ev ? '' : (shown?.taste?.leader ?? '');
   });
 
-  // the lane of each reason, in screen order, for the hero's room
-  let lanes = $derived.by(() => {
-    let n = 0;
-    return {
-      tonight: home?.tonight?.cards.length ? n++ : -1,
-      queue: home?.queue.length ? n++ : -1,
-      watchlist: home?.watchlist.length ? n++ : -1,
-      rows: home?.rows.map((r) => (r.items.length ? n++ : -1)) ?? [],
-    };
+  interface Lane {
+    title: string;
+    subtitle?: string;
+    reason: HomeReason;
+    items: TitleItem[];
+    places?: SagaPlace[];
+    key: string;
+    open: (item: TitleItem) => void;
+  }
+
+  // What was started first, then the evening, then every reason the core dealt (the list leads them), as
+  // tvOS lays them. A lane is its place: one coming in above keeps the remote where it was, on the screen.
+  let laid = $derived.by((): Lane[] => {
+    if (!home) return [];
+    const out: Lane[] = [];
+    if (home.queue.length > 0) {
+      out.push({
+        title: translate(lang, 'row.upNext'),
+        reason: { type: 'up_next' },
+        items: home.queue.map((q) => q.item),
+        key: 'home:queue',
+        open: (item) => onOpenTitle(item.id, { surface: 'queue' }),
+      });
+    }
+    const trio = home.tonight;
+    if (trio && trio.cards.length > 0) {
+      out.push({
+        title: translate(lang, trio.afternoon ? 'tonight.afternoon' : 'tonight.title'),
+        reason: { type: 'tonight' },
+        items: [...trio.cards.map((c) => c.item), ...trio.more],
+        key: 'home:tonight',
+        open: (item) => {
+          const role = trio.cards.find((c) => c.item.id === item.id)?.role;
+          const surface =
+            role === 'safe_bet' ? 'tonight_safe' : role === 'gamble' ? 'tonight_gamble'
+            : role === 'familiar' ? 'tonight_familiar' : 'tonight_more';
+          onOpenTitle(item.id, { surface });
+        },
+      });
+    }
+    home.rows.forEach((row, idx) => {
+      if (row.items.length === 0) return;
+      const heading = formatHomeReason(row.reason, lang);
+      out.push({
+        title: heading.title,
+        subtitle: heading.subtitle,
+        reason: row.reason,
+        items: row.items,
+        places: row.places,
+        key: `home:row-${idx}`,
+        open: (item) => onOpenTitle(item.id, { surface: 'home_row', reason: row.reason }),
+      });
+    });
+    return out;
   });
+  let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
 </script>
 
 <svelte:window onfocusin={onFocusIn} />
@@ -260,7 +292,7 @@
         {translate(lang, 'home.openSettings')}
       </button>
     </div>
-  {:else if home && home.rows.length === 0 && home.queue.length === 0 && home.watchlist.length === 0}
+  {:else if home && home.rows.length === 0 && home.queue.length === 0}
     <div class="empty-state">
       <h1 class="t-title">
         {translate(lang, scanning ? 'home.scanningTitle' : 'home.emptyTitle')}
@@ -300,118 +332,49 @@
     {/snippet}
 
     <div class="bands">
-      {#if home.tonight && home.tonight.cards.length > 0}
-        {@const trio = home.tonight}
-        {@render hero(lanes.tonight)}
-        <PosterRow
-          lane={lanes.tonight}
-          title={translate(lang, trio.afternoon ? 'tonight.afternoon' : 'tonight.title')}
-          items={[...trio.cards.map((c) => c.item), ...trio.more]}
-          {lang}
-          focusPrefix="home:tonight"
-          onOpen={(item) => {
-            const role = trio.cards.find((c) => c.item.id === item.id)?.role;
-            const surface =
-              role === 'safe_bet' ? 'tonight_safe' : role === 'gamble' ? 'tonight_gamble'
-              : role === 'familiar' ? 'tonight_familiar' : 'tonight_more';
-            onOpenTitle(item.id, { surface });
-          }}
-          onFocusItem={selectHero}
-        />
-      {/if}
-      <!-- Evening review prompt (yesterday's finished film) -->
-      {#if home.review.length > 0}
-        {@const rev = home.review[0]}
-        <section class="review-wrap">
-          <div class="review-bar glass-panel">
-            <div class="review-copy">
-              <span class="t-label">{translate(lang, 'detail.verdict')}</span>
-              <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
-            </div>
-            <div class="review-actions">
-              <button type="button" class="btn btn-sm btn-accent" onclick={() => answerReview(rev.id, 'loved')}>
-                {translate(lang, 'review.loved')}
-              </button>
-              <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'up')}>
-                {translate(lang, 'review.up')}
-              </button>
-              <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'down')}>
-                {translate(lang, 'review.down')}
-              </button>
-              <button type="button" class="chip" onclick={() => answerReview(rev.id, null)}>
-                {translate(lang, 'review.later')}
-              </button>
-            </div>
-          </div>
-        </section>
-      {/if}
-
-      <!-- Continue Watching / Up Next landscape rail -->
-      {#if home.queue.length > 0}
-        {@render hero(lanes.queue)}
-        <section class="queue-band" data-lane={lanes.queue}>
-          <div class="row-header">
-            <h2 class="t-row-title">{translate(lang, 'row.continue')}</h2>
-          </div>
-          <div class="rail" data-focus-section>
-            {#each home.queue as q (q.item.id)}
-              {@const pct = q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
-              {@const epCode = formatEpisodeCode(q.season, q.episode, lang)}
-              {@const remaining =
-                q.duration_secs > q.position_secs
-                  ? translate(lang, 'tonight.left', {
-                      time: formatDuration(q.duration_secs - q.position_secs, lang),
-                    })
-                  : ''}
-              <PosterCard
-                item={q.item}
-                {lang}
-                landscape={true}
-                progress={pct}
-                badge={epCode}
-                focusKey={`home:queue:${q.item.id}`}
-                subtitle={[epCode, remaining].filter(Boolean).join(' · ')}
-                onOpen={() => onPlay(q.item.id, q.resume_file_id ?? undefined, { surface: 'queue' })}
-                onFocusItem={selectHero}
-                onDismiss={() => dismissQueue(q)}
-              />
-            {/each}
-          </div>
-        </section>
-      {/if}
-
-      <!-- Watchlist rail -->
-      {#if home.watchlist.length > 0}
-        {@render hero(lanes.watchlist)}
-        <PosterRow
-          lane={lanes.watchlist}
-          title={translate(lang, 'row.watchlist')}
-          items={home.watchlist}
-          {lang}
-          focusPrefix="home:watchlist"
-          onOpen={(item) => onOpenTitle(item.id, { surface: 'home_row', reason: { type: 'watchlist' } })}
-          onFocusItem={selectHero}
-        />
-      {/if}
-
-      <!-- Personalized recommendation rows -->
-      {#each home.rows as row, idx (idx)}
-        {@const heading = formatHomeReason(row.reason, lang)}
-        {#if row.items.length > 0}
-          {@render hero(lanes.rows[idx])}
-          <PosterRow
-            lane={lanes.rows[idx]}
-            title={heading.title}
-            subtitle={heading.subtitle}
-            items={row.items}
-            places={row.places}
-            {lang}
-            focusPrefix={`home:row-${idx}`}
-            onOpen={(item) => onOpenTitle(item.id, { surface: 'home_row', reason: row.reason })}
-            onFocusItem={selectHero}
-            onSeeAll={() => onOpenRow(heading.title, row.reason)}
-          />
+      {#each laid as l, i (i)}
+        {@render hero(i)}
+        {#if i === 0}
+          <!-- Evening review prompt (yesterday's finished film) -->
+          {#if home.review.length > 0}
+            {@const rev = home.review[0]}
+            <section class="review-wrap">
+              <div class="review-bar glass-panel">
+                <div class="review-copy">
+                  <span class="t-label">{translate(lang, 'detail.verdict')}</span>
+                  <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
+                </div>
+                <div class="review-actions">
+                  <button type="button" class="btn btn-sm btn-accent" onclick={() => answerReview(rev.id, 'loved')}>
+                    {translate(lang, 'review.loved')}
+                  </button>
+                  <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'up')}>
+                    {translate(lang, 'review.up')}
+                  </button>
+                  <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'down')}>
+                    {translate(lang, 'review.down')}
+                  </button>
+                  <button type="button" class="chip" onclick={() => answerReview(rev.id, null)}>
+                    {translate(lang, 'review.later')}
+                  </button>
+                </div>
+              </div>
+            </section>
+          {/if}
         {/if}
+        <PosterRow
+          lane={i}
+          title={l.title}
+          subtitle={l.subtitle}
+          items={l.items}
+          places={l.places}
+          {resume}
+          {lang}
+          focusPrefix={l.key}
+          onOpen={l.open}
+          onFocusItem={selectHero}
+          onSeeAll={() => onOpenRow(l.title, l.reason)}
+        />
       {/each}
       <p class="home-end t-label">{translate(lang, 'home.end')}</p>
     </div>
@@ -568,32 +531,4 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-
-  .queue-band {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .row-header {
-    padding: 0 var(--gutter);
-  }
-
-  .row-header h2 {
-    margin: 0;
-  }
-
-  .rail {
-    display: flex;
-    gap: var(--s16);
-    overflow-x: auto;
-    padding: 12px var(--gutter) 14px;
-    scroll-padding-inline: var(--gutter);
-    scrollbar-width: none;
-  }
-
-  .rail::-webkit-scrollbar {
-    display: none;
-  }
-
 </style>

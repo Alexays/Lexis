@@ -181,7 +181,6 @@
             {scanning}
             {changes}
             onOpenTitle={openTitle}
-            onPlay={startPlayback}
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
             onOpenTaste={() => pushRoute({ name: 'taste' })}

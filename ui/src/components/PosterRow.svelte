@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { Lang, SagaPlace, TitleItem } from '../lib/types.ts';
+  import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
   interface Props {
@@ -8,6 +9,8 @@
     subtitle?: string;
     items: TitleItem[];
     places?: SagaPlace[];
+    /** The titles part way through, by id: each carries its bar wherever it is shown. */
+    resume?: Map<number, QueueItem>;
     lang: Lang;
     focusPrefix?: string;
     /** Its place among the home's reasons, which the hero's room follows. */
@@ -22,6 +25,7 @@
     subtitle = '',
     items,
     places = [],
+    resume,
     lang,
     focusPrefix = '',
     lane,
@@ -35,7 +39,8 @@
     if (place) {
       return `${place.name} · ${place.position}/${place.size}`;
     }
-    return item.year ? String(item.year) : '';
+    const q = resume?.get(item.id);
+    return (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : '');
   }
 </script>
 
@@ -51,10 +56,15 @@
 
   <div class="rail" data-focus-section>
     {#each items as item, idx (item.id)}
+      {@const q = resume?.get(item.id)}
       <PosterCard
         {item}
         {lang}
         subtitle={subtitleFor(idx, item)}
+        progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
+        left={q && q.duration_secs > q.position_secs
+          ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })
+          : ''}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
         {onFocusItem}
