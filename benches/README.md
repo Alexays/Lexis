@@ -269,6 +269,43 @@ drops in six seconds. All occurred within the first 402 ms, with 2, 1
 and 3 missing source indices respectively. The probe was interrupted
 for 56–66 ms before the first surface, limiting precision at startup.
 
+#### First six seconds without seeking
+
+Two diagnostic experiments use the same release dependencies and muted
+4K HEVC PQ remux with DTS-HD MA. In each, run three pairs, alternating
+which build runs first. Sample for eight seconds and match changed
+surfaces by luma for six seconds from the first observed picture. Count
+indices from zero through the last match in that window. Record the
+renderer drop counter separately at 6.5 s. A missing observation can
+also result from sampling. The timer starts at renderer access.
+
+In A, compare the seek fix above with a local variant that holds the
+clock until the renderer consumes the first picture. In B, use that
+variant as the control and advance native decode timestamps by 84 ms
+for this clip only, leaving presentation timestamps unchanged.
+
+```text
+                               Missing indices     Native drops   Median first
+A  Seek fix                    ██████████ 10/438   ██ █ ██         179.95 ms
+   Hold for first picture      ████        4/433   ██ · ·          831.89 ms
+B  Hold for first picture      ███████     7/433   █ █ █           185.28 ms
+   Earlier decode timestamps   ████████    8/435   · ██ ██         200.12 ms
+```
+
+Two earlier sets in A were incomplete and excluded before extending
+the recording from 6.5 to 8 seconds. One launch reached only 5.368 s
+of playback. The other failed a validity check whose cause was not
+recorded. The longer runs kept the same six-second analysis window.
+
+Each block represents one missing index or one reported drop. A dot
+means zero drops in a run. One-minute load averages ranged from 15.36
+to 21.33. Two launches in A took 832 and 1,725 ms to show the first
+surface. In another, callbacks reported the intervening timestamps
+while the observed surface jumped from frame 0 to 5 in 207 ms. The
+longest gap between samples during the jump was 7.28 ms. In B, one
+incomplete read at 7.8 s fell outside the window. Neither experiment
+establishes lossless startup or a latency improvement.
+
 ### Continuous playback on macOS, 2026-12-20
 
 Use the same muted UI and a fresh output directory for each run. The count
@@ -633,3 +670,21 @@ reported zero wakeups per second and no processes remained after exit.
 Separate runs without a cached model waited 95.983 s for indexing once
 and exceeded the 120 s limit once while fetching weights. Keep these
 outcomes separate when measuring a first install.
+
+### Signed macOS reference bundle
+
+Apply the build changes from `d67498b8` to Lexis `054357ba` to use
+Stitch `946fd98d3c`. The app occupies 149,524 KiB on APFS.
+The main executable accounts for 117,832 KiB. The bundle passed
+`codesign --verify --deep --strict`. Repeat the cached-model procedure
+above on the internal SSD under concurrent builds, three pairs with
+a five-second idle sample per launch.
+
+| Library | First card | Index wait | Idle CPU | Idle footprint |
+| --- | ---: | ---: | ---: | ---: |
+| New | 383 ms | 2,012 ms | 0.1% | 191 MiB |
+| Reopened | 247 ms | 2 ms | 0.0% | 69 MiB |
+
+All six launches reported zero wakeups per second and no remaining
+processes after exit. The slowest first card took 1,780 ms. These
+measurements cover the home screen with synthetic library entries.
