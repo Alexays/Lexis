@@ -171,7 +171,10 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         .attach_stitch_profile(profile.handle().raw(), cfg.origin.clone());
 
     let (cw, ch) = window.content_size();
-    let initial_state = ViewState::new(cw as f32, ch as f32, window.backing_scale() as f32);
+    let initial_state = ViewState {
+        zoom_percent: tv_zoom_percent(cw),
+        ..ViewState::new(cw as f32, ch as f32, window.backing_scale() as f32)
+    };
     let (view, _view_rx) = ViewHandle::create_owned(&ViewConfig::new(
         profile.handle(),
         &cfg.launch_url,
@@ -209,11 +212,13 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
 
     let win_weak = Rc::downgrade(&window);
     let app_weak = Rc::downgrade(&app);
+    let view_handle = view.handle();
     window.on_event(move |ev| match ev {
         WindowEvent::Resize { width, height } => {
             if let Some(w) = win_weak.upgrade() {
                 let _ = w.set_child_frame(child, Rect::new(0.0, 0.0, width, height));
             }
+            let _ = view_handle.set_zoom(tv_zoom_percent(width) as f32 / 100.0);
         }
         WindowEvent::CloseRequested => {
             if let Some(a) = app_weak.upgrade() {
@@ -241,6 +246,12 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     drop(engine);
     window.close();
     Ok(())
+}
+
+/// The page zoom that lays the UI out in a 1920-point wide TV frame at any window width, so the
+/// page's viewport, rects and `vw` stay those of the TV whatever the window's size.
+fn tv_zoom_percent(width: f64) -> u32 {
+    ((width / 1920.0 * 100.0).round() as u32).clamp(25, 500)
 }
 
 /// The pages' environment: dark, and the system time zone a browser gives them.
@@ -286,5 +297,14 @@ mod tests {
     fn pages_get_the_system_time_zone() {
         // Stitch reads `TZ` or /etc/localtime for an empty zone, as a browser does.
         assert_eq!(super::page_environment(false).time_zone, "");
+    }
+
+    #[test]
+    fn the_window_shows_the_tv_frame_at_its_width() {
+        assert_eq!(super::tv_zoom_percent(1920.0), 100);
+        assert_eq!(super::tv_zoom_percent(1280.0), 67);
+        assert_eq!(super::tv_zoom_percent(960.0), 50);
+        assert_eq!(super::tv_zoom_percent(3840.0), 200);
+        assert_eq!(super::tv_zoom_percent(100.0), 25);
     }
 }
