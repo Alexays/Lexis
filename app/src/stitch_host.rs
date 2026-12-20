@@ -117,6 +117,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
 
     let window = Rc::new(
         Window::new(&WindowConfig {
+    let fullscreen = cfg.store.get(WINDOWED_KEY.to_string()).is_none();
             title: "Lexis".to_string(),
             width: 1280.0,
             height: 720.0,
@@ -129,6 +130,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             frame_name: Some("Lexis".to_string()),
         })
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
+            fullscreen,
     );
 
     let mut engine_cfg =
@@ -251,9 +253,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         }
     });
 
-    window.focus();
-    if cfg.store.get(WINDOWED_KEY.to_string()).is_none() {
-        window.toggle_fullscreen();
+    // a window opening full screen shows itself as it enters full screen, after the launch
+    if !fullscreen {
+        window.focus();
     }
     app.run();
 
