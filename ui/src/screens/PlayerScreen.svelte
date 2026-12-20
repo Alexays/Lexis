@@ -256,12 +256,14 @@
     holdTimer = window.setInterval(tick, 250);
   }
 
-  function release() {
-    if (holdTimer === null) return;
-    window.clearInterval(holdTimer);
-    holdTimer = null;
-    mark = null;
-    commitScrub();
+  function cancelScrub() {
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    if (holdTimer !== null) {
+      window.clearInterval(holdTimer);
+      mark = null;
+    }
+    settleTimer = holdTimer = null;
+    scrub = null;
   }
 
   function moveScrub(delta: number) {
@@ -270,11 +272,7 @@
   }
 
   function commitScrub() {
-    settleTimer = null;
-    if (scrub === null) return;
-    const at = scrub;
-    scrub = null;
-    seekTo(at);
+    if (scrub !== null) seekTo(scrub);
   }
 
   function applyOffsetToTextTracks() {
@@ -469,15 +467,13 @@
     const v = videoEl;
     if (!v) return;
     const max = Number.isFinite(v.duration) ? v.duration : duration;
-    v.currentTime = Math.max(0, Math.min(max || 0, v.currentTime + deltaSecs));
-    currentTime = v.currentTime;
-    reportProgress(v.paused ? 'paused' : 'playing', true);
-    bumpHud();
+    seekTo(Math.min(max || 0, v.currentTime + deltaSecs));
   }
 
   function seekTo(targetSecs: number) {
     const v = videoEl;
     if (!v) return;
+    cancelScrub();
     v.currentTime = Math.max(0, targetSecs);
     currentTime = v.currentTime;
     reportProgress(v.paused ? 'paused' : 'playing', true);
@@ -946,9 +942,7 @@
           barOnly = false;
           if (scrub !== null) {
             // nothing was sought yet: the film stays where it was
-            if (settleTimer !== null) window.clearTimeout(settleTimer);
-            settleTimer = null;
-            scrub = null;
+            cancelScrub();
             mark = null;
           } else if (asking && !ended) {
             // the question over the credits goes and the credits go on; at the end it stays
@@ -1103,7 +1097,7 @@
 
     // the release of a held arrow ends its scan and lands it
     function onKeyUp(e: KeyboardEvent) {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') release();
+      if (holdTimer !== null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) commitScrub();
     }
 
     window.addEventListener('keydown', onKeyDown);
@@ -1114,8 +1108,7 @@
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
       if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
-      if (holdTimer !== null) window.clearInterval(holdTimer);
+      cancelScrub();
       sendStopOnce();
     };
   });

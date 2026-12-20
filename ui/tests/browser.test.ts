@@ -1040,6 +1040,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft' }))`);
     assert.equal(await page.run(mark), null, 'the release ends the scan');
     assert.equal(await page.run(`window.seeks.length`), 2, 'and lands it');
+    await page.run(`dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', repeat: true }))`);
+    await page.press('Escape');
+    await sleep(300);
+    await page.run(`dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight' }))`);
+    await page.press('ArrowRight');
+    await page.press('l');
+    await sleep(350);
+    assert.deepEqual(await page.run(`window.seeks.slice(2)`), [30], 'back cancels a held scan and a direct seek replaces a pending skip');
     await page.press('ArrowDown');
     assert.equal(await page.run(`!!document.querySelector('.hud.bar-only')`), false, 'any other press brings the whole overlay');
     await page.close();
