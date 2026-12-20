@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang, LaunchSurface, PersonDetail, TitleItem } from '../lib/types.ts';
   import PosterRow from '../components/PosterRow.svelte';
@@ -71,7 +72,7 @@
   });
 </script>
 
-<div class="person-screen" aria-busy={loading}>
+<div class="person-screen" use:screenRead={loading}>
   <header class="person-head">
     <span class="disc">
       <span class="initials">{name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>

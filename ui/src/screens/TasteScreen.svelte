@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { ApiTasteEvent, ApiTasteFacet, Lang, ProfileFacet, TasteResponse } from '../lib/types.ts';
@@ -80,7 +81,7 @@
   });
 </script>
 
-<div class="taste-screen" aria-busy={!loaded}>
+<div class="taste-screen" use:screenRead={!loaded}>
   <header class="head">
     <h1 class="t-display">{translate(lang, 'taste.title')}</h1>
     <span class="trailing">{translate(lang, 'taste.head')}</span>

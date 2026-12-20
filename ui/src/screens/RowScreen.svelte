@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import type { HomeReason, Lang, LaunchSurface, TitleItem } from '../lib/types.ts';
   import PosterCard from '../components/PosterCard.svelte';
@@ -18,7 +18,6 @@
 
   let items = $state<TitleItem[]>([]);
   let loading = $state(true);
-  let grid = $state<HTMLElement>();
 
   // the reason's one sentence, keyed by its type in camel case (why.recentlyAdded)
   let note = $derived.by(() => {
@@ -38,16 +37,11 @@
       .catch(() => {
         items = [];
       })
-      .finally(async () => {
-        loading = false;
-        await tick();
-        // a row opened lands the remote on its head, as the tvOS one does
-        if (!tab && !grid?.contains(document.activeElement)) grid?.querySelector<HTMLElement>('button')?.focus();
-      });
+      .finally(() => (loading = false));
   });
 </script>
 
-<div class="row-screen" class:tab>
+<div class="row-screen" class:tab use:screenRead={loading}>
   <header class="head">
     <h1 class="t-display">{title}</h1>
     {#if !loading && items.length > 0}
@@ -73,7 +67,7 @@
       </div>
     </div>
   {:else}
-    <div class="grid" bind:this={grid}>
+    <div class="grid">
       {#each items as item (item.id)}
         <PosterCard
           {item}

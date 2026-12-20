@@ -102,6 +102,9 @@ function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   return current || (section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next);
 }
 
+/** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
+const OVERSCAN = 60;
+
 export function moveSpatialFocus(
   direction: Direction,
   root: ParentNode = document.querySelector('dialog[open]') ?? document,
@@ -143,10 +146,10 @@ export function moveSpatialFocus(
   const next = sectionEntry(picked, active);
 
   next.focus({ preventScroll: true });
-  // tvOS's scroll view: an item reaching into the 60 point overscan inset is scrolled to the middle (as far as the
-  // content goes), which leaves a lifted card room to grow; one clear of it stays put
+  // tvOS's scroll view: an item reaching into the overscan inset is scrolled to the middle (as far as the content
+  // goes), which leaves a lifted card room to grow; one clear of it stays put
   const box = next.getBoundingClientRect();
-  const block = box.top < 60 || box.bottom > window.innerHeight - 60 ? 'center' : 'nearest';
+  const block = box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
   next.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
   return true;
 }
@@ -227,30 +230,45 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   return () => window.removeEventListener('keydown', onKeyDown);
 }
 
+const SCREEN_READ = 'screenread';
+
+/** On a screen's root: tells its level each time its read settles (busy false), loaded, failed or empty. */
+export function screenRead(root: HTMLElement, busy: boolean) {
+  const tell = (b: boolean) => void (b || root.dispatchEvent(new Event(SCREEN_READ, { bubbles: true })));
+  tell(busy);
+  return { update: tell };
+}
+
 /**
- * A level of the app's stack whose screen is read (its aria-busy turns false) lands the remote on its first item,
- * or on a Back it gets when it has none, unless the remote is already in it. Watched only until that first read.
+ * A level pushed over the tabs lands the remote on its first item once its screen is first read, or on a Back it
+ * gets when it has none, unless the remote is already somewhere live. A tab level (no onBack) leaves it on the bar.
  */
-export function levelBack(level: HTMLElement, { label, onBack }: { label: string; onBack: () => void }) {
+export function levelBack(level: HTMLElement, params: { label: string; onBack: (() => void) | null }) {
   let back: HTMLButtonElement | null = null;
-  const watch = new MutationObserver(() => {
-    if (level.querySelector('[aria-busy="true"]')) return;
-    watch.disconnect();
+  const land = () => {
+    if (!params.onBack) return;
     let first = level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
     if (!first) {
       first = back = document.createElement('button');
       back.type = 'button';
       back.className = 'btn level-back';
-      back.textContent = label;
-      back.onclick = onBack;
+      back.textContent = params.label;
+      back.onclick = () => params.onBack?.();
       level.append(back);
     }
-    if (!level.hidden && !level.contains(document.activeElement)) first.focus({ preventScroll: true });
-  });
-  watch.observe(level, { subtree: true, attributeFilter: ['aria-busy'] });
+    // the remote stays where it is live: on this level already, or anywhere not hidden under it
+    const at = document.activeElement;
+    const live = at && at !== document.body && at.isConnected && !at.closest('[hidden]');
+    if (!level.hidden && !live) first.focus({ preventScroll: true });
+  };
+  level.addEventListener(SCREEN_READ, land, { once: true });
   return {
+    update(next: typeof params) {
+      params = next;
+      if (back) back.textContent = next.label;
+    },
     destroy() {
-      watch.disconnect();
+      level.removeEventListener(SCREEN_READ, land);
       back?.remove();
     },
   };

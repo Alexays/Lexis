@@ -27,7 +27,10 @@ if (screen === 'app') {
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
 } else if (screen === 'detail') {
   const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
-  mount(DetailScreen, { target: document.body, props });
+  mount(DetailScreen, { target: level(), props });
+} else if (screen === 'row') {
+  const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');
+  mount(RowScreen, { target: level(), props: { lang: 'en', title: 'Saga', reason: { type: 'watchlist' }, onOpenTitle: () => {} } });
 } else if (screen === 'person') {
   mount(PersonScreen, { target: level(), props: { lang: 'en', personId: Number(new URLSearchParams(location.search).get('person') ?? 5), personName: 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {

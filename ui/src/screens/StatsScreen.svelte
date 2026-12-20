@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { formatDuration } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang, RecoStats } from '../lib/types.ts';
@@ -39,7 +40,7 @@
   );
 </script>
 
-<div class="stats-screen">
+<div class="stats-screen" use:screenRead={loading}>
   <header class="head">
     <div>
       <span class="t-label">{translate(lang, 'stats.head')}</span>

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { fitDisplay, formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
@@ -61,9 +62,6 @@
     } finally {
       loading = false;
     }
-    await tick();
-    // a title opened lands the remote on its first action, as the tvOS page does
-    if (first) screenEl?.querySelector<HTMLElement>('.actions button')?.focus();
   }
 
   // Each write is shown at once and taken back if the core refuses it.
@@ -95,7 +93,6 @@
     }
   }
 
-  let screenEl = $state<HTMLElement>();
   $effect(() => {
     if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
@@ -336,7 +333,7 @@
   </svg>
 {/snippet}
 
-<div class="detail-screen" bind:this={screenEl}>
+<div class="detail-screen" use:screenRead={loading}>
   <div class="column">
     <h1 class="t-display title" use:fitDisplay={data?.item.name ?? ''}>{data?.item.name ?? ''}</h1>
     {#if loading}

@@ -1048,6 +1048,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
     assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
     await full.close();
+  it('lands the remote on a pushed screen once it is read, whatever it read', async () => {
+    chunks['/api/detail/9'] = true;
+    const failed = await open('detail&title=9');
+    await failed.until(`!!document.querySelector('.detail-screen .error')`);
+    await failed.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
+    await failed.close();
+    delete chunks['/api/detail/9'];
+    const empty = await open('row');
+    await empty.until(`!!document.querySelector('.row-screen .empty')`);
+    await empty.until(`document.activeElement?.classList.contains('level-back')`);
+    await empty.close();
+  });
+
+  it('keeps the remote on the bar when a tab screen reads nothing, with no Back', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === 'Search' || t.textContent.includes('Search'))`;
+    await page.run(`${tab}.focus(); ${tab}.click()`);
+    await page.until(`!!document.querySelector('.key')`);
+    await sleep(300);
+    assert.equal(await page.run(`document.activeElement === ${tab}`), true);
+    assert.equal(await page.run(`!!document.querySelector('.level-back')`), false);
+    await page.close();
+  });
+
   });
 
   it('keeps the note and the run-out under a log longer than the screen', async () => {

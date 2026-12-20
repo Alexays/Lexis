@@ -215,7 +215,7 @@
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
     </div>
     {#each stack as { id, route }, i (id)}
-      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: goBack }}>
+      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null }}>
         {#if route.name === 'home'}
           <HomeScreen
             {lang}
