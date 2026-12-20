@@ -1,0 +1,129 @@
+// Run from the repository root with Node 22+ and FFmpeg. See README.md.
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const [binary, ui, dir, mode, count = '200'] = process.argv.slice(2);
+if (!['paused', 'playing', 'canvas'].includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas [1..238]');
+const out = resolve(dir);
+const playing = mode !== 'paused';
+const canvas = mode === 'canvas';
+mkdirSync(out);
+mkdirSync(out + '/media/Movies', { recursive: true });
+// Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+  'nullsrc=s=8x2:r=30:d=8,geq=lum=16+219*mod(floor((N+1)/pow(2\\,X))\\,2):cb=128:cr=128,scale=1920:1080:flags=neighbor,setsar=1',
+  '-c:v', 'libx264', '-threads', '3', '-preset', 'veryfast', '-crf', '15', '-g', '60',
+  '-sc_threshold', '0', '-bf', '3', '-movflags', '+faststart', out + '/media/Movies/Stripes (2026).mp4']);
+
+const app = spawn(resolve(binary), ['--data-dir', out + '/data', '--ui-dir', resolve(ui),
+  '--media-dir', out + '/media', '--devtools'], { stdio: ['ignore', 'pipe', 'ignore'] });
+let ws;
+async function call(method, params) {
+  const reply = once(ws, 'message', { signal: AbortSignal.timeout(15000) });
+  ws.send(JSON.stringify({ id: 1, method, params }));
+  const [event] = await reply;
+  const { id, error, result } = JSON.parse(event.data);
+  if (id !== 1 || error || result.exceptionDetails) throw new Error(method + ' failed');
+  return result;
+}
+async function evaluate(expression) {
+  return (await call('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+}
+async function until(expression) {
+  for (let i = 0; i < 150; i++) {
+    const value = await evaluate(expression);
+    if (value) return value;
+    await sleep(50);
+  }
+  throw new Error('timeout waiting for ' + expression);
+}
+const rows = [];
+try {
+  const timeout = setTimeout(() => app.kill(), 20000).unref();
+  for await (const line of createInterface({ input: app.stdout })) {
+    if (!line.includes('"devtools"')) continue;
+    ws = new WebSocket('ws://' + new URL(JSON.parse(line).devtools).searchParams.get('ws'));
+    await once(ws, 'open', { signal: AbortSignal.timeout(5000) });
+    break;
+  }
+  clearTimeout(timeout);
+  if (!ws) throw new Error('Lexis did not start DevTools');
+  for (const selector of ['main button.card', 'button[data-focus-key="detail:play"]'])
+    await until(`(() => { const b = document.querySelector('${selector}'); if (b) { b.click(); return true } })()`);
+  await until(`(() => { const v = document.querySelector('video');
+    if (!v?.currentSrc.startsWith('stitch-source:') || v.duration !== 8 || !(v.currentTime >= .1)) return false;
+    v.pause(); window.clip = v;
+    if (!${canvas}) return true;
+    const c = document.createElement('canvas');
+    c.width = 8; c.height = 1;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    window.readFrame = () => {
+      g.clearRect(0,0,8,1);
+      g.drawImage(v, 0, 0, 8, 1);
+      return g.getImageData(0,0,8,1).data.reduce((code,x,i) =>
+        i % 4 === 0 && x > 127 ? code + (1 << (i / 4)) : code, 0) - 1;
+    }; return true })()`);
+  for (let i = 0; i < +count; i++) {
+    const frame = 1 + (i * 103 + 47) % 238;
+    const target = (frame + .25) / 30;
+    await evaluate(`(() => {
+      const v = window.clip;
+      window.sample = null;
+      window.started = false;
+      const start = performance.now();
+      const record = time => {
+        const ms = performance.now() - start;
+        if (v.paused === ${playing} || v.seeking || v.ended || v.error) {
+          window.sample = 'invalid playback state';
+          return;
+        }
+        const pixels = ${canvas} ? window.readFrame() : null;
+        if (${playing}) v.pause();
+        window.sample = { ms, time, pixels };
+      };
+      if (!${playing}) v.addEventListener('seeked', () => record(v.currentTime), { once: true });
+      v.currentTime = ${target};
+      if (${playing}) {
+        v.requestVideoFrameCallback((_, meta) => record(meta.mediaTime));
+        v.play().then(() => window.started = true, () => window.sample = 'play rejected');
+      }
+    })()`);
+    if (!playing) await sleep(250);
+    const sample = await until(`typeof window.sample === 'string' ? window.sample :
+      (!${playing} || window.started) && window.clip.paused && !window.clip.seeking && window.sample`);
+    if (typeof sample === 'string') throw new Error(sample + ' at frame ' + frame);
+    if (!Number.isFinite(sample.ms) || sample.ms < 0) throw new Error('invalid timing at frame ' + frame);
+    if (!playing) {
+      const { data } = await call('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(out + '/' + i + '.png', Buffer.from(data, 'base64'));
+    }
+    rows.push({ frame, target, ...sample });
+  }
+} finally {
+  ws?.close();
+  app.kill();
+}
+if (!playing) {
+  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', out + '/%d.png',
+    '-vf', 'scale=8:1:flags=neighbor,format=gray', '-f', 'rawvideo', '-']);
+  if (pixels.length !== rows.length * 8) throw new Error('missing screenshots');
+  for (const [i, row] of rows.entries()) {
+    const stripe = pixels.subarray(i * 8, i * 8 + 8);
+    row.pixels = stripe.reduce((code, x, bit) => code + ((x > 127) << bit), 0) - 1;
+  }
+}
+const timings = rows.map(r => r.ms).sort((a, b) => a - b);
+const mid = Math.floor(rows.length / 2);
+const summary = { mode, count: rows.length, medianMs: (timings[mid] + timings[rows.length - 1 - mid]) / 2,
+  p95Ms: timings[Math.ceil(.95 * rows.length) - 1],
+  wrongTime: rows.filter(r => !Number.isFinite(r.time) || Math.floor(r.time * 30 + 1e-6) !== r.frame).length,
+  wrongPixels: playing && !canvas ? null : rows.filter(r => r.pixels !== r.frame).length };
+writeFileSync(out + '/report.json', JSON.stringify({ summary, rows }, null, 2));
+console.log(summary);
+if (summary.wrongTime || summary.wrongPixels) process.exitCode = 1;

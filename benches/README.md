@@ -1,0 +1,64 @@
+# Lexis playback measurements
+
+## Frame accuracy after a seek on macOS
+
+Build [the app and UI](../docs/stitch-rewrite.md#build--run) with the matching
+Stitch helper programs. Use Node 22.4+ and FFmpeg with libx264. Run from the
+repository root with a visible window, the system runtime temporary directory
+and a fresh output directory for each run.
+
+```sh
+bin="$CARGO_TARGET_DIR/debug/lexis"
+out=/Volumes/PSSD/stitch.noindex/scratch
+node benches/seek.mjs "$bin" ui/dist "$out/paused-01" paused
+node benches/seek.mjs "$bin" ui/dist "$out/playing-01" playing
+node benches/seek.mjs "$bin" ui/dist "$out/canvas-01" canvas
+```
+
+The driver generates a silent 8 s H.264 MP4 (1080p30, 60-frame GOP, B-frames)
+and opens it through the Home card and Play button in a new local library.
+It checks that the video uses Stitch AppSource. Each frame encodes its index
+plus one in eight stripes, least significant bit on the left. An all-black
+capture decodes to −1. The 200 seeks visit distinct frames in a reproducible
+order, including forward and backward jumps. Each request lands 8.33 ms
+into the frame, leaving 25 ms before the next frame at normal speed.
+
+Run each mode in a fresh process. Both drawImage and the DevTools screenshot
+can cause Stitch to switch decoders for pixel readback. Only the playing
+run avoids that change throughout.
+
+- **Playing** seeks from pause and calls play in the same task. Record
+  elapsed time and mediaTime at the first video frame callback, then pause.
+  Require a resolved play promise and check playback state at the callback.
+- **Canvas** repeats the same sequence, reading the video into an 8 × 1
+  canvas inside each callback before pausing. The read happens after the
+  timing sample and the video can advance in between.
+- **Paused** times currentTime assignment to seeked, then checks the page
+  screenshot after both seek completion and a minimum 250 ms delay from
+  command return.
+
+Each run saves the generated media, isolated database and report.json
+with per-request observations, median and nearest-rank p95. Paused runs
+also save numbered PNGs. The driver exits unsuccessfully on any mismatch.
+Count a request once per column, even if it missed by multiple frames.
+Do not sum the columns.
+
+### Local comparison on 2026-12-20
+
+Apple Silicon, debug Lexis, Svelte 93c08e65, matching engine and helper
+builds, normal speed, concurrent builds. One completed run per mode and
+engine. One canvas launch on 555352e99a timed out before the first seek
+and was retried. Timings are local diagnostics.
+
+| Engine | Mode | Median / p95 (ms) | Wrong time | Wrong pixels |
+| --- | --- | ---: | ---: | ---: |
+| 434274efd8 | Playing | 34.30 / 45.8 | 0/200 | — |
+| 555352e99a | Playing | 30.95 / 42.3 | 0/200 | — |
+| 434274efd8 | Canvas | 35.10 / 58.0 | 49/200 | 92/200 |
+| 555352e99a | Canvas | 29.55 / 46.6 | 20/200 | 68/200 |
+| 434274efd8 | Paused | 29.85 / 46.5 | 0/200 | 0/200 |
+| 555352e99a | Paused | 24.50 / 44.7 | 0/200 | 0/200 |
+
+The callback time comes from the playback clock. None of these probes
+establishes which frame the display scanned out first, how many frames
+were dropped, audio sync or Apple TV performance.
