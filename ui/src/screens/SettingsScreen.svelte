@@ -294,16 +294,21 @@
     }
   }
 
-  // back closes a depth before it leaves the screen
-  function closeDepth(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !depth) return;
-    e.preventDefault();
-    e.stopPropagation();
-    depth = null;
-  }
+  // Back closes a depth, then leaves the pane for its category, before it leaves the screen.
+  let screenEl = $state<HTMLElement>();
+  let paneEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const back = (e: Event) => {
+      if (depth) depth = null;
+      else if (paneEl?.contains(document.activeElement)) screenEl?.querySelector<HTMLElement>('.cat[aria-current]')?.focus();
+      else return;
+      e.preventDefault();
+    };
+    screenEl?.addEventListener('back', back);
+    return () => screenEl?.removeEventListener('back', back);
+  });
 
   // a depth opened or closed lands the focus in the pane, on its first source or control
-  let paneEl = $state<HTMLElement | null>(null);
   let depthSeen: string | null = null;
   $effect(() => {
     if (depth === depthSeen) return;
@@ -387,8 +392,9 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
-{#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void)}
-  <button type="button" class="cat lit" aria-current={current || undefined} onfocus={pick} onclick={pick}>
+<!-- a pane is shown by the focus; a door to another screen (open) only by a press -->
+{#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void, open = pick)}
+  <button type="button" class="cat lit" aria-current={current || undefined} onfocus={pick} onclick={open}>
     <span class="well">{@render glyph(d)}</span>
     <span class="cat-text">
       <span class="cat-label">{label}</span>
@@ -414,8 +420,7 @@
   </div>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="settings-screen" onkeydown={closeDepth}>
+<div class="settings-screen" bind:this={screenEl}>
   <aside class="sidebar" data-focus-section>
     <h1 class="t-title">{translate(lang, 'settings.title')}</h1>
     {#each PANES as [p, d] (p)}
@@ -425,7 +430,7 @@
       })}
     {/each}
     <div class="proposals">
-      {@render category(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), GLYPH_LIST, false, onOpenStats)}
+      {@render category(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), GLYPH_LIST, false, () => {}, onOpenStats)}
     </div>
   </aside>
 

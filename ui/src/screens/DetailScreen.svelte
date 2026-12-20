@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { restoreFocus } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
@@ -11,13 +10,15 @@
   interface Props {
     lang: Lang;
     titleId: number;
+    /** The host's changes count a write answered: a title read before it is read again. */
+    changes?: number;
     originSurface?: LaunchSurface;
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, fromStart?: boolean) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personId: number | undefined, personName: string) => void;
   }
 
-  let { lang, titleId, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
+  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
 
   type Section = 'episodes' | 'cast' | 'saga' | 'similar' | 'info';
 
@@ -35,19 +36,14 @@
   let deferred = $state(false);
   let reader = $state<HTMLDialogElement>();
 
+  // One screen per title: a read again after a change keeps the tab, season and focus the viewer is on.
   async function loadDetail(id: number) {
-    loading = true;
+    const first = !data;
     error = '';
-    backdropFailed = false;
-    pickedSeason = null;
-    chosenFile = null;
-    chosen = null;
-    deferred = false;
-    saga = [];
-    alike = [];
     try {
       const res = await api.detail(id);
-      if (res.item.kind === 'movie') {
+      if (id !== titleId) return;
+      if (first && res.item.kind === 'movie') {
         const more = (rail: 'genre' | 'cast' | 'saga') => api.detailMore(id, rail).then((r) => r.items, () => []);
         void Promise.all([more('saga'), more('genre'), more('cast')]).then(([s, g, c]) => {
           if (titleId !== id) return;
@@ -62,16 +58,12 @@
       data = res;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
-      data = null;
     } finally {
       loading = false;
     }
     await tick();
-    restoreFocus(`detail:${id}`);
     // a title opened lands the remote on its first action, as the tvOS page does
-    if (!document.querySelector('.detail-screen')?.contains(document.activeElement)) {
-      document.querySelector<HTMLElement>('.detail-screen .actions button')?.focus();
-    }
+    if (first) screenEl?.querySelector<HTMLElement>('.actions button')?.focus();
   }
 
   // Each write is shown at once and taken back if the core refuses it.
@@ -103,8 +95,9 @@
     }
   }
 
+  let screenEl = $state<HTMLElement>();
   $effect(() => {
-    void loadDetail(titleId);
+    if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
 
   // TMDB is asked on the first open: the trailer is read again each time the host settles work, until it lands
@@ -343,7 +336,7 @@
   </svg>
 {/snippet}
 
-<div class="detail-screen">
+<div class="detail-screen" bind:this={screenEl}>
   <div class="column">
     <h1 class="t-display title" class:wrapped={(data?.item.name.length ?? 0) > 18}>{data?.item.name ?? ''}</h1>
     {#if loading}

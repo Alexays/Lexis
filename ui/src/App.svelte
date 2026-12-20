@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
   import { loadCatalog, translate } from './lib/i18n.ts';
-  import { attachSpatialNavigation, forgetFocus, rememberFocus, restoreFocus } from './lib/focus.ts';
+  import { tick } from 'svelte';
+  import { attachSpatialNavigation } from './lib/focus.ts';
   import type {
     BootstrapResponse,
     HomeReason,
@@ -26,25 +27,23 @@
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
   let activeTab = $state<TopTab>('home');
-  let stack = $state<Route[]>([{ name: 'home' }]);
   let playSession = $state<PlayResponse | null>(null);
   let playErrorToast = $state('');
+  // the newest count of host changes a write answered: screens holding older data read it again
+  let changes = $state(0);
 
-  function routeScope(route: Route): string {
-    switch (route.name) {
-      case 'detail':
-        return `detail:${route.titleId}`;
-      case 'person':
-        return `person:${route.personId ?? route.personName}`;
-      case 'row':
-        return `row:${route.title}`;
-      default:
-        return route.name;
-    }
+  // Every level stays mounted under the one shown, so a return finds it as it was left: its data,
+  // its open tab, and the element and scroll it held.
+  interface Level {
+    id: number;
+    route: Route;
+    focus: Element | null;
+    scrollY: number;
   }
-
-  let currentRoute = $derived(stack[stack.length - 1] ?? { name: 'home' as const });
-  let canBack = $derived(stack.length > 1);
+  let levels = 0;
+  const level = (route: Route): Level => ({ id: levels++, route, focus: null, scrollY: 0 });
+  let stack = $state.raw<Level[]>([level({ name: 'home' })]);
+  let top = $derived(stack[stack.length - 1]);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
   let scanning = $derived(bootstrap?.scan_progress !== null && bootstrap?.scan_progress !== undefined);
 
@@ -73,32 +72,41 @@
     }
   }
 
+  function leave() {
+    top.focus = document.activeElement;
+    top.scrollY = window.scrollY;
+  }
+
+  async function land() {
+    await tick();
+    window.scrollTo({ top: top.scrollY, behavior: 'instant' });
+    if (top.focus instanceof HTMLElement && top.focus.isConnected) top.focus.focus({ preventScroll: true });
+  }
+
   function selectTab(tab: TopTab) {
-    forgetFocus(tab);
     activeTab = tab;
-    stack = [{ name: tab }];
+    stack = [level({ name: tab })];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function pushRoute(route: Route) {
-    rememberFocus(routeScope(currentRoute));
-    stack = [...stack, route];
+    leave();
+    stack = [...stack, level(route)];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
   function goBack(): boolean {
     if (stack.length > 1) {
       stack = stack.slice(0, -1);
-      // Screens that render synchronously restore here; Home and Library after their fetch.
-      const scope = routeScope(currentRoute);
-      requestAnimationFrame(() => restoreFocus(scope));
+      void land();
       return true;
     }
-    if (activeTab !== 'home') {
-      selectTab('home');
-      return true;
-    }
-    return false;
+    // on a tab's own screen back goes up to the bar, on the same tab
+    const tab = document.querySelector<HTMLElement>('.bar [aria-current="page"]');
+    if (!tab || tab.contains(document.activeElement)) return false;
+    tab.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    return true;
   }
 
   function openTitle(titleId: number, surface?: LaunchSurface) {
@@ -113,11 +121,13 @@
     pushRoute({ name: 'row', title, reason });
   }
 
+  // a second press while the first is being answered starts nothing
+  let starting = false;
   async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, fromStart = false) {
+    if (starting) return;
+    starting = true;
     playErrorToast = '';
-    if (!playSession) {
-      rememberFocus('player');
-    }
+    if (!playSession) leave();
     if (surface) {
       void api.recordLaunch(titleId, surface).catch(() => {});
     }
@@ -126,12 +136,15 @@
       playSession = fromStart ? { ...res, resume_ms: 0 } : res;
     } catch (err) {
       playErrorToast = err instanceof Error ? err.message : String(err);
+    } finally {
+      starting = false;
     }
   }
 
-  function closePlayer() {
+  function closePlayer(stopped: Promise<{ changes?: number }>) {
     playSession = null;
-    requestAnimationFrame(() => restoreFocus('player'));
+    void land();
+    void stopped.then((r) => (changes = Math.max(changes, r.changes ?? 0)), () => {});
   }
 
   $effect(() => {
@@ -147,10 +160,6 @@
 </script>
 
 <div class="app-shell">
-  {#if !playSession && !canBack}
-    <TopNav {lang} {activeTab} onSelectTab={selectTab} />
-  {/if}
-
   {#if playErrorToast}
     <div class="toast glass-raised" role="alert">
       <span>{playErrorToast}</span>
@@ -158,72 +167,66 @@
     </div>
   {/if}
 
-  <main class="stage">
-    {#if currentRoute.name === 'home'}
-      <HomeScreen
-        {lang}
-        {hasSources}
-        {scanning}
-        onOpenTitle={openTitle}
-        onPlay={startPlayback}
-        onOpenRow={openRow}
-        onOpenSettings={() => selectTab('settings')}
-        onOpenTaste={() => pushRoute({ name: 'taste' })}
-      />
-    {:else if currentRoute.name === 'movies' || currentRoute.name === 'series'}
-      {#key currentRoute.name}
-        <LibraryScreen
-          {lang}
-          kind={currentRoute.name === 'movies' ? 'movie' : 'show'}
-          onOpenTitle={openTitle}
-        />
-      {/key}
-    {:else if currentRoute.name === 'watchlist'}
-      <RowScreen
-        {lang}
-        title={translate(lang, 'nav.watchlist')}
-        reason={{ type: 'watchlist' }}
-        tab
-        onOpenTitle={openTitle}
-      />
-    {:else if currentRoute.name === 'search'}
-      <SearchScreen {lang} onOpenTitle={openTitle} />
-    {:else if currentRoute.name === 'taste'}
-      <TasteScreen {lang} onOpenTitle={(id) => openTitle(id)} />
-    {:else if currentRoute.name === 'stats'}
-      <StatsScreen {lang} />
-    {:else if currentRoute.name === 'settings'}
-      <SettingsScreen
-        {lang}
-        {bootstrap}
-        onChangeLang={changeLang}
-        onRefreshBootstrap={refreshBootstrap}
-        onOpenStats={() => pushRoute({ name: 'stats' })}
-      />
-    {:else if currentRoute.name === 'detail'}
-      <DetailScreen
-        {lang}
-        titleId={currentRoute.titleId}
-        originSurface={currentRoute.surface}
-        onPlay={startPlayback}
-        onOpenTitle={openTitle}
-        onOpenPerson={openPerson}
-      />
-    {:else if currentRoute.name === 'person'}
-      <PersonScreen
-        {lang}
-        personId={currentRoute.personId}
-        personName={currentRoute.personName}
-        onOpenTitle={openTitle}
-      />
-    {:else if currentRoute.name === 'row'}
-      <RowScreen
-        {lang}
-        title={currentRoute.title}
-        reason={currentRoute.reason}
-        onOpenTitle={openTitle}
-      />
-    {/if}
+  <!-- inert under a film: the page it was started from survives, and nothing under it answers the remote -->
+  <main class="stage" inert={playSession !== null}>
+    {#each stack as { id, route }, i (id)}
+      <div hidden={i !== stack.length - 1}>
+        {#if i === 0}
+          <TopNav {lang} {activeTab} onSelectTab={selectTab} />
+        {/if}
+        {#if route.name === 'home'}
+          <HomeScreen
+            {lang}
+            {hasSources}
+            {scanning}
+            {changes}
+            onOpenTitle={openTitle}
+            onPlay={startPlayback}
+            onOpenRow={openRow}
+            onOpenSettings={() => selectTab('settings')}
+            onOpenTaste={() => pushRoute({ name: 'taste' })}
+          />
+        {:else if route.name === 'movies' || route.name === 'series'}
+          <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
+        {:else if route.name === 'watchlist'}
+          <RowScreen
+            {lang}
+            title={translate(lang, 'nav.watchlist')}
+            reason={{ type: 'watchlist' }}
+            tab
+            onOpenTitle={openTitle}
+          />
+        {:else if route.name === 'search'}
+          <SearchScreen {lang} onOpenTitle={openTitle} />
+        {:else if route.name === 'taste'}
+          <TasteScreen {lang} onOpenTitle={(id) => openTitle(id)} />
+        {:else if route.name === 'stats'}
+          <StatsScreen {lang} />
+        {:else if route.name === 'settings'}
+          <SettingsScreen
+            {lang}
+            {bootstrap}
+            onChangeLang={changeLang}
+            onRefreshBootstrap={refreshBootstrap}
+            onOpenStats={() => pushRoute({ name: 'stats' })}
+          />
+        {:else if route.name === 'detail'}
+          <DetailScreen
+            {lang}
+            {changes}
+            titleId={route.titleId}
+            originSurface={route.surface}
+            onPlay={startPlayback}
+            onOpenTitle={openTitle}
+            onOpenPerson={openPerson}
+          />
+        {:else if route.name === 'person'}
+          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} />
+        {:else if route.name === 'row'}
+          <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
+        {/if}
+      </div>
+    {/each}
   </main>
 
   {#if playSession}

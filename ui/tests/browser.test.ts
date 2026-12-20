@@ -22,9 +22,12 @@ const films = Array.from({ length: 200 }, (_, i) => ({
 }));
 const dramas = films.slice(0, 3).map((f) => ({ ...f, id: 1000 + f.id, name: `Drama ${f.id}` }));
 
+const asks: { limit: number; offset: number }[] = [];
+
 async function library(url: URL, res: ServerResponse) {
   const offset = Number(url.searchParams.get('offset'));
   const limit = Number(url.searchParams.get('limit'));
+  asks.push({ offset, limit });
   const all = url.searchParams.get('genre') ? dramas : films;
   // a later page answers slowly, so a filter can change while it is in flight
   if (offset > 0) await sleep(400);
@@ -78,6 +81,14 @@ const sources = {
 
 const reads = { detail: 0, changes: 0 };
 let landed = false;
+// requests per path in the whole app, and the host's changes count a stop moves
+const served: Record<string, number> = {};
+let hostChanges = 0;
+const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
+const json = (res: ServerResponse, body: unknown) => {
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify(body));
+};
 
 let vite: ViteDevServer;
 let chrome: ChildProcess;
@@ -98,7 +109,24 @@ before(async () => {
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
             const url = new URL(req.url ?? '/', 'http://test');
+            served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             if (url.pathname === '/api/library') return void library(url, res);
+            if (url.pathname === '/api/home') {
+              const home = { changes: hostChanges, rows, tonight: null, evening: null, queue: [], watchlist: [], moods: [], review: [] };
+              return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
+            }
+            // a play is answered after a while, so a second press lands while the first is in flight
+            if (url.pathname === '/api/play') {
+              const session = { url: '/media/none.mkv', session_id: 's', file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
+              const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
+              return void setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: 0 }), 200);
+            }
+            if (url.pathname === '/api/stop') return void json(res, { stopped: true, changes: ++hostChanges });
+            const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
+            if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
+              const rail = url.searchParams.get('rail') ?? '';
+              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item: films[Number(other[1])], changes: hostChanges });
+            }
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
@@ -228,14 +256,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('keeps the titles before a letter jumped to', async () => {
+  it('lands a letter on its titles, reading only the pages near it, each once', async () => {
     const page = await open('library');
     await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
-    await page.run(`[...document.querySelectorAll('.letter')].find((l) => l.textContent.trim() === 'M').click()`);
-    await sleep(700);
+    asks.length = 0;
+    // the remote passes letters faster than their pages are read
+    const letter = (l: string) => `[...document.querySelectorAll('.letter')].find((e) => e.textContent.trim() === '${l}').focus()`;
+    await page.run(`${letter('M')}; ${letter('F')}; ${letter('M')}`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:movie-150"]')`);
+    await sleep(500);
     const shown = await page.run<string[]>(cards);
-    assert.equal(shown[0], 'library:movie-0');
-    assert.equal(shown[150], 'library:movie-150');
+    assert.equal(new Set(shown).size, shown.length, 'no title twice');
+    assert.ok(shown.includes('library:movie-0'), 'the titles before stay');
+    assert.ok(asks.every((a) => a.limit <= 64), `pages only, never the library up to a letter: ${JSON.stringify(asks)}`);
+    assert.equal(new Set(asks.map((a) => a.offset)).size, asks.length, 'each page read once');
     const top = await page.run<number>(`document.querySelector('[data-focus-key="library:movie-150"]').getBoundingClientRect().top`);
     assert.ok(top >= 0 && top < 1080, `the title jumped to is on screen (top ${top})`);
     await page.close();
@@ -327,6 +361,116 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(2500);
     assert.deepEqual(reads, { detail: 1, changes: 1 }, 'one read of the title and one held wait, nothing at idle after');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'the trailer that landed has its button');
+    await page.close();
+  });
+
+  it('focuses Proposals without opening it, and backs out of a pane to its category', async () => {
+    const page = await open('settings');
+    await page.until(`!!document.querySelector('.source')`);
+    await page.run(`document.querySelector('.proposals .cat').focus()`);
+    assert.equal(await page.run(`window.stats`), 0, 'focus alone opens nothing');
+    await page.run(`document.querySelector('.proposals .cat').click()`);
+    assert.equal(await page.run(`window.stats`), 1);
+    await page.run(`document.querySelector('.cat').focus()`);
+    await page.press('ArrowDown');
+    await page.press('ArrowRight');
+    assert.ok(await page.run(`!!document.activeElement.closest('.pane-content')`), 'in the Language pane');
+    await page.press('Backspace');
+    assert.equal(await page.run(`document.activeElement.querySelector('.cat-label')?.textContent`), 'Language');
+    assert.equal(await page.run(`window.backs`), 0, 'back left the pane, not the screen');
+    await page.close();
+  });
+
+  it('goes back from an empty search field', async () => {
+    const page = await open('search');
+    await page.until(`!!document.querySelector('.key')`);
+    await page.run(`document.querySelector('.key').focus()`);
+    await page.press('Backspace');
+    assert.equal(await page.run(`window.backs`), 1);
+    await page.close();
+  });
+
+  const shown = `[...document.querySelectorAll('main > div:not([hidden])')].length`;
+  const focusKey = `document.activeElement?.dataset.focusKey`;
+
+  it('comes back to the card it left, where it left it, without reading again', async () => {
+    asks.length = 0;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:movie-0"]')`);
+    await page.run(`window.scrollTo(0, 3000)`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:movie-100"]')`);
+    await page.run(`document.querySelector('[data-focus-key="library:movie-100"]').focus()`);
+    const y = await page.run<number>(`window.scrollY`);
+    await page.run(`document.activeElement.click()`);
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
+    await page.press('Escape');
+    await page.until(`${shown} === 1 && !!document.activeElement?.dataset.focusKey`);
+    assert.equal(await page.run(focusKey), 'library:movie-100');
+    assert.equal(await page.run(`window.scrollY`), y);
+    assert.equal(new Set(asks.map((a) => a.offset)).size, asks.length, 'the grid was kept, no page read again');
+    // on the tab's own screen, back goes up to the bar on the same tab
+    await page.press('Escape');
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+    assert.ok(await page.run(`document.activeElement.textContent.includes('Movies')`));
+    await page.close();
+  });
+
+  it('opens a title over another, and comes back to the tab and card left', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const visible = `document.querySelector('main > div:not([hidden]) .detail-screen')`;
+    await page.until(`document.querySelectorAll('main > div:not([hidden]) .tabs .tab').length === 3`);
+    await page.run(`${visible}.querySelectorAll('.tabs .tab')[1].click()`);
+    await page.run(`[...${visible}.querySelectorAll('.section .card')].find((c) => c.textContent.includes('Film 005')).focus()`);
+    await page.run(`document.activeElement.click()`);
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
+    assert.ok(await page.run(`${visible}.textContent.includes('Film 005')`), 'the title opened, not the one under it');
+    await page.press('Escape');
+    await page.until(`document.activeElement?.textContent.includes('Film 005')`);
+    assert.equal(await page.run(`${visible}.querySelector('.tab[aria-selected="true"]').textContent.trim()`), 'Related');
+    await page.close();
+  });
+
+  it('starts one film for two quick presses, and reads the page again once it is left', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
+    const reads = () => ({ detail: served['/api/detail/10'], home: served['/api/home'], play: served['/api/play'] ?? 0 });
+    const before = reads();
+    await page.run(`const b = document.querySelector('main > div:not([hidden]) .actions button'); b.focus(); b.click(); b.click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    await sleep(300);
+    assert.equal(reads().play - before.play, 1, 'one film for two presses');
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.scrubber')`);
+    await sleep(300);
+    assert.deepEqual(reads(), { detail: before.detail + 1, home: before.home + 1, play: before.play + 1 }, 'the title and the home read again');
+    assert.ok(await page.run(`document.activeElement.closest('.actions') !== null`), 'back on the button the film started from');
+    await page.close();
+  });
+
+  it('lands a sweep once, and opens the hero over the reason under the remote', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').focus()`);
+    await sleep(400);
+    const before = Object.entries(served).filter(([k]) => k.startsWith('/api/detail/')).reduce((n, [, v]) => n + v, 0);
+    for (let i = 0; i < 5; i++) await page.press('ArrowRight');
+    await sleep(500);
+    const after = Object.entries(served).filter(([k]) => k.startsWith('/api/detail/')).reduce((n, [, v]) => n + v, 0);
+    assert.equal(after - before, 2, 'a sweep of five reads its first step and the card it ends on');
+    assert.equal(await page.run(`document.querySelector('.hero-title').textContent`), 'Film 015');
+    await page.press('ArrowDown');
+    await sleep(100);
+    const lane = await page.run<{ hero: number; heroBottom: number; row: number }>(
+      `(() => { const h = document.querySelector('.hero').getBoundingClientRect(); const r = document.activeElement.closest('[data-lane]').getBoundingClientRect(); return { hero: h.top, heroBottom: h.bottom, row: r.top }; })()`,
+    );
+    assert.ok(Math.abs(lane.hero - 24) < 2, `the room opens at the top of the screen (${lane.hero})`);
+    assert.ok(lane.heroBottom <= lane.row, 'above the reason under the remote');
     await page.close();
   });
 

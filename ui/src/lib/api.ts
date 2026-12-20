@@ -358,7 +358,7 @@ export function createApiClient(config: ApiClientConfig) {
       positionSecs?: number;
       durationSecs?: number;
     }) =>
-      request<{ stopped: boolean }>('POST', '/api/stop', {
+      request<{ stopped: boolean; changes: number }>('POST', '/api/stop', {
         session_id: params.sessionId,
         file_id: params.fileId,
         position_secs: params.positionSecs,

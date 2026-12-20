@@ -2,6 +2,7 @@
 import { mount } from 'svelte';
 import '../../src/lib/theme.css';
 import { attachSpatialNavigation } from '../../src/lib/focus.ts';
+import App from '../../src/App.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
@@ -10,7 +11,9 @@ import SearchScreen from '../../src/screens/SearchScreen.svelte';
 import SettingsScreen from '../../src/screens/SettingsScreen.svelte';
 
 const screen = new URLSearchParams(location.search).get('screen');
-if (screen === 'library') {
+if (screen === 'app') {
+  mount(App, { target: document.body });
+} else if (screen === 'library') {
   mount(LibraryScreen, { target: document.body, props: { lang: 'en', kind: 'movie', onOpenTitle: () => {} } });
 } else if (screen === 'bar') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
@@ -22,7 +25,8 @@ if (screen === 'library') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
 } else if (screen === 'settings') {
-  const props = { lang: 'en' as const, bootstrap: null, onChangeLang: () => {}, onRefreshBootstrap: async () => {}, onOpenStats: () => {} };
+  const onOpenStats = () => (window as unknown as { stats: number }).stats++;
+  const props = { lang: 'en' as const, bootstrap: null, onChangeLang: () => {}, onRefreshBootstrap: async () => {}, onOpenStats };
   mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
   const session = {
@@ -46,8 +50,8 @@ if (screen === 'library') {
   mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
 // counts the presses that reached the screen's back
-Object.assign(window, { backs: 0 });
-attachSpatialNavigation({
+Object.assign(window, { backs: 0, stats: 0 });
+if (screen !== 'app') attachSpatialNavigation({
   onBack: () => {
     (window as unknown as { backs: number }).backs++;
     return false;

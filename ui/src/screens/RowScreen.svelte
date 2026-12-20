@@ -1,7 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { restoreFocus } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import type { HomeReason, Lang, LaunchSurface, TitleItem } from '../lib/types.ts';
   import PosterCard from '../components/PosterCard.svelte';
@@ -42,7 +41,6 @@
       .finally(async () => {
         loading = false;
         await tick();
-        restoreFocus(`row:${title}`);
         // a row opened lands the remote on its head, as the tvOS one does
         if (!tab && !grid?.contains(document.activeElement)) grid?.querySelector<HTMLElement>('button')?.focus();
       });

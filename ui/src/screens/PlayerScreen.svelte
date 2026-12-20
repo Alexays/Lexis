@@ -45,7 +45,8 @@
     session: PlayResponse;
     jitless: boolean;
     onPlayNext: (titleId: number, fileId: number) => void;
-    onClose: () => void;
+    /** Handed the stop's answer, which says how far the host's changes count went. */
+    onClose: (stopped: Promise<{ changes?: number }>) => void;
   }
 
   let { lang, session, jitless, onPlayNext, onClose }: Props = $props();
@@ -346,8 +347,8 @@
     void api.reportWatch(session.file_id, pos, dur, state).catch(() => {});
   }
 
-  function sendStopOnce() {
-    if (stoppedSent) return;
+  function sendStopOnce(): Promise<{ changes?: number }> {
+    if (stoppedSent) return Promise.resolve({});
     stoppedSent = true;
     const v = videoEl;
     const pos = v ? v.currentTime : currentTime;
@@ -355,22 +356,21 @@
       v && Number.isFinite(v.duration) && v.duration > 0
         ? v.duration
         : session.duration_ms / 1000;
-    void api
+    return api
       .stop({
         sessionId: session.session_id,
         fileId: session.file_id,
         positionSecs: Number.isFinite(pos) ? pos : 0,
         durationSecs: dur > 0 ? dur : undefined,
       })
-      .catch(() => {});
+      .catch(() => ({}));
   }
 
   function exitPlayer() {
     if (videoEl) {
       videoEl.pause();
     }
-    sendStopOnce();
-    onClose();
+    onClose(sendStopOnce());
   }
 
   function togglePlay() {

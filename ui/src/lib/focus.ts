@@ -143,30 +143,6 @@ export function moveSpatialFocus(
   return true;
 }
 
-// Focused `data-focus-key` and scroll offset per screen, kept while a screen is unmounted.
-const savedFocus = new Map<string, { key: string; scrollY: number }>();
-
-export function rememberFocus(scope: string): void {
-  const key = document.activeElement?.closest('[data-focus-key]')?.getAttribute('data-focus-key');
-  if (key) savedFocus.set(scope, { key, scrollY: window.scrollY });
-}
-
-export function forgetFocus(scope: string): void {
-  savedFocus.delete(scope);
-}
-
-/** Focuses the element remembered for `scope` once it is rendered, then forgets it. */
-export function restoreFocus(scope: string): void {
-  const saved = savedFocus.get(scope);
-  if (!saved) return;
-  const target = document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(saved.key)}"]`);
-  if (!target) return;
-  savedFocus.delete(scope);
-  window.scrollTo({ top: saved.scrollY, behavior: 'instant' });
-  target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-}
-
 export interface GlobalKeyHandlers {
   onBack: () => boolean;
   isPlayerOpen: () => boolean;
@@ -192,22 +168,18 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
       return;
     }
 
-    if (e.key === 'Escape') {
-      if (editing && active instanceof HTMLElement) {
-        active.blur();
-        e.preventDefault();
-        return;
-      }
-      if (handlers.onBack()) {
-        e.preventDefault();
-      }
+    if (e.key === 'Escape' && editing && active instanceof HTMLElement) {
+      active.blur();
+      e.preventDefault();
       return;
     }
 
-    if (e.key === 'Backspace' && !editing) {
-      if (handlers.onBack()) {
-        e.preventDefault();
-      }
+    // Back is offered to the focused element first: a screen with a depth of its own (a pane, a form)
+    // takes it by cancelling the 'back' event, else the app goes back a level.
+    if (e.key === 'Escape' || (e.key === 'Backspace' && !editing)) {
+      const back = new Event('back', { bubbles: true, cancelable: true });
+      (active ?? document.body).dispatchEvent(back);
+      if (back.defaultPrevented || handlers.onBack()) e.preventDefault();
       return;
     }
 

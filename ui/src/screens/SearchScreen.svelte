@@ -149,8 +149,10 @@
   }
 
   function onKeysDown(e: KeyboardEvent) {
-    if (e.key === 'Backspace') {
+    if (e.key === 'Backspace' && query) {
       query = query.slice(0, -1);
+    } else if (e.key === 'Backspace') {
+      return;
     } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
       type(e.key);
     } else {
