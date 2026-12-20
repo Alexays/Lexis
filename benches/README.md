@@ -197,3 +197,84 @@ Without JIT  ███████████ 53.6 █████████�
 The observer records when the video element becomes discoverable. The
 callback reports a frame to JavaScript. Neither measures display scanout.
 These are macOS runs. The same sequence still needs a device measurement.
+
+## Audio immediately after a seek on macOS
+
+On 2026-12-20 the local Stitch integration build on an M4 Pro recovered
+two missing TrueHD clicks by decoding earlier packets before rendering the
+target packet. The input was the synthetic four-second Matroska clip from
+`scripts/video-clips.sh "$dir" remux`. The table shows the median of three
+paired runs, reversing order for the middle pair. A pass requires a click
+with an absolute offset below 20 ms. Silence counts as failure.
+
+```text
+Time before flash (ms)  500 100 60 40 32 25 20 16 12  8  6  4  2  1
+TrueHD before             +   +  +  +  +  +  +  +  +  +  +  +  x  x
+TrueHD after              +   +  +  +  +  +  +  +  +  +  +  +  +  +
+DTS core, E-AC-3, AAC     +   +  +  +  +  +  +  +  +  +  +  +  +  +
+```
+
+The four tracks passed 54/56 then 56/56 positions per run. Both recovered
+clicks measured −0.177 ms. The largest absolute offset was 10.657 ms on
+DTS core. The local probe used Stitch's avsync test helpers. For each
+track in `remux-av.mkv`, call `audio` at 3.003 s minus each interval above.
+Reject first-channel peaks at or below 0.01 full scale. Use `click` from
+that seek time to 3.8 s and subtract the second flash PTS (3.003 s).
+These offsets measure decoded data before output. Display latency, HDMI,
+speaker timing and Apple TV performance remain unmeasured.
+
+The full probe took 6.019 then 6.095 billion retired instructions
+(+1.3%, macOS `/usr/bin/time -l`, single test thread, unoptimized harness
+with concurrent builds). This includes test setup and PCM reconstruction.
+The decoder looks back up to 32 TrueHD packets, two DTS packets and zero
+FLAC packets. To verify the PCM independently, run the following in Stitch
+with its pinned build environment. The test compares timestamps and every
+remaining PCM byte with continuous decoding at each distinct packet time
+in the DTS core, DTS-HD MA and TrueHD fixtures.
+
+```sh
+cargo test -p stitch-embed --lib a_decoded_track_feeds_its_renderer_the_reference_pcm
+```
+
+## Apple TV comparison protocol
+
+No paired device results are available yet. Keep the simulator and macOS
+figures above separate from this comparison. Use the same physical Apple TV,
+tvOS build, display, refresh rate, HDR mode, wired network and server for both
+players. Record app versions, the Lexis and Stitch revisions, output settings,
+temperature at the start, and the measurement tool and sampling interval for
+each metric. Identify media by an opaque sample ID. Retain no server URL,
+user name, title, access token or session cookie in the report.
+
+Run the 4K HDR film, the Blu-ray remux with DTS-HD MA, the same remux with
+TrueHD, and a Jellyfin episode as separate cases. Record container, codec,
+frame rate, dynamic range, audio and subtitle selections, file size and
+duration. Confirm direct play at the server. Separate transcoding, cold
+launch, warm launch and cached playback. Compare only matching conditions.
+Keep the audio path active with the output muted downstream and no microphone.
+
+For each case collect at least five valid pairs per metric, alternating which app runs first.
+Use the same starting position and the same list of 20 forward and backward
+seeks for each pair. Include keyframe and between-keyframe targets. Save raw
+measurements outside the repository. Publish the median of per-run values,
+the number of valid pairs, failures and the worst run. Compute the median
+of the paired differences (Lexis minus Infuse), using absolute values for
+offset and drift. Keep failures even when the pair lacks other metrics. Plot both apps side by
+side with a zero baseline and units. Do not rank missing measurements.
+
+| Metric | Measurement |
+| --- | --- |
+| Startup (ms) | Play input to the first visible frame of the requested film, excluding posters and spinners. |
+| Seek (ms) | Time the first new visible frame after input. Require PTS ≤ target < following PTS. Fail an incorrect first frame even if corrected later, or a wait over 10 s. Report median and p95 per run. |
+| Dropped frames | Compare source and presented frame sequences over the same uninterrupted ten minutes. Exclude refresh repeats and decoder preroll. |
+| A/V offset (ms) | Compare matched audio and video events on a common presentation clock. Record clock precision and subtract the source offset for each event. Report maximum absolute offset and signed drift. Require every measured offset below 20 ms. |
+| CPU (core-seconds/min) | Sum CPU time across the app and its helpers for the same playback window, divided by elapsed minutes. |
+| Energy (J/min) | Integrate measured device power for the same window and report the idle baseline separately. Keep relative energy scores separate from joules. |
+| Memory (MiB) | Record peak and steady physical footprint with the same accounting for shared buffers and helpers. |
+
+Use the same observation point for both players. When a device trace cannot
+expose a metric for either app, mark the pair unavailable. In particular,
+a decoded click or a callback alone cannot establish output sync or visible
+seek accuracy. A case passes only with all metrics measured, no playback
+failure, no wrong frame, zero drops, the A/V bound met, and Lexis matching or
+beating Infuse on every metric (median paired difference ≤ 0).
