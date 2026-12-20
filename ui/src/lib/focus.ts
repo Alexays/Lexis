@@ -208,7 +208,10 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
         if (moveSpatialFocus('down')) e.preventDefault();
         break;
       case 'Enter':
-        if (active instanceof HTMLElement && active.getAttribute('data-focusable') === 'true' && active.tagName !== 'BUTTON') {
+        // with nothing focused, select only lands focus, as an arrow does
+        if (!active || active === document.body) {
+          if (moveSpatialFocus('down')) e.preventDefault();
+        } else if (active instanceof HTMLElement && active.getAttribute('data-focusable') === 'true' && active.tagName !== 'BUTTON') {
           active.click();
           e.preventDefault();
         }

@@ -227,7 +227,7 @@ async function open(screen: string) {
   const until = async (expression: string) => {
     for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
   };
-  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Escape: 27, Backspace: 8, m: 77 };
+  const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77 };
   const press = async (key: string) => {
     const k = { key, code: key, windowsVirtualKeyCode: codes[key] };
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k });
@@ -513,6 +513,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
     await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+    await page.close();
+  });
+
+  it('lands a select with nothing focused on the open tab, as the remote does', async () => {
+    const page = await open('bar');
+    await page.until(`!!document.querySelector('.tab')`);
+    await page.press('Enter');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
     await page.close();
   });
