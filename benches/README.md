@@ -246,6 +246,29 @@ paired runs the playback slopes between 1 and 6 s were 1.000226× and
 showed one or two drops at the first reading. Optical presentation and
 physical A/V sync remain unmeasured.
 
+#### Where the drop counter changes
+
+On the same instrumented candidate, open the 600.021 s DTS-HD MA clip
+in nine fresh profiles. Record the native renderer counters directly
+after the initial pause request, 180 ms later, on seek completion,
+after another 180 ms, at one second of playback, after pausing at six
+seconds and 180 ms later. Identify the changed surfaces
+against 10-bit luma references as above. Use three arms, resuming in
+place (A), seeking to a sync sample at 428.428 s (B), and seeking to
+429.301469 s with expected PTS 429.262 s (C). Run ABC, CAB, BCA.
+
+Across all nine runs, the renderer reported 11 cumulative drops at the
+first pause request and 14 after settling. The six seeks and nine resumes
+added zero. Before the pause settled, 38 source indices were absent from
+the observations. Afterward all 1,305 sampled surfaces were consecutive
+within each run. These counters and missing indices measure different
+things. Sampling gaps reached 11.07 ms at startup and 12.10 ms later.
+High load, readback and the initial pause could all affect the result.
+Three further launches without pausing or seeking reported 1, 1 and 2
+drops in six seconds. All occurred within the first 402 ms, with 2, 1
+and 3 missing source indices respectively. The probe was interrupted
+for 56–66 ms before the first surface, limiting precision at startup.
+
 ### Continuous playback on macOS, 2026-12-20
 
 Use the same muted UI and a fresh output directory for each run. The count
@@ -446,6 +469,21 @@ frame but lacked `audioTracks` in all six runs, preventing a paired seek
 comparison. On a separate 4.021 s four-track clip, the first run reported
 frame 96 at 3.962 s after 5,489.9 ms. Three repeats reached frame one.
 This failure remains unresolved.
+
+### Paired loopback runs on the seek candidate
+
+Compare `946fd98d3c` with `2a08d52ba9` using the same Lexis build recipe,
+UI and inputs above, adding the short clip before each pair of remuxes.
+Run the candidate first in rounds one and three. Each arm returned the
+first callback at PTS zero in 9/9 runs and matched 27/27 seek timestamps.
+The separate short-clip failure above did not recur on either arm.
+Median times in ms under concurrent builds follow the same method.
+
+| Clip | Play to first callback | Seek |
+| --- | ---: | ---: |
+| 4.021 s | 109.6 → 126.4 | 39.1 → 35.5 |
+| TrueHD | 107.1 → 108.6 | 87.2 → 87.2 |
+| DTS-HD MA | 112.0 → 101.0 | 90.5 → 86.0 |
 
 ## Apple TV comparison protocol
 
