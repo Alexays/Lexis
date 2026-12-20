@@ -306,6 +306,47 @@ longest gap between samples during the jump was 7.28 ms. In B, one
 incomplete read at 7.8 s fell outside the window. Neither experiment
 establishes lossless startup or a latency improvement.
 
+#### Isolating startup losses
+
+Repeat A's clock-hold variant with the same muted UI and clip. Query
+native playback metrics at 6.5 and 8 seconds only. In three pairs,
+enable surface sampling for just one arm, reversing order in pair two.
+The drop and corruption counts stayed constant between readings.
+Total frame counts increased in every run.
+
+| Surface sampling | Drops by run | Median | Sum |
+| --- | --- | ---: | ---: |
+| Off | 0, 1, 2 | 1 | 3 |
+| On | 1, 1, 1 | 1 | 3 |
+
+This rules out readback as a necessary condition for a drop. It does
+not establish that sampling has no cost. In a separate trace of three
+launches, five missing source pictures had entered the renderer 55–154 ms
+before their scheduled presentation. In another three pairs, moving the
+start anchor 83 ms into the future still produced two native drops in
+one run. One additional launch timed out without a native trace.
+
+For a separate three-pair test, route the clear video through the
+player's VideoToolbox decoder and submit decoded images in presentation
+order. Keep surface sampling on in both arms. Record the first ten
+submitted timestamps and check PQ and BT.2020 attachments on observed
+surfaces 0, 24 and 144. Use the same six-second window and sample
+Lexis process memory at eight seconds, including the probe and excluding
+helpers. One-minute load averages ranged from 20.27 to 26.73.
+
+| Measurement | Direct renderer | Decoded in presentation order |
+| --- | ---: | ---: |
+| First observed PTS by run (ms) | 0, 0, 0 | 0, 42, 83 |
+| Median to first surface (ms) | 180.23 | 238.45 |
+| Missing indices | 4/434 | 3/437 |
+| Native drops | 2 | 1 |
+| Median peak RSS (MiB) | 328.28 | 365.44 |
+| Median physical footprint (MiB) | 256.00 | 247.61 |
+
+All 18 attachment checks passed. These checks cover metadata only.
+The renderer cannot count frames lost before submission. Both paths submitted PTS zero in all runs. The opening picture was
+unobserved twice on the ordered path, which remains experimental.
+
 ### Continuous playback on macOS, 2026-12-20
 
 Use the same muted UI and a fresh output directory for each run. The count
