@@ -118,3 +118,36 @@ UI and source were unchanged. The host used an experimental seek renderer
 from `stitch-webapi/src/media.rs` blob `c71698e804` to `03e4c8c255`.
 This mode measures the callback timestamp only. It cannot verify the
 displayed pixels or audio sync.
+
+## Audio selection and language on relaunch (macOS)
+
+On an M4 Pro with concurrent builds, use Lexis host `bcbf483d`, Svelte UI
+`50bba154` and Stitch host and helpers `c40c2ef9e1` in the dev profile.
+Build a disposable UI copy with the boolean `muted` attribute before
+`src={mediaSrc}` on the PlayerScreen video. Keep the system temporary
+directory for runtime IPC. No speaker or microphone is needed.
+
+For each row, start three fresh profiles with a single local Matroska film.
+The first audio track has no language tag. Follow it with English E-AC-3
+and English AAC labelled Stereo, in that order. Open the Home card and
+Play button. Check that the source uses `stitch-source:`, playback has
+advanced past 150 ms, the video is muted and three tracks are exposed.
+
+Use DevTools Runtime.evaluate to open the Audio button and click the
+menu radio items at zero-based indices 1, 2 and 0, reopening the menu
+each time. Measure page performance.now() from before opening the menu
+until only the requested track is enabled, including the DevTools round
+trips. Check that the video is unpaused and error-free at that point.
+Require another 250 ms of clock advance after each choice. Quit and reopen with the same profile.
+Check again after one second of playback.
+
+| First track in file | Successful changes | Median over 9 changes | English E-AC-3 on relaunch |
+| --- | ---: | ---: | ---: |
+| TrueHD | 9/9 | 9.2 ms | 3/3 |
+| DTS-HD MA | 9/9 | 8.3 ms | 3/3 |
+
+All six profiles stored `en`. The untagged choice left the language
+unchanged. Relaunch selected the first matching language even though
+the last tagged choice was Stereo. These timings end at the track list
+update. This muted test cannot establish audible switch latency, lossless
+DTS-HD decoding, lip sync or device output quality.
