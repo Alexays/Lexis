@@ -119,6 +119,56 @@ from `stitch-webapi/src/media.rs` blob `c71698e804` to `03e4c8c255`.
 This mode measures the callback timestamp only. It cannot verify the
 displayed pixels or audio sync.
 
+### Matroska with audio tracks
+
+Use a disposable build of the player UI with the boolean `muted` attribute
+before `src={mediaSrc}` in PlayerScreen.svelte. The UI must mute playback
+before loading the source. The driver checks this state only after playback
+begins. Use an empty output directory path on the same volume as the file.
+
+```sh
+node --test benches/*.test.mjs
+node benches/seek.mjs "$LEXIS" "$MUTED_UI" "$PSSD/seek-1" muted 100 "$REMUX"
+```
+
+This mode uses the same packet timestamps and seeded targets as the silent
+run. It requires the player to expose every audio track counted by ffprobe.
+The report records the initial selection by zero-based index. After timing
+each callback, the driver checks that the player is still muted, the track
+count is unchanged and the same track alone remains enabled. These checks
+cover the video callback and track selection. Audio decoding and output
+synchronization need separate measurements.
+
+#### Paired macOS runs, 2026-12-20
+
+On an M4 Pro with concurrent builds, use the release Lexis host at
+`4dba4a80` and the same muted UI for both engine revisions. Run three
+pairs per file, reversing the order in pair two. Each fresh profile runs
+100 seeks. Both 600.021 s Matroska files contain 3840 × 2160 HEVC Main 10
+PQ video, PGS and three audio tracks. Track zero is TrueHD or DTS-HD MA,
+followed by E-AC-3 and AAC. All 12 runs retained track zero. Values below
+are medians of the three run medians and the three run p95s, in ms.
+
+| First track | Stitch | Correct first PTS | Median | p95 |
+| --- | --- | ---: | ---: | ---: |
+| TrueHD | `6391888277` | 299/300 | 73.90 | 99.60 |
+| TrueHD | `1bbad2f642` | 300/300 | 75.55 | 103.60 |
+| DTS-HD MA | `6391888277` | 300/300 | 71.30 | 104.60 |
+| DTS-HD MA | `1bbad2f642` | 300/300 | 70.35 | 101.30 |
+
+The missed target was 133.798125 s. The callback reported 133.800 s
+instead of 133.759 s. Across the six separate profile relaunches per
+revision described below, the first callback reported PTS zero and frame
+one in 5/6 runs before and 6/6 after. All 18 audio changes and all six
+language restores succeeded per revision. These runs show a correctness
+improvement with mixed timing changes. They cannot establish zero
+display drops or physical A/V sync.
+
+In exploratory runs before the paired comparison, the earlier build
+missed two DTS-HD MA targets in 300 seeks. One TrueHD launch timed out
+before any seek and three completed TrueHD runs returned 300/300 correct
+timestamps. Those trials used a separate diagnostic driver.
+
 ## Audio selection and language on relaunch (macOS)
 
 On an M4 Pro with concurrent builds, use Lexis host `bcbf483d`, Svelte UI

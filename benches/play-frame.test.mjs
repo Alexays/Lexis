@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playFrame } from './play-frame.mjs';
+import { playFrame, stableSelection } from './play-frame.mjs';
 
 for (const first of ['frame', 'play']) {
   test(`pause after playback starts and the first frame arrives (${first} first)`, async () => {
@@ -31,4 +31,18 @@ test('a rejected play cannot yield a valid sample', async () => {
     pause() { assert.fail('play never started'); }
   };
   await assert.rejects(playFrame(video, time => time), /play failed/);
+});
+
+test('muted seeks keep exactly the same track selected and all tracks available', () => {
+  const selected = { enabled: true };
+  const other = { enabled: false };
+  const video = { muted: true, audioTracks: [other, selected] };
+  assert.ok(stableSelection(video, 2, selected));
+  other.enabled = true;
+  assert.ok(!stableSelection(video, 2, selected));
+  other.enabled = false;
+  assert.ok(!stableSelection(video, 3, selected));
+  assert.ok(!stableSelection(video, 2, { enabled: true }));
+  video.muted = false;
+  assert.ok(!stableSelection(video, 2, selected));
 });

@@ -1,6 +1,6 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
 import { remux } from './remux.mjs';
-import { playFrame } from './play-frame.mjs';
+import { playFrame, stableSelection } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,14 +9,16 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
-if ((file && mode !== 'playing') || !['paused', 'playing', 'canvas'].includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas [1..238] [silent.mkv]');
+const muted = mode === 'muted';
+const modes = file ? ['playing', 'muted'] : ['paused', 'playing', 'canvas'];
+if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|muted [1..238] [clip.mkv]');
 const out = resolve(dir);
 const playing = mode !== 'paused';
 const canvas = mode === 'canvas';
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
-const clip = file && remux(file, out);
+const clip = file && remux(file, out, muted);
 const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8 };
 // Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
 if (!clip) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
@@ -61,6 +63,11 @@ try {
     await until(`(() => { const b = document.querySelector('${selector}'); if (b) { b.click(); return true } })()`);
   await until(`(() => { const v = document.querySelector('video');
     if (!v?.currentSrc.startsWith('stitch-source:') || !(Math.abs(v.duration - ${source.duration}) <= .001) || !(v.currentTime >= .1)) return false;
+    if (${muted}) {
+      window.selected = v.audioTracks && [...v.audioTracks].find(track => track.enabled);
+      window.selectionOK = () => (${stableSelection})(v, ${clip?.audioTracks ?? 0}, window.selected);
+      if (!window.selectionOK()) return false;
+    }
     v.pause(); window.clip = v;
     if (!${canvas}) return true;
     const c = document.createElement('canvas');
@@ -73,6 +80,10 @@ try {
       return g.getImageData(0,0,8,1).data.reduce((code,x,i) =>
         i % 4 === 0 && x > 127 ? code + (1 << (i / 4)) : code, 0) - 1;
     }; return true })()`);
+  if (muted) {
+    source.audioTracks = clip.audioTracks;
+    source.selected = await evaluate('[...window.clip.audioTracks].indexOf(window.selected)');
+  }
   for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
@@ -86,6 +97,7 @@ try {
         if (v.paused === ${playing} || v.seeking || v.ended || v.error) {
           return 'invalid playback state';
         }
+        if (${muted} && !window.selectionOK()) return 'unexpected audio selection';
         const pixels = ${canvas} ? window.readFrame() : null;
         return { ms, time, pixels };
       };
@@ -109,8 +121,9 @@ try {
   }
 } catch (error) {
   const state = ws?.readyState === WebSocket.OPEN ? await evaluate(`(() => {
-    const v = window.clip;
-    return v && { paused: v.paused, time: v.currentTime, seeking: v.seeking, ready: v.readyState,
+    const v = window.clip || document.querySelector('video');
+    return v && { muted: v.muted, audioTracks: v.audioTracks?.length, duration: v.duration,
+      paused: v.paused, time: v.currentTime, seeking: v.seeking, ready: v.readyState,
       error: v.error?.code, sample: window.sample };
   })()`).catch(() => null) : null;
   writeFileSync(out + '/partial.json', JSON.stringify({ source, rows, pending, state }));

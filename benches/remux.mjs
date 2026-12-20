@@ -4,16 +4,18 @@ import { resolve } from 'node:path';
 
 // Use the same sequence as Stitch's bench/media/remux.html. Packet order
 // is decode order, so sort the PTS before finding the frame at a target.
-export function remux(input, output) {
+export function remux(input, output, muted = false) {
   const file = resolve(input);
   const probe = (...args) => execFileSync('ffprobe', ['-v', 'error', ...args, file],
     { encoding: 'utf8', maxBuffer: 16 << 20 });
   const { streams, format } = JSON.parse(probe('-show_entries', 'stream=codec_type:format=format_name,duration', '-of', 'json'));
   if (!format.format_name.split(',').includes('matroska')) throw new Error('need Matroska');
   const duration = Number(format.duration);
-  if (!(duration > 0) || !Number.isFinite(duration) || streams.some(s => s.codec_type === 'audio') ||
+  if (!(duration > 0) || !Number.isFinite(duration) ||
       streams.filter(s => s.codec_type === 'video').length !== 1)
-    throw new Error('need one video stream, finite duration and no audio');
+    throw new Error('need one video stream, finite duration');
+  const audioTracks = streams.filter(s => s.codec_type === 'audio').length;
+  if (muted !== (audioTracks > 0)) throw new Error(muted ? 'need an audio track' : 'need no audio');
   const times = probe('-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0')
     .trim().split('\n').map(Number).sort((a, b) => a - b);
   if (times.length < 2 || !times.every(Number.isFinite) || times[0] !== 0 ||
@@ -21,7 +23,7 @@ export function remux(input, output) {
   if (times.at(-1) < .95 * duration) throw new Error('video ends before the seek range');
   linkSync(file, output + '/media/Movies/HDR Probe (2026).mkv');
   let seed = 12345;
-  return { duration, next() {
+  return { duration, audioTracks, next() {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     const target = (.05 + .9 * seed / 2147483648) * duration;
     const frame = times.findLastIndex(time => time <= target);

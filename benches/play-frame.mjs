@@ -11,3 +11,10 @@ export async function playFrame(video, record) {
   video.pause();
   return sample;
 }
+
+// Serialized into the page alongside playFrame.
+export function stableSelection(video, count, selected) {
+  if (!video.muted || video.audioTracks?.length !== count) return false;
+  const active = [...video.audioTracks].filter(track => track.enabled);
+  return active.length === 1 && active[0] === selected;
+}
