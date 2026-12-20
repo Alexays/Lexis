@@ -300,7 +300,7 @@ impl LexisCore {
         }
         drop(work);
         self.passes.woken.notify_all();
-        self.settled();
+        self.db.settled();
     }
 
     /// Where the pass has got to. Costs a mutex, so a caller drawing progress
@@ -460,7 +460,7 @@ impl LexisCore {
             );
         }
         drop(work);
-        self.settled();
+        self.db.settled();
     }
 }
 

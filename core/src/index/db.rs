@@ -34,6 +34,98 @@ pub struct Db {
     conn: Connection,
 }
 
+/// The one write connection and the count of writes it settled: a lock
+/// released after its statements changed rows raises the count, so no writer
+/// has to remember to.
+pub struct Writer {
+    db: parking_lot::Mutex<Db>,
+    changes: parking_lot::Mutex<u64>,
+    changed: parking_lot::Condvar,
+}
+
+pub struct Writing<'a> {
+    db: parking_lot::MutexGuard<'a, Db>,
+    before: u64,
+    writer: &'a Writer,
+}
+
+impl Writer {
+    pub fn new(db: Db) -> Self {
+        Self {
+            db: parking_lot::Mutex::new(db),
+            changes: parking_lot::Mutex::new(0),
+            changed: parking_lot::Condvar::new(),
+        }
+    }
+
+    pub fn lock(&self) -> Writing<'_> {
+        let db = self.db.lock();
+        let before = db.conn.total_changes();
+        Writing {
+            db,
+            before,
+            writer: self,
+        }
+    }
+
+    pub fn try_lock(&self) -> Option<Writing<'_>> {
+        let db = self.db.try_lock()?;
+        let before = db.conn.total_changes();
+        Some(Writing {
+            db,
+            before,
+            writer: self,
+        })
+    }
+
+    pub fn into_inner(self) -> Db {
+        self.db.into_inner()
+    }
+
+    pub fn changes(&self) -> u64 {
+        *self.changes.lock()
+    }
+
+    /// Holds until something settles after `since`, or until `timeout`, and
+    /// answers the count then.
+    pub fn wait_changes(&self, since: u64, timeout: std::time::Duration) -> u64 {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut n = self.changes.lock();
+        while *n <= since && !self.changed.wait_until(&mut n, deadline).timed_out() {}
+        *n
+    }
+
+    /// Raises the count for a change held outside the index (a scan's
+    /// progress, a pass's phase), which no write releases.
+    pub fn settled(&self) {
+        *self.changes.lock() += 1;
+        self.changed.notify_all();
+    }
+}
+
+impl std::ops::Deref for Writing<'_> {
+    type Target = Db;
+    fn deref(&self) -> &Db {
+        &self.db
+    }
+}
+
+impl std::ops::DerefMut for Writing<'_> {
+    fn deref_mut(&mut self) -> &mut Db {
+        &mut self.db
+    }
+}
+
+impl Drop for Writing<'_> {
+    // every statement has committed or rolled back by now: a transaction
+    // borrows the guard, so a reader woken here sees the rows
+    fn drop(&mut self) {
+        if self.db.conn.total_changes() != self.before {
+            self.writer.settled();
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FileRecord {
     pub source_id: String,

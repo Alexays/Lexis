@@ -380,10 +380,6 @@ impl LexisCore {
         if crossed {
             self.kick_taste_refresh();
         }
-        // a film left is a resume row and a title page that moved
-        if state == PlaybackState::Stopped {
-            self.settled();
-        }
         // The local truth is durable above. The server round trip belongs to
         // the writeback worker: a Plex server away or slow would otherwise
         // hold the caller, every few seconds of a film, for its whole connect
@@ -494,7 +490,6 @@ impl LexisCore {
             }
         }
         self.store_watch(&entries)?;
-        self.settled();
         self.kick_taste_refresh();
         // The contract stays synchronous, because the caller shows what
         // failed; the round trips happen on the worker either way, so an away

@@ -2,8 +2,7 @@
 
 use super::client::{TmdbClient, TmdbError};
 use super::models::Video;
-use crate::index::db::{Db, IndexError};
-use parking_lot::Mutex;
+use crate::index::db::{IndexError, Writer};
 use std::cmp::Reverse;
 
 /// The one site this app can send a viewer to. TMDB lists Vimeo alongside it,
@@ -34,7 +33,7 @@ pub enum TrailerError {
 /// under the guard and the answer written under it again, so a playback report
 /// is not queued behind somebody else's network.
 pub fn trailer(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     title_id: i64,
     now: i64,
@@ -117,6 +116,7 @@ fn kind_rank(kind: &str) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::db::Db;
     use crate::index::db::{MetadataRecord, MetadataSource};
     use crate::index::MediaKind;
     use crate::plex::fake::{FakeServer, Reply};
@@ -202,7 +202,7 @@ mod tests {
     }
 
     /// A title matched to TMDB, so the pass has an id to ask about.
-    fn seeded(tmdb_id: Option<i64>) -> (Mutex<Db>, i64) {
+    fn seeded(tmdb_id: Option<i64>) -> (Writer, i64) {
         let db = Db::open_in_memory().unwrap();
         let id = db
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
@@ -227,7 +227,7 @@ mod tests {
             release_date: None,
         })
         .unwrap();
-        (Mutex::new(db), id)
+        (Writer::new(db), id)
     }
 
     #[test]
@@ -310,7 +310,7 @@ mod tests {
         let bare = Db::open_in_memory().unwrap();
         bare.upsert_title(MediaKind::Movie, "Un film de famille", None)
             .unwrap();
-        let bare = Mutex::new(bare);
+        let bare = Writer::new(bare);
         assert!(trailer(&bare, &client, 1, 1_000).unwrap().is_none());
         assert!(server.requests().is_empty());
     }

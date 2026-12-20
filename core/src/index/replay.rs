@@ -12,7 +12,7 @@
 //! all a comparison of two variants needs. Likewise a title never watched
 //! whose file was replaced after the evening drops out of that evening.
 
-use super::db::Db;
+use super::db::{Db, Writer};
 use super::{rows, taste, tonight};
 use crate::embed::model::EmbedModel;
 use crate::embed::pass::{embed_pending, semantic_pending};
@@ -206,7 +206,7 @@ fn reembed(db: Db, encoder: Encoder, dir: &Path) -> Result<Db, Box<dyn Error>> {
         .into());
     };
     db.set_setting(ENCODER_SETTING, encoder.key())?;
-    let db = Mutex::new(db);
+    let db = Writer::new(db);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs() as i64;

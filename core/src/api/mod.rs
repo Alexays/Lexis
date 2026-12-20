@@ -1,5 +1,5 @@
 use crate::embed::download::ModelSource;
-use crate::index::db::{Db, IndexError};
+use crate::index::db::{Db, IndexError, Writer};
 use crate::index::scan::ScanError;
 use crate::source::{Source, SourceError};
 use parking_lot::Mutex;
@@ -211,7 +211,7 @@ pub struct LexisCore {
     store: Arc<dyn HostStore>,
     /// Artwork lives beside the index, and is as disposable as it is.
     cache_dir: PathBuf,
-    db: Mutex<Db>,
+    db: Writer,
     /// Browsing must stay responsive while a scan holds the write connection.
     read_db: Mutex<Db>,
     /// A second readonly connection for the big lots - `home_rows`, shelf
@@ -325,31 +325,19 @@ pub struct LexisCore {
     /// and never rewritten, so every plex.tv call in the process's life
     /// presents the same identity.
     install_id: String,
-    /// How many times background work or a viewer's write settled something a
-    /// screen shows (a trailer asked, a scan step, a film left, a title marked
-    /// watched): `wait_changes` sleeps on it, screens re-read data older than it.
-    changes: Mutex<u64>,
-    changed: parking_lot::Condvar,
 }
 
 impl LexisCore {
+    /// How many times a write to the index, or background work held outside
+    /// it, settled something a screen shows: screens re-read data older than it.
     pub fn changes(&self) -> u64 {
-        *self.changes.lock()
+        self.db.changes()
     }
 
-    /// Holds until background work settles something after `since`, or until
-    /// `timeout`, and answers the count then: what a caller waiting for data
-    /// that lands later holds instead of asking again on a timer.
+    /// What a caller waiting for data that lands later holds instead of
+    /// asking again on a timer.
     pub fn wait_changes(&self, since: u64, timeout: std::time::Duration) -> u64 {
-        let deadline = std::time::Instant::now() + timeout;
-        let mut n = self.changes.lock();
-        while *n <= since && !self.changed.wait_until(&mut n, deadline).timed_out() {}
-        *n
-    }
-
-    fn settled(&self) {
-        *self.changes.lock() += 1;
-        self.changed.notify_all();
+        self.db.wait_changes(since, timeout)
     }
 }
 
@@ -470,7 +458,7 @@ impl LexisCore {
         Ok(Arc::new_cyclic(|weak| Self {
             store,
             cache_dir: PathBuf::from(&cache_dir),
-            db: Mutex::new(db),
+            db: Writer::new(db),
             read_db: Mutex::new(read_db),
             heavy_db: Mutex::new(heavy_db),
             configs: Mutex::new(configs),
@@ -511,8 +499,6 @@ impl LexisCore {
             writeback_outcomes: Mutex::new(HashMap::new()),
             self_ref: weak.clone(),
             install_id,
-            changes: Mutex::new(0),
-            changed: parking_lot::Condvar::new(),
         }))
     }
 }

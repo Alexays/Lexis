@@ -2,7 +2,8 @@ use super::client::{ItemsPage, PlexClient, PlexError, TYPE_EPISODE, TYPE_MOVIE, 
 use super::models::{Media, Metadata, Part, Section};
 use crate::index::db::{
     crew_column, Db, EpisodeMeta, FileMedia, FileRecord, IndexError, MetadataRecord,
-    MetadataSource, Score, WatchAuthority, WatchRecord, MAX_CAST, MAX_DIRECTORS, MAX_WRITERS,
+    MetadataSource, Score, WatchAuthority, WatchRecord, Writer, MAX_CAST, MAX_DIRECTORS,
+    MAX_WRITERS,
 };
 use crate::index::scan::ScanStats;
 use crate::index::MediaKind;
@@ -75,7 +76,7 @@ pub enum SyncError {
 /// runs only once every page of every section has landed, so a half-finished
 /// pull never deletes a file it simply had not reached.
 fn committed<T>(
-    db: &parking_lot::Mutex<Db>,
+    db: &Writer,
     body: impl FnOnce(&Db) -> Result<T, SyncError>,
 ) -> Result<T, SyncError> {
     let db = db.lock();
@@ -112,7 +113,7 @@ fn committed<T>(
 /// a viewer pressing Scan is saying they do not believe the server, and the
 /// server has already been wrong once about exactly this.
 pub fn sync(
-    db: &parking_lot::Mutex<Db>,
+    db: &Writer,
     client: &PlexClient,
     source_id: &str,
     paused: &crate::source::Pause,
@@ -363,7 +364,7 @@ pub fn sync(
 /// once per show rather than once per episode. A show with nothing to say
 /// here gets no row and is left for TMDB, the same way a bare movie is.
 fn pull_show_summaries(
-    db: &parking_lot::Mutex<Db>,
+    db: &Writer,
     client: &PlexClient,
     section: &Section,
     now: i64,
@@ -968,7 +969,7 @@ mod tests {
     #[test]
     fn a_sync_indexes_movies_and_episodes() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         let stats = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
@@ -1018,7 +1019,7 @@ mod tests {
     #[test]
     fn a_movie_and_a_show_each_carry_the_servers_own_metadata() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1122,7 +1123,7 @@ mod tests {
             }
             Reply::status(404)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&bare.base_url, "tok", "install"),
@@ -1154,7 +1155,7 @@ mod tests {
     #[test]
     fn a_file_takes_the_date_the_server_added_the_item_on() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1190,7 +1191,7 @@ mod tests {
     #[test]
     fn a_plex_item_carries_the_roles_the_server_lists() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1215,7 +1216,7 @@ mod tests {
     #[test]
     fn a_plex_item_carries_the_crew_the_server_lists() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1257,7 +1258,7 @@ mod tests {
     #[test]
     fn a_plex_item_carries_the_shape_of_the_copy_the_server_holds() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1333,7 +1334,7 @@ mod tests {
                 ]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1398,7 +1399,7 @@ mod tests {
                 ]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1464,7 +1465,7 @@ mod tests {
                 ]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         // the whole section still indexes rather than failing on one field
         sync(
             &db,
@@ -1535,7 +1536,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/1","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1574,7 +1575,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/2","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1627,7 +1628,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/1","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1656,7 +1657,7 @@ mod tests {
     #[test]
     fn a_sync_brings_back_what_the_server_knows_about_watching() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1718,7 +1719,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/1","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1738,7 +1739,7 @@ mod tests {
     #[test]
     fn a_mirrored_row_is_stamped_when_the_server_last_played_it() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1785,7 +1786,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/2","size":2}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1826,7 +1827,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/2","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1863,7 +1864,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/1","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -1889,7 +1890,7 @@ mod tests {
 
     #[test]
     fn a_later_sync_follows_the_position_the_server_moved() {
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         {
             let first = library();
             sync(
@@ -1946,7 +1947,7 @@ mod tests {
 
     #[test]
     fn the_server_owns_the_flag_and_may_take_it_back() {
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         {
             let first = library();
             sync(
@@ -2012,7 +2013,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/1","size":1}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
 
@@ -2043,7 +2044,7 @@ mod tests {
     #[test]
     fn a_plex_row_keeps_the_tmdb_id_the_enrichment_found() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         // the same title also lives on a file source, and TMDB matched it there
         let dune = db
             .lock()
@@ -2104,7 +2105,7 @@ mod tests {
             }
             Reply::json(r#"{"MediaContainer":{"size":0,"totalSize":0}}"#)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&bare.base_url, "tok", "install"),
@@ -2187,7 +2188,7 @@ mod tests {
             }
             Reply::status(500)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let stats = sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -2219,7 +2220,7 @@ mod tests {
 
     #[test]
     fn a_vanished_item_is_removed_and_its_title_pruned() {
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         {
             let full = library();
             sync(
@@ -2276,7 +2277,7 @@ mod tests {
             Reply::json(r#"{"MediaContainer":{"size":0,"totalSize":0}}"#)
         });
 
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         {
             let full = library();
             sync(
@@ -2302,7 +2303,7 @@ mod tests {
         assert_eq!(titles(&db.lock()).len(), 2);
 
         // a source that never had files is simply an empty library
-        let fresh = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let fresh = Writer::new(Db::open_in_memory().unwrap());
         let stats = sync(
             &fresh,
             &PlexClient::new(&empty.base_url, "tok", "install"),
@@ -2334,7 +2335,7 @@ mod tests {
                      "Media":[{"Part":[{"key":"/p/2","size":2}]}]}]}}"#,
             )
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let stats = sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -2366,7 +2367,7 @@ mod tests {
             }
             Reply::json(EPISODES_JSON)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -2431,7 +2432,7 @@ mod tests {
             }
             Reply::status(500)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let err = sync(
             &db,
             &PlexClient::new(&server.base_url, "tok", "install"),
@@ -2468,7 +2469,7 @@ mod tests {
     #[test]
     fn a_second_sync_removes_nothing_and_duplicates_no_title() {
         let server = library();
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let stats = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
@@ -2527,7 +2528,7 @@ mod tests {
         let show_updated = Arc::new(AtomicI64::new(5000));
         let movie_body = Arc::new(Mutex::new(MOVIES_JSON.to_string()));
         let server = incremental_library(movie_updated, show_updated, movie_body);
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
@@ -2557,7 +2558,7 @@ mod tests {
             show_updated.clone(),
             movie_body.clone(),
         );
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
 
@@ -2602,10 +2603,10 @@ mod tests {
             }
             Reply::status(404)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
-        let stamp = |db: &parking_lot::Mutex<Db>| db.lock().dir_mtime("plex1", "1").unwrap();
+        let stamp = |db: &Writer| db.lock().dir_mtime("plex1", "1").unwrap();
         assert_eq!(stamp(&db), Some(5000));
 
         // the server takes in Alien and scans; its record never moves
@@ -2638,7 +2639,7 @@ mod tests {
             show_updated.clone(),
             movie_body.clone(),
         );
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
 
@@ -2670,7 +2671,7 @@ mod tests {
             show_updated.clone(),
             movie_body.clone(),
         );
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         assert_eq!(titles(&db.lock()).len(), 3); // Alien, Dune, The Expanse
@@ -2695,7 +2696,7 @@ mod tests {
             show_updated.clone(),
             movie_body.clone(),
         );
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = file_count(&db.lock(), "plex1");
@@ -2792,7 +2793,7 @@ mod tests {
     fn a_film_added_to_a_changed_section_is_indexed_without_walking_it() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
@@ -2829,7 +2830,7 @@ mod tests {
     fn a_film_deleted_on_the_server_is_removed_by_the_walk_its_count_starts() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
@@ -2861,7 +2862,7 @@ mod tests {
     fn a_replaced_file_takes_the_place_of_the_old_one_without_a_walk() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
@@ -2922,7 +2923,7 @@ mod tests {
                 page.join(",")
             ))
         });
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         assert_eq!(file_count(&db.lock(), "plex1"), 3);
@@ -2938,7 +2939,7 @@ mod tests {
     fn a_section_left_a_day_without_a_walk_is_walked_whole() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         // walked on the first day of the epoch, which is more than a day ago
@@ -2960,7 +2961,7 @@ mod tests {
     fn a_watch_on_another_client_is_picked_up_with_no_stamp_moving() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
@@ -3001,12 +3002,12 @@ mod tests {
     fn a_sweep_over_an_unchanged_library_writes_and_reports_nothing() {
         let shelf = shelf();
         let server = shelf_library(shelf);
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
 
-        let gens = |db: &Mutex<Db>| -> Vec<i64> {
+        let gens = |db: &Writer| -> Vec<i64> {
             db.lock()
                 .conn()
                 .prepare("SELECT seen_gen FROM files ORDER BY id")
@@ -3032,7 +3033,7 @@ mod tests {
     fn a_new_show_and_a_new_episode_of_an_old_one_arrive_without_a_walk() {
         let shelf = shelf();
         let server = shelf_library(shelf.clone());
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
         sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
         let before = server.requests().len();
@@ -3172,7 +3173,7 @@ mod tests {
                     .unwrap_or(PAGE_SIZE);
                 Reply::json(&synthetic_page("movie", "m", MOVIES, start, size.min(cap)))
             });
-            let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+            let db = Writer::new(Db::open_in_memory().unwrap());
             let client = PlexClient::new(&server.base_url, "tok", "install");
             let stats = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
 
@@ -3231,7 +3232,7 @@ mod tests {
     fn a_page_the_server_refuses_once_is_asked_for_again() {
         let seen = Arc::new(AtomicU32::new(0));
         let server = library_refusing_one_page(1, seen.clone());
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         let stats = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
@@ -3254,7 +3255,7 @@ mod tests {
     fn a_page_refused_past_every_attempt_costs_a_refetch_not_the_scan() {
         let seen = Arc::new(AtomicU32::new(0));
         let server = library_refusing_one_page(PAGE_ATTEMPTS, seen.clone());
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         let stats = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap();
@@ -3279,7 +3280,7 @@ mod tests {
             }
             Reply::status(401)
         });
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         let err = sync(&db, &client, "plex1", &NOT_PAUSED, false).unwrap_err();
@@ -3311,7 +3312,7 @@ mod tests {
         const SHOWS: u32 = 334;
         const EPISODES: u32 = 13084 - MOVIES;
         let server = realistic_library(MOVIES, SHOWS, EPISODES, 5000, latency);
-        let db = parking_lot::Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let client = PlexClient::new(&server.base_url, "tok", "install");
 
         let t0 = std::time::Instant::now();

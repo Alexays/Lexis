@@ -7,13 +7,12 @@ use super::{
 use crate::api::CoreError;
 use crate::index::db::{
     crew_column, Db, EpisodeMeta, FileMedia, FileRecord, IndexError, MetadataRecord,
-    MetadataSource, Score, WatchAuthority, WatchRecord, MAX_CAST, MAX_COMPOSERS, MAX_DIRECTORS,
-    MAX_WRITERS,
+    MetadataSource, Score, WatchAuthority, WatchRecord, Writer, MAX_CAST, MAX_COMPOSERS,
+    MAX_DIRECTORS, MAX_WRITERS,
 };
 use crate::index::scan::{ScanError, ScanStats};
 use crate::index::MediaKind;
 use crate::plex::client::{timed_resolve, STREAM_READ_TIMEOUT};
-use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -618,7 +617,7 @@ fn append_query_params(base: &str, params: &str) -> String {
 }
 
 impl Catalogue for JellyfinSource {
-    fn pull(&self, db: &Mutex<Db>, paused: &Pause, _full: bool) -> Result<ScanStats, ScanError> {
+    fn pull(&self, db: &Writer, paused: &Pause, _full: bool) -> Result<ScanStats, ScanError> {
         pull_library(db, &self.client, &self.id, self.page_size, paused)
     }
 
@@ -730,7 +729,7 @@ impl WatchSync for JellyfinSource {
 }
 
 fn committed<T>(
-    db: &Mutex<Db>,
+    db: &Writer,
     body: impl FnOnce(&Db) -> Result<T, ScanError>,
 ) -> Result<T, ScanError> {
     let db = db.lock();
@@ -750,7 +749,7 @@ fn committed<T>(
 }
 
 fn pull_library(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &JellyfinClient,
     source_id: &str,
     page_size: u32,
@@ -1816,7 +1815,7 @@ mod tests {
             Reply::status(404)
         });
 
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         // Force page_size = 1 to exercise multi-page pagination cleanly.
         let source = JellyfinSource::new("jf1", &server.base_url, "tok-scan", "u1", "dev-1")
             .with_page_size(1);

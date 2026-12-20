@@ -122,7 +122,7 @@ impl LexisCore {
                             }
                             let mut waiters = running.take().expect("checked above").waiters;
                             drop(running);
-                            this.settled();
+                            this.db.settled();
                             let last = waiters.pop();
                             for waiter in waiters {
                                 let _ = waiter.send(result.clone());
@@ -213,7 +213,7 @@ impl LexisCore {
                 continue;
             };
             progress.lock().current_source = config.id().to_string();
-            self.settled();
+            self.db.settled();
             // playback above all: parked here between sources, holding nothing
             self.scan_paused.wait();
             let result = match source.catalogue() {

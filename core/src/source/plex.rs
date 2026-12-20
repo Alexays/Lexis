@@ -4,7 +4,7 @@ use super::{
     WatchSync,
 };
 use crate::api::CoreError;
-use crate::index::db::Db;
+use crate::index::db::Writer;
 use crate::index::scan::{ScanError, ScanStats};
 use crate::plex::client::{PlayState, PlexClient, PlexError};
 use crate::plex::sync::{sync, SyncError};
@@ -118,7 +118,7 @@ fn convert(e: PlexError) -> SourceError {
 }
 
 impl Catalogue for PlexSource {
-    fn pull(&self, db: &Mutex<Db>, paused: &Pause, full: bool) -> Result<ScanStats, ScanError> {
+    fn pull(&self, db: &Writer, paused: &Pause, full: bool) -> Result<ScanStats, ScanError> {
         sync(db, &self.client, &self.id, paused, full).map_err(|e| {
             let msg = e.to_string();
             match e {
@@ -1875,7 +1875,7 @@ mod tests {
     #[test]
     fn the_catalogue_pulls_the_library_through_sync() {
         let server = library();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let paused = Pause::new();
         let src = PlexSource::new("plex1", &server.base_url, "tok", "install");
         let stats = src.catalogue().unwrap().pull(&db, &paused, false).unwrap();
@@ -1885,7 +1885,7 @@ mod tests {
     #[test]
     fn a_paused_pull_never_reaches_the_server_until_it_is_stood_down() {
         let server = library();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let paused = Pause::new();
         paused.set(true);
         let src = PlexSource::new("plex1", &server.base_url, "tok", "install");

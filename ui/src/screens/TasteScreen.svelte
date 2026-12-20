@@ -6,9 +6,11 @@
 
   interface Props {
     lang: Lang;
+    /** Handed the host's changes count a mute moved, then the one its recompute moved. */
+    onChanges: (changes: number) => void;
   }
 
-  let { lang }: Props = $props();
+  let { lang, onChanges }: Props = $props();
 
   let data = $state<TasteResponse | null>(null);
   let loaded = $state(false);
@@ -23,11 +25,15 @@
   }
 
   async function contest(leaderId: number, muted: boolean) {
+    let moved: number;
     try {
-      await api.muteTaste(leaderId, muted);
+      moved = (await api.muteTaste(leaderId, muted)).changes;
     } catch {
       return;
     }
+    onChanges(moved);
+    // the rows the taste deals are recomputed behind the answer
+    void api.changes(moved).then((r) => onChanges(r.changes), () => {});
     await load();
   }
 

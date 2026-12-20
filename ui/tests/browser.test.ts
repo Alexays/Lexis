@@ -94,6 +94,8 @@ let tonight: unknown = null;
 let longName = false;
 // the taste the host answers: nothing yet (slowly), a log longer than a screen, else two tastes
 let tasteCase: 'empty' | 'long' | null = null;
+// set while the hero names the taste it comes from
+let door = false;
 // screens whose chunk the server fails (true, or after -ms) or answers late (ms), as after a host update or on a slow link
 const chunks: Record<string, true | number> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
@@ -151,6 +153,7 @@ before(async () => {
               });
             }
             if (url.pathname === '/api/stop') return void json(res, { stopped: true, changes: ++hostChanges });
+            if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, changes: ++hostChanges });
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
             if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
               const rail = url.searchParams.get('rail') ?? '';
@@ -160,7 +163,7 @@ before(async () => {
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'A House of Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
-              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, changes: hostChanges });
+              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, taste: door ? { leader_id: 3, leader: 'Film 003', affinity: 1, rejected: '' } : null, changes: hostChanges });
             }
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
@@ -312,7 +315,7 @@ const cards = `[...document.querySelectorAll('.library-grid [data-focus-key]')].
 describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
   afterEach(() => {
-    queued = moody = longName = false;
+    queued = moody = longName = door = false;
     tonight = tasteCase = null;
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
@@ -1133,6 +1136,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.tab')`);
     await page.press('Enter');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+    await page.close();
+  });
+
+  it('reads the home again under a taste the viewer mutes', async () => {
+    door = true;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.taste-door')`);
+    await page.run(`document.querySelector('.taste-door').click()`);
+    await page.until(`document.querySelectorAll('.facet').length === 2`);
+    const before = served['/api/home'];
+    await page.run(`document.querySelector('.facet button').click()`);
+    await sleep(400);
+    assert.equal(served['/api/home'], before + 1, 'the home under the taste read again');
     await page.close();
   });
 

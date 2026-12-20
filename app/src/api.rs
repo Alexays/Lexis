@@ -810,7 +810,7 @@ fn handle_taste_mute(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         ctx.core.unmute_taste(req.leader_title_id)
     };
     match res {
-        Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
+        Ok(()) => ApiResponse::ok(&json!({ "ok": true, "changes": ctx.core.changes() })),
         Err(e) => ApiResponse::core_err(e),
     }
 }

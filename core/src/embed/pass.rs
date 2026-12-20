@@ -5,7 +5,7 @@
 use super::model::EmbedModel;
 use super::space::Space;
 use super::EmbedError;
-use crate::index::db::{Db, EmbeddingRecord, IndexError, PendingEmbed, TitleVector};
+use crate::index::db::{EmbeddingRecord, IndexError, PendingEmbed, TitleVector, Writer};
 use crate::index::taste::{MOODS, SEASONS};
 use crate::slice::Slice;
 use parking_lot::Mutex;
@@ -37,7 +37,7 @@ pub struct EmbedStats {
 /// Whether anything is owed a vector under `version`: a missing anchor, or a
 /// title whose description is newer than its vector. Read before the model is
 /// loaded, which costs a second and its whole mapping to find nothing.
-pub fn embedding_owed(db: &Mutex<Db>, version: i64) -> Result<bool, EmbedError> {
+pub fn embedding_owed(db: &Writer, version: i64) -> Result<bool, EmbedError> {
     let keys: Vec<&str> = SEASONS.iter().chain(&MOODS).map(|(key, _)| *key).collect();
     let guard = db.lock();
     Ok(!guard
@@ -63,7 +63,7 @@ pub fn embedding_owed(db: &Mutex<Db>, version: i64) -> Result<bool, EmbedError> 
 /// The batch is read under the guard, computed with no lock held, and written
 /// back under the guard: a scan or a playback report can land in between.
 pub fn embed_pending(
-    db: &Mutex<Db>,
+    db: &Writer,
     model: &EmbedModel,
     limit: u32,
     now: i64,
@@ -194,7 +194,7 @@ pub struct Library {
 /// and the slice ends the batch. The vectors are read once either way, which
 /// is why the slice has to be long enough to be worth that read.
 pub fn semantic_pending(
-    db: &Mutex<Db>,
+    db: &Writer,
     held: &Mutex<Option<Library>>,
     version: i64,
     limit: u32,
@@ -496,13 +496,13 @@ mod tests {
     /// Four described titles. Every one of them gets a vector: the encoder
     /// tokenizes into subwords, so unlike the table it replaced there is no
     /// such thing as a text it has no word for.
-    fn library() -> (Mutex<Db>, [i64; 4]) {
+    fn library() -> (Writer, [i64; 4]) {
         let db = Db::open_in_memory().unwrap();
         let dune = described(&db, "dune", "science,fiction", "epice", "dune desert epice");
         let desert = described(&db, "desert", "science,fiction", "", "desert dune");
         let alien = described(&db, "alien", "horreur", "", "alien horreur");
         let mute = described(&db, "xylophone", "", "", "");
-        (Mutex::new(db), [dune, desert, alien, mute])
+        (Writer::new(db), [dune, desert, alien, mute])
     }
 
     #[test]
@@ -552,7 +552,7 @@ mod tests {
                 "dune desert epice alien horreur space",
             );
         }
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         let (_dir, model) = model();
 
         // a budget of a few forward passes on this machine, the fastest of a
@@ -641,7 +641,7 @@ mod tests {
                 "dune desert epice alien horreur space",
             );
         }
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         let (_dir, model) = model();
 
         // a few forward passes on this machine, as in the deadline test above
@@ -750,7 +750,7 @@ mod tests {
     fn the_saga_a_title_belongs_to_is_part_of_what_it_reads_as() {
         let db = Db::open_in_memory().unwrap();
         let alien = described(&db, "alien", "horreur", "", "alien horreur");
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         let (_dir, model) = model();
         embed_pending(&db, &model, 10, NOW, &Slice::open()).unwrap();
         let before = db.lock().vectors(SMALL, 100).unwrap();
@@ -928,7 +928,7 @@ mod tests {
     /// fanned out around it, each a little nearer it than the last and none
     /// closer than 0.15. Vectors are written in rather than embedded, so what
     /// every similarity is worth is on the page.
-    fn shelf() -> (Mutex<Db>, [i64; 3], Vec<i64>) {
+    fn shelf() -> (Writer, [i64; 3], Vec<i64>) {
         let db = Db::open_in_memory().unwrap();
         let mut trilogy = [0i64; 3];
         for (i, name) in ["dune", "dune two", "dune three"].iter().enumerate() {
@@ -945,11 +945,11 @@ mod tests {
                 vectorised(&db, MediaKind::Movie, &format!("single {k}"), &v)
             })
             .collect();
-        (Mutex::new(db), trilogy, singles)
+        (Writer::new(db), trilogy, singles)
     }
 
     /// The neighbours stored for one title, best first, the sentinel skipped.
-    fn stored(db: &Mutex<Db>, title_id: i64) -> Vec<i64> {
+    fn stored(db: &Writer, title_id: i64) -> Vec<i64> {
         let guard = db.lock();
         let mut stmt = guard
             .conn()
@@ -1030,7 +1030,7 @@ mod tests {
             v[WIDTH - 1] = 3 * i as i8;
             pair[i] = vectorised(&db, MediaKind::Movie, name, &v);
         }
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         semantic_pending(&db, &Mutex::new(None), SMALL, 100, NOW, &Slice::open()).unwrap();
 
         assert_eq!(stored(&db, pair[0]), vec![pair[1]]);
@@ -1065,7 +1065,7 @@ mod tests {
         let dune = described(&db, "dune", "", "", "");
         let alien = described(&db, "alien", "", "", "");
         let (_dir, model) = model();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         embed_pending(&db, &model, 10, NOW, &Slice::open()).unwrap();
 
         let stats =
@@ -1091,7 +1091,7 @@ mod tests {
 
     /// Every title with at least one row in `similar_semantic`, for a test to
     /// say how much of a sweep has landed so far.
-    fn linked_titles(db: &Mutex<Db>) -> Vec<i64> {
+    fn linked_titles(db: &Writer) -> Vec<i64> {
         let guard = db.lock();
         let mut stmt = guard
             .conn()
@@ -1228,7 +1228,7 @@ mod tests {
             })
             .unwrap();
         }
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
 
         // The library is read and held by a batch stopped before its first
         // seed: on a loaded machine that read alone outlasts the 20 ms.
@@ -1288,7 +1288,7 @@ mod tests {
     fn bench_full_sweep_measures_real_wall_clock() {
         let path = std::env::var("LEXIS_BENCH_DB")
             .expect("set LEXIS_BENCH_DB to a writable copy of index.sqlite");
-        let db = Mutex::new(Db::open(std::path::Path::new(&path)).unwrap());
+        let db = Writer::new(Db::open(std::path::Path::new(&path)).unwrap());
         let now = 2_000_000_000;
         let start = std::time::Instant::now();
         let (mut attempted_total, mut linked_total, mut empty_total, mut batches) =
@@ -1350,7 +1350,7 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(u32::MAX);
 
-        let db = Mutex::new(Db::open(std::path::Path::new(&path)).unwrap());
+        let db = Writer::new(Db::open(std::path::Path::new(&path)).unwrap());
         let now = 2_000_000_000;
         let start = std::time::Instant::now();
         let (mut attempted, mut embedded) = (0u32, 0u32);

@@ -1,8 +1,7 @@
 use super::client::{TmdbClient, TmdbError};
-use crate::index::db::{Db, IndexError};
+use crate::index::db::{IndexError, Writer};
 use crate::index::MediaKind;
 use crate::slice::Slice;
-use parking_lot::Mutex;
 use std::collections::HashSet;
 
 /// What one home row can show. TMDB answers twenty results a page, and the
@@ -39,7 +38,7 @@ pub enum SimilarError {
 /// scan can run in between. A title purged mid-batch leaves rows keyed on a
 /// tmdb_id no metadata row carries, which every reader joins away.
 pub fn fetch_similar_pending(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     slice: &Slice,
@@ -93,6 +92,7 @@ pub fn fetch_similar_pending(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::db::Db;
     use crate::index::db::MetadataRecord;
     use crate::index::db::MetadataSource;
     use crate::metadata::fake::tmdb;
@@ -100,7 +100,7 @@ mod tests {
 
     /// Three matched titles: a movie TMDB has neighbours for, a show it also
     /// has one for, and a movie it knows nothing similar to.
-    fn seeded() -> Mutex<Db> {
+    fn seeded() -> Writer {
         let db = Db::open_in_memory().unwrap();
         for (kind, name, year, tmdb_id) in [
             (MediaKind::Movie, "Dune", Some(2021), 438631),
@@ -129,11 +129,11 @@ mod tests {
             })
             .unwrap();
         }
-        Mutex::new(db)
+        Writer::new(db)
     }
 
     /// The ids stored for one title, in the order a home row shows them.
-    fn linked(db: &Mutex<Db>, tmdb_id: i64) -> Vec<i64> {
+    fn linked(db: &Writer, tmdb_id: i64) -> Vec<i64> {
         db.lock()
             .conn()
             .prepare(

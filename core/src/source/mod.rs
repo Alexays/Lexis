@@ -144,7 +144,7 @@ pub trait Catalogue: Send + Sync {
     /// would find - what a viewer pressing Scan gets.
     fn pull(
         &self,
-        db: &parking_lot::Mutex<crate::index::db::Db>,
+        db: &crate::index::db::Writer,
         paused: &Pause,
         full: bool,
     ) -> Result<crate::index::scan::ScanStats, crate::index::scan::ScanError>;

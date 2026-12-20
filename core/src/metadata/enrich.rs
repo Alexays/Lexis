@@ -2,11 +2,10 @@ use super::client::{TmdbClient, TmdbError, LANG_EN, LANG_FR};
 use super::models::{Credits, Details, SearchResult};
 use crate::index::db::{
     crew_column, Db, IndexError, MetadataRecord, MetadataSource, PendingFaces, PendingTitle, Score,
-    MAX_CAST, MAX_COMPOSERS, MAX_DIRECTORS, MAX_WRITERS,
+    Writer, MAX_CAST, MAX_COMPOSERS, MAX_DIRECTORS, MAX_WRITERS,
 };
 use crate::index::MediaKind;
 use crate::slice::Slice;
-use parking_lot::Mutex;
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -48,7 +47,7 @@ pub enum EnrichError {
 /// seconds of somebody else's network, and a playback report or a scan must
 /// not queue behind all of it.
 pub fn enrich_pending(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     now: i64,
@@ -84,7 +83,7 @@ const MIN_VOTES: u32 = 50;
 const TMDB_PROVIDER: &str = "themoviedb";
 
 fn describe_missing(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     now: i64,
@@ -175,7 +174,7 @@ fn write_faces(db: &Db, title_id: i64, faces: &[CastFace], now: i64) -> Result<(
 /// The attempt is recorded either way, so a title TMDB cannot place is not
 /// searched for again until it goes stale.
 fn match_described(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     now: i64,
@@ -239,7 +238,7 @@ fn match_described(
 /// name the title is tagged with is stamped afterwards, answered or not, so
 /// the queue drains and does not refill.
 fn backfill_faces(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     now: i64,
@@ -287,7 +286,7 @@ const MAX_KEYWORDS: usize = 12;
 /// per title across the whole library, and the describing queues are what a
 /// new title needs first.
 pub fn backfill_keywords(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     limit: u32,
     now: i64,
@@ -735,7 +734,7 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
 
-    fn seeded() -> Mutex<Db> {
+    fn seeded() -> Writer {
         let db = Db::open_in_memory().unwrap();
         db.upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();
@@ -745,12 +744,12 @@ mod tests {
             .unwrap();
         db.upsert_title(MediaKind::Movie, "Anniversaire Mamie", Some(2019))
             .unwrap();
-        Mutex::new(db)
+        Writer::new(db)
     }
 
     /// A row of the shape a Plex sync leaves: the server's own words, its own
     /// artwork, and no tmdb_id at all.
-    fn plex_row(db: &Mutex<Db>, name: &str, overview: &str, genres: &str, cast: &str) -> i64 {
+    fn plex_row(db: &Writer, name: &str, overview: &str, genres: &str, cast: &str) -> i64 {
         let title_id: i64 = db
             .lock()
             .conn()
@@ -782,7 +781,7 @@ mod tests {
         title_id
     }
 
-    fn tags(db: &Mutex<Db>, title_id: i64, kind: &str) -> Vec<String> {
+    fn tags(db: &Writer, title_id: i64, kind: &str) -> Vec<String> {
         db.lock()
             .conn()
             .prepare(
@@ -795,7 +794,7 @@ mod tests {
             .unwrap()
     }
 
-    fn row(db: &Mutex<Db>, name: &str) -> MetadataRecord {
+    fn row(db: &Writer, name: &str) -> MetadataRecord {
         let id: i64 = db
             .lock()
             .conn()
@@ -910,7 +909,7 @@ mod tests {
     /// pass placed it, and every credited name is known with no face on it.
     /// No queue names a title in this state, which is what the faces queue is
     /// for.
-    fn placed_plex_row(db: &Mutex<Db>, name: &str, cast: &str, tmdb_id: i64) -> i64 {
+    fn placed_plex_row(db: &Writer, name: &str, cast: &str, tmdb_id: i64) -> i64 {
         let title_id = plex_row(db, name, "Le resume du serveur.", "Aventure", cast);
         db.lock()
             .conn()
@@ -923,7 +922,7 @@ mod tests {
     }
 
     /// A credited name's photograph and when TMDB was last asked for it.
-    fn face(db: &Mutex<Db>, name: &str) -> (String, i64) {
+    fn face(db: &Writer, name: &str) -> (String, i64) {
         db.lock()
             .conn()
             .query_row(
@@ -934,7 +933,7 @@ mod tests {
             .unwrap()
     }
 
-    fn pending(db: &Mutex<Db>, now: i64) -> usize {
+    fn pending(db: &Writer, now: i64) -> usize {
         db.lock()
             .titles_needing_metadata(now, MAX_AGE_SECS, 100)
             .unwrap()
@@ -1131,7 +1130,7 @@ mod tests {
             .unwrap();
         db.upsert_title(MediaKind::Movie, "Solaris", Some(1972))
             .unwrap();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         let client = TmdbClient::new(&server.base_url, "k");
         placed_plex_row(&db, "Dune", "Timothee Chalamet", 438631);
         // Zendaya is billed on Dune, and it is the only place TMDB says so;
@@ -1172,7 +1171,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.upsert_title(MediaKind::Movie, "Anniversaire Mamie", Some(2019))
             .unwrap();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
         let client = TmdbClient::new(&server.base_url, "k");
         plex_row(
             &db,
@@ -1368,7 +1367,7 @@ mod tests {
 
     #[test]
     fn a_search_hit_with_no_details_is_a_no_match_not_a_retry() {
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();
@@ -1400,7 +1399,7 @@ mod tests {
 
     #[test]
     fn a_blank_overview_falls_back_and_is_never_persisted() {
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();
@@ -1432,7 +1431,7 @@ mod tests {
 
     #[test]
     fn a_missing_english_translation_keeps_the_french_row() {
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();
@@ -1472,7 +1471,7 @@ mod tests {
     #[test]
     fn a_described_title_carries_the_billing_the_credits_name() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let dune = db
             .lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
@@ -1515,7 +1514,7 @@ mod tests {
     #[test]
     fn the_credits_hand_back_a_face_without_a_request_of_their_own() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();
@@ -1547,7 +1546,7 @@ mod tests {
     #[test]
     fn the_crew_is_cut_to_the_three_credits_a_viewer_picks_a_film_by() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let dune = db
             .lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
@@ -1611,7 +1610,7 @@ mod tests {
     #[test]
     fn a_title_with_no_credits_carries_no_cast_and_is_still_described() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         let solaris = db
             .lock()
             .upsert_title(MediaKind::Movie, "Solaris", Some(1972))
@@ -1712,7 +1711,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
     #[test]
     fn a_title_tmdb_cannot_place_stops_being_searched_for_until_it_goes_stale() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Anniversaire Mamie", Some(2019))
             .unwrap();
@@ -1763,7 +1762,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
             }
             Reply::status(500)
         });
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Gold", Some(2022))
             .unwrap();
@@ -1801,7 +1800,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
             // TMDB would happily describe either of them
             Reply::json(r#"{"id":106379,"overview":"Un abri.","genres":[]}"#)
         });
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Show, "Fallout", None)
             .unwrap();
@@ -1831,7 +1830,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
         // a show search sends no year, so the year-less retry a film gets
         // would be the same request twice
         let server = FakeServer::start(|_req| Reply::json(r#"{"results":[]}"#));
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Show, "La carte des désirs", Some(2026))
             .unwrap();
@@ -1864,7 +1863,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
             }
             Reply::json(r#"{"id":758336,"overview":"Un texto.","genres":[]}"#)
         });
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(
                 MediaKind::Movie,
@@ -1932,7 +1931,7 @@ Stellan Skarsgard,Zendaya,Chang Chen,Dave Bautista,Sharon Duncan-Brewster,Jason 
     #[test]
     fn a_title_with_no_files_is_still_enriched() {
         let server = tmdb();
-        let db = Mutex::new(Db::open_in_memory().unwrap());
+        let db = Writer::new(Db::open_in_memory().unwrap());
         db.lock()
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
             .unwrap();

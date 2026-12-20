@@ -350,6 +350,17 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let taste = h.get_json("/api/taste");
     assert!(taste["profile"]["facets"].is_array());
 
+    // any write to the library moves the changes count a screen waits on
+    let before = h.get_json("/api/sources")["changes"].as_u64().unwrap();
+    let muted = h.post_json(
+        "/api/taste/mute",
+        json!({ "leader_title_id": movie_id, "muted": true }),
+    );
+    let after = muted["changes"].as_u64().expect("the mute answers the count");
+    assert!(after > before, "{before} -> {after}");
+    let waited = h.get_json(&format!("/api/changes?since={before}"));
+    assert!(waited["changes"].as_u64().unwrap() > before);
+
     let stats = h.get_json("/api/stats?days=30&tz=0");
     assert!(stats["launches"].is_number());
 

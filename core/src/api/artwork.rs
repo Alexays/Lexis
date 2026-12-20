@@ -273,7 +273,7 @@ impl LexisCore {
             // the row it wrote
             work.asking.remove(&title_id);
             drop(work);
-            this.settled();
+            this.db.settled();
         });
     }
 

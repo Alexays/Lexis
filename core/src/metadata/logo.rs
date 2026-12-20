@@ -3,8 +3,7 @@
 use super::client::{TmdbClient, TmdbError};
 use super::enrich::normalize;
 use super::models::LogoImage;
-use crate::index::db::{Db, IndexError};
-use parking_lot::Mutex;
+use crate::index::db::{IndexError, Writer};
 use std::cmp::Ordering;
 
 /// Logos are drawn at most `treatment.logoHeight` points tall on a 1080p
@@ -55,7 +54,7 @@ pub struct Logo {
 /// under the guard and the answer written under it again, so a playback report
 /// is not queued behind somebody else's network.
 pub fn logo(
-    db: &Mutex<Db>,
+    db: &Writer,
     client: &TmdbClient,
     title_id: i64,
     now: i64,
@@ -157,6 +156,7 @@ fn rank(iso: Option<&str>, english_reads_right: bool) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::db::Db;
     use crate::index::db::{MetadataRecord, MetadataSource};
     use crate::index::MediaKind;
     use crate::metadata::fake::tmdb;
@@ -288,7 +288,7 @@ mod tests {
         assert!(best(&flat, "Dune", "Dune").is_none());
     }
 
-    fn seeded(tmdb_id: Option<i64>) -> (Mutex<Db>, i64) {
+    fn seeded(tmdb_id: Option<i64>) -> (Writer, i64) {
         let db = Db::open_in_memory().unwrap();
         let id = db
             .upsert_title(MediaKind::Movie, "Dune", Some(2021))
@@ -313,7 +313,7 @@ mod tests {
             release_date: None,
         })
         .unwrap();
-        (Mutex::new(db), id)
+        (Writer::new(db), id)
     }
 
     #[test]
@@ -393,7 +393,7 @@ mod tests {
         let client = TmdbClient::new(&server.base_url, "k3y");
         let db = Db::open_in_memory().unwrap();
         let id = db.upsert_title(MediaKind::Movie, "Solaris", None).unwrap();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
 
         assert!(logo(&db, &client, id, 1_000).unwrap().is_none());
         assert!(server.requests().is_empty());
@@ -427,7 +427,7 @@ mod tests {
             release_date: None,
         })
         .unwrap();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
 
         assert_eq!(
             logo(&db, &client, id, 1_000).unwrap().unwrap().path,
@@ -464,7 +464,7 @@ mod tests {
             release_date: None,
         })
         .unwrap();
-        let db = Mutex::new(db);
+        let db = Writer::new(db);
 
         // TMDB spells this one "The Map of Longing" and holds only English
         // lettering for it: the hero writes the French name in type instead

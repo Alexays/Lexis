@@ -292,7 +292,7 @@ export function createApiClient(config: ApiClientConfig) {
 
     taste: () => request<TasteResponse>('GET', '/api/taste'),
     muteTaste: (leaderTitleId: number, muted: boolean) =>
-      request<{ ok: boolean }>('POST', '/api/taste/mute', {
+      request<{ ok: boolean; changes: number }>('POST', '/api/taste/mute', {
         leader_title_id: leaderTitleId,
         muted,
       }),
