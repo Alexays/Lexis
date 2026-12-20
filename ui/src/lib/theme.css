@@ -76,6 +76,8 @@
   /* Theme.Reason.caption, the band under a reason grid's card, and Theme.Layout.gridRunOut, the room under a grid */
   --reason-caption-h: 108px;
   --grid-run-out: 82px;
+  /* Theme.Reason.inset, how far a focused card's lift pushes its band down: ceil(poster-h x 0.1 / 2) */
+  --reason-inset: 15px;
   /* Theme.Poster, a rail's card, and Theme.focusInset, the room kept round it for a lift */
   --rail-poster-w: 300px;
   --rail-poster-h: 450px;

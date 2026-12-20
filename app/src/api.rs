@@ -810,7 +810,7 @@ fn handle_taste_mute(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         ctx.core.unmute_taste(req.leader_title_id)
     };
     match res {
-        Ok(()) => ApiResponse::ok(&json!({ "ok": true, "changes": ctx.core.changes() })),
+        Ok(()) => ApiResponse::ok(&json!({ "ok": true, "ticket": ctx.core.taste_ticket() })),
         Err(e) => ApiResponse::core_err(e),
     }
 }
@@ -1477,9 +1477,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let mut stream = match ctx.core.open_stream_direct(file_id) {
         Ok(s) => s,
         Err(e) => {
-            ctx.core.pause_scan(false);
-            ctx.core.pause_pass(false);
-            ctx.core.pause_artwork(false);
+            ctx.core.playback_ended();
             return ApiResponse::core_err(e);
         }
     };
@@ -1500,9 +1498,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let opened = match ctx.media.open(title_id, file_id, stream, subtitles) {
         Ok(o) => o,
         Err(msg) => {
-            ctx.core.pause_scan(false);
-            ctx.core.pause_pass(false);
-            ctx.core.pause_artwork(false);
+            ctx.core.playback_ended();
             return ApiResponse::err(500, "stream_register_failed", msg);
         }
     };
@@ -1625,12 +1621,9 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
             .report_playback(fid, pos, dur, PlaybackState::Stopped);
     }
     let stopped = ctx.media.stop(req.session_id.as_deref());
-    ctx.core.pause_scan(false);
-    ctx.core.pause_pass(false);
-    ctx.core.pause_artwork(false);
-    // a film played through kicked the taste: the home it lands on reads the new rows
-    ctx.core.settle_taste();
-    ApiResponse::ok(&json!({ "stopped": stopped, "changes": ctx.core.changes() }))
+    // a film played through kicked the taste: the home it lands on waits for the ticket
+    let ticket = ctx.core.playback_ended();
+    ApiResponse::ok(&json!({ "stopped": stopped, "ticket": ticket }))
 }
 
 /// Token-authenticated HTTP 206 Range endpoint used only in `--headless-api`

@@ -49,8 +49,8 @@
     onPlayNext: (titleId: number, fileId: number) => void;
     /** A new session for the same file, from this position (ms): a failed one may be dead. */
     onRetry: (atMs: number | undefined) => void;
-    /** Handed the stop's answer, which says how far the host's changes count went. */
-    onClose: (stopped: Promise<{ changes?: number }>) => void;
+    /** Handed the stop's answer, whose ticket is the count the taste it kicked lands at. */
+    onClose: (stopped: Promise<{ ticket?: number }>) => void;
   }
 
   let { lang, session, jitless, onPlayNext, onRetry, onClose }: Props = $props();
@@ -427,7 +427,7 @@
     void api.reportWatch(session.file_id, pos, dur, state).catch(() => {});
   }
 
-  function sendStopOnce(): Promise<{ changes?: number }> {
+  function sendStopOnce(): Promise<{ ticket?: number }> {
     if (stoppedSent) return Promise.resolve({});
     stoppedSent = true;
     const v = videoEl;

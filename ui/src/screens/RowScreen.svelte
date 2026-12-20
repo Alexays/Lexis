@@ -155,12 +155,12 @@
     color: var(--text-secondary);
   }
 
-  /* each card owns its caption band; rows keep the lift inset (15) and s16 apart */
+  /* each card owns its caption band; rows keep the lift inset and s16 apart */
   .grid {
     display: grid;
     grid-template-columns: repeat(8, var(--poster-w));
     --poster-caption-h: var(--reason-caption-h);
-    gap: calc(15px + var(--s16)) var(--s24);
+    gap: calc(var(--reason-inset) + var(--s16)) var(--s24);
     padding-top: var(--s40);
   }
 </style>

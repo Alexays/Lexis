@@ -243,10 +243,13 @@ export function screenRead(root: HTMLElement, busy: boolean) {
  * A level pushed over the tabs lands the remote on its first item once its screen is first read, or on a Back it
  * gets when it has none, unless the remote is already somewhere live. A tab level (no onBack) leaves it on the bar.
  */
-export function levelBack(level: HTMLElement, params: { label: string; onBack: (() => void) | null }) {
+export function levelBack(level: HTMLElement, params: { label: string; onBack: (() => void) | null; shown: boolean }) {
   let back: HTMLButtonElement | null = null;
+  // read while another level stood over it: it lands once it shows
+  let owed = false;
   const land = () => {
-    if (!params.onBack) return;
+    owed = !params.shown;
+    if (!params.onBack || owed) return;
     let first = level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
     if (!first) {
       first = back = document.createElement('button');
@@ -259,13 +262,15 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
     // the remote stays where it is live: on this level already, or anywhere not hidden under it
     const at = document.activeElement;
     const live = at && at !== document.body && at.isConnected && !at.closest('[hidden]');
-    if (!level.hidden && !live) first.focus({ preventScroll: true });
+    if (!live) first.focus({ preventScroll: true });
   };
   level.addEventListener(SCREEN_READ, land, { once: true });
   return {
     update(next: typeof params) {
       params = next;
       if (back) back.textContent = next.label;
+      // after the flush that shows it and drops the level that stood over it
+      if (owed && next.shown) queueMicrotask(land);
     },
     destroy() {
       level.removeEventListener(SCREEN_READ, land);

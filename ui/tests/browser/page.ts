@@ -12,7 +12,7 @@ import SearchScreen from '../../src/screens/SearchScreen.svelte';
 // a level of the app's stack, as App holds a pushed screen: Back (counted in window.backs) when it has nothing to focus
 function level() {
   const at = document.body.appendChild(document.createElement('div'));
-  levelBack(at, { label: 'Back', onBack: () => (window as unknown as { backs: number }).backs++ });
+  levelBack(at, { label: 'Back', onBack: () => (window as unknown as { backs: number }).backs++, shown: true });
   return at;
 }
 

@@ -232,6 +232,12 @@ export function createApiClient(config: ApiClientConfig) {
       request<Pick<DetailResponse, 'changes' | 'trailer'>>('GET', `/api/detail/${titleId}/trailer`),
     /** Answers once the host settles background work after `since` (a held request, never a timer). */
     changes: (since: number) => request<{ changes: number }>('GET', `/api/changes?since=${since}`),
+    /** Answers the count once it reaches a write's ticket: the work that write kicked has landed. */
+    async reach(ticket: number): Promise<number> {
+      let n = -1;
+      while (n < ticket) n = (await request<{ changes: number }>('GET', `/api/changes?since=${ticket - 1}`)).changes;
+      return n;
+    },
     detailMore: (titleId: number, rail: 'genre' | 'cast' | 'saga') =>
       request<{ items: TitleItem[] }>('GET', `/api/detail/${titleId}/more?rail=${rail}&media_kind=movie`),
     episodes: (titleId: number) =>
@@ -292,7 +298,7 @@ export function createApiClient(config: ApiClientConfig) {
 
     taste: () => request<TasteResponse>('GET', '/api/taste'),
     muteTaste: (leaderTitleId: number, muted: boolean) =>
-      request<{ ok: boolean; changes: number }>('POST', '/api/taste/mute', {
+      request<{ ok: boolean; ticket: number }>('POST', '/api/taste/mute', {
         leader_title_id: leaderTitleId,
         muted,
       }),
@@ -353,7 +359,7 @@ export function createApiClient(config: ApiClientConfig) {
       positionSecs?: number;
       durationSecs?: number;
     }) =>
-      request<{ stopped: boolean; changes: number }>('POST', '/api/stop', {
+      request<{ stopped: boolean; ticket: number }>('POST', '/api/stop', {
         session_id: params.sessionId,
         file_id: params.fileId,
         position_secs: params.positionSecs,

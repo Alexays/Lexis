@@ -373,12 +373,14 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     );
     let after = h.get_json("/api/sources")["changes"].as_u64().unwrap();
     assert!(after > before, "{before} -> {after}");
+    // the ticket is the count the recompute lands at: the long poll reaches it
+    let ticket = muted["ticket"].as_u64().unwrap();
     assert!(
-        muted["changes"].as_u64().is_some_and(|n| n > before),
-        "the mute answers the count"
+        ticket > before,
+        "the mute answers a ticket past its own write"
     );
-    let waited = h.get_json(&format!("/api/changes?since={before}"));
-    assert!(waited["changes"].as_u64().unwrap() > before);
+    let waited = h.get_json(&format!("/api/changes?since={}", ticket - 1));
+    assert!(waited["changes"].as_u64().unwrap() >= ticket);
 
     let stats = h.get_json("/api/stats?days=30&tz=0");
     assert!(stats["launches"].is_number());
@@ -506,7 +508,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         json!({ "session_id": session_id, "file_id": play["file_id"], "position_secs": 600.0, "duration_secs": 6000.0 }),
     );
     assert_eq!(stop["stopped"], json!(true));
-    assert!(stop["changes"].as_u64().unwrap() > home_at);
+    assert!(stop["ticket"].as_u64().unwrap() > home_at);
     let gone_stats = h
         .agent
         .get(&h.url(&format!("/api/play/{session_id}/stats")))

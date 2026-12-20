@@ -68,8 +68,9 @@ const detail = {
 };
 const more: Record<string, unknown[]> = { saga: [films[2], films[3]], genre: [films[3], films[4]], cast: [] };
 
+const shownSources = [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null as string | null }];
 const sources = {
-  sources: [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null }],
+  sources: shownSources,
   modules: [],
   scan_progress: null,
   pass_progress: { total: 0, described: 0, linked: 0, embedded: 0 },
@@ -90,6 +91,8 @@ let queued = false;
 // what the next play answers: its stream and the host's resume point
 let stream = '';
 let resumeMs = 0;
+// how long a title's page takes to read
+let detailMs = 0;
 // set while a test offers moods: one of three films and one of one
 let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
@@ -163,10 +166,10 @@ before(async () => {
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
                 posted.push({ path: url.pathname, body: JSON.parse(body) });
-                json(res, { stopped: true, changes: ++hostChanges });
+                json(res, { stopped: true, ticket: ++hostChanges });
               });
             }
-            if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, changes: ++hostChanges });
+            if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, ticket: ++hostChanges });
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
             if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
               const rail = url.searchParams.get('rail') ?? '';
@@ -176,7 +179,8 @@ before(async () => {
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'A House of Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
-              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, taste: door ? { leader_id: 3, leader: 'Film 003', affinity: 1, rejected: '' } : null, changes: hostChanges });
+              const body = other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, taste: door ? { leader_id: 3, leader: 'Film 003', affinity: 1, rejected: '' } : null, changes: hostChanges };
+              return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
             }
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
@@ -188,7 +192,7 @@ before(async () => {
               return void setTimeout(() => {
                 landed = true;
                 res.setHeader('content-type', 'application/json');
-                res.end(JSON.stringify({ changes: 1 }));
+                res.end(JSON.stringify({ changes: Math.max(1, hostChanges) }));
               }, 300);
             }
             if (url.pathname.startsWith('/api/detail/2')) {
@@ -334,6 +338,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     queued = moody = longName = door = false;
     rowFilms = [];
     tonight = tasteCase = null;
+    stream = '';
+    resumeMs = detailMs = 0;
+    sources.sources = shownSources;
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
 
@@ -500,10 +507,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('video')?.src.includes('long.webm') && document.querySelector('video').readyState >= 1`);
     await sleep(300);
     assert.ok((await page.run<number>(`document.querySelector('video').currentTime`)) >= 59, 'from the resume point');
+    // the film closes on a stop that writes where it was: every position written is past the resume point
+    // the controls go first, the film on the next press
+    for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) {
+      await page.press('Escape');
+      await sleep(200);
+    }
+    await page.until(`!document.querySelector('.scrubber')`);
+    await sleep(300);
     const written = posted.slice(before).filter((p) => (p.path === '/api/stop' || p.path === '/api/watch') && (p.body as { position_secs?: number }).position_secs !== undefined);
+    assert.ok(written.some((p) => p.path === '/api/stop'), JSON.stringify(written));
     assert.ok(written.every((p) => (p.body as { position_secs: number }).position_secs >= 59), JSON.stringify(written));
-    stream = '';
-    resumeMs = 0;
     await page.close();
   });
 
@@ -594,15 +608,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('keeps a failed source red under the remote, as under the pointer', async () => {
-    const shown = sources.sources;
-    sources.sources = [{ ...shown[0], last_error: 'the folder is gone' }];
+    sources.sources = [{ ...shownSources[0], last_error: 'the folder is gone' }];
     const page = await open('settings');
     await page.until(`!!document.querySelector('.source.failed')`);
     const colors = `(() => { const s = document.querySelector('.source'); return [s.querySelector('.state'), s.querySelector('.source-name'), s.querySelector('.muted')].map((e) => e && getComputedStyle(e).color); })()`;
     const rest = await page.run<string[]>(colors);
     await page.run(`document.querySelector('.source').focus()`);
     await sleep(200);
-    sources.sources = shown;
+    sources.sources = shownSources;
     assert.deepEqual(await page.run<string[]>(colors), rest);
     assert.equal(rest[0], await page.run(`getComputedStyle(document.querySelector('.source .well')).color`), 'the state says it in the error red');
     await page.close();
@@ -777,6 +790,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('lands the remote on a title read while another stood over it, once it shows', async () => {
+    const page = await open('app');
+    await page.until(`document.querySelectorAll('.row-band .card').length > 1`);
+    detailMs = 300;
+    await page.run(`const c = document.querySelectorAll('.row-band .card'); c[0].click(); c[1].click()`);
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
+    await sleep(100);
+    await page.press('Escape');
+    await page.until(`!!document.activeElement?.closest('main > div:not([hidden]) .detail-screen')`);
+    await page.close();
+  });
+
   it('starts one film for two quick presses, and reads the page again once it is left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
@@ -790,7 +815,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(reads().play - before.play, 1, 'one film for two presses');
     await page.press('Escape');
     await page.until(`!document.querySelector('.scrubber')`);
-    await sleep(300);
+    // the stop's ticket comes back on the long poll, then both read again
+    for (let i = 0; i < 20 && reads().home === before.home; i++) await sleep(50);
+    await sleep(100);
     assert.deepEqual(reads(), { detail: before.detail + 1, home: before.home + 1, play: before.play + 1 }, 'the title and the home read again');
     assert.ok(await page.run(`document.activeElement.closest('.actions') !== null`), 'back on the button the film started from');
     await page.close();
@@ -1296,8 +1323,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.taste-door').click()`);
     await page.until(`document.querySelectorAll('.facet').length === 2`);
     const before = served['/api/home'];
+    const waits = reads.changes;
     await page.run(`document.querySelector('.facet button').click()`);
+    await sleep(150);
+    assert.equal(served['/api/home'], before, 'the home waits for the ticket');
     await sleep(400);
+    assert.ok(reads.changes > waits, 'the ticket is waited for on the long poll');
     assert.equal(served['/api/home'], before + 1, 'the home under the taste read again');
     await page.close();
   });

@@ -180,10 +180,12 @@
     }
   }
 
-  function closePlayer(stopped: Promise<{ changes?: number }>) {
+  function closePlayer(stopped: Promise<{ ticket?: number }>) {
     playSession = null;
     void land();
-    void stopped.then((r) => (changes = Math.max(changes, r.changes ?? 0)), () => {});
+    void stopped
+      .then((r) => (r.ticket === undefined ? changes : api.reach(r.ticket)))
+      .then((n) => (changes = Math.max(changes, n)), () => {});
   }
 
   $effect(() => {
@@ -215,7 +217,7 @@
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
     </div>
     {#each stack as { id, route }, i (id)}
-      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null }}>
+      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
         {#if route.name === 'home'}
           <HomeScreen
             {lang}

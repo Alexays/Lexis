@@ -7,7 +7,7 @@
 
   interface Props {
     lang: Lang;
-    /** Handed the host's changes count a mute moved, then the one its recompute moved. */
+    /** Handed the host's changes count once a mute's recompute has landed. */
     onChanges: (changes: number) => void;
   }
 
@@ -28,11 +28,11 @@
   async function contest(leaderId: number, muted: boolean) {
     let moved: number;
     try {
-      moved = (await api.muteTaste(leaderId, muted)).changes;
+      // the answer comes at once; its ticket is reached when the taste is recomputed
+      moved = await api.reach((await api.muteTaste(leaderId, muted)).ticket);
     } catch {
       return;
     }
-    // the answer comes once the rows the taste deals are recomputed
     onChanges(moved);
     await load();
   }

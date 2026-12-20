@@ -12,33 +12,47 @@ pub(super) struct TasteWorker {
     kick: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Refreshes completed, so a test can wait for its own kick to land.
     completed: std::sync::atomic::AtomicU64,
-    /// Kicks sent, and the last one a landed refresh served: a write that
-    /// kicked answers once its own refresh has written.
+    /// Kicks sent; and under `tickets`, the last one a landed refresh served
+    /// and the count promised to the kicks before it.
     kicked: std::sync::atomic::AtomicU64,
-    served: Mutex<u64>,
-    landed: parking_lot::Condvar,
+    tickets: Mutex<Tickets>,
 }
 
-/// How long a write waits for the taste it kicked before it answers anyway.
-const TASTE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+#[derive(Default)]
+struct Tickets {
+    served: u64,
+    /// The highest ticket given, and the last kick it was given after.
+    owed: u64,
+    owed_for: u64,
+}
 
 impl LexisCore {
-    /// Holds until every refresh kicked so far has landed, or `TASTE_SETTLE`:
-    /// the count read after this covers the rows the taste deals.
-    pub fn settle_taste(&self) {
-        let want = self
+    /// The changes count a screen reads the taste at once every refresh
+    /// kicked so far has landed: a write answers it at once, and the long
+    /// poll reaches it when the taste lands, written or unchanged.
+    pub fn taste_ticket(&self) -> u64 {
+        let kicked = self
             .taste_refresh
             .kicked
             .load(std::sync::atomic::Ordering::SeqCst);
-        let deadline = std::time::Instant::now() + TASTE_SETTLE;
-        let mut served = self.taste_refresh.served.lock();
-        while *served < want
-            && !self
-                .taste_refresh
-                .landed
-                .wait_until(&mut served, deadline)
-                .timed_out()
-        {}
+        let mut tickets = self.taste_refresh.tickets.lock();
+        if tickets.served >= kicked {
+            return self.db.changes();
+        }
+        let ticket = self.db.changes() + 1;
+        tickets.owed = tickets.owed.max(ticket);
+        tickets.owed_for = kicked;
+        ticket
+    }
+
+    /// Lets the work playback parked go on, and answers the taste ticket
+    /// taken before it does: a resumed walk never delays the answer.
+    pub fn playback_ended(&self) -> u64 {
+        let ticket = self.taste_ticket();
+        self.pause_scan(false);
+        self.pause_pass(false);
+        self.pause_artwork(false);
+        ticket
     }
 
     pub(super) fn kick_taste_refresh(&self) {
@@ -110,8 +124,15 @@ fn taste_worker(core: std::sync::Weak<LexisCore>, kicks: std::sync::mpsc::Receiv
         this.taste_refresh
             .completed
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        *this.taste_refresh.served.lock() = serving;
-        this.taste_refresh.landed.notify_all();
+        let mut tickets = this.taste_refresh.tickets.lock();
+        tickets.served = serving;
+        if tickets.owed_for <= serving {
+            // a refresh that wrote nothing still lands what it was promised
+            if this.db.changes() < tickets.owed {
+                this.db.settled();
+            }
+            tickets.owed = 0;
+        }
     }
 }
 
@@ -234,15 +255,14 @@ impl LexisCore {
     }
 
     /// "Not because of this": the taste led by this title, or the row seeded
-    /// by it, steps back for 30 days. The fingerprint is recomputed before
-    /// this answers, so the count read after it covers the new rows.
+    /// by it, steps back for 30 days. The fingerprint is recomputed after
+    /// this answers: `taste_ticket` names the count it lands at.
     pub fn mute_taste(&self, leader_title_id: i64) -> Result<(), CoreError> {
         {
             let db = self.db.lock();
             db.mute_taste(leader_title_id, unix_now() + crate::index::taste::MUTE_SECS)?;
         }
         self.kick_taste_refresh();
-        self.settle_taste();
         Ok(())
     }
 
@@ -252,7 +272,6 @@ impl LexisCore {
             db.unmute_taste(leader_title_id)?;
         }
         self.kick_taste_refresh();
-        self.settle_taste();
         Ok(())
     }
 
@@ -347,18 +366,42 @@ mod tests {
         assert_eq!(core.taste_runs(), after);
     }
 
-    /// A mute answers once the taste it kicked has been recomputed, so the
-    /// count read after it is never one from before the new rows.
+    /// The end of a film answers at once while a writer (a walk the stop
+    /// resumes) holds the index, and its ticket is reached once the taste it
+    /// kicked lands after.
     #[test]
-    fn a_mute_answers_after_its_own_recompute() {
+    fn a_stop_answers_at_once_and_its_ticket_is_reached_when_the_taste_lands() {
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, _show) = scanned_show(&media, &cache);
+        let ms = std::time::Duration::from_millis;
+        let before = core.taste_runs();
+        let walk = core.db.lock();
+        core.kick_taste_refresh();
+        let start = std::time::Instant::now();
+        let ticket = core.playback_ended();
+        let answered = start.elapsed();
+        assert!(answered < ms(50), "the stop waited {answered:?}");
+        assert_eq!(core.taste_runs(), before, "the taste landed under the walk");
+        drop(walk);
+        assert!(core.wait_for_taste(before, ms(2000)));
+        assert!(core.db.wait_changes(ticket - 1, ms(2000)) >= ticket);
+    }
+
+    /// A mute's ticket is reached once its own recompute has landed, even
+    /// when the recompute wrote nothing new.
+    #[test]
+    fn a_mute_ticket_is_reached_once_its_recompute_lands() {
         let media = show_dir();
         let cache = tempfile::tempdir().unwrap();
         let (core, show) = scanned_show(&media, &cache);
-        let before = core.taste_runs();
-        core.mute_taste(show).unwrap();
-        let muted = core.taste_runs();
-        assert!(muted > before);
-        core.unmute_taste(show).unwrap();
-        assert!(core.taste_runs() > muted);
+        let ms = std::time::Duration::from_millis;
+        for _ in 0..2 {
+            let before = core.taste_runs();
+            core.mute_taste(show).unwrap();
+            let ticket = core.taste_ticket();
+            assert!(core.db.wait_changes(ticket - 1, ms(2000)) >= ticket);
+            assert!(core.wait_for_taste(before, ms(2000)));
+        }
     }
 }
