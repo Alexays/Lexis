@@ -197,3 +197,41 @@ Without JIT  ███████████ 53.6 █████████�
 The observer records when the video element becomes discoverable. The
 callback reports a frame to JavaScript. Neither measures display scanout.
 These are macOS runs. The same sequence still needs a device measurement.
+
+## Audio immediately after a seek on macOS
+
+On 2026-12-20 the local Stitch integration build on an M4 Pro recovered
+two missing TrueHD clicks by decoding earlier packets before rendering the
+target packet. The input was the synthetic four-second Matroska clip from
+`scripts/video-clips.sh "$dir" remux`. The table shows the median of three
+paired runs, reversing order for the middle pair. A pass requires a click
+with an absolute offset below 20 ms. Silence counts as failure.
+
+```text
+Time before flash (ms)  500 100 60 40 32 25 20 16 12  8  6  4  2  1
+TrueHD before             +   +  +  +  +  +  +  +  +  +  +  +  x  x
+TrueHD after              +   +  +  +  +  +  +  +  +  +  +  +  +  +
+DTS core, E-AC-3, AAC     +   +  +  +  +  +  +  +  +  +  +  +  +  +
+```
+
+The four tracks passed 54/56 then 56/56 positions per run. Both recovered
+clicks measured −0.177 ms. The largest absolute offset was 10.657 ms on
+DTS core. The local probe used Stitch's avsync test helpers. For each
+track in `remux-av.mkv`, call `audio` at 3.003 s minus each interval above.
+Reject first-channel peaks at or below 0.01 full scale. Use `click` from
+that seek time to 3.8 s and subtract the second flash PTS (3.003 s).
+These offsets measure decoded data before output. Display latency, HDMI,
+speaker timing and Apple TV performance remain unmeasured.
+
+The full probe took 6.019 then 6.095 billion retired instructions
+(+1.3%, macOS `/usr/bin/time -l`, single test thread, unoptimized harness
+with concurrent builds). This includes test setup and PCM reconstruction.
+The decoder looks back up to 32 TrueHD packets, two DTS packets and zero
+FLAC packets. To verify the PCM independently, run the following in Stitch
+with its pinned build environment. The test compares timestamps and every
+remaining PCM byte with continuous decoding at each distinct packet time
+in the DTS core, DTS-HD MA and TrueHD fixtures.
+
+```sh
+cargo test -p stitch-embed --lib a_decoded_track_feeds_its_renderer_the_reference_pcm
+```
