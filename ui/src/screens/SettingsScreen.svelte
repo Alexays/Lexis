@@ -388,7 +388,7 @@
 {/snippet}
 
 {#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void)}
-  <button type="button" class="cat" aria-current={current || undefined} onfocus={pick} onclick={pick}>
+  <button type="button" class="cat lit" aria-current={current || undefined} onfocus={pick} onclick={pick}>
     <span class="well">{@render glyph(d)}</span>
     <span class="cat-text">
       <span class="cat-label">{label}</span>
@@ -576,7 +576,7 @@
         <p class="muted">{translate(lang, 'settings.noSources')}</p>
       {/if}
       {#each sources as src (src.id)}
-        <button type="button" class="source" class:failed={src.last_error} onclick={() => (depth = src.id)}>
+        <button type="button" class="source lit" class:failed={src.last_error} onclick={() => (depth = src.id)}>
           <span class="well">{@render glyph(src.module === 'local' ? GLYPH_FOLDER : PANES[0][1])}</span>
           <span class="source-text">
             <span class="source-name">{src.name || src.id}</span>
@@ -746,10 +746,6 @@
     border-radius: var(--radius-row);
     background: var(--glass-control);
     text-align: left;
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out,
-      color var(--dur-focus) ease-out;
   }
 
   .well {
@@ -798,14 +794,6 @@
   .cat:focus-visible .cat-sub {
     color: inherit;
     opacity: 0.7;
-  }
-
-  .cat:is(:hover, :focus-visible),
-  .source:is(:hover, :focus-visible) {
-    outline: none;
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
   }
 
   .cat:focus-visible .well {

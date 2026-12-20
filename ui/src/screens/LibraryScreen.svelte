@@ -193,7 +193,7 @@
   {#if sort === 'name' && letters.length > 1}
     <div class="letters" data-focus-section>
       {#each letters as l (l.letter)}
-        <button type="button" class="letter" onfocus={() => jump(l.offset)} onclick={() => jump(l.offset)}>
+        <button type="button" class="letter lit" onfocus={() => jump(l.offset)} onclick={() => jump(l.offset)}>
           {l.letter}
         </button>
       {/each}
@@ -276,15 +276,6 @@
     font-weight: 600;
     line-height: 26px;
     color: var(--text);
-    outline: none;
-    transition: transform var(--dur-focus) ease-out;
-  }
-
-  .letter:hover,
-  .letter:focus-visible {
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
   }
 
   .empty-box {

@@ -227,7 +227,7 @@
           <p class="hero-overview">{heroDetail?.detail.overview ?? ''}</p>
           <div class="hero-band">
             {#if heroDoor}
-              <button type="button" class="taste-door" data-focus-key="home:taste" onclick={onOpenTaste}>
+              <button type="button" class="taste-door lit" data-focus-key="home:taste" onclick={onOpenTaste}>
                 {translate(lang, 'evidence.vein', { leader: heroDoor })}
               </button>
             {:else if heroDetail?.evidence}
@@ -464,17 +464,6 @@
     padding: var(--s8) var(--s16);
     border-radius: var(--radius-pill);
     font-size: var(--type-caption);
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out;
-  }
-
-  .taste-door:hover,
-  .taste-door:focus-visible {
-    outline: none;
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
   }
 
   .bands {

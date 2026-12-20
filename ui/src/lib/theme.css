@@ -75,15 +75,11 @@
   --focus-lift: 1.08;
   --focus-wide: 1.04;
   --focus-tab: 1.06;
-  --focus-ring: 3px;
   --shadow-rest: 0 7px 14px rgba(0, 0, 0, 0.38);
   --shadow-focus: 0 28px 46px rgba(0, 0, 0, 0.74);
 
   /* Motion durations (Theme.Motion) */
   --dur-focus: 120ms;
-  --dur-pill: 180ms;
-  --dur-dim: 220ms;
-  --dur-overlay-in: 150ms;
   --dur-overlay-out: 250ms;
   --dur-backdrop: 400ms;
   --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
@@ -205,49 +201,60 @@ img {
 }
 
 /* Primary & glass interactive controls */
-.btn {
+.btn,
+.chip {
   display: inline-flex;
   align-items: center;
+  border-radius: var(--radius-pill);
+  font-size: var(--type-caption);
+  font-weight: 400;
+  background: var(--glass-control);
+  border: 1px solid var(--glass-rule);
+  color: var(--text);
+}
+
+.btn {
   justify-content: center;
   gap: var(--s16);
   min-height: calc(34px + 2 * 16px);
   padding: 16px 32px;
-  border-radius: var(--radius-pill);
-  font-size: var(--type-caption);
-  font-weight: 400;
   line-height: 1.2;
   white-space: nowrap;
-  background: var(--glass-control);
-  border: 1px solid var(--glass-rule);
-  color: var(--text);
+}
+
+/* a control that turns white and grows a little under the focus; the id in :not() outweighs
+   any component's resting or current look */
+.lit,
+.btn,
+.chip {
+  outline: none;
   transition:
     transform var(--dur-focus) ease-out,
     background-color var(--dur-focus) ease-out,
     color var(--dur-focus) ease-out,
-    border-color var(--dur-focus) ease-out;
+    border-color var(--dur-focus) ease-out,
+    box-shadow var(--dur-focus) ease-out;
 }
 
-.btn:hover,
-.btn:focus-visible {
-  outline: none;
+:is(.lit, .btn, .chip):is(:focus-visible, :hover):not(#_) {
   background: var(--white);
   color: var(--on-white);
   border-color: var(--white);
   transform: scale(var(--focus-wide));
 }
 
-.btn-primary {
+.btn-primary,
+.chip.active {
   background: rgba(182, 156, 255, 0.82);
   color: var(--on-accent);
   border-color: transparent;
+}
+
+.btn-primary {
   box-shadow: 0 0 36px rgba(182, 156, 255, 0.35);
 }
 
-.btn-primary:hover,
-.btn-primary:focus-visible {
-  background: var(--white);
-  color: var(--on-white);
-  border-color: var(--white);
+.btn-primary:is(:focus-visible, :hover) {
   box-shadow: none;
 }
 
@@ -257,23 +264,20 @@ img {
   color: var(--white);
 }
 
-.btn-accent:hover,
-.btn-accent:focus-visible {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
-}
-
 .btn-danger {
   background: rgba(255, 107, 107, 0.14);
   border-color: rgba(255, 107, 107, 0.4);
   color: var(--error);
 }
 
-.btn-danger:hover,
-.btn-danger:focus-visible {
+.btn-accent:is(:focus-visible, :hover):not(#_) {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.btn-danger:is(:focus-visible, :hover):not(#_) {
   background: var(--error);
-  color: var(--on-white);
   border-color: var(--error);
 }
 
@@ -287,42 +291,8 @@ img {
 }
 
 .chip {
-  display: inline-flex;
-  align-items: center;
   gap: var(--s8);
   padding: 12px 28px;
-  border-radius: var(--radius-pill);
-  font-size: var(--type-caption);
-  font-weight: 400;
-  background: var(--glass-control);
-  border: 1px solid var(--glass-rule);
-  color: var(--text);
-  transition:
-    transform var(--dur-focus) ease-out,
-    background-color var(--dur-focus) ease-out,
-    color var(--dur-focus) ease-out,
-    border-color var(--dur-focus) ease-out;
-}
-
-.chip:hover,
-.chip:focus-visible {
-  outline: none;
-  background: var(--white);
-  color: var(--on-white);
-  border-color: var(--white);
-  transform: scale(var(--focus-wide));
-}
-
-.chip.active {
-  background: rgba(182, 156, 255, 0.82);
-  border-color: transparent;
-  color: var(--on-accent);
-}
-
-.chip.active:hover,
-.chip.active:focus-visible {
-  background: var(--white);
-  color: var(--on-white);
 }
 
 .field {

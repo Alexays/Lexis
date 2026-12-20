@@ -394,7 +394,7 @@
           {@const key = trailerKey}
           <button
             type="button"
-            class="round"
+            class="round lit"
             data-focus-key="detail:trailer"
             aria-label={translate(lang, 'detail.trailer')}
             onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
@@ -405,7 +405,7 @@
         {/if}
         <button
           type="button"
-          class="round"
+          class="round lit"
           class:on={data.detail.in_watchlist}
           data-focus-key="detail:list"
           aria-label={translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}
@@ -421,7 +421,7 @@
         </button>
         <button
           type="button"
-          class="round"
+          class="round lit"
           class:on={data.detail.watched}
           data-focus-key="detail:watched"
           aria-label={translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}
@@ -435,7 +435,7 @@
           {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
           <span class="name">{translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}</span>
         </button>
-        <Menu label={translate(lang, 'detail.more')} trigger="round" focusKey="detail:more" items={moreItems}>
+        <Menu label={translate(lang, 'detail.more')} trigger="round lit" focusKey="detail:more" items={moreItems}>
           {@render glyph('more')}
           <span class="name">{translate(lang, 'detail.more')}</span>
         </Menu>
@@ -451,7 +451,7 @@
           <button
             type="button"
             role="tab"
-            class="tab"
+            class="tab lit"
             aria-selected={section === shown}
             onfocus={() => (chosen = section)}
             onclick={() => (chosen = section)}
@@ -766,23 +766,11 @@
     border-radius: 50%;
     background: var(--glass-raised);
     color: var(--text);
-    outline: none;
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out,
-      color var(--dur-focus) ease-out;
   }
 
   .actions :global(.round.on) {
     background: var(--glass-accented);
     color: var(--accent);
-  }
-
-  .actions :global(.round:focus-visible),
-  .actions :global(.round:hover) {
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
   }
 
   .actions svg {
@@ -844,23 +832,14 @@
     font-size: var(--type-body);
     font-weight: 600;
     color: var(--text-muted);
-    outline: none;
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out,
-      color var(--dur-focus) ease-out;
   }
 
   .tab[aria-selected='true'] {
     color: var(--white);
   }
 
-  .tab:focus-visible,
-  .tab:hover {
-    background: var(--white);
-    color: var(--on-white);
+  .tab:is(:focus-visible, :hover) {
     box-shadow: var(--shadow-focus);
-    transform: scale(var(--focus-wide));
   }
 
   .section {

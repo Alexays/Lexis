@@ -925,7 +925,7 @@
 <svelte:document onfullscreenchange={() => (fullscreen = document.fullscreenElement !== null)} />
 
 {#snippet choice(label: string, selected: boolean, pick: () => void)}
-  <button type="button" class="opt" aria-current={selected || undefined} onclick={pick}>{label}</button>
+  <button type="button" class="lit opt" aria-current={selected || undefined} onclick={pick}>{label}</button>
 {/snippet}
 
 {#snippet glyph(d: string)}
@@ -1035,7 +1035,7 @@
           {#if textTracks.length > 0}
             <button
               type="button"
-              class="round"
+              class="round lit"
               class:open={layer === 'subtitles'}
               aria-label={translate(lang, 'player.subtitles')}
               onclick={() => (layer = layer === 'subtitles' ? 'none' : 'subtitles')}
@@ -1046,7 +1046,7 @@
           {#if audioTracks.length > 0}
             <button
               type="button"
-              class="round"
+              class="round lit"
               class:open={layer === 'audio'}
               aria-label={translate(lang, 'player.audio')}
               onclick={() => (layer = layer === 'audio' ? 'none' : 'audio')}
@@ -1054,7 +1054,7 @@
               {@render glyph('M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3')}
             </button>
           {/if}
-          <button type="button" class="round" aria-label={translate(lang, 'player.back')} onclick={exitPlayer}>
+          <button type="button" class="round lit" aria-label={translate(lang, 'player.back')} onclick={exitPlayer}>
             {@render glyph('M7 7l10 10M17 7L7 17')}
           </button>
 
@@ -1062,14 +1062,14 @@
             <div class="menu glass-raised" role="menu" bind:this={menuEl}>
               {#if layer === 'audio'}
                 {#each audioTracks as t (t.index)}
-                  <button type="button" class="row" role="menuitemradio" aria-checked={t.enabled} onclick={() => selectAudio(t.index)}>
+                  <button type="button" class="row lit" role="menuitemradio" aria-checked={t.enabled} onclick={() => selectAudio(t.index)}>
                     {t.label}
                   </button>
                 {/each}
               {:else}
                 <button
                   type="button"
-                  class="row"
+                  class="row lit"
                   role="menuitemradio"
                   aria-checked={textTracks.every((t) => !t.showing)}
                   onclick={() => selectSubtitle(null)}
@@ -1077,15 +1077,15 @@
                   {translate(lang, 'player.subtitlesOff')}
                 </button>
                 {#each textTracks as t (t.index)}
-                  <button type="button" class="row" role="menuitemradio" aria-checked={t.showing} onclick={() => selectSubtitle(t.index)}>
+                  <button type="button" class="row lit" role="menuitemradio" aria-checked={t.showing} onclick={() => selectSubtitle(t.index)}>
                     {t.label}
                   </button>
                 {/each}
                 <div class="menu-head">{translate(lang, 'player.subtitleOffset')}</div>
                 <div class="opts" data-focus-section>
-                  <button type="button" class="opt t-tabular" onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}>-0.1s</button>
+                  <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}>-0.1s</button>
                   {@render choice(formatSubtitleOffset(subtitleOffset), true, resetSubtitleOffset)}
-                  <button type="button" class="opt t-tabular" onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}>+0.1s</button>
+                  <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}>+0.1s</button>
                 </div>
                 <div class="menu-head">{translate(lang, 'player.subtitleSize')}</div>
                 <div class="opts" data-focus-section>
@@ -1144,7 +1144,7 @@
 
       <div class="pills" role="tablist" data-focus-section>
         {#each tabs as tab (tab)}
-          <button type="button" role="tab" class="pill-tab" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
+          <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
             {translate(lang, TAB_KEYS[tab])}
           </button>
         {/each}
@@ -1254,10 +1254,7 @@
       0 0 2px rgba(0, 0, 0, 0.98);
   }
 
-  .video-el.zoom-fit {
-    object-fit: contain;
-  }
-
+  /* fit and medium are the element's own look */
   .video-el.zoom-fill {
     object-fit: cover;
   }
@@ -1270,16 +1267,11 @@
     --cue-size: 0.85em;
   }
 
-  .video-el.sub-size-medium {
-    --cue-size: 1.05em;
-  }
-
   .video-el.sub-size-large {
     --cue-size: 1.32em;
   }
 
   .video-el.sub-style-outline {
-    --cue-bg: transparent;
     --cue-shadow:
       0 2px 6px rgba(0, 0, 0, 0.96),
       1px 1px 0 rgba(0, 0, 0, 0.92),
@@ -1379,10 +1371,6 @@
     background: var(--glass-control);
     backdrop-filter: blur(22px) saturate(140%);
     color: var(--text);
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out,
-      color var(--dur-focus) ease-out;
   }
 
   .round {
@@ -1414,10 +1402,6 @@
     background: var(--glass-raised);
   }
 
-  .round:is(:focus-visible, :hover),
-  .pill-tab:is(:focus-visible, :hover),
-  .opt:is(:focus-visible, :hover),
-  .row:is(:focus-visible, :hover),
   .chapter:focus-visible {
     outline: none;
     background: var(--white);
