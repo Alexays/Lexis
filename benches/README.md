@@ -210,6 +210,40 @@ missed two DTS-HD MA targets in 300 seeks. One TrueHD launch timed out
 before any seek and three completed TrueHD runs returned 300/300 correct
 timestamps. Those trials used a separate diagnostic driver.
 
+### Continuous playback on macOS, 2026-12-20
+
+Use the same muted UI and a fresh output directory for each run. The count
+sets the number of five-second waits. This mode skips the packet scan and
+plays uninterrupted from the start.
+
+```sh
+node benches/seek.mjs "$LEXIS" "$MUTED_UI" "$PSSD/steady-1" steady 6 "$REMUX"
+```
+
+Stitch reads AVSampleBufferVideoRenderer counters asynchronously through
+`getVideoPlaybackQuality()`. At each boundary, sample every 100 ms until
+the frame count advances twice. The first advance may answer a request
+already in flight. Reject missing, frozen or decreasing counters. The
+window spans the first and last accepted readings, including sampling
+time. Report initial losses separately and fail the run on any dropped
+or corrupted frame, including those before the first reading.
+
+M4 Pro, macOS 27.2.1, Lexis `4dba4a80`, Stitch `1bbad2f642`, concurrent
+builds on the same USB SSD. The 600.021 s 4K HDR remux had TrueHD selected
+and the video element muted. The first reading was at about 2 s of media
+time and reported 99 frames in all three runs.
+
+| Run | Initial drops | Window (s) | Renderer frame count increase | Further drops |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1 | 34.579 | 828 | 0 |
+| 2 | 0 | 34.476 | 826 | 0 |
+| 3 | 3 | 34.473 | 825 | 0 |
+
+One of three runs passed. The median was one initial drop and zero further
+drops. No corrupted frames were reported. The counters cover the renderer
+through its last sample. They cannot establish physical display timing,
+audio sync or sustained performance over the entire film.
+
 ## Audio selection and language on relaunch (macOS)
 
 On an M4 Pro with concurrent builds, use Lexis host `bcbf483d`, Svelte UI

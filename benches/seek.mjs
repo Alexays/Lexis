@@ -1,5 +1,6 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
-import { remux } from './remux.mjs';
+import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
+import { media, remux } from './remux.mjs';
 import { playFrame, stableSelection } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,16 +10,17 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
-const muted = mode === 'muted';
-const modes = file ? ['playing', 'muted'] : ['paused', 'playing', 'canvas'];
+const steady = mode === 'steady';
+const muted = steady || mode === 'muted';
+const modes = file ? ['playing', 'muted', 'steady'] : ['paused', 'playing', 'canvas'];
 if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|muted [1..238] [clip.mkv]');
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|muted|steady [1..238] [clip.mkv]');
 const out = resolve(dir);
 const playing = mode !== 'paused';
 const canvas = mode === 'canvas';
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
-const clip = file && remux(file, out, muted);
+const clip = file && (steady ? media : remux)(file, out, muted);
 const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8 };
 // Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
 if (!clip) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
@@ -68,7 +70,9 @@ try {
       window.selectionOK = () => (${stableSelection})(v, ${clip?.audioTracks ?? 0}, window.selected);
       if (!window.selectionOK()) return false;
     }
-    v.pause(); window.clip = v;
+    window.clip = v;
+    if (${steady}) return true;
+    v.pause();
     if (!${canvas}) return true;
     const c = document.createElement('canvas');
     c.width = 8; c.height = 1;
@@ -84,7 +88,14 @@ try {
     source.audioTracks = clip.audioTracks;
     source.selected = await evaluate('[...window.clip.audioTracks].indexOf(window.selected)');
   }
-  for (let i = 0; i < +count; i++) {
+  if (steady) {
+    const read = `(${snapshot})(window.clip)`;
+    await until(read + '.frames > 0');
+    for (let i = 0; i <= +count; i++) {
+      if (i) await sleep(5000);
+      rows.push(await freshSnapshot(() => evaluate(read), sleep));
+    }
+  } else for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
     pending = { frame, target, pts };
@@ -141,13 +152,18 @@ if (!playing) {
     row.pixels = stripe.reduce((code, x, bit) => code + ((x > 127) << bit), 0) - 1;
   }
 }
-const timings = rows.map(r => r.ms).sort((a, b) => a - b);
-const mid = Math.floor(rows.length / 2);
-const summary = { source, mode, count: rows.length, medianMs: (timings[mid] + timings[rows.length - 1 - mid]) / 2,
-  p95Ms: timings[Math.ceil(.95 * rows.length) - 1],
-  wrongTime: rows.filter(r => !Number.isFinite(r.time) || (clip ?
-    Math.abs(r.time - r.pts) >= .0005 : Math.floor(r.time * 30 + 1e-6) !== r.frame)).length,
-  wrongPixels: playing && !canvas ? null : rows.filter(r => r.pixels !== r.frame).length };
+function seekSummary() {
+  const timings = rows.map(r => r.ms).sort((a, b) => a - b);
+  const mid = Math.floor(rows.length / 2);
+  return { count: rows.length, medianMs: (timings[mid] + timings[rows.length - 1 - mid]) / 2,
+    p95Ms: timings[Math.ceil(.95 * rows.length) - 1],
+    wrongTime: rows.filter(r => !Number.isFinite(r.time) || (clip ?
+      Math.abs(r.time - r.pts) >= .0005 : Math.floor(r.time * 30 + 1e-6) !== r.frame)).length,
+    wrongPixels: playing && !canvas ? null : rows.filter(r => r.pixels !== r.frame).length };
+}
+
+const summary = { source, mode, ...(steady ? playbackWindow(rows) : seekSummary()) };
 writeFileSync(out + '/report.json', JSON.stringify({ summary, rows }, null, 2));
 console.log(summary);
-if (summary.wrongTime || summary.wrongPixels) process.exitCode = 1;
+if (steady ? summary.totalDrops || summary.totalCorrupt : summary.wrongTime || summary.wrongPixels)
+  process.exitCode = 1;

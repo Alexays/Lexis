@@ -2,9 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { linkSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// Use the same sequence as Stitch's bench/media/remux.html. Packet order
-// is decode order, so sort the PTS before finding the frame at a target.
-export function remux(input, output, muted = false) {
+export function media(input, output, muted = false) {
   const file = resolve(input);
   const probe = (...args) => execFileSync('ffprobe', ['-v', 'error', ...args, file],
     { encoding: 'utf8', maxBuffer: 16 << 20 });
@@ -16,12 +14,19 @@ export function remux(input, output, muted = false) {
     throw new Error('need one video stream, finite duration');
   const audioTracks = streams.filter(s => s.codec_type === 'audio').length;
   if (muted !== (audioTracks > 0)) throw new Error(muted ? 'need an audio track' : 'need no audio');
+  linkSync(file, output + '/media/Movies/HDR Probe (2026).mkv');
+  return { duration, audioTracks, probe };
+}
+
+// Use the same sequence as Stitch's bench/media/remux.html. Packet order
+// is decode order, so sort the PTS before finding the frame at a target.
+export function remux(input, output, muted = false) {
+  const { duration, audioTracks, probe } = media(input, output, muted);
   const times = probe('-select_streams', 'v:0', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0')
     .trim().split('\n').map(Number).sort((a, b) => a - b);
   if (times.length < 2 || !times.every(Number.isFinite) || times[0] !== 0 ||
       times.some((t, i) => i && t <= times[i - 1])) throw new Error('need distinct PTS starting at zero');
   if (times.at(-1) < .95 * duration) throw new Error('video ends before the seek range');
-  linkSync(file, output + '/media/Movies/HDR Probe (2026).mkv');
   let seed = 12345;
   return { duration, audioTracks, next() {
     seed = (seed * 1103515245 + 12345) % 2147483648;
