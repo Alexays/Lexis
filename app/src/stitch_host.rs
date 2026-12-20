@@ -177,7 +177,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         zoom_percent: tv_zoom_percent(cw),
         ..ViewState::new(cw as f32, ch as f32, window.backing_scale() as f32)
     };
-    let (view, _view_rx) = ViewHandle::create_owned(&ViewConfig::new(
+    let (view, _) = ViewHandle::create_owned(&ViewConfig::new(
         profile.handle(),
         &cfg.launch_url,
         initial_state,
