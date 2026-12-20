@@ -106,7 +106,6 @@ impl LexisCore {
                     .name("lexis.scan".into())
                     .spawn(move || {
                         crate::lower_thread_qos();
-                        this.db.hold();
                         let mut result = this.do_scan(&progress, full);
                         loop {
                             // read under the guard a waiter joins under, so a full
@@ -124,7 +123,6 @@ impl LexisCore {
                             let mut waiters = running.take().expect("checked above").waiters;
                             drop(running);
                             this.db.settled();
-                            this.db.release();
                             let last = waiters.pop();
                             for waiter in waiters {
                                 let _ = waiter.send(result.clone());

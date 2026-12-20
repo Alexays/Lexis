@@ -40,9 +40,16 @@ pub struct Db {
 /// values raises nothing.
 pub struct Writer {
     db: parking_lot::Mutex<Db>,
-    changes: parking_lot::Mutex<u64>,
+    count: parking_lot::Mutex<Count>,
     changed: parking_lot::Condvar,
     committed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Every committed change, and what the long poll last answered and when.
+struct Count {
+    n: u64,
+    answered: u64,
+    answered_at: Option<std::time::Instant>,
 }
 
 pub struct Writing<'a> {
@@ -51,20 +58,9 @@ pub struct Writing<'a> {
     writer: &'a Writer,
 }
 
-/// How often a thread that holds its raises (a scan, a pass) wakes the
-/// screens waiting on the count: every raise is a full re-read for each.
-const HELD_RAISE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
-
-/// This thread's held raises: the last one it let through, and whether one
-/// is owed since. None while the thread holds nothing.
-struct Held {
-    last: Option<std::time::Instant>,
-    owed: bool,
-}
-
-thread_local! {
-    static HELD: std::cell::RefCell<Option<Held>> = const { std::cell::RefCell::new(None) };
-}
+/// How often the long poll answers: a scan or a pass commits far more often
+/// than a screen needs to re-read, and every answer is a full re-read.
+const ANSWER_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Writer {
     pub fn new(db: Db) -> Self {
@@ -76,7 +72,11 @@ impl Writer {
         }));
         Self {
             db: parking_lot::Mutex::new(db),
-            changes: parking_lot::Mutex::new(0),
+            count: parking_lot::Mutex::new(Count {
+                n: 0,
+                answered: 0,
+                answered_at: None,
+            }),
             changed: parking_lot::Condvar::new(),
             committed,
         }
@@ -106,68 +106,38 @@ impl Writer {
     }
 
     pub fn changes(&self) -> u64 {
-        *self.changes.lock()
+        self.count.lock().n
     }
 
     /// Holds until something settles after `since`, or until `timeout`, and
-    /// answers the count then.
+    /// answers the count then: at most once every `ANSWER_EVERY`, with the
+    /// latest count, so a change in a closed window is answered when it opens.
     pub fn wait_changes(&self, since: u64, timeout: std::time::Duration) -> u64 {
         let deadline = std::time::Instant::now() + timeout;
-        let mut n = self.changes.lock();
-        while *n <= since && !self.changed.wait_until(&mut n, deadline).timed_out() {}
-        *n
+        let mut count = self.count.lock();
+        loop {
+            let now = std::time::Instant::now();
+            let opens = count.answered_at.map(|at| at + ANSWER_EVERY);
+            if count.n > count.answered && opens.is_none_or(|opens| now >= opens) {
+                count.answered = count.n;
+                count.answered_at = Some(now);
+            }
+            if count.answered > since || now >= deadline {
+                return count.answered;
+            }
+            // a deadline of its own only while a change waits for its window
+            let until = match opens {
+                Some(opens) if count.n > count.answered => opens.min(deadline),
+                _ => deadline,
+            };
+            self.changed.wait_until(&mut count, until);
+        }
     }
 
     /// Raises the count for a change held outside the index (a scan's
     /// progress, a pass's phase), which no write releases.
     pub fn settled(&self) {
-        let now = HELD.with_borrow_mut(|held| match held {
-            Some(held) if held.last.is_some_and(|l| l.elapsed() < HELD_RAISE_EVERY) => {
-                held.owed = true;
-                false
-            }
-            Some(held) => {
-                held.last = Some(std::time::Instant::now());
-                held.owed = false;
-                true
-            }
-            None => true,
-        });
-        if now {
-            self.raise();
-        }
-    }
-
-    /// From here until `release`, this thread raises the count at most once
-    /// every `HELD_RAISE_EVERY`: a background walk or pass commits far more
-    /// often than a screen needs to re-read.
-    pub fn hold(&self) {
-        HELD.set(Some(Held {
-            last: None,
-            owed: false,
-        }));
-    }
-
-    /// Raises what this thread held back, and holds nothing from here.
-    pub fn release(&self) {
-        if HELD.take().is_some_and(|held| held.owed) {
-            self.raise();
-        }
-    }
-
-    /// Raises what this thread held back, and keeps holding.
-    pub fn flush(&self) {
-        let owed = HELD.with_borrow_mut(|held| {
-            held.as_mut()
-                .is_some_and(|held| std::mem::take(&mut held.owed))
-        });
-        if owed {
-            self.raise();
-        }
-    }
-
-    fn raise(&self) {
-        *self.changes.lock() += 1;
+        self.count.lock().n += 1;
         self.changed.notify_all();
     }
 }
@@ -4229,31 +4199,28 @@ impl Db {
     /// fingerprint that put it there and the watched title that facet was
     /// built around, which is what the row on screen names itself after.
     pub fn replace_taste(&self, out: &TastePassOutput) -> Result<(), IndexError> {
+        use serde_json::json;
         let tx = self.conn.unchecked_transaction()?;
-        for table in [
+        let picks = out.picks.iter().enumerate();
+        self.sync_rows(
             "taste_pick",
+            &["rank"],
+            &["title_id", "facet", "leader"],
+            picks.map(|(r, p)| json!([r, p.title_id, p.facet, p.leader])),
+        )?;
+        let facets = self.conn.total_changes();
+        self.sync_rows(
             "taste_facet",
-            "discovery_pick",
-            "title_taste",
-            "watched_facet",
-            "seasonal_pick",
-            "title_tone",
-        ] {
-            self.conn.execute(&format!("DELETE FROM {table}"), [])?;
-        }
-        {
-            let mut ins = self.conn.prepare_cached(
-                "INSERT INTO taste_pick (rank, title_id, facet, leader) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for (rank, p) in out.picks.iter().enumerate() {
-                ins.execute(params![rank as i64, p.title_id, p.facet, p.leader])?;
-            }
-            let mut meta = self.conn.prepare_cached(
-                "INSERT INTO taste_facet (facet, weight, leader, cos_to_top) VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            // the pass wipes the facets it replaces, so the snapshot is the
-            // only trace left of what the taste weighed before this one. Two
-            // passes inside one second are one instant: the later stands.
+            &["facet"],
+            &["weight", "leader", "cos_to_top"],
+            out.facets
+                .iter()
+                .map(|f| json!([f.facet, f.weight, f.leader, f.cos_to_top])),
+        )?;
+        // the pass replaces the facets, so the snapshot is the only trace left
+        // of what the taste weighed before; a taste that did not move keeps the
+        // last one. Two passes inside one second are one instant: the later stands.
+        if self.conn.total_changes() != facets {
             let mut keep = self.conn.prepare_cached(
                 "INSERT INTO taste_facet_snapshot (at, facet, weight, leader) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (at, facet) DO UPDATE SET
@@ -4261,44 +4228,91 @@ impl Db {
                    leader = excluded.leader",
             )?;
             for f in &out.facets {
-                meta.execute(params![f.facet, f.weight, f.leader, f.cos_to_top])?;
                 keep.execute(params![out.now, f.facet, f.weight, f.leader])?;
             }
-            let mut far = self.conn.prepare_cached(
-                "INSERT INTO discovery_pick (rank, title_id, closeness) VALUES (?1, ?2, ?3)",
-            )?;
-            for (rank, d) in out.discovery.iter().enumerate() {
-                far.execute(params![rank as i64, d.title_id, d.closeness])?;
-            }
-            let mut spent = self
-                .conn
-                .prepare_cached("INSERT INTO watched_facet (title_id, facet) VALUES (?1, ?2)")?;
-            for (title_id, facet) in &out.watched_facet {
-                spent.execute(params![title_id, facet])?;
-            }
-            let mut why = self.conn.prepare_cached(
-                "INSERT INTO title_taste (title_id, facet, affinity, rejected)
-                 VALUES (?1, ?2, ?3, ?4)",
-            )?;
-            for row in &out.title_taste {
-                why.execute(params![row.title_id, row.facet, row.affinity, row.rejected])?;
-            }
-            let mut season = self.conn.prepare_cached(
-                "INSERT INTO seasonal_pick (window, rank, title_id) VALUES (?1, ?2, ?3)",
-            )?;
-            for (window, titles) in &out.seasonal {
-                for (rank, title_id) in titles.iter().enumerate() {
-                    season.execute(params![window, rank as i64, title_id])?;
-                }
-            }
-            let mut tone = self.conn.prepare_cached(
-                "INSERT INTO title_tone (title_id, mood, score) VALUES (?1, ?2, ?3)",
-            )?;
-            for (title_id, mood, score) in &out.tones {
-                tone.execute(params![title_id, mood, score])?;
-            }
         }
+        let far = out.discovery.iter().enumerate();
+        self.sync_rows(
+            "discovery_pick",
+            &["rank"],
+            &["title_id", "closeness"],
+            far.map(|(r, d)| json!([r, d.title_id, d.closeness])),
+        )?;
+        self.sync_rows(
+            "watched_facet",
+            &["title_id"],
+            &["facet"],
+            out.watched_facet.iter().map(|(t, f)| json!([t, f])),
+        )?;
+        self.sync_rows(
+            "title_taste",
+            &["title_id"],
+            &["facet", "affinity", "rejected"],
+            out.title_taste
+                .iter()
+                .map(|w| json!([w.title_id, w.facet, w.affinity, w.rejected])),
+        )?;
+        let season = out.seasonal.iter().flat_map(|(window, titles)| {
+            titles
+                .iter()
+                .enumerate()
+                .map(move |(r, t)| json!([window, r, t]))
+        });
+        self.sync_rows("seasonal_pick", &["window", "rank"], &["title_id"], season)?;
+        self.sync_rows(
+            "title_tone",
+            &["title_id", "mood"],
+            &["score"],
+            out.tones.iter().map(|(t, m, s)| json!([t, m, s])),
+        )?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Makes `table` hold exactly `rows` (JSON arrays of the key columns, then
+    /// the others) and writes only the rows that differ: a recompute of the
+    /// same rows commits nothing.
+    fn sync_rows(
+        &self,
+        table: &str,
+        keys: &[&str],
+        cols: &[&str],
+        rows: impl Iterator<Item = serde_json::Value>,
+    ) -> Result<(), IndexError> {
+        let pick = |n: usize| {
+            (0..n)
+                .map(|i| format!("value->>{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let all = [keys, cols].concat().join(", ");
+        let key = keys.join(", ");
+        let set = cols
+            .iter()
+            .map(|c| format!("{c} = excluded.{c}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let differs = cols
+            .iter()
+            .map(|c| format!("{c} IS NOT excluded.{c}"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let rows = serde_json::Value::Array(rows.collect()).to_string();
+        self.conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE ({key}) NOT IN (SELECT {} FROM json_each(?1))",
+                pick(keys.len())
+            ),
+            [&rows],
+        )?;
+        self.conn.execute(
+            &format!(
+                "INSERT INTO {table} ({all}) SELECT {} FROM json_each(?1) WHERE true
+                 ON CONFLICT ({key}) DO UPDATE SET {set} WHERE {differs}",
+                pick(keys.len() + cols.len())
+            ),
+            [&rows],
+        )?;
         Ok(())
     }
 
@@ -5488,22 +5502,26 @@ mod tests {
         assert_eq!(db.changes(), 2, "one transaction of two rows");
     }
 
-    /// A thread that holds its raises lets the first through and owes the
-    /// rest, until it releases them in one.
+    /// The long poll answers at most twice a second with the latest count,
+    /// and a write followed by silence still wakes it when its window opens.
     #[test]
-    fn a_held_thread_raises_the_count_once_per_interval() {
+    fn the_long_poll_answers_twice_a_second_and_never_owes() {
+        let ms = std::time::Duration::from_millis;
         let db = Writer::new(Db::open_in_memory().unwrap());
-        db.hold();
-        for stamp in 1..=10 {
-            db.lock().set_dir_mtime("s1", "Movies", stamp).unwrap();
-            db.settled();
-        }
-        assert_eq!(db.changes(), 1);
-        db.release();
-        assert_eq!(db.changes(), 2);
-        db.release();
-        db.lock().set_dir_mtime("s1", "Movies", 11).unwrap();
-        assert_eq!(db.changes(), 3, "nothing held once released");
+        db.lock().set_dir_mtime("s1", "Movies", 1).unwrap();
+        let start = std::time::Instant::now();
+        assert_eq!(db.wait_changes(0, ms(5000)), 1, "the first answer at once");
+        assert!(start.elapsed() < ms(100));
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| db.wait_changes(1, ms(5000)));
+            std::thread::sleep(ms(50));
+            for stamp in 2..=5 {
+                db.lock().set_dir_mtime("s1", "Movies", stamp).unwrap();
+            }
+            assert_eq!(waiter.join().unwrap(), 5, "the latest count, once");
+        });
+        let waited = start.elapsed();
+        assert!(waited >= ms(450) && waited < ms(600), "{waited:?}");
     }
 
     /// A waiter woken by the count reads, on its own connection, the row
@@ -6149,6 +6167,49 @@ mod tests {
         assert_eq!(shifts.len(), 1);
         assert_eq!(shifts[0].weight, 3.0);
         assert_eq!(shifts[0].was, Some(2.0));
+    }
+
+    /// A refresh that computed the same taste writes nothing, so it wakes no
+    /// screen; one that moved a single pick writes that pick.
+    #[test]
+    fn a_taste_refresh_writes_only_the_rows_that_differ() {
+        let db = Writer::new(Db::open_in_memory().unwrap());
+        let (a, b) = {
+            let db = db.lock();
+            let a = db
+                .upsert_title(MediaKind::Movie, "Dune", Some(2021))
+                .unwrap();
+            let b = db
+                .upsert_title(MediaKind::Movie, "Heat", Some(1995))
+                .unwrap();
+            (a, b)
+        };
+        let pick = |title_id| TastePick {
+            title_id,
+            facet: 0,
+            leader: a,
+        };
+        let mut pass = one_facet_pass(a, 1_000, 2.0);
+        pass.picks = vec![pick(a), pick(b)];
+        pass.tones = vec![(b, "dark", 0.25)];
+        pass.seasonal = vec![("winter".into(), vec![b, a])];
+        db.lock().replace_taste(&pass).unwrap();
+        let before = db.changes();
+        let total = || db.lock().conn().total_changes();
+        let rows = total();
+
+        pass.now = 2_000;
+        db.lock().replace_taste(&pass).unwrap();
+        assert_eq!(db.changes(), before, "the same taste raised the count");
+        assert_eq!(total(), rows, "the same taste wrote rows");
+
+        pass.picks.pop();
+        db.lock().replace_taste(&pass).unwrap();
+        assert_eq!(total(), rows + 1, "one pick gone is one row");
+        assert_eq!(
+            db.lock().taste_facet_shifts(1_500).unwrap()[0].was,
+            Some(2.0)
+        );
     }
 
     #[test]
