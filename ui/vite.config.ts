@@ -1,19 +1,24 @@
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 
-const scoped = new Map<string, string | undefined>();
+// A scoped class is written on every element and rule, so it is kept short: each component of src is
+// numbered in path order, which no two share; one from elsewhere (a test's) keeps four letters of its hash.
+const root = fileURLToPath(new URL('.', import.meta.url));
+const components = (readdirSync(resolve(root, 'src'), { recursive: true }) as string[])
+  .filter((f) => f.endsWith('.svelte'))
+  .sort()
+  .map((f) => resolve(root, 'src', f));
 
 export default defineConfig({
-  // A scoped class is written on every element and rule, so it is kept short: four letters of the
-  // hash, and a build that would give two components the same one fails rather than mix their styles.
   plugins: [
     svelte({
       compilerOptions: {
         cssHash: ({ hash, css, filename }) => {
-          const id = `s${hash(css).slice(0, 4)}`;
-          if ((scoped.get(id) ?? filename) !== filename) throw new Error(`${filename} and ${scoped.get(id)} share ${id}`);
-          scoped.set(id, filename);
-          return id;
+          const n = filename ? components.indexOf(resolve(root, filename)) : -1;
+          return n < 0 ? `s${hash(css).slice(0, 4)}` : `s${n.toString(36)}`;
         },
       },
     }),
