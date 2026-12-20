@@ -1,3 +1,0 @@
-[net]
-# the engine is a private git dependency: the git CLI brings the ssh keys
-git-fetch-with-cli = true

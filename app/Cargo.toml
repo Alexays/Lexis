@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+# the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
+[package.metadata.engine]
+rev = "434274efd863e4ec79a7b166aad4f0894baad9f0"
+
 [[bin]]
 name = "lexis"
 path = "src/main.rs"
@@ -18,9 +22,8 @@ parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
-# the one record of the engine this app builds with; the workspace patches name the same rev
-stitch-sdk = { git = "ssh://git@github.com/Alexays/Stitch.git", rev = "74794d029d0ac5f694b100b76b73640305f37645", optional = true }
-stitch-embed = { git = "ssh://git@github.com/Alexays/Stitch.git", rev = "74794d029d0ac5f694b100b76b73640305f37645", default-features = false, features = ["hosted"], optional = true }
+stitch-sdk = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sdk", optional = true }
+stitch-embed = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

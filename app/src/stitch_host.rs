@@ -124,6 +124,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
             closable: true,
             miniaturizable: true,
             frame_name: None,
+            fullscreen: false,
         })
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
     );
