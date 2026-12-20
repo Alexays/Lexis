@@ -586,6 +586,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('keeps a failed source red under the remote, as under the pointer', async () => {
+    const shown = sources.sources;
+    sources.sources = [{ ...shown[0], last_error: 'the folder is gone' }];
+    const page = await open('settings');
+    await page.until(`!!document.querySelector('.source.failed')`);
+    const colors = `(() => { const s = document.querySelector('.source'); return [s.querySelector('.state'), s.querySelector('.source-name'), s.querySelector('.muted')].map((e) => e && getComputedStyle(e).color); })()`;
+    const rest = await page.run<string[]>(colors);
+    await page.run(`document.querySelector('.source').focus()`);
+    await sleep(200);
+    sources.sources = shown;
+    assert.deepEqual(await page.run<string[]>(colors), rest);
+    assert.equal(rest[0], await page.run(`getComputedStyle(document.querySelector('.source .well')).color`), 'the state says it in the error red');
+    await page.close();
+  });
+
   it('shows in Video & Audio only what the player honors: the sound the output takes', async () => {
     const page = await open('settings&system');
     await page.until(`!!document.querySelector('.cat')`);

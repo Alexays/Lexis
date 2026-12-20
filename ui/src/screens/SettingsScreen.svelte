@@ -768,8 +768,7 @@
     stroke-linejoin: round;
   }
 
-  .cat,
-  .source {
+  .cat {
     display: flex;
     align-items: center;
     gap: var(--s16);
@@ -870,6 +869,9 @@
   }
 
   .source {
+    display: flex;
+    width: 100%;
+    text-align: left;
     align-items: flex-start;
     gap: var(--s24);
     padding: var(--s24);
@@ -936,12 +938,6 @@
     height: 8px;
     border-radius: 50%;
     background: currentColor;
-  }
-
-  .source:focus-visible .state,
-  .source:focus-visible .muted,
-  .source:focus-visible .source-name {
-    color: inherit;
   }
 
   .actions {
