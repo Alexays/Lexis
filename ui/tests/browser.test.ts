@@ -98,8 +98,8 @@ let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
-// the taste the host answers: nothing yet (slowly), a log longer than a screen, else two tastes
-let tasteCase: 'empty' | 'long' | null = null;
+// the taste the host answers: nothing once released, a log longer than a screen, else two tastes
+let tasteCase: Promise<void> | 'long' | null = null;
 // set while the hero names the taste it comes from
 let door = false;
 // the titles a pushed row reads, none by default
@@ -226,7 +226,7 @@ before(async () => {
             }
             // two tastes, one with all a profile can say, and a log of a film finished half a minute ago
             if (url.pathname === '/api/taste') {
-              if (tasteCase === 'empty') return void setTimeout(() => json(res, { profile: { facets: [], avoid: [] }, facets: [], ledger: [] }), 100);
+              if (tasteCase instanceof Promise) return void tasteCase.then(() => json(res, { profile: { facets: [], avoid: [] }, facets: [], ledger: [] }));
               const log = tasteCase === 'long' ? 40 : 1;
               const lead = { genres: ['Mystery', 'Drama'], keywords: ['harbours'], directors: ['Ann Example'], decade_from: 2010, decade_to: 2010, tones: ['mind'] };
               return void json(res, {
@@ -1165,10 +1165,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('offers Back on a screen left with nothing to focus once read, and only then', async () => {
-    tasteCase = 'empty';
+    const empty = Promise.withResolvers<void>();
+    tasteCase = empty.promise;
     const page = await open('taste');
-    await sleep(50);
+    await page.until(`!!document.querySelector('.taste-screen')`);
     assert.equal(await page.run(`!!document.querySelector('.level-back')`), false, 'nothing while it is read');
+    empty.resolve();
     await page.until(`document.activeElement?.classList.contains('level-back')`);
     const box = await page.run<[number, string]>(`[document.activeElement.getBoundingClientRect().top, getComputedStyle(document.activeElement).bottom]`);
     assert.ok(box[0] >= 60 && box[1] === '60px', `on the screen, clear of the overscan inset (${box})`);
