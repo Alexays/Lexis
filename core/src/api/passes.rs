@@ -128,7 +128,9 @@ pub struct SemanticReport {
 /// Which of the four queues the pass is on. They run in this order because
 /// each reads what the one before it wrote: the links need the ids enrichment
 /// found, the vectors need the descriptions, the sweep needs the vectors.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PassPhase {
     /// Nothing has started one yet.
@@ -166,7 +168,9 @@ pub enum PassNote {
 /// What the pass in the core is doing and what it has done since it started.
 /// Read by whoever draws progress, as often as it likes: answering costs a
 /// mutex, never a batch.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Record,
+)]
 pub struct PassRun {
     pub phase: PassPhase,
     pub described: u32,

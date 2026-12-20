@@ -142,11 +142,8 @@ fn run_main() -> Result<(), String> {
             .map_err(|e| format!("failed to open host store: {e}"))?,
     );
     let cache_dir = cli.data_dir.join("cache");
-    let core = LexisCore::new(
-        cache_dir.to_string_lossy().into_owned(),
-        store.clone(),
-    )
-    .map_err(|e| format!("failed to initialize LexisCore: {e}"))?;
+    let core = LexisCore::new(cache_dir.to_string_lossy().into_owned(), store.clone())
+        .map_err(|e| format!("failed to initialize LexisCore: {e}"))?;
 
     if let Some(media_dir) = &cli.media_dir {
         ensure_media_dir_source(&core, media_dir)?;
@@ -211,7 +208,9 @@ fn run_main() -> Result<(), String> {
     #[cfg(not(feature = "stitch"))]
     {
         server.stop();
-        Err("built without `stitch` feature; pass --headless-api or rebuild with default features"
-            .to_string())
+        Err(
+            "built without `stitch` feature; pass --headless-api or rebuild with default features"
+                .to_string(),
+        )
     }
 }

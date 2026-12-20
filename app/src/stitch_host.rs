@@ -128,13 +128,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         .map_err(|e| format!("failed to create Lexis window: {e}"))?,
     );
 
-    let mut engine_cfg = EngineConfig::new(
-        &helpers.helper,
-        &helpers.media,
-        &helpers.rtc,
-        &helpers.gpu,
-    )
-    .dispatch(DispatchMode::MainQueue);
+    let mut engine_cfg =
+        EngineConfig::new(&helpers.helper, &helpers.media, &helpers.rtc, &helpers.gpu)
+            .dispatch(DispatchMode::MainQueue);
     engine_cfg.jitless = jitless;
 
     let engine = EngineHandle::create(&engine_cfg)
