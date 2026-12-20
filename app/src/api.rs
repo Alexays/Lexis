@@ -299,7 +299,8 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
 fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
     let tz = query_i32(query, "tz", 0);
     let kind = query.get("kind").and_then(|k| parse_media_kind(k));
-
+    // read before what it covers, so a screen holding it re-reads after any later change
+    let changes = ctx.core.changes();
     let rows = match ctx.core.browse_rows(kind, tz) {
         Ok(r) => r,
         Err(e) => return ApiResponse::core_err(e),
@@ -312,6 +313,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
     let review = ctx.core.evening_review(tz).unwrap_or_default();
 
     ApiResponse::ok(&json!({
+        "changes": changes,
         "rows": rows,
         "tonight": tonight,
         "evening": evening,
@@ -1629,7 +1631,7 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ctx.core.pause_scan(false);
     ctx.core.pause_pass(false);
     ctx.core.pause_artwork(false);
-    ApiResponse::ok(&json!({ "stopped": stopped }))
+    ApiResponse::ok(&json!({ "stopped": stopped, "changes": ctx.core.changes() }))
 }
 
 /// Token-authenticated HTTP 206 Range endpoint used only in `--headless-api`

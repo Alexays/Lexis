@@ -454,9 +454,15 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let play_stats = h.get_json(&format!("/api/play/{session_id}/stats"));
     assert_eq!(play_stats["bytes_read"], json!(32));
 
-    // Stop unregisters and closes the stream cleanly.
-    let stop = h.post_json("/api/stop", json!({ "session_id": session_id }));
+    // Stop unregisters and closes the stream cleanly, and answers a count past the
+    // one the home was read at: a screen holding older data reads it again.
+    let home_at = h.get_json("/api/home")["changes"].as_u64().unwrap();
+    let stop = h.post_json(
+        "/api/stop",
+        json!({ "session_id": session_id, "file_id": play["file_id"], "position_secs": 600.0, "duration_secs": 6000.0 }),
+    );
     assert_eq!(stop["stopped"], json!(true));
+    assert!(stop["changes"].as_u64().unwrap() > home_at);
     let gone_stats = h
         .agent
         .get(&h.url(&format!("/api/play/{session_id}/stats")))

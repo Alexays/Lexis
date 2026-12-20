@@ -325,8 +325,9 @@ pub struct LexisCore {
     /// and never rewritten, so every plex.tv call in the process's life
     /// presents the same identity.
     install_id: String,
-    /// How many times background work settled something a screen shows (a
-    /// trailer asked, a scan step, a pass batch): `wait_changes` sleeps on it.
+    /// How many times background work or a viewer's write settled something a
+    /// screen shows (a trailer asked, a scan step, a film left, a title marked
+    /// watched): `wait_changes` sleeps on it, screens re-read data older than it.
     changes: Mutex<u64>,
     changed: parking_lot::Condvar,
 }
