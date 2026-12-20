@@ -120,20 +120,20 @@ export function moveSpatialFocus(
   const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const candidates: SpatialCandidate<HTMLElement>[] = [];
 
-  // a section is also hit by its whole box, as a tvOS focus section is: down from any tab of the bar
-  // enters the row of pills under it, however far its pills stand from that tab
-  const sections = new Set<Element>();
   for (let i = 0; i < all.length; i++) {
     const item = all[i];
     if (item === active) continue;
     const rect = item.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     candidates.push({ item, rect });
-    const section = item.closest('[data-focus-section]');
-    if (section && !sections.has(section) && !(active && section.contains(active))) {
-      sections.add(section);
-      candidates.push({ item, rect: section.getBoundingClientRect() });
-    }
+  }
+  // a section is also hit by its whole box, as a tvOS focus section is: down from any tab of the bar
+  // enters the row of pills under it, however far its pills stand from that tab
+  for (const section of root.querySelectorAll('[data-focus-section]')) {
+    if (active && section.contains(active)) continue;
+    const item = section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    const rect = section.getBoundingClientRect();
+    if (item && rect.width > 0 && rect.height > 0) candidates.push({ item, rect });
   }
   if (candidates.length === 0) return false;
 
