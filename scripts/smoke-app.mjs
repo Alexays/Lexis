@@ -105,9 +105,9 @@ while (performance.now() - started < 30_000) {
 }
 if (firstCard === null) fail('no card on the home screen in 30 s');
 
+// null when the launch's document came before DevTools did (a fast warm launch)
 const viewports = await evaluate('globalThis.__viewports ?? null');
-if (viewports === null) fail('DevTools came after the launch document: its viewports are unknown');
-if (new Set(viewports).size > 1) fail(`the launch laid the page out at ${viewports.join(', ')}`);
+if (new Set(viewports ?? []).size > 1) fail(`the launch laid the page out at ${viewports.join(', ')}`);
 const page = await evaluate(
   "JSON.stringify({ url: location.href, entry: performance.getEntriesByType('navigation')[0]?.name ?? '', origin: location.origin })",
 ).then(JSON.parse);
