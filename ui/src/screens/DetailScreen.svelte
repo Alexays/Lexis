@@ -439,7 +439,7 @@
   {#if data && !loading}
     <!-- one section at a time under a row of tabs; the remote on a tab shows its section -->
     <div class="below">
-      <div class="tabs" role="tablist" data-focus-section>
+      <div class="tabs" role="tablist" data-focus-section="current">
         {#each sections as section (section)}
           <button
             type="button"
@@ -457,7 +457,7 @@
       <div class="section" role="tabpanel">
         {#if shown === 'episodes'}
           {#if seasons.length > 1}
-            <div class="seasons" data-focus-section>
+            <div class="seasons" data-focus-section="current">
               {#each seasons as s (s)}
                 <button
                   type="button"

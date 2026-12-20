@@ -83,10 +83,13 @@
     if (top.focus instanceof HTMLElement && top.focus.isConnected) top.focus.focus({ preventScroll: true });
   }
 
-  function selectTab(tab: TopTab) {
+  async function selectTab(tab: TopTab) {
     activeTab = tab;
     stack = [level({ name: tab })];
     window.scrollTo({ top: 0, behavior: 'instant' });
+    // a screen naming where the remote starts (autofocus) takes it from the tab, as a tvOS default focus does
+    await tick();
+    document.querySelector<HTMLElement>('main [autofocus]')?.focus({ preventScroll: true });
   }
 
   function pushRoute(route: Route) {

@@ -1097,13 +1097,13 @@
                   </button>
                 {/each}
                 <div class="menu-head">{translate(lang, 'player.subtitleOffset')}</div>
-                <div class="opts" data-focus-section>
+                <div class="opts" data-focus-section="current">
                   <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}>-0.1s</button>
                   {@render choice(formatSubtitleOffset(subtitleOffset), true, resetSubtitleOffset)}
                   <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}>+0.1s</button>
                 </div>
                 <div class="menu-head">{translate(lang, 'player.subtitleSize')}</div>
-                <div class="opts" data-focus-section>
+                <div class="opts" data-focus-section="current">
                   {#each SUB_SIZES as [sz, key] (sz)}
                     {@render choice(translate(lang, key), subtitleSize === sz, () => {
                       subtitleSize = sz;
@@ -1112,7 +1112,7 @@
                   {/each}
                 </div>
                 <div class="menu-head">{translate(lang, 'player.subtitleStyle')}</div>
-                <div class="opts" data-focus-section>
+                <div class="opts" data-focus-section="current">
                   {#each SUB_STYLES as [st, key] (st)}
                     {@render choice(translate(lang, key), subtitleStyle === st, () => {
                       subtitleStyle = st;
@@ -1157,7 +1157,7 @@
         </div>
       </div>
 
-      <div class="pills" role="tablist" data-focus-section>
+      <div class="pills" role="tablist" data-focus-section="current">
         {#each tabs as tab (tab)}
           <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
             {translate(lang, TAB_KEYS[tab])}
@@ -1191,7 +1191,7 @@
         {:else if layer === 'chapters'}
           <div
             class="chapters"
-            data-focus-section
+            data-focus-section="current"
             bind:this={chaptersEl}
           >
             {#each chapters as ch, idx (idx)}
@@ -1212,19 +1212,19 @@
         {:else if layer === 'picture'}
           <div class="choices">
             <span>{translate(lang, 'player.speed')}</span>
-            <div class="opts" data-focus-section>
+            <div class="opts" data-focus-section="current">
               {#each PLAYBACK_SPEEDS as sp (sp)}
                 {@render choice(`${formatSpeed(sp)}x`, playbackSpeed === sp, () => setPlaybackSpeed(sp))}
               {/each}
             </div>
             <span>{translate(lang, 'player.zoom')}</span>
-            <div class="opts" data-focus-section>
+            <div class="opts" data-focus-section="current">
               {#each ZOOM_MODES as zm (zm)}
                 {@render choice(zoomLabel(zm), zoomMode === zm, () => setZoomMode(zm))}
               {/each}
             </div>
             <span>{translate(lang, 'player.fullscreen')}</span>
-            <div class="opts" data-focus-section>
+            <div class="opts" data-focus-section="current">
               {@render choice(translate(lang, 'player.on'), fullscreen, () => fullscreen || toggleFullscreen())}
               {@render choice(translate(lang, 'player.off'), !fullscreen, () => fullscreen && toggleFullscreen())}
             </div>

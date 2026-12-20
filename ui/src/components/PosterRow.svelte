@@ -15,6 +15,8 @@
     focusPrefix?: string;
     /** Its place among the home's reasons, which the hero's room follows. */
     lane?: number;
+    /** How the remote enters the rail from outside, as focus.ts reads a section's value: by geometry when unset. */
+    entry?: 'head';
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
@@ -29,6 +31,7 @@
     lang,
     focusPrefix = '',
     lane,
+    entry,
     onOpen,
     onFocusItem,
     onSeeAll,
@@ -54,7 +57,7 @@
     </div>
   </div>
 
-  <div class="rail" data-focus-section>
+  <div class="rail" data-focus-section={entry ?? ''}>
     {#each items as item, idx (item.id)}
       {@const q = resume?.get(item.id)}
       <PosterCard

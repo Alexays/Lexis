@@ -583,6 +583,45 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('opens Settings with the remote on the category shown', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`document.querySelector('.bar [aria-label="Settings"]').focus(); document.activeElement.click()`);
+    await page.until(`!!document.querySelector('.cat')`);
+    assert.equal(await page.run(`document.activeElement.querySelector('.cat-label')?.textContent`), 'Sources');
+    await page.close();
+  });
+
+  it('starts the first lane at its head from the bar, the bar scrolled off, and keeps the column between lanes', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
+    await page.run(`document.querySelector('.bar [aria-current="page"]').focus()`);
+    await page.press('ArrowDown');
+    await sleep(100);
+    const column = (n: number) => `[...document.querySelectorAll('[data-lane="${n}"] [data-focus-key]')].indexOf(document.activeElement)`;
+    assert.equal(await page.run(column(0)), 0, 'on the head of the first lane');
+    assert.ok(await page.run(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`), 'the bar scrolled off');
+    assert.ok(Math.abs((await page.run<number>(`document.querySelector('.hero').getBoundingClientRect().top`)) - 24) < 2, 'the room 24 under the top');
+    for (let i = 0; i < 3; i++) await page.press('ArrowRight');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(column(1)), 3, 'down keeps the column');
+    await page.press('ArrowUp');
+    assert.equal(await page.run(column(0)), 3, 'and so does up, the first lane entered from below');
+    await page.close();
+  });
+
+  it('enters the pills on All whichever pill was left', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
+    await page.until(`!!document.querySelector('.pills .pill')`);
+    await page.run(`document.querySelectorAll('.pills .pill')[1].focus()`);
+    await page.press('ArrowUp');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'All');
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);

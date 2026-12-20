@@ -113,12 +113,6 @@
       .catch(() => {});
   }
 
-  async function openRoom(next: number) {
-    lane = next;
-    await tick();
-    if (room) window.scrollTo({ top: room.getBoundingClientRect().top + window.scrollY - 24, behavior: 'instant' });
-  }
-
   function selectHero(item: TitleItem) {
     const at = document.activeElement?.closest<HTMLElement>('[data-lane]');
     const next = at ? Number(at.dataset.lane) : lane;
@@ -129,21 +123,32 @@
     if (next !== lane) {
       // the title before the room: the room opening shows it, the backdrop waits for the rest
       heroItem = item;
-      void openRoom(next);
+      lane = next;
     } else if (!sweeping) {
       return land(item);
     }
     settling = window.setTimeout(() => land(item), REST);
   }
 
-  // Back at the bar, the screen is its first one again, with the first title.
-  function onFocusIn(e: FocusEvent) {
-    if (!(e.target instanceof Element) || !e.target.closest('.bar') || !home || lane === 0) return;
-    clearTimeout(settling);
-    const first = firstItem(home);
-    if (first) land(first);
-    lane = 0;
-    window.scrollTo({ top: 0, behavior: 'instant' });
+  // Back at the bar, the screen is its first one again, with the first title. Into another lane, or into
+  // the lanes from the bar or a return, the open room scrolls 24 under the top of the screen, the bar off it.
+  let browsing = $state(false);
+  async function onFocusIn(e: FocusEvent) {
+    if (!(e.target instanceof Element) || !home) return;
+    browsing = !e.target.closest('.bar');
+    if (!browsing) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      if (lane === 0) return;
+      clearTimeout(settling);
+      const first = firstItem(home);
+      if (first) land(first);
+      lane = 0;
+      return;
+    }
+    const at = e.target.closest('[data-lane]');
+    if (!at || (e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-lane]') === at)) return;
+    await tick();
+    if (room) window.scrollTo({ top: room.getBoundingClientRect().top + window.scrollY - 24, behavior: 'instant' });
   }
 
   $effect(() => () => clearTimeout(settling));
@@ -362,8 +367,11 @@
             </section>
           {/if}
         {/if}
+        <!-- down from the bar starts the first lane at its head, the title the hero shows; between lanes
+             the remote keeps its column -->
         <PosterRow
           lane={i}
+          entry={i === 0 && !browsing ? 'head' : undefined}
           title={l.title}
           subtitle={l.subtitle}
           items={l.items}

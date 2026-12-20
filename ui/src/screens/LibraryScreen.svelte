@@ -135,7 +135,7 @@
     {/if}
   </header>
 
-  <div class="pills" data-focus-section>
+  <div class="pills" data-focus-section="head">
     <button
       type="button"
       class="chip pill"

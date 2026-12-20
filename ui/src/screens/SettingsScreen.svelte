@@ -392,9 +392,11 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
-<!-- a pane is shown by the focus; a door to another screen (open) only by a press -->
+<!-- a pane is shown by the focus; a door to another screen (open) only by a press. The screen opens with
+     the remote on the category shown, as tvOS lands its default focus when the tab is selected -->
 {#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void, open = pick)}
-  <button type="button" class="cat lit" aria-current={current || undefined} onfocus={pick} onclick={open}>
+  <!-- svelte-ignore a11y_autofocus -->
+  <button type="button" class="cat lit" aria-current={current || undefined} autofocus={current} onfocus={pick} onclick={open}>
     <span class="well">{@render glyph(d)}</span>
     <span class="cat-text">
       <span class="cat-label">{label}</span>

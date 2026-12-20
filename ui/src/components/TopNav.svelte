@@ -22,7 +22,7 @@
 
 <!-- The bar scrolls away with its screen, as the tvOS one does. -->
 <header class="bar">
-  <nav class="pill" aria-label="Main navigation" data-focus-section>
+  <nav class="pill" aria-label="Main navigation" data-focus-section="current">
     {#each TABS as tab (tab.id)}
       <button
         type="button"

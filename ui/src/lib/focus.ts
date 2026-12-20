@@ -88,28 +88,18 @@ function isEditable(el: Element | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable;
 }
 
-// The last element focused inside each `data-focus-section`, as a tvOS focus section remembers it.
-const sectionMemory = new WeakMap<Element, HTMLElement>();
-
-function rememberInSection(e: FocusEvent): void {
-  const target = e.target;
-  if (!(target instanceof HTMLElement)) return;
-  const section = target.closest('[data-focus-section]');
-  if (section) sectionMemory.set(section, target);
-}
-
 /**
- * Where a move landing on `next` really goes: entering a section from outside lands on the item it marks
- * current (the open tab, the season shown), else on what it last held, else on its head.
+ * Where a move landing on `next` really goes. A `data-focus-section` is entered from outside as its value
+ * says, as a tvOS section's default focus: "current" on the item it marks current (the open tab, the season
+ * shown, else its head), "head" on its first item, and by geometry (the item nearest the move) when it says nothing.
  */
 function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   const section = next.closest('[data-focus-section]');
   if (!section || section.contains(active)) return next;
-  const current = section.querySelector<HTMLElement>('[aria-current]:not([aria-current="false"]), [aria-selected="true"]');
-  if (current) return current;
-  const held = sectionMemory.get(section);
-  if (held && held.isConnected && section.contains(held)) return held;
-  return section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next;
+  const entry = section.getAttribute('data-focus-section');
+  if (!entry) return next;
+  const current = entry === 'current' && section.querySelector<HTMLElement>('[aria-current]:not([aria-current="false"]), [aria-selected="true"]');
+  return current || (section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next);
 }
 
 export function moveSpatialFocus(
@@ -129,21 +119,27 @@ export function moveSpatialFocus(
   }
   // a section is also hit by its whole box, as a tvOS focus section is: down from any tab of the bar
   // enters the row of pills under it, however far its pills stand from that tab
-  for (const section of root.querySelectorAll('[data-focus-section]')) {
+  const items = candidates.length;
+  for (const section of root.querySelectorAll<HTMLElement>('[data-focus-section]')) {
     if (active && section.contains(active)) continue;
-    const item = section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
     const rect = section.getBoundingClientRect();
-    if (item && rect.width > 0 && rect.height > 0) candidates.push({ item, rect });
+    if (rect.width > 0 && rect.height > 0 && section.querySelector(FOCUSABLE_SELECTOR)) candidates.push({ item: section, rect });
   }
-  if (candidates.length === 0) return false;
+  if (items === 0) return false;
 
   if (!active || active === document.body) {
     sectionEntry(candidates[0].item, document.body).focus({ preventScroll: false });
     return true;
   }
 
-  const picked = pickBestCandidate(active.getBoundingClientRect(), candidates, direction);
+  const origin = active.getBoundingClientRect();
+  let picked = pickBestCandidate(origin, candidates, direction);
   if (!picked) return false;
+  // a section hit by its box is entered on its item nearest the move
+  if (picked.hasAttribute('data-focus-section')) {
+    const box = picked;
+    picked = pickBestCandidate(origin, candidates.slice(0, items).filter((c) => box.contains(c.item)), direction) ?? box.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)!;
+  }
   const next = sectionEntry(picked, active);
 
   next.focus({ preventScroll: true });
@@ -224,9 +220,5 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   }
 
   window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('focusin', rememberInSection);
-  return () => {
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('focusin', rememberInSection);
-  };
+  return () => window.removeEventListener('keydown', onKeyDown);
 }
