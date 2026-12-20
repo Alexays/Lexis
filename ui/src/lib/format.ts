@@ -46,8 +46,7 @@ export function formatEpisodeCode(
 export function formatRelativeTime(unixSecs: number | null, lang: Lang, nowSecs = Math.floor(Date.now() / 1000)): string {
   if (!unixSecs) return translate(lang, 'settings.neverScanned');
   const diff = Math.max(0, nowSecs - unixSecs);
-  if (diff < 60) return translate(lang, 'fmt.justNow');
-  if (diff < 3600) return translate(lang, 'fmt.minutesAgo', { n: Math.floor(diff / 60) });
+  if (diff < 3600) return translate(lang, 'fmt.minutesAgo', { n: Math.max(1, Math.floor(diff / 60)) });
   if (diff < 86400) return translate(lang, 'fmt.hoursAgo', { n: Math.floor(diff / 3600) });
   return translate(lang, 'fmt.daysAgo', { n: Math.floor(diff / 86400) });
 }

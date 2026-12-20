@@ -199,6 +199,18 @@ before(async () => {
               const directed = films.slice(10, 15);
               return void json(res, { person_id: 5, name: 'Ann Example', acted_in: [films[10]], directed, wrote: films.slice(20, 22), scored: [] });
             }
+            // two tastes, one with all a profile can say, and a log of a film finished half a minute ago
+            if (url.pathname === '/api/taste') {
+              const lead = { genres: ['Mystery', 'Drama'], keywords: ['harbours'], directors: ['Ann Example'], decade_from: 2010, decade_to: 2010, tones: ['mind'] };
+              return void json(res, {
+                profile: { facets: [{ leader_id: 3, leader: 'Film 003', share: 0.5, ...lead }], avoid: ['Horror'] },
+                facets: [
+                  { leader_id: 3, leader: 'Film 003', weight: 1, muted: false, shift: 0.12 },
+                  { leader_id: 4, leader: 'Film 004', weight: 0.25, muted: true, shift: null },
+                ],
+                ledger: [{ at: Math.floor(Date.now() / 1000) - 30, kind: 'finished', title: 'Film 003' }],
+              });
+            }
             if (url.pathname === '/api/person/6') return void json(res, { person_id: 6, name: 'Bo Example', acted_in: [], directed: [], wrote: [], scored: [] });
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
@@ -986,4 +998,43 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
     await page.close();
   });
+
+  it('lists the tastes with the log in a column to their right, the remote on the first one', async () => {
+    const page = await open('taste');
+    await page.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
+    const got = await page.run(`(() => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; };
+      const text = (e) => e?.textContent.trim() ?? '';
+      return {
+        head: getComputedStyle(document.querySelector('.head h1')).textTransform,
+        rule: Math.round(document.querySelector('.head').getBoundingClientRect().bottom),
+        first: box(document.querySelector('.facet')),
+        facets: [...document.querySelectorAll('.facet')].map((f) => [
+          text(f.querySelector('h2')), text(f.querySelector('.shift')), Math.round(f.querySelector('.fill').getBoundingClientRect().width),
+          [...f.querySelectorAll('.line')].map(text), text(f.querySelector('button')),
+        ]),
+        avoid: text(document.querySelector('.avoid')),
+        ledger: box(document.querySelector('.ledger')),
+        entry: [document.querySelector('.when').innerText, text(document.querySelector('.what'))],
+        note: Math.round(document.querySelector('.note').getBoundingClientRect().bottom),
+        focused: text(document.activeElement),
+      };
+    })()`);
+    assert.deepEqual(got, {
+      head: 'uppercase',
+      rule: 210,
+      first: [48, 274, 1080],
+      facets: [
+        ['led by Film 003', '+12 this month', 1080, ['Mystery, Drama  ·  the 2010s  ·  mind-bending', 'by Ann Example  ·  about harbours'], 'Less of This'],
+        ['led by Film 004', 'muted for now', 270, [], 'Unmute'],
+      ],
+      avoid: 'You tend to pass on Horror',
+      ledger: [1232, 274, 640],
+      entry: ['1 MINUTE AGO', 'Film 003, finished'],
+      note: 1040,
+      focused: 'Less of This',
+    });
+    await page.close();
+  });
+
 });

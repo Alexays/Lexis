@@ -26,6 +26,9 @@ if (screen === 'app') {
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
+} else if (screen === 'taste') {
+  const { default: TasteScreen } = await import('../../src/screens/TasteScreen.svelte');
+  mount(TasteScreen, { target: document.body, props: { lang: 'en' } });
 } else if (screen === 'settings') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked

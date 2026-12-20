@@ -241,7 +241,7 @@
         {:else if route.name === 'search'}
           <SearchScreen {lang} onOpenTitle={openTitle} />
         {:else if route.name === 'taste'}
-          <TasteScreen {lang} onOpenTitle={(id) => openTitle(id)} />
+          <TasteScreen {lang} />
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
         {:else if route.name === 'settings' && SettingsScreen}

@@ -1,320 +1,270 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { ApiTasteEvent, Lang, TasteResponse } from '../lib/types.ts';
+  import type { ApiTasteEvent, ApiTasteFacet, Lang, ProfileFacet, TasteResponse } from '../lib/types.ts';
 
   interface Props {
     lang: Lang;
-    onOpenTitle: (titleId: number) => void;
   }
 
-  let { lang, onOpenTitle }: Props = $props();
+  let { lang }: Props = $props();
 
   let data = $state<TasteResponse | null>(null);
-  let loading = $state(true);
+  let loaded = $state(false);
+  let screen = $state<HTMLElement>();
 
-  async function loadTaste() {
-    loading = true;
+  async function load() {
     try {
       data = await api.taste();
     } catch {
       data = null;
-    } finally {
-      loading = false;
     }
+    loaded = true;
   }
 
-  async function toggleMute(leaderId: number, currentlyMuted: boolean) {
+  async function contest(leaderId: number, muted: boolean) {
     try {
-      await api.muteTaste(leaderId, !currentlyMuted);
-      await loadTaste();
+      await api.muteTaste(leaderId, muted);
     } catch {
-      // Ignore
+      return;
     }
+    await load();
   }
 
-  function eventText(ev: ApiTasteEvent): string {
-    const key =
-      ev.kind === 'finished'
-        ? 'taste.eventFinished'
-        : ev.kind === 'verdict'
-          ? 'taste.eventVerdict'
-          : ev.kind === 'deferred'
-            ? 'taste.eventDeferred'
-            : 'taste.eventQueued';
-    return translate(lang, key, { title: ev.title });
+  // the French name a decade goes by before 2000 is its last two figures ("les années 70")
+  const decade = (first: number) => (lang === 'fr' && first >= 1920 && first < 2000 ? String(first % 100).padStart(2, '0') : String(first));
+
+  // what the taste is, then who makes it and what it is about: each line only when there is something to say
+  function lines(p: ProfileFacet): string[] {
+    const what: string[] = [];
+    if (p.genres.length > 0) what.push(p.genres.join(', '));
+    if (p.decade_from > 0) {
+      what.push(
+        p.decade_from === p.decade_to
+          ? translate(lang, 'taste.decade', { decade: decade(p.decade_from) })
+          : translate(lang, 'taste.decades', { from: decade(p.decade_from), to: decade(p.decade_to) }),
+      );
+    }
+    if (p.tones.length > 0) what.push(p.tones.map((t) => translate(lang, `tone.${t}`)).join(', '));
+    const who: string[] = [];
+    if (p.directors.length > 0) who.push(translate(lang, 'taste.by', { names: p.directors.join(', ') }));
+    if (p.keywords.length > 0) who.push(translate(lang, 'taste.about', { words: p.keywords.join(', ') }));
+    return [what, who].filter((l) => l.length > 0).map((l) => l.join('  ·  '));
   }
+
+  // nothing where there is no month-old snapshot to compare against: that is not known, not unchanged
+  function shift(f: ApiTasteFacet): { text: string; tone: string } | null {
+    if (f.shift === null) return null;
+    const points = Math.round(f.shift * 100);
+    if (points === 0) return { text: translate(lang, 'taste.unchanged'), tone: 'var(--text-muted)' };
+    return points > 0
+      ? { text: translate(lang, 'taste.shiftUp', { n: points }), tone: 'var(--accent)' }
+      : { text: translate(lang, 'taste.shiftDown', { n: -points }), tone: 'var(--error)' };
+  }
+
+  const eventKeys: Record<ApiTasteEvent['kind'], string> = {
+    finished: 'taste.eventFinished',
+    verdict: 'taste.eventVerdict',
+    deferred: 'taste.eventDeferred',
+    queued: 'taste.eventQueued',
+  };
 
   $effect(() => {
-    void loadTaste();
+    void load().then(async () => {
+      await tick();
+      screen?.querySelector<HTMLElement>('button')?.focus();
+    });
   });
 </script>
 
-<div class="taste-screen">
+<div class="taste-screen" bind:this={screen}>
   <header class="head">
-    <span class="t-label">{translate(lang, 'taste.head')}</span>
-    <h1 class="t-title">{translate(lang, 'taste.title')}</h1>
-    <p class="note">{translate(lang, 'taste.note')}</p>
+    <h1 class="t-display">{translate(lang, 'taste.title')}</h1>
+    <span class="trailing">{translate(lang, 'taste.head')}</span>
   </header>
 
-  {#if loading}
-    <p class="t-label">{translate(lang, 'common.loading')}</p>
-  {:else if !data || (data.profile.facets.length === 0 && data.facets.length === 0 && data.ledger.length === 0)}
-    <div class="empty glass-panel">
-      <p>{translate(lang, 'taste.empty')}</p>
-    </div>
-  {:else}
-    {#if data.profile.facets.length > 0 || data.facets.length > 0}
-      <div class="facets-grid">
+  {#if loaded && (data?.facets.length ?? 0) === 0}
+    <p class="empty">{translate(lang, 'taste.empty')}</p>
+  {:else if data}
+    <div class="columns">
+      <div class="facets">
         {#each data.facets as facet (facet.leader_id)}
           {@const profile = data.profile.facets.find((p) => p.leader_id === facet.leader_id)}
-          {@const pct = Math.round((profile?.share ?? facet.weight) * 100)}
-          <article class="facet-card glass-panel" class:muted={facet.muted}>
-            <div class="facet-top">
-              <div>
-                <span class="t-label">
-                  {translate(lang, 'taste.ledBy', { title: facet.leader })}
-                </span>
-                <button
-                  type="button"
-                  class="leader-link t-headline"
-                  onclick={() => onOpenTitle(facet.leader_id)}
-                >
-                  {facet.leader}
-                </button>
-              </div>
-              <span class="share t-tabular">{pct}%</span>
-            </div>
-
-            <div class="bar-track">
-              <div class="bar-fill" style:width={`${Math.max(6, Math.min(100, pct))}%`}></div>
-            </div>
-
-            {#if profile}
-              <div class="facet-details">
-                {#if profile.genres.length > 0}
-                  <div class="tag-row">
-                    {#each profile.genres.slice(0, 4) as g (g)}
-                      <span class="tag">{g}</span>
-                    {/each}
-                  </div>
-                {/if}
-                {#if profile.directors.length > 0}
-                  <p class="sub">{profile.directors.slice(0, 3).join(', ')}</p>
-                {/if}
-                {#if profile.decade_from > 0}
-                  <p class="sub t-tabular">
-                    {profile.decade_from === profile.decade_to
-                      ? `${profile.decade_from}s`
-                      : `${profile.decade_from}s-${profile.decade_to}s`}
-                  </p>
-                {/if}
-              </div>
-            {/if}
-
-            <div class="facet-foot">
-              {#if facet.shift !== null && Math.abs(facet.shift) >= 0.01}
-                <span class="shift t-tabular">
-                  {facet.shift > 0
-                    ? translate(lang, 'taste.shiftUp', { n: Math.round(facet.shift * 100) })
-                    : translate(lang, 'taste.shiftDown', { n: Math.round(Math.abs(facet.shift) * 100) })}
-                </span>
-              {:else}
-                <span></span>
-              {/if}
-
-              <button
-                type="button"
-                class="chip"
-                class:active={facet.muted}
-                onclick={() => toggleMute(facet.leader_id, facet.muted)}
-              >
-                {facet.muted ? translate(lang, 'taste.unmute') : translate(lang, 'taste.less')}
+          {@const moved = facet.muted ? { text: translate(lang, 'taste.muted'), tone: 'var(--text-muted)' } : shift(facet)}
+          <section class="facet">
+            <div class="facet-head">
+              <h2 class="t-title">{translate(lang, 'taste.ledBy', { title: facet.leader })}</h2>
+              {#if moved}<span class="shift" style:color={moved.tone}>{moved.text}</span>{/if}
+              <button type="button" class="btn" onclick={() => contest(facet.leader_id, !facet.muted)}>
+                {translate(lang, facet.muted ? 'taste.unmute' : 'taste.less')}
               </button>
             </div>
-          </article>
+            <div class="bar"><div class="fill" style:width={`${Math.min(Math.max(facet.weight, 0), 1) * 100}%`}></div></div>
+            {#if profile}
+              {#each lines(profile) as line (line)}<p class="line">{line}</p>{/each}
+            {/if}
+          </section>
         {/each}
+        {#if data.profile.avoid.length > 0}
+          <p class="avoid">{translate(lang, 'taste.avoid', { genres: data.profile.avoid.join(', ') })}</p>
+        {/if}
       </div>
-    {/if}
-
-    {#if data.profile.avoid.length > 0}
-      <div class="avoid-bar glass-panel">
-        {translate(lang, 'taste.avoid', { genres: data.profile.avoid.join(', ') })}
-      </div>
-    {/if}
-
-    {#if data.ledger.length > 0}
       <section class="ledger">
         <h2 class="t-label">{translate(lang, 'taste.ledger')}</h2>
-        <div class="ledger-list glass-panel">
-          {#each data.ledger as ev, i (`${ev.at}-${i}`)}
-            <div class="ledger-row">
-              <span>{eventText(ev)}</span>
-              <span class="when t-tabular">{formatRelativeTime(ev.at, lang)}</span>
-            </div>
-          {/each}
-        </div>
+        {#each data.ledger as ev, i (`${ev.at}-${i}`)}
+          <div class="entry">
+            <span class="when t-label">{formatRelativeTime(ev.at, lang)}</span>
+            <span class="what">{translate(lang, eventKeys[ev.kind], { title: ev.title })}</span>
+          </div>
+        {:else}
+          <p class="avoid">{translate(lang, 'taste.empty')}</p>
+        {/each}
       </section>
-    {/if}
+    </div>
   {/if}
+
+  <p class="note">{translate(lang, 'taste.note')}</p>
 </div>
 
 <style>
+  /* the two columns (1080 + 104 + 640) are wider than the screen less two gutters: tvOS centres the overflow,
+     which leaves 48 points each side */
   .taste-screen {
-    padding: calc(var(--nav-height) + var(--s24)) var(--gutter) var(--s64);
+    height: 100vh;
+    padding: var(--s64) 48px var(--s40);
     display: flex;
     flex-direction: column;
+  }
+
+  /* the taller line box SwiftUI gives the display face, then the rule under the head */
+  .head {
+    padding: 10px 0 var(--s16);
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: last baseline;
+    justify-content: space-between;
     gap: var(--s24);
-    max-width: 1120px;
   }
 
   .head h1 {
-    margin: 4px 0 10px;
-  }
-
-  .note {
     margin: 0;
-    max-width: 680px;
-    color: var(--text-secondary);
-  }
-
-  .facets-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: var(--s16);
-  }
-
-  .facet-card {
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .facet-card.muted {
-    opacity: 0.62;
-  }
-
-  .facet-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .leader-link {
-    display: block;
-    margin-top: 4px;
-    text-align: left;
-  }
-
-  .leader-link:hover,
-  .leader-link:focus-visible {
-    outline: none;
-    color: var(--accent);
-  }
-
-  .share {
-    font-size: 20px;
-    font-weight: 700;
-    color: var(--accent);
-  }
-
-  .bar-track {
-    height: 6px;
-    border-radius: var(--radius-pill);
-    background: var(--glass-control);
-    overflow: hidden;
-  }
-
-  .bar-fill {
-    height: 100%;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-  }
-
-  .facet-details {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .tag-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .tag {
-    padding: 3px 9px;
-    border-radius: var(--radius-badge);
-    background: var(--glass-control);
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-
-  .sub {
-    margin: 0;
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-
-  .facet-foot {
-    margin-top: auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .shift {
-    font-size: 12px;
-    color: var(--text-muted);
-  }
-
-  .avoid-bar {
-    padding: 16px 20px;
-    color: var(--text-secondary);
-  }
-
-  .ledger {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .ledger h2 {
-    margin: 0;
-  }
-
-  .ledger-list {
-    overflow: hidden;
-  }
-
-  .ledger-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 13px 18px;
-    border-bottom: 1px solid var(--glass-rule);
-    font-size: 14px;
-  }
-
-  .ledger-row:last-child {
-    border-bottom: none;
-  }
-
-  .when {
-    font-size: 12.5px;
-    color: var(--text-muted);
+    padding-bottom: 11px;
+    text-transform: uppercase;
     white-space: nowrap;
   }
 
+  .trailing,
+  .shift,
+  .avoid,
+  .note,
   .empty {
-    padding: var(--s40);
-    text-align: center;
+    color: var(--text-muted);
+  }
+
+  .trailing,
+  .shift {
+    white-space: nowrap;
+  }
+
+  .columns {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s104);
+    padding-top: var(--s64);
+  }
+
+  .facets {
+    width: 1080px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s40);
+  }
+
+  .facet-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s24);
+  }
+
+  .facet-head h2 {
+    margin: 0;
+    flex: 1;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* a plain label in the filled control: no frame of its own under the padding */
+  .facet-head .btn {
+    min-height: 0;
+  }
+
+  .bar {
+    height: 8px;
+    margin-top: var(--s16);
+    border-radius: var(--radius-pill);
+    background: rgba(244, 241, 250, 0.1);
+  }
+
+  .fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+
+  .line {
+    margin: var(--s8) 0 0;
     color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .avoid,
+  .note,
+  .empty {
+    margin: 0;
+  }
+
+  .ledger {
+    width: 640px;
+  }
+
+  .ledger h2 {
+    margin: 0 0 var(--s24);
+  }
+
+  .entry {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s24);
+    padding: var(--s16) 0;
+    border-bottom: 1px solid var(--glass-rule);
+  }
+
+  .when {
+    flex: none;
+    width: 280px;
+  }
+
+  .what {
+    color: var(--text-secondary);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .empty {
+    font-size: var(--type-body);
+    padding-top: var(--s64);
+  }
+
+  .note {
+    margin-top: auto;
+    max-width: 1180px;
   }
 </style>

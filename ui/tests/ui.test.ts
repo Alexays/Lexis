@@ -17,6 +17,7 @@ import {
   formatDuration,
   formatEpisodeCode,
   formatHomeReason,
+  formatRelativeTime,
   formatTimecode,
   mediaBadges,
 } from '../src/lib/format.ts';
@@ -219,6 +220,11 @@ describe('format helpers', () => {
       formatHomeReason({ type: 'because_you_watched', seed: 'Solaris', seed_id: 7 }, 'en').title,
       'Because You Watched Solaris',
     );
+  });
+
+  it('counts a moment ago as a minute, as tvOS does', () => {
+    assert.equal(formatRelativeTime(1000, 'en', 1010), '1 minute ago');
+    assert.equal(formatRelativeTime(1000, 'fr', 1000 + 3 * 60), 'il y a 3 minutes');
   });
 });
 
