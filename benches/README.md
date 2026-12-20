@@ -211,6 +211,41 @@ missed two DTS-HD MA targets in 300 seeks. One TrueHD launch timed out
 before any seek and three completed TrueHD runs returned 300/300 correct
 timestamps. Those trials used a separate diagnostic driver.
 
+#### Holding the first picture for a refresh, 2026-12-20
+
+Repeat the native surface comparison above on an M4 Pro under concurrent
+builds. Use `1bbad2f642` and the media change from `2a08d52ba9` applied
+to that base. Both arms use the same release dependencies, Rust 1.95.0,
+ThinLTO, optimization level 1 for relinked libraries and 0 at final link.
+After the initial pause, wait 100 ms once before arming the observer.
+Without this delay the observer caught an opening frame on the first
+seek once per arm. The delay is outside the measurement. Run DTS-HD MA
+then TrueHD, swapping build order in pair two. Include all 100 targets.
+
+| First track | First picture exact | Median to picture (ms) | Median to callback (ms) |
+| --- | ---: | ---: | ---: |
+| DTS-HD MA | 281 → 300 of 300 | 62.25 → 60.77 | 76.00 → 75.35 |
+| TrueHD | 287 → 300 of 300 | 59.88 → 64.74 | 76.60 → 75.65 |
+
+First-picture misses by time to next PTS, one block per two percentage
+points, rounded. Both arms returned 600/600 correct callback timestamps.
+
+```text
+Time left    Before                        After
+ 0–5 ms      ██████████████  18/66   27%   0/66    0%
+ 5–10 ms     ███████          8/54   15%   0/54    0%
+10–15 ms     ████             6/84    7%   0/84    0%
+  >15 ms                      0/396   0%   0/396   0%
+```
+
+All first surfaces carried PQ and BT.2020. In the later sample after
+pausing, 276/600 had already advanced with the change. The observed
+surface timing is mixed, with a 4.86 ms increase for TrueHD. In three
+paired runs the playback slopes between 1 and 6 s were 1.000226× and
+1.000179×. Drop counters were stable in those intervals but already
+showed one or two drops at the first reading. Optical presentation and
+physical A/V sync remain unmeasured.
+
 ### Continuous playback on macOS, 2026-12-20
 
 Use the same muted UI and a fresh output directory for each run. The count
