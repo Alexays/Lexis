@@ -238,7 +238,19 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let boot = h.get_json("/api/bootstrap");
     assert_eq!(boot["health"]["ok"], json!(true));
     assert_eq!(boot["capabilities"]["jitless"], json!(true));
-    assert_eq!(boot["language"], json!("en"));
+    // the interface follows the system until a language is pinned, and can follow it again
+    assert_eq!(boot["language"], json!("system"));
+    let prefs = h.post_json("/api/prefs", json!({ "language": "en" }));
+    assert_eq!(prefs["prefs"]["language"], json!("en"));
+    let prefs = h.post_json("/api/prefs", json!({ "language": "system" }));
+    assert_eq!(prefs["prefs"]["language"], json!("system"));
+    let other = h
+        .agent
+        .post(&h.url("/api/prefs"))
+        .set("X-Lexis-Token", &h.server.token)
+        .send_json(json!({ "language": "de" }))
+        .unwrap_err();
+    assert_eq!(other.into_response().unwrap().status(), 400);
 
     let prefs = h.post_json(
         "/api/prefs",

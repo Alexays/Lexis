@@ -5,6 +5,7 @@
   import type {
     BootstrapResponse,
     Lang,
+    LangChoice,
     PlexChoice,
     SourceInfo,
     SourcesResponse,
@@ -14,12 +15,19 @@
   interface Props {
     lang: Lang;
     bootstrap: BootstrapResponse | null;
-    onChangeLang: (lang: Lang) => void;
+    onChangeLang: (choice: LangChoice) => void;
     onRefreshBootstrap: () => Promise<void>;
     onOpenStats: () => void;
   }
 
   let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats }: Props = $props();
+  // the system first and chosen until a language is pinned, as tvOS offers them
+  let language = $derived<LangChoice>(bootstrap?.prefs.language ?? lang);
+  let languageNames = $derived([
+    ['system', translate(lang, 'settings.languageSystem')],
+    ['fr', 'Français'],
+    ['en', 'English'],
+  ]);
 
   type Pane = 'sources' | 'language' | 'recommendations' | 'diagnostics';
   const GLYPH_LIST = 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01';
@@ -282,7 +290,7 @@
         return translate(lang, sources.some((s) => !s.last_scan) ? 'settings.sourcesSummaryPending' : 'settings.sourcesSummary', { n });
       }
       case 'language':
-        return lang === 'fr' ? 'Français' : 'English';
+        return languageNames.find(([c]) => c === language)?.[1] ?? '';
       case 'recommendations': {
         const reach = bootstrap?.step_aside_reach;
         return translate(lang, reach === 'close' ? 'settings.stepAsideClose' : reach === 'far' ? 'settings.stepAsideFar' : 'settings.stepAsideDefault');
@@ -639,12 +647,9 @@
         {@render setting(
           'settings.languageInterface',
           'settings.languageCaption',
-          [
-            ['fr', 'Français'],
-            ['en', 'English'],
-          ],
-          lang,
-          (l) => onChangeLang(l as Lang),
+          languageNames,
+          language,
+          (l) => onChangeLang(l as LangChoice),
         )}
       </div>
     {:else}

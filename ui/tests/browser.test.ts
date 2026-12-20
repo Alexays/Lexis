@@ -368,6 +368,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('offers to follow the system language, first, and shows it chosen', async () => {
+    const page = await open('settings&system');
+    await page.until(`!!document.querySelector('.cat')`);
+    const cat = `[...document.querySelectorAll('.cat')].find((c) => c.textContent.includes('Language'))`;
+    assert.ok(await page.run(`${cat}.textContent.includes('System')`), 'the category says the system is followed');
+    await page.run(`${cat}.focus()`);
+    await page.until(`document.querySelector('.pane-title')?.textContent === 'Language'`);
+    const chips = `[...document.querySelectorAll('.segmented .chip')]`;
+    assert.deepEqual(await page.run(`${chips}.map((c) => c.textContent.trim())`), ['System', 'Français', 'English']);
+    assert.equal(await page.run(`document.querySelector('.segmented [aria-current]').textContent.trim()`), 'System');
+    await page.run(`${chips}[1].click()`);
+    assert.deepEqual(await page.run(`window.picked`), ['fr']);
+    await page.close();
+  });
+
   it('types from the inline keyboard and groups the hits by why they are hits', async () => {
     const page = await open('search');
     await page.until(`!!document.querySelector('.key')`);

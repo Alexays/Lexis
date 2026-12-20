@@ -10,7 +10,7 @@ import type {
   HomeReason,
   HomeResponse,
   HostPrefs,
-  Lang,
+  LangChoice,
   LaunchSurface,
   LibraryResponse,
   LibrarySort,
@@ -176,7 +176,7 @@ export function createApiClient(config: ApiClientConfig) {
 
     patchPrefs: (
       patch: Partial<HostPrefs> & {
-        language?: Lang;
+        language?: LangChoice;
         step_aside_reach?: StepAsideReach;
         tonight_passes?: number;
       },

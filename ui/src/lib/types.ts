@@ -1,4 +1,6 @@
 export type Lang = 'en' | 'fr';
+/** What the viewer chose: a language, or the one the browser prefers. */
+export type LangChoice = Lang | 'system';
 
 export type ApiMediaKind = 'movie' | 'show';
 export type LibrarySort = 'name' | 'year' | 'recently_added';
@@ -6,7 +8,7 @@ export type ApiVerdict = 'down' | 'up' | 'loved';
 export type StepAsideReach = 'close' | 'default' | 'far';
 
 export interface HostPrefs {
-  language: Lang;
+  language: LangChoice;
   subtitles_enabled: boolean;
   preferred_audio_lang: string;
   preferred_subtitle_lang: string;
@@ -73,7 +75,7 @@ export interface ScanProgress {
 
 export interface BootstrapResponse {
   version: string;
-  language: Lang;
+  language: LangChoice;
   prefs: HostPrefs;
   step_aside_reach: StepAsideReach;
   tonight_passes: number;

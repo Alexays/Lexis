@@ -1259,8 +1259,12 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     let mut prefs: HostPrefs = ctx.store.load_prefs();
     if let Some(lang) = patch.language {
-        if !matches!(lang.as_str(), "en" | "fr") {
-            return ApiResponse::err(400, "invalid_language", "supported languages: en, fr");
+        if !matches!(lang.as_str(), "system" | "en" | "fr") {
+            return ApiResponse::err(
+                400,
+                "invalid_language",
+                "supported languages: system, en, fr",
+            );
         }
         prefs.language = lang;
     }

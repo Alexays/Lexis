@@ -13,6 +13,7 @@ const PREFS_KEY: &str = "lexis.prefs.v1";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HostPrefs {
+    /// "system" follows the language the browser prefers; "en" or "fr" pins one.
     pub language: String,
     pub subtitles_enabled: bool,
     pub preferred_audio_lang: String,
@@ -25,7 +26,7 @@ pub struct HostPrefs {
 impl Default for HostPrefs {
     fn default() -> Self {
         Self {
-            language: "en".to_string(),
+            language: "system".to_string(),
             subtitles_enabled: true,
             preferred_audio_lang: String::new(),
             preferred_subtitle_lang: String::new(),

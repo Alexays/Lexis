@@ -324,6 +324,7 @@ export default {
   'settings.stepAsideCaption': "Jusqu'où cette rangée s'éloigne de vos goûts.",
   'settings.passesCaption': "Combien de fois « Ce soir » peut être refusé avant de rester en place",
   'settings.languageInterface': "Langue de l'interface",
+  'settings.languageSystem': 'Système',
   'settings.languageCaption': 'Interface seulement. Les titres gardent la langue de leur source.',
   'settings.diagEngine': 'Moteur & exécution',
   'settings.diagHealth': 'Santé du serveur',

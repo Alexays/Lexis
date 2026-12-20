@@ -26,7 +26,11 @@ if (screen === 'app') {
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
 } else if (screen === 'settings') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
-  const props = { lang: 'en' as const, bootstrap: null, onChangeLang: () => {}, onRefreshBootstrap: async () => {}, onOpenStats };
+  // a host following the system's language; the choices made land in window.picked
+  const system = new URLSearchParams(location.search).has('system');
+  const bootstrap = system ? ({ language: 'system', prefs: { language: 'system' } } as never) : null;
+  const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
+  const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats };
   mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
   const session = {
@@ -55,7 +59,7 @@ if (screen === 'app') {
   mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
 // counts the presses that reached the screen's back
-Object.assign(window, { backs: 0, stats: 0 });
+Object.assign(window, { backs: 0, stats: 0, picked: [] });
 if (screen !== 'app') attachSpatialNavigation({
   onBack: () => {
     (window as unknown as { backs: number }).backs++;

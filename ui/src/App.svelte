@@ -7,6 +7,7 @@
     BootstrapResponse,
     HomeReason,
     Lang,
+    LangChoice,
     LaunchSurface,
     PlayResponse,
     Route,
@@ -51,7 +52,7 @@
     try {
       const data = await api.bootstrap();
       bootstrap = data;
-      const next = data.language === 'fr' ? 'fr' : 'en';
+      const next = resolveLang(data.language);
       await loadCatalog(next);
       lang = next;
       document.documentElement.lang = lang;
@@ -60,12 +61,17 @@
     }
   }
 
-  async function changeLang(next: Lang) {
+  // "system" follows the language the browser prefers, as tvOS follows the system's
+  const resolveLang = (choice: LangChoice): Lang =>
+    choice === 'system' ? (navigator.language.startsWith('fr') ? 'fr' : 'en') : choice;
+
+  async function changeLang(choice: LangChoice) {
+    const next = resolveLang(choice);
     await loadCatalog(next);
     lang = next;
     document.documentElement.lang = next;
     try {
-      await api.patchPrefs({ language: next });
+      await api.patchPrefs({ language: choice });
       await refreshBootstrap();
     } catch {
       // Ignore

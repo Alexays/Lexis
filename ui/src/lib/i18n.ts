@@ -330,6 +330,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.stepAsideCaption': "How far this row strays from your tastes.",
     'settings.passesCaption': "How many times \"Tonight\" may be turned down before it stands",
     'settings.languageInterface': 'Interface Language',
+    'settings.languageSystem': 'System',
     'settings.languageCaption': 'Interface only. Titles keep the language of their source.',
     'settings.diagEngine': 'Runtime & Engine',
     'settings.diagHealth': 'Backend Health',
