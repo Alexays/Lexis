@@ -174,7 +174,13 @@ fn has_valid_token(req: &Request, query: &HashMap<String, String>, expected: &st
     {
         return true;
     }
-    false
+    header_value(req, "Cookie").is_some_and(|c| {
+        c.split(';').any(|kv| {
+            kv.trim()
+                .strip_prefix("lexis=")
+                .is_some_and(|v| constant_time_eq(v.as_bytes(), expected.as_bytes()))
+        })
+    })
 }
 
 fn handle_request(st: &SharedState, mut req: Request) {
@@ -282,6 +288,27 @@ fn handle_request(st: &SharedState, mut req: Request) {
             ApiResponse::err(405, "method_not_allowed", "only GET/HEAD allowed"),
             cors_origin.as_deref(),
         );
+        return;
+    }
+    // The launch URL's token becomes a cookie the page's own requests carry, so no
+    // artwork or media URL in the page holds it and a reload stays signed in.
+    if query
+        .get("token")
+        .is_some_and(|t| constant_time_eq(t.as_bytes(), st.token.as_bytes()))
+    {
+        let resp = ApiResponse {
+            status: 303,
+            content_type: "text/plain; charset=utf-8",
+            headers: vec![
+                ("Location", path.to_string()),
+                (
+                    "Set-Cookie",
+                    format!("lexis={}; Path=/; HttpOnly; SameSite=Strict", st.token),
+                ),
+            ],
+            body: Vec::new(),
+        };
+        respond(req, resp, cors_origin.as_deref());
         return;
     }
     let static_resp = serve_static(st.ui_dir.as_deref(), path);

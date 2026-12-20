@@ -177,6 +177,60 @@ fn unauthorized_and_foreign_origin_requests_are_rejected() {
 }
 
 #[test]
+fn launch_url_trades_its_token_for_a_loopback_cookie() {
+    let h = TestHarness::new();
+    let raw = |request: String| {
+        let mut sock = TcpStream::connect(("127.0.0.1", h.server.port)).unwrap();
+        sock.write_all(request.as_bytes()).unwrap();
+        let mut out = String::new();
+        sock.read_to_string(&mut out).unwrap();
+        out
+    };
+    let host = format!("127.0.0.1:{}", h.server.port);
+
+    // the launch URL sets the cookie and sends the page on without the token
+    let launch = raw(format!(
+        "GET /?token={} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n",
+        h.server.token
+    ));
+    assert!(launch.starts_with("HTTP/1.1 303 "), "{launch}");
+    let lower = launch.to_ascii_lowercase();
+    assert!(lower.contains("\r\nlocation: /\r\n"), "{launch}");
+    let cookie = launch
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("Set-Cookie: ")
+                .or_else(|| l.strip_prefix("set-cookie: "))
+        })
+        .expect("a cookie is set");
+    assert!(
+        cookie.contains("HttpOnly")
+            && cookie.contains("SameSite=Strict")
+            && cookie.contains("Path=/")
+    );
+    let pair = cookie.split(';').next().unwrap();
+
+    // a reload carries only the cookie, and the API answers it
+    let api = raw(format!(
+        "GET /api/bootstrap HTTP/1.1\r\nHost: {host}\r\nCookie: other=1; {pair}\r\nConnection: close\r\n\r\n"
+    ));
+    assert!(api.starts_with("HTTP/1.1 200 "), "{api}");
+    let forged = raw(format!(
+        "GET /api/bootstrap HTTP/1.1\r\nHost: {host}\r\nCookie: lexis=00000000000000000000000000000000\r\nConnection: close\r\n\r\n"
+    ));
+    assert!(forged.starts_with("HTTP/1.1 401 "), "{forged}");
+
+    // a wrong token in the launch URL sets nothing
+    let wrong = raw(format!(
+        "GET /?token=0000 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    ));
+    assert!(
+        !wrong.to_ascii_lowercase().contains("set-cookie"),
+        "{wrong}"
+    );
+}
+
+#[test]
 fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let h = TestHarness::new();
 
