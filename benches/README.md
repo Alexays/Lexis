@@ -28,8 +28,10 @@ can cause Stitch to switch decoders for pixel readback. Only the playing
 run avoids that change throughout.
 
 - **Playing** seeks from pause and calls play in the same task. Record
-  elapsed time and mediaTime at the first video frame callback, then pause.
-  Require a resolved play promise and check playback state at the callback.
+  elapsed time and mediaTime at the first video frame callback. Pause once
+  both the callback and the play promise have completed, in either order.
+  Run `node --test benches/play-frame.test.mjs` to check both orders and
+  rejection handling.
 - **Canvas** repeats the same sequence, reading the video into an 8 × 1
   canvas inside each callback before pausing. The read happens after the
   timing sample and the video can advance in between.

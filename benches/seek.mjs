@@ -1,4 +1,5 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
+import { playFrame } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -75,28 +76,25 @@ try {
     await evaluate(`(() => {
       const v = window.clip;
       window.sample = null;
-      window.started = false;
       const start = performance.now();
       const record = time => {
         const ms = performance.now() - start;
         if (v.paused === ${playing} || v.seeking || v.ended || v.error) {
-          window.sample = 'invalid playback state';
-          return;
+          return 'invalid playback state';
         }
         const pixels = ${canvas} ? window.readFrame() : null;
-        if (${playing}) v.pause();
-        window.sample = { ms, time, pixels };
+        return { ms, time, pixels };
       };
-      if (!${playing}) v.addEventListener('seeked', () => record(v.currentTime), { once: true });
+      if (!${playing}) v.addEventListener('seeked', () => window.sample = record(v.currentTime), { once: true });
       v.currentTime = ${target};
       if (${playing}) {
-        v.requestVideoFrameCallback((_, meta) => record(meta.mediaTime));
-        v.play().then(() => window.started = true, () => window.sample = 'play rejected');
+        (${playFrame})(v, record).then(sample => window.sample = sample,
+          error => window.sample = 'playback failed ' + error.name);
       }
     })()`);
     if (!playing) await sleep(250);
     const sample = await until(`typeof window.sample === 'string' ? window.sample :
-      (!${playing} || window.started) && window.clip.paused && !window.clip.seeking && window.sample`);
+      window.clip.paused && !window.clip.seeking && window.sample`);
     if (typeof sample === 'string') throw new Error(sample + ' at frame ' + frame);
     if (!Number.isFinite(sample.ms) || sample.ms < 0) throw new Error('invalid timing at frame ' + frame);
     if (!playing) {

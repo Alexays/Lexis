@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { playFrame } from './play-frame.mjs';
+
+for (const first of ['frame', 'play']) {
+  test(`pause after playback starts and the first frame arrives (${first} first)`, async () => {
+    const started = Promise.withResolvers();
+    const events = [];
+    let deliver;
+    const video = {
+      requestVideoFrameCallback(callback) { deliver = () => callback(0, { mediaTime: 3 }); },
+      play() { return started.promise; },
+      pause() {
+        events.push('pause');
+        started.reject(new Error('interrupted by pause'));
+      }
+    };
+    const done = playFrame(video, time => { events.push(time); return time; });
+    const play = () => { events.push('play'); started.resolve(); };
+    if (first === 'frame') { deliver(); await Promise.resolve(); play(); }
+    else { play(); await Promise.resolve(); deliver(); }
+    assert.equal(await done, 3);
+    assert.deepEqual(events, first === 'frame' ? [3, 'play', 'pause'] : ['play', 3, 'pause']);
+  });
+}
+
+test('a rejected play cannot yield a valid sample', async () => {
+  const video = {
+    requestVideoFrameCallback(callback) { callback(0, { mediaTime: 3 }); },
+    play() { return Promise.reject(new Error('play failed')); },
+    pause() { assert.fail('play never started'); }
+  };
+  await assert.rejects(playFrame(video, time => time), /play failed/);
+});
