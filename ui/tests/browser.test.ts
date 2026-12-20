@@ -661,9 +661,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('skips with the bar alone and a mark, scans on a hold, and lands each run as one seek', async () => {
-    const page = await open('player');
+    // a clip that loads, held paused: a film that fails to load would take the first back as its own
+    const page = await open('player&chapters');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
-    await page.run(`(() => { const v = document.querySelector('video'); Object.defineProperty(v, 'duration', { value: 120 });
+    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); Object.defineProperty(v, 'duration', { value: 120 });
       window.seeks = []; Object.defineProperty(v, 'currentTime', { get: () => 0, set: (t) => window.seeks.push(t) });
       v.dispatchEvent(new Event('play')); })()`);
     await page.press('Escape');
