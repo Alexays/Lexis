@@ -288,6 +288,7 @@ export function createApiClient(config: ApiClientConfig) {
         title_id: titleId,
         verdict,
       }),
+    queueTonight: (titleId: number) => request<{ ok: boolean }>('POST', '/api/tonight/queue', { title_id: titleId }),
 
     taste: () => request<TasteResponse>('GET', '/api/taste'),
     muteTaste: (leaderTitleId: number, muted: boolean) =>

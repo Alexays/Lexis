@@ -80,6 +80,7 @@ const sources = {
 };
 
 const reads = { detail: 0, changes: 0 };
+const posted: { path: string; body: unknown }[] = [];
 let landed = false;
 // requests per path in the whole app, and the host's changes count a stop moves
 const served: Record<string, number> = {};
@@ -151,10 +152,21 @@ before(async () => {
               const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
+            if (url.pathname === '/api/verdict' || url.pathname === '/api/tonight/queue') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                json(res, { ok: true });
+              });
+            }
+            // film 1 proposes film 7 for after it once it has a verdict, as the core does
             if (url.pathname.startsWith('/api/detail/1')) {
               res.setHeader('content-type', 'application/json');
               const rail = url.searchParams.get('rail') ?? '';
-              return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : detail));
+              const judged = posted.some((p) => p.path === '/api/verdict');
+              const body = { ...detail, after_this: judged ? films[7] : null };
+              return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : body));
             }
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
@@ -679,6 +691,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'library:movie-1');
     assert.ok(await page.run(light('library:movie-1')), 'the focused card is lit');
     assert.equal(await page.run(light('library:movie-0')), false, 'the one left is not');
+    await page.close();
+  });
+
+  it('asks at the end what the viewer made of the film, then proposes what to watch after it', async () => {
+    const page = await open('player&chapters');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.dispatchEvent(new Event('ended')); })()`);
+    await page.until(`!!document.querySelector('.ask button')`);
+    const focused = `document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim()`;
+    assert.equal(await page.run(`document.querySelector('.ask span').textContent`), 'What did you think of');
+    assert.equal(await page.run(`document.querySelector('.ask strong').textContent`), 'Film 001');
+    assert.equal(await page.run(focused), 'Love', 'the heart takes the remote');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(focused), 'Like');
+    await page.press('Escape');
+    assert.ok(await page.run(`!!document.querySelector('.hud.hidden') && !!document.querySelector('.ask')`), 'back hides the controls, the question stays');
+    await page.run(`document.activeElement.click()`);
+    await page.until(`document.querySelector('.ask span')?.textContent === 'For tomorrow night'`);
+    assert.deepEqual(posted.at(-1), { path: '/api/verdict', body: { title_id: 1, verdict: 'up' } });
+    assert.equal(await page.run(`document.querySelector('.ask strong').textContent`), 'Film 007');
+    assert.equal(await page.run(focused), 'Yes');
+    await page.run(`document.activeElement.click()`);
+    await page.until(`!document.querySelector('.ask')`);
+    assert.deepEqual(posted.at(-1), { path: '/api/tonight/queue', body: { title_id: 7 } });
+    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote goes back to the bar');
     await page.close();
   });
 

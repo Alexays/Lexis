@@ -23,7 +23,8 @@
     type SubtitleStyle,
     type ZoomMode,
   } from '../lib/prefs.ts';
-  import type { Lang, PlayResponse, SkipWindow, TitleDetail } from '../lib/types.ts';
+  import type { ApiVerdict, Lang, PlayResponse, SkipWindow, TitleDetail, TitleItem } from '../lib/types.ts';
+  import { tick } from 'svelte';
 
   interface AudioTrackLike {
     id: string;
@@ -72,6 +73,18 @@
   let scrub = $state<number | null>(null);
   let mark = $state<{ back: boolean; speed: number } | null>(null);
   let barOnly = $state(false);
+  // tvOS's question over the credits: the verdict on a film nobody judged, then the proposal for after it.
+  // Asked once: as a film's credits begin, else at the end of a file with no next episode.
+  let asking = $state<'verdict' | TitleItem | null>(null);
+  let asked = false;
+  const THUMB = 'M3 10h3.5v10H3zM8.5 20h8.3a2 2 0 0 0 2-1.6l1.4-6.6a2 2 0 0 0-2-2.4H14l.7-3.6a1.9 1.9 0 0 0-3.4-1.4L8.5 9.6z';
+  const VERDICTS = [
+    ['loved', 'detail.love', 'M12 20.5s-8-4.9-8-10.6C4 6.9 6.2 5 8.6 5c1.5 0 2.7.8 3.4 1.9C12.7 5.8 13.9 5 15.4 5 17.8 5 20 6.9 20 9.9c0 5.7-8 10.6-8 10.6z'],
+    ['up', 'detail.like', THUMB],
+    ['down', 'detail.dislike', THUMB],
+  ] as const;
+  let ended = false;
+  let askEl = $state<HTMLDivElement | null>(null);
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   type Tab ='info' | 'chapters' | 'picture' | 'stats';
@@ -202,7 +215,7 @@
       window.clearTimeout(hideHudTimer);
       hideHudTimer = null;
     }
-    if (playing && layer === 'none') {
+    if (playing && layer === 'none' && !asking) {
       hideHudTimer = window.setTimeout(() => {
         hudVisible = false;
         hideHudTimer = null;
@@ -706,6 +719,7 @@
 
   function handlePlay() {
     playing = true;
+    ended = false;
     paused = false;
     playError = '';
     if (videoEl) {
@@ -727,14 +741,59 @@
 
   function handleEnded() {
     playing = false;
+    ended = true;
     reportProgress('stopped', true);
     if (session.next_episode && !upNextDismissed && sleep !== -1) {
       sendStopOnce();
       onPlayNext(session.next_episode.title_id, session.next_episode.file_id);
     } else {
       hudVisible = true;
+      if (!session.next_episode && !asked) void ask(true);
     }
   }
+
+  // a film nobody judged is asked its verdict; one already judged, only at the end, what to watch after it
+  async function ask(atEnd: boolean) {
+    asked = true;
+    const r = await api.detail(session.title_id).catch(() => null);
+    if (!r) return;
+    detail = r.detail;
+    if (r.detail.verdict === null) await setAsking('verdict');
+    else if (atEnd) await setAsking(r.after_this);
+  }
+
+  async function answer(verdict: ApiVerdict) {
+    const id = session.title_id;
+    const landed = await api.setVerdict(id, verdict).then(
+      () => true,
+      () => false,
+    );
+    const r = landed ? await api.detail(id).catch(() => null) : null;
+    await setAsking(r?.after_this ?? null);
+  }
+
+  // the question takes the remote on its first answer; once it goes, the remote goes back to the bar
+  async function setAsking(next: 'verdict' | TitleItem | null) {
+    asking = next;
+    bumpHud();
+    await tick();
+    (askEl?.querySelector('button') ?? barEl)?.focus();
+  }
+
+  // a film's credits begin at its marked roll, else 5 % before its end (40 s at most); a rewind well before them
+  // takes the question back
+  let credits = $derived.by(() => {
+    if (session.subtitle !== null || session.next_episode || !(duration > 0)) return 'none';
+    const at = session.credits?.start_secs ?? duration - Math.min(40, duration * 0.05);
+    return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
+  });
+  $effect(() => {
+    if (credits === 'in' && !asked) void ask(false);
+    else if (credits === 'before' && asked) {
+      asked = false;
+      if (asking) void setAsking(null);
+    }
+  });
 
   function handleError() {
     playError = translate(lang, 'player.failed');
@@ -859,6 +918,9 @@
             settleTimer = null;
             scrub = null;
             mark = null;
+          } else if (asking && !ended) {
+            // the question over the credits goes and the credits go on; at the end it stays
+            void setAsking(null);
           } else if (layer !== 'none') {
             closeLayer();
           } else if (hudVisible && !playError) {
@@ -892,6 +954,11 @@
           e.preventDefault();
           const shown = hudVisible;
           const active = document.activeElement;
+          if (askEl?.contains(active) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+            bumpHud();
+            moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', askEl);
+            break;
+          }
           const onBar = active === barEl || !containerEl?.contains(active);
           if ((onBar || !shown) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             if (e.repeat) hold(e.key === 'ArrowLeft');
@@ -1155,7 +1222,7 @@
       <div class="title-row">
         <h1>{session.title}</h1>
         <div class="rounds">
-          {#if textTracks.length > 0}
+          {#if textTracks.length > 0 && !asking}
             <button
               type="button"
               class="round lit"
@@ -1166,7 +1233,7 @@
               {@render glyph('M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12h4M13 12h4M7 15.5h6')}
             </button>
           {/if}
-          {#if audioTracks.length > 0}
+          {#if audioTracks.length > 0 && !asking}
             <button
               type="button"
               class="round lit"
@@ -1270,7 +1337,8 @@
         </div>
       </div>
 
-      <div class="pills" role="tablist" data-focus-section="current">
+      <!-- under the question the pills keep their place, so the bar stays where it is -->
+      <div class="pills" role="tablist" data-focus-section="current" style:visibility={asking ? 'hidden' : null}>
         {#each tabs as tab (tab)}
           <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
             {translate(lang, TAB_KEYS[tab])}
@@ -1362,6 +1430,28 @@
       </div>
     {/if}
   </div>
+
+  {#if asking}
+    <div class="ask" bind:this={askEl}>
+      <div class="ask-words">
+        <span>{translate(lang, asking === 'verdict' ? 'player.verdictAsk' : 'player.afterThis')}</span>
+        <strong>{asking === 'verdict' ? session.title : asking.name}</strong>
+      </div>
+      {#if asking === 'verdict'}
+        {#each VERDICTS as [verdict, key, d] (verdict)}
+          <button type="button" class="btn ask-glyph" aria-label={translate(lang, key)} onclick={() => answer(verdict)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true" class:down={verdict === 'down'}><path {d} /></svg>
+          </button>
+        {/each}
+      {:else}
+        {@const proposal = asking}
+        <button type="button" class="btn btn-primary" onclick={() => void api.queueTonight(proposal.id).finally(() => setAsking(null))}>
+          {translate(lang, 'player.afterThisYes')}
+        </button>
+        <button type="button" class="btn" onclick={() => setAsking(null)}>{translate(lang, 'player.afterThisNo')}</button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -1924,6 +2014,58 @@
     right: var(--gutter);
     bottom: 300px;
     z-index: 15;
+  }
+
+  /* tvOS's AskRow: the words over the bottom margin, the answers in a row at its right, both on the same baseline */
+  .ask {
+    position: absolute;
+    left: 84px;
+    right: 84px;
+    bottom: 44px;
+    display: flex;
+    align-items: flex-end;
+    gap: 20px;
+  }
+
+  .ask-words {
+    flex: 1;
+    min-width: 0;
+    margin-right: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .ask-words span {
+    font-size: var(--type-caption);
+    color: rgba(255, 255, 255, 0.6);
+  }
+
+  .ask-words strong {
+    font-size: 57px;
+    font-weight: 700;
+    color: var(--white);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ask .btn {
+    font-size: var(--type-body);
+  }
+
+  .ask-glyph {
+    padding: 16px 20px;
+  }
+
+  .ask-glyph svg {
+    width: 22px;
+    height: 22px;
+    fill: currentColor;
+  }
+
+  .ask-glyph svg.down {
+    rotate: 180deg;
   }
 
   .upnext-card {
