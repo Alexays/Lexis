@@ -18,8 +18,9 @@ parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
-stitch-sdk = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-sdk", optional = true }
-stitch-embed = { path = "/Volumes/PSSD/stitch.noindex/stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
+# the one record of the engine this app builds with; the workspace patches name the same rev
+stitch-sdk = { git = "ssh://git@github.com/Alexays/Stitch.git", rev = "74794d029d0ac5f694b100b76b73640305f37645", optional = true }
+stitch-embed = { git = "ssh://git@github.com/Alexays/Stitch.git", rev = "74794d029d0ac5f694b100b76b73640305f37645", default-features = false, features = ["hosted"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
