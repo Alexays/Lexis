@@ -18,11 +18,8 @@
   import HomeScreen from './screens/HomeScreen.svelte';
   import LibraryScreen from './screens/LibraryScreen.svelte';
   import PersonScreen from './screens/PersonScreen.svelte';
-  import PlayerScreen from './screens/PlayerScreen.svelte';
   import RowScreen from './screens/RowScreen.svelte';
   import SearchScreen from './screens/SearchScreen.svelte';
-  import SettingsScreen from './screens/SettingsScreen.svelte';
-  import StatsScreen from './screens/StatsScreen.svelte';
   import TasteScreen from './screens/TasteScreen.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
@@ -32,6 +29,21 @@
   let playErrorToast = $state('');
   // the newest count of host changes a write answered: screens holding older data read it again
   let changes = $state(0);
+
+  // What the first screen does not draw comes when asked: Settings with its Stats as they open, the
+  // player once the first screen is idle, so a Play rarely waits for it.
+  let SettingsScreen = $state.raw<typeof import('./screens/SettingsScreen.svelte').default>();
+  let StatsScreen = $state.raw<typeof import('./screens/StatsScreen.svelte').default>();
+  let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
+  const loadPlayer = () => import('./screens/PlayerScreen.svelte').then((m) => (PlayerScreen = m.default));
+  async function loadSettings() {
+    const [settings, stats] = await Promise.all([
+      import('./screens/SettingsScreen.svelte'),
+      import('./screens/StatsScreen.svelte'),
+    ]);
+    SettingsScreen = settings.default;
+    StatsScreen = stats.default;
+  }
 
   // Every level stays mounted under the one shown, so a return finds it as it was left: its data,
   // its open tab, and the element and scroll it held.
@@ -90,6 +102,7 @@
   }
 
   async function selectTab(tab: TopTab) {
+    if (tab === 'settings') await loadSettings();
     activeTab = tab;
     stack = [level({ name: tab })];
     window.scrollTo({ top: 0, behavior: 'instant' });
@@ -141,7 +154,7 @@
       void api.recordLaunch(titleId, surface).catch(() => {});
     }
     try {
-      const res = await api.play({ titleId, fileId });
+      const [res] = await Promise.all([api.play({ titleId, fileId }), loadPlayer()]);
       playSession = fromStart ? { ...res, resume_ms: 0 } : res;
     } catch (err) {
       playErrorToast = err instanceof Error ? err.message : String(err);
@@ -158,6 +171,8 @@
 
   $effect(() => {
     void refreshBootstrap();
+    const idle = requestIdleCallback(() => void loadPlayer());
+    return () => cancelIdleCallback(idle);
   });
 
   $effect(() => {
@@ -209,9 +224,9 @@
           <SearchScreen {lang} onOpenTitle={openTitle} />
         {:else if route.name === 'taste'}
           <TasteScreen {lang} onOpenTitle={(id) => openTitle(id)} />
-        {:else if route.name === 'stats'}
+        {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
-        {:else if route.name === 'settings'}
+        {:else if route.name === 'settings' && SettingsScreen}
           <SettingsScreen
             {lang}
             {bootstrap}
@@ -238,7 +253,7 @@
     {/each}
   </main>
 
-  {#if playSession}
+  {#if playSession && PlayerScreen}
     <PlayerScreen
       {lang}
       session={playSession}
