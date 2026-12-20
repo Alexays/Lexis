@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { remux } from './remux.mjs';
+
+test('reject other containers and compute display order from silent Matroska', t => {
+  const dir = mkdtempSync(tmpdir() + '/remux-');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(dir + '/media/Movies', { recursive: true });
+  const ffmpeg = (...args) => execFileSync('ffmpeg', ['-v', 'error', ...args]);
+  const mp4 = dir + '/test.mp4';
+  const mkv = dir + '/test.mkv';
+  ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=64x48:r=25:d=2', '-c:v', 'libx264', '-bf', '3', mp4);
+  assert.throws(() => remux(mp4, dir), /Matroska/);
+  ffmpeg('-i', mp4, '-f', 'lavfi', '-i', 'anullsrc=d=2', '-c:v', 'copy', '-c:a', 'pcm_s16le', dir + '/sound.mkv');
+  assert.throws(() => remux(dir + '/sound.mkv', dir), /no audio/);
+  ffmpeg('-i', mp4, '-c', 'copy', mkv);
+  const clip = remux(mkv, dir);
+  assert.equal(clip.duration, 2);
+  for (let i = 0; i < 238; i++) {
+    const { frame, pts, target } = clip.next();
+    assert.equal(frame, Math.floor(target * 25));
+    assert.equal(pts, frame / 25);
+  }
+});

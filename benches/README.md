@@ -64,3 +64,28 @@ and was retried. Timings are local diagnostics.
 The callback time comes from the playback clock. None of these probes
 establishes which frame the display scanned out first, how many frames
 were dropped, audio sync or Apple TV performance.
+
+### Silent Matroska playback
+
+Use a fresh output directory on the same volume as the input. The runner
+hard-links the clip. Keep one video stream, optional subtitles and no audio.
+
+```sh
+ffmpeg -i "$REMUX" -map 0:v:0 -map '0:s?' -c copy -an -map_metadata -1 "$PSSD/probe.mkv"
+node benches/seek.mjs "$LEXIS" "$UI" "$PSSD/run-1" playing 100 "$PSSD/probe.mkv"
+```
+
+The seeded sequence (12345) spans 5–95% of the measured container duration.
+For each target the expected frame is the last presentation timestamp at or
+before it, sorted from ffprobe packet timestamps. An absolute callback error
+of 0.5 ms or more fails the run. A timeout saves the pending target and
+completed observations in partial.json. Keep incomplete runs separate.
+
+On 2026-12-20 the synthetic 4K HDR HEVC + PGS clip had 14,386 timestamps
+over 600.016 s. Debug Lexis on Apple Silicon with concurrent builds stalled
+on request 82 in all three trials (Stitch 0bba029363 with the a18589b16f
+cue fix). An experimental display-interval scan completed three runs with
+a median of run medians of 97.55 ms, but returned the next timestamp on
+requests 79 and 82 in every run (294/300 correct). The latter target was
+only 19 microseconds before the next frame. Preserve the measured duration
+when reproducing this boundary.

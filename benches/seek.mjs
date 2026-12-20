@@ -1,4 +1,5 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
+import { remux } from './remux.mjs';
 import { playFrame } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -7,23 +8,25 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-const [binary, ui, dir, mode, count = '200'] = process.argv.slice(2);
-if (!['paused', 'playing', 'canvas'].includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas [1..238]');
+const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
+if ((file && mode !== 'playing') || !['paused', 'playing', 'canvas'].includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas [1..238] [silent.mkv]');
 const out = resolve(dir);
 const playing = mode !== 'paused';
 const canvas = mode === 'canvas';
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
+const clip = file && remux(file, out);
+const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8 };
 // Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
-execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+if (!clip) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
   'nullsrc=s=8x2:r=30:d=8,geq=lum=16+219*mod(floor((N+1)/pow(2\\,X))\\,2):cb=128:cr=128,scale=1920:1080:flags=neighbor,setsar=1',
   '-c:v', 'libx264', '-threads', '3', '-preset', 'veryfast', '-crf', '15', '-g', '60',
   '-sc_threshold', '0', '-bf', '3', '-movflags', '+faststart', out + '/media/Movies/Stripes (2026).mp4']);
 
 const app = spawn(resolve(binary), ['--data-dir', out + '/data', '--ui-dir', resolve(ui),
   '--media-dir', out + '/media', '--devtools'], { stdio: ['ignore', 'pipe', 'ignore'] });
-let ws;
+let ws, pending;
 async function call(method, params) {
   const reply = once(ws, 'message', { signal: AbortSignal.timeout(15000) });
   ws.send(JSON.stringify({ id: 1, method, params }));
@@ -57,7 +60,7 @@ try {
   for (const selector of ['main button.card', 'button[data-focus-key="detail:play"]'])
     await until(`(() => { const b = document.querySelector('${selector}'); if (b) { b.click(); return true } })()`);
   await until(`(() => { const v = document.querySelector('video');
-    if (!v?.currentSrc.startsWith('stitch-source:') || v.duration !== 8 || !(v.currentTime >= .1)) return false;
+    if (!v?.currentSrc.startsWith('stitch-source:') || !(Math.abs(v.duration - ${source.duration}) <= .001) || !(v.currentTime >= .1)) return false;
     v.pause(); window.clip = v;
     if (!${canvas}) return true;
     const c = document.createElement('canvas');
@@ -71,8 +74,9 @@ try {
         i % 4 === 0 && x > 127 ? code + (1 << (i / 4)) : code, 0) - 1;
     }; return true })()`);
   for (let i = 0; i < +count; i++) {
-    const frame = 1 + (i * 103 + 47) % 238;
-    const target = (frame + .25) / 30;
+    const stripe = 1 + (i * 103 + 47) % 238;
+    const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
+    pending = { frame, target, pts };
     await evaluate(`(() => {
       const v = window.clip;
       window.sample = null;
@@ -93,7 +97,7 @@ try {
       }
     })()`);
     if (!playing) await sleep(250);
-    const sample = await until(`typeof window.sample === 'string' ? window.sample :
+    const sample = await until(`window.clip.error ? 'media error ' + window.clip.error.code : typeof window.sample === 'string' ? window.sample :
       window.clip.paused && !window.clip.seeking && window.sample`);
     if (typeof sample === 'string') throw new Error(sample + ' at frame ' + frame);
     if (!Number.isFinite(sample.ms) || sample.ms < 0) throw new Error('invalid timing at frame ' + frame);
@@ -101,8 +105,16 @@ try {
       const { data } = await call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(out + '/' + i + '.png', Buffer.from(data, 'base64'));
     }
-    rows.push({ frame, target, ...sample });
+    rows.push({ frame, target, pts, ...sample });
   }
+} catch (error) {
+  const state = ws?.readyState === WebSocket.OPEN ? await evaluate(`(() => {
+    const v = window.clip;
+    return v && { paused: v.paused, time: v.currentTime, seeking: v.seeking, ready: v.readyState,
+      error: v.error?.code, sample: window.sample };
+  })()`).catch(() => null) : null;
+  writeFileSync(out + '/partial.json', JSON.stringify({ source, rows, pending, state }));
+  throw error;
 } finally {
   ws?.close();
   app.kill();
@@ -118,9 +130,10 @@ if (!playing) {
 }
 const timings = rows.map(r => r.ms).sort((a, b) => a - b);
 const mid = Math.floor(rows.length / 2);
-const summary = { mode, count: rows.length, medianMs: (timings[mid] + timings[rows.length - 1 - mid]) / 2,
+const summary = { source, mode, count: rows.length, medianMs: (timings[mid] + timings[rows.length - 1 - mid]) / 2,
   p95Ms: timings[Math.ceil(.95 * rows.length) - 1],
-  wrongTime: rows.filter(r => !Number.isFinite(r.time) || Math.floor(r.time * 30 + 1e-6) !== r.frame).length,
+  wrongTime: rows.filter(r => !Number.isFinite(r.time) || (clip ?
+    Math.abs(r.time - r.pts) >= .0005 : Math.floor(r.time * 30 + 1e-6) !== r.frame)).length,
   wrongPixels: playing && !canvas ? null : rows.filter(r => r.pixels !== r.frame).length };
 writeFileSync(out + '/report.json', JSON.stringify({ summary, rows }, null, 2));
 console.log(summary);
