@@ -129,7 +129,10 @@ before(async () => {
             const other = /^\/api\/detail\/(\d+)(\/more)?$/.exec(url.pathname);
             if (other && Number(other[1]) > 2 && Number(other[1]) < 200) {
               const rail = url.searchParams.get('rail') ?? '';
-              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item: films[Number(other[1])], changes: hostChanges });
+              // film 4 has a summary to read
+              const id = Number(other[1]);
+              const about = { ...detail.detail, overview: id === 4 ? 'A summary read whole.' : null };
+              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item: films[id], detail: about, changes: hostChanges });
             }
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
@@ -268,6 +271,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
     await sleep(700);
     assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
+    await page.close();
+  });
+
+  it('reads a summary whole until back, with no button of its own', async () => {
+    const page = await open('detail&title=4');
+    await page.until(`!!document.querySelector('.overview')`);
+    await page.run(`document.querySelector('.overview').click()`);
+    assert.ok(await page.run(`document.querySelector('.reader').open`));
+    assert.equal(await page.run(`document.querySelector('.reader button')`), null, 'select has nothing to press');
+    await page.press('Escape');
+    assert.equal(await page.run(`document.querySelector('.reader').open`), false, 'back closes it');
     await page.close();
   });
 

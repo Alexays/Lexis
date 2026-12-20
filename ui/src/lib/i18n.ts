@@ -32,7 +32,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 
     'common.retry': 'Try Again',
     'common.cancel': 'Cancel',
-    'common.close': 'Close',
     'common.loading': 'Loading',
     'common.series': 'Series',
     'common.empty': 'Nothing here yet.',

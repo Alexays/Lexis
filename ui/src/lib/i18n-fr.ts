@@ -26,7 +26,6 @@ export default {
 
   'common.retry': 'Réessayer',
   'common.cancel': 'Annuler',
-  'common.close': 'Fermer',
   'common.loading': 'Chargement',
   'common.series': 'Séries',
   'common.empty': "Rien ici pour l'instant.",

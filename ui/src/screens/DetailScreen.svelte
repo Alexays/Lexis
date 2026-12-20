@@ -358,10 +358,11 @@
       {#if data.detail.overview}
         <!-- three lines and a press for the rest -->
         <button type="button" class="overview" onclick={() => reader?.showModal()}>{data.detail.overview}</button>
-        <dialog class="reader" bind:this={reader} aria-label={data.item.name}>
+        <!-- read whole as tvOS's reader: back closes it, select has nothing to press; a click closes it too -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <dialog class="reader" bind:this={reader} aria-label={data.item.name} onclick={() => reader?.close()}>
           <h2 class="t-title">{data.item.name}</h2>
           <p>{data.detail.overview}</p>
-          <button type="button" class="btn" onclick={() => reader?.close()}>{translate(lang, 'common.close')}</button>
         </dialog>
       {/if}
 
