@@ -304,7 +304,10 @@ async function open(screen: string) {
   const run = async <T>(expression: string): Promise<T> =>
     (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.result?.value as T;
   const until = async (expression: string) => {
-    for (let i = 0; i < 100 && !(await run<boolean>(expression)); i++) await sleep(50);
+    for (let i = 0; !(await run<boolean>(expression)); i++) {
+      if (i === 100) throw new Error(`never true: ${expression}`);
+      await sleep(50);
+    }
   };
   const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77, ' ': 32, i: 73, Tab: 9 };
   const press = async (key: string) => {
@@ -741,7 +744,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.activeElement.click()`);
     await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
     await page.press('Escape');
-    await page.until(`${shown} === 1 && !!document.activeElement?.dataset.focusKey`);
+    // the bar and the tab level are what is left shown
+    await page.until(`${shown} === 2 && !!document.activeElement?.dataset.focusKey`);
     assert.equal(await page.run(focusKey), 'library:movie-100');
     assert.equal(await page.run(`window.scrollY`), y);
     assert.equal(new Set(asks.map((a) => a.offset)).size, asks.length, 'the grid was kept, no page read again');
