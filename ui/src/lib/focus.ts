@@ -120,12 +120,20 @@ export function moveSpatialFocus(
   const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
   const candidates: SpatialCandidate<HTMLElement>[] = [];
 
+  // a section is also hit by its whole box, as a tvOS focus section is: down from any tab of the bar
+  // enters the row of pills under it, however far its pills stand from that tab
+  const sections = new Set<Element>();
   for (let i = 0; i < all.length; i++) {
     const item = all[i];
     if (item === active) continue;
     const rect = item.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     candidates.push({ item, rect });
+    const section = item.closest('[data-focus-section]');
+    if (section && !sections.has(section) && !(active && section.contains(active))) {
+      sections.add(section);
+      candidates.push({ item, rect: section.getBoundingClientRect() });
+    }
   }
   if (candidates.length === 0) return false;
 
@@ -195,17 +203,13 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
 
     switch (e.key) {
+      // the remote moves the focus and nothing else: a move with nowhere to go leaves the page where it is
       case 'ArrowLeft':
-        if (moveSpatialFocus('left')) e.preventDefault();
-        break;
       case 'ArrowRight':
-        if (moveSpatialFocus('right')) e.preventDefault();
-        break;
       case 'ArrowUp':
-        if (moveSpatialFocus('up')) e.preventDefault();
-        break;
       case 'ArrowDown':
-        if (moveSpatialFocus('down')) e.preventDefault();
+        e.preventDefault();
+        moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction);
         break;
       case 'Enter':
         // with nothing focused, select only lands focus, as an arrow does

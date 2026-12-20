@@ -547,6 +547,27 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('enters a row of pills across its whole width, from any tab above it', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:show-0"], [data-focus-key="library:movie-0"]')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).focus()`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement.closest('.pills') !== null`), 'down from the tab lands in the pills');
+    await page.close();
+  });
+
+  it('never scrolls the page on an arrow that has nowhere to go', async () => {
+    const page = await open('bar');
+    await page.until(`!!document.querySelector('.tab')`);
+    await page.run(`document.body.style.minHeight = '5000px'; window.scrollTo(0, 400); document.querySelector('.tab').focus({ preventScroll: true })`);
+    await page.press('ArrowUp');
+    await sleep(100);
+    assert.equal(await page.run(`window.scrollY`), 400);
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
