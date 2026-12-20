@@ -231,3 +231,9 @@ export function formatFileSize(bytes: number, lang: Lang): string {
     bytes / 1000 ** step,
   );
 }
+
+// A name one line of the display face cannot hold is set in the wrapped face, as tvOS's ViewThatFits.
+export function fitDisplay(title: HTMLElement) {
+  title.classList.remove('wrapped');
+  title.classList.toggle('wrapped', title.scrollWidth > title.clientWidth);
+}

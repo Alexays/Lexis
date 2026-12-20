@@ -8,7 +8,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
+  import { fitDisplay, formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
@@ -56,6 +56,10 @@
   // The reason the hero's room is open over: it follows the remote down the screen.
   let lane = $state(0);
   let room = $state<HTMLElement>();
+  let titleEl = $state<HTMLElement>();
+  $effect(() => {
+    if (titleEl && heroItem) fitDisplay(titleEl);
+  });
 
   async function loadHome() {
     loading = true;
@@ -322,7 +326,7 @@
     {#snippet hero(n: number)}
       {#if heroItem && n === lane}
         <section class="hero" bind:this={room}>
-          <h1 class="t-display hero-title" class:wrapped={heroItem.name.length > 18}>{heroItem.name}</h1>
+          <h1 class="t-display hero-title" bind:this={titleEl}>{heroItem.name}</h1>
           <p class="hero-meta t-tabular">{heroMeta}</p>
           <p class="hero-overview">{shown?.detail.overview ?? ''}</p>
           <div class="hero-band">
@@ -456,15 +460,15 @@
 
   .hero-title {
     margin: 0;
+    max-width: 1120px;
     height: 180px;
     display: flex;
     align-items: flex-end;
     white-space: nowrap;
   }
 
-  .hero-title.wrapped {
+  .hero-title:global(.wrapped) {
     font-size: 72px;
-    max-width: 1120px;
     white-space: normal;
   }
 

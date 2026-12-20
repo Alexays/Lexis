@@ -132,7 +132,10 @@ before(async () => {
               // film 4 has a summary to read
               const id = Number(other[1]);
               const about = { ...detail.detail, overview: id === 4 ? 'A summary read whole.' : null };
-              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item: films[id], detail: about, changes: hostChanges });
+              // films 150 and 151 have long names, the first one still on one line of the display face
+              const name = new Map([[150, 'A House of Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
+              const item = name ? { ...films[id], name } : films[id];
+              return void json(res, other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, changes: hostChanges });
             }
             if (url.pathname === '/api/sources') {
               res.setHeader('content-type', 'application/json');
@@ -272,6 +275,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(700);
     assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
     await page.close();
+  });
+
+  it('sets a long title smaller only when one line of the display face cannot hold it', async () => {
+    const sizes: number[] = [];
+    for (const id of [150, 151]) {
+      const page = await open(`detail&title=${id}`);
+      await page.until(`document.querySelector('.title')?.textContent.includes('Hours')`);
+      sizes.push(await page.run<number>(`parseFloat(getComputedStyle(document.querySelector('.title')).fontSize)`));
+      await page.close();
+    }
+    assert.deepEqual(sizes, [108, 72]);
   });
 
   it('reads a summary whole until back, with no button of its own', async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { fitDisplay, formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
@@ -96,6 +96,10 @@
   }
 
   let screenEl = $state<HTMLElement>();
+  let titleEl = $state<HTMLElement>();
+  $effect(() => {
+    if (titleEl && data) fitDisplay(titleEl);
+  });
   $effect(() => {
     if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
@@ -338,7 +342,7 @@
 
 <div class="detail-screen" bind:this={screenEl}>
   <div class="column">
-    <h1 class="t-display title" class:wrapped={(data?.item.name.length ?? 0) > 18}>{data?.item.name ?? ''}</h1>
+    <h1 class="t-display title" bind:this={titleEl}>{data?.item.name ?? ''}</h1>
     {#if loading}
       <div class="placeholder" aria-label={translate(lang, 'common.loading')}>
         <span style:width="520px"></span><span style:width="880px"></span><span style:width="640px"></span>
@@ -605,7 +609,7 @@
     white-space: nowrap;
   }
 
-  .title.wrapped {
+  .title:global(.wrapped) {
     font-size: 72px;
     white-space: normal;
   }
