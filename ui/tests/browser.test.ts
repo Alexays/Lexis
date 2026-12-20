@@ -303,6 +303,41 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('draws the chapter cards in view their first frame, keeps a bounded few and frees them on close', async () => {
+    const page = await open('player&chapters');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    const frames = `document.querySelectorAll('.chapter img').length`;
+    assert.equal(await page.run(frames), 0, 'nothing is decoded before the list opens');
+    await page.press('ArrowDown');
+    await page.press('ArrowRight');
+    await page.until(`[0, 1, 2, 3].every((i) => document.querySelector('[data-chapter="' + i + '"] img')?.complete)`);
+    const colors = await page.run<number[][]>(`(() => {
+      const c = document.createElement('canvas').getContext('2d');
+      return [0, 1, 2, 3].map((i) => {
+        const img = document.querySelector('[data-chapter="' + i + '"] img');
+        c.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1);
+        return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => Math.round(v / 255));
+      });
+    })()`);
+    assert.deepEqual(colors, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], 'each card shows its own start');
+    assert.equal(await page.run(`document.querySelector('[data-chapter="40"] img')`), null, 'a card out of view is not decoded');
+    await page.press('ArrowDown');
+    // each card waits for its frame on the way, so far more than the kept few are decoded
+    for (let i = 0; i < 60; i++) {
+      await page.press('ArrowRight');
+      await page.until(`!!document.activeElement.querySelector('img')`);
+    }
+    assert.ok(await page.run(`!!document.querySelector('[data-chapter="59"] img')`), 'the last card gets its frame');
+    const kept = await page.run<number>(frames);
+    assert.ok(kept > 4 && kept <= 24, `frames out of view are dropped past a few (${kept})`);
+    const freed = await page.run<string>(`document.querySelector('[data-chapter="59"] img').src`);
+    await page.press('ArrowUp');
+    await page.press('ArrowUp');
+    await page.until(`!document.querySelector('.chapters')`);
+    assert.equal(await page.run(`fetch('${freed}').then(() => 'kept', () => 'freed')`), 'freed', 'closing the list frees the frames');
+    await page.close();
+  });
+
   it('shows the settings pane under the focus and closes a depth on back', async () => {
     const page = await open('settings');
     await page.until(`!!document.querySelector('.source')`);

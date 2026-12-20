@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeLabel, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -129,6 +130,8 @@
   let mediaSrc = $derived(api.mediaUrl(session));
   let sidecarSubtitles = $derived(session.subtitles ?? []);
   let chapters = $derived(session.chapters ?? []);
+  let chapterFrameUrls = $state<(string | null)[]>([]);
+  let chaptersEl = $state<HTMLElement>();
   let badges = $derived(mediaBadges(session.media).slice(0, 2));
   let tabs = $derived<Tab[]>(chapters.length > 0 ? ['info', 'chapters', 'picture', 'stats'] : ['info', 'picture', 'stats']);
   let tabOpen = $derived(layer !== 'none' && layer !== 'audio' && layer !== 'subtitles');
@@ -708,6 +711,13 @@
       .catch(() => {});
   });
 
+  // chapter frames are decoded only while the list is open
+  $effect(() => {
+    if (!chaptersEl) return;
+    const starts = chapters.map((ch) => ch.start_ms / 1000);
+    return chapterFrames(chaptersEl, mediaSrc, starts, (idx, url) => (chapterFrameUrls[idx] = url));
+  });
+
   // the remote starts on the bar
   $effect(() => barEl?.focus());
 
@@ -1174,14 +1184,20 @@
             </button>
           </div>
         {:else if layer === 'chapters'}
-          <div class="chapters" data-focus-section>
+          <div
+            class="chapters"
+            data-focus-section
+            bind:this={chaptersEl}
+          >
             {#each chapters as ch, idx (idx)}
               <button
                 type="button"
                 class="chapter"
+                data-chapter={idx}
                 aria-current={idx === currentChapterIndex || undefined}
                 onclick={() => seekTo(ch.start_ms / 1000)}
               >
+                {#if chapterFrameUrls[idx]}<img src={chapterFrameUrls[idx]} alt="" />{/if}
                 {#if idx === currentChapterIndex}<span class="now">{translate(lang, 'player.chapterNow')}</span>{/if}
                 <span>{ch.title}</span>
                 <span class="t-tabular">{formatTimecode(ch.start_ms / 1000)}</span>
@@ -1643,6 +1659,9 @@
   }
 
   .chapter {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     flex: none;
     width: 320px;
     height: 228px;
@@ -1657,6 +1676,23 @@
     text-align: left;
     color: var(--white);
     transition: transform var(--dur-focus) ease-out;
+  }
+
+  .chapter img {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .chapter::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(transparent 50%, rgb(11 11 15 / 0.7));
   }
 
   .chapter .now {

@@ -46,6 +46,11 @@ if (screen === 'app') {
     skip_marks: [],
     next_episode: null,
     media: null,
+    // a red, green, blue then white second, and many short chapters in the last one
+    ...(new URLSearchParams(location.search).has('chapters') && {
+      url: '/tests/browser/chapters.webm',
+      chapters: Array.from({ length: 60 }, (_, i) => ({ title: `Part ${i}`, start_ms: i < 4 ? i * 1000 : 3000 + (i - 3) * 10 })),
+    }),
   };
   mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onClose: () => {} } });
 }
