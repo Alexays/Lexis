@@ -74,7 +74,7 @@
     onfocus={handleFocus}
     onmouseenter={handleFocus}
   >
-    <div class="frame" class:landscape>
+    <div class="frame highlight" class:landscape>
       <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
       <div class="fallback" aria-hidden="true">
         <span class="monogram">{initials}</span>
@@ -137,7 +137,7 @@
     outline: none;
   }
 
-  /* No ring: the lift and the deeper shadow are the focus, as the system highlight is. */
+  /* No ring: the lift, the deeper shadow and the highlight (theme.css) are the focus, as on tvOS. */
   .frame {
     position: relative;
     width: 100%;

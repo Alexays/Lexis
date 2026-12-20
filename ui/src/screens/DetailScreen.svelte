@@ -481,7 +481,7 @@
                 data-up-next={ep.file_id === upNext?.file_id ? '' : undefined}
                 onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
               >
-                <span class="still">
+                <span class="still highlight">
                   <span class="plate">{ep.episode ?? ''}</span>
                   <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
                   {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}

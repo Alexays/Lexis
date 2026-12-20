@@ -666,6 +666,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('lights the focused card from above with a rim, and only that card', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:movie-1"]')`);
+    await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
+    await page.press('ArrowRight');
+    const light = (key: string) =>
+      `(() => { const s = getComputedStyle(document.querySelector('[data-focus-key="${key}"] .frame'), '::after');
+        return s.content !== 'none' && s.boxShadow.includes('inset') && s.backgroundImage.includes('gradient'); })()`;
+    assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'library:movie-1');
+    assert.ok(await page.run(light('library:movie-1')), 'the focused card is lit');
+    assert.equal(await page.run(light('library:movie-0')), false, 'the one left is not');
+    await page.close();
+  });
+
   it('lands a select with nothing focused on the open tab, as the remote does', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
