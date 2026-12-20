@@ -169,11 +169,12 @@
 
   <!-- inert under a film: the page it was started from survives, and nothing under it answers the remote -->
   <main class="stage" inert={playSession !== null}>
+    <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
+    <div hidden={stack.length > 1}>
+      <TopNav {lang} {activeTab} onSelectTab={selectTab} />
+    </div>
     {#each stack as { id, route }, i (id)}
       <div hidden={i !== stack.length - 1}>
-        {#if i === 0}
-          <TopNav {lang} {activeTab} onSelectTab={selectTab} />
-        {/if}
         {#if route.name === 'home'}
           <HomeScreen
             {lang}

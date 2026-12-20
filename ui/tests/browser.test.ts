@@ -563,6 +563,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('keeps the remote on the tab it selects', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).focus()`);
+    await page.run(`document.activeElement.click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:show-0"], [data-focus-key="library:movie-0"]')`);
+    assert.equal(await page.run(`document.activeElement.closest('.bar') && document.activeElement.textContent.trim()`), 'Series');
+    await page.close();
+  });
+
   it('never scrolls the page on an arrow that has nowhere to go', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.tab')`);
