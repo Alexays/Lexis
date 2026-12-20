@@ -1,15 +1,10 @@
 //! Pure-Rust native macOS Stitch window host (`stitch-sdk`).
 //!
-//! Launches a resizable dark window (`1280x720`), initializes `EngineHandle`
-//! (honoring `--jitless` / `STITCH_ENGINE_JITLESS`) and `ProfileHandle`, binds
-//! the loopback `MediaRegistry` so `POST /api/play` registers opaque Stitch
-//! `AppSource` streams directly on the active profile, mounts the `ViewHandle`
-//! navigated to the authenticated loopback UI, and drives the native AppKit run
-//! loop until close.
+//! The standard window gets its UI and API from its own Stitch profile.
+//! An explicit development server uses the same media registry.
 
-use crate::media_bridge::MediaRegistry;
-use crate::server::SettingsRequest;
-use crate::store::FileHostStore;
+use crate::api::AppContext;
+use crate::server::{LoopbackServer, app_handler};
 use lexis_core::api::HostStore;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -27,15 +22,12 @@ use stitch_sdk::{
 const WINDOWED_KEY: &str = "lexis.windowed";
 
 pub struct StitchLaunchConfig {
-    pub launch_url: String,
-    pub origin: String,
+    pub ctx: Arc<AppContext>,
+    pub server: Option<LoopbackServer>,
+    pub ui_dir: Option<PathBuf>,
     pub profile_dir: PathBuf,
     pub stitch_bin_dir: Option<PathBuf>,
-    pub jitless: bool,
     pub devtools: bool,
-    pub media: Arc<MediaRegistry>,
-    pub store: Arc<FileHostStore>,
-    pub settings: SettingsRequest,
 }
 
 /// The four Stitch sandboxed programs: the helper is this executable (see `main`).
@@ -70,29 +62,18 @@ pub fn locate_helpers(explicit_dir: Option<&Path>) -> Result<HelperBinaries, Str
     })
 }
 
-/// Returns whether JITless V8 mode is requested via CLI flag or `STITCH_ENGINE_JITLESS`.
-pub fn is_jitless_enabled(cli_jitless: bool) -> bool {
-    if cli_jitless {
-        return true;
-    }
-    matches!(
-        std::env::var("STITCH_ENGINE_JITLESS").as_deref(),
-        Ok("1" | "true" | "TRUE" | "yes")
-    )
-}
-
 /// Runs the native Stitch macOS window on the main thread until the user quits
 /// or closes the window.
 pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     let helpers = locate_helpers(cfg.stitch_bin_dir.as_deref())?;
-    let jitless = is_jitless_enabled(cfg.jitless);
+    let jitless = cfg.ctx.jitless;
 
     let app = Rc::new(
         WindowApp::new(ActivationPolicy::Regular)
             .map_err(|e| format!("failed to initialize macOS WindowApp: {e}"))?,
     );
 
-    let fullscreen = cfg.store.get(WINDOWED_KEY.to_string()).is_none();
+    let fullscreen = cfg.ctx.store.get(WINDOWED_KEY.to_string()).is_none();
     let window = Rc::new(
         Window::new(&WindowConfig {
             title: "Lexis".to_string(),
@@ -134,10 +115,22 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     )
     .map_err(|e| format!("failed to create Stitch profile: {e}"))?;
 
-    // Allow audible autoplay for Lexis's own loopback UI so pressing Play or
-    // auto-advancing to the next episode starts playback immediately after `/api/play`.
+    let (origin, launch_url, settings) = if let Some(server) = &cfg.server {
+        (
+            server.origin.clone(),
+            server.launch_url(),
+            Some(server.settings.clone()),
+        )
+    } else {
+        let origin = profile
+            .handle()
+            .serve_app(app_handler(cfg.ctx.clone(), cfg.ui_dir))
+            .map_err(|e| format!("failed to serve Lexis on the Stitch profile: {e}"))?;
+        let url = format!("{origin}/");
+        (origin, url, None)
+    };
     let _ = profile.handle().apply_site_policies([SitePolicyUpdate {
-        site: "127.0.0.1",
+        site: origin.strip_prefix("https://").unwrap_or("127.0.0.1"),
         policy: SitePolicy {
             autoplay: PolicyToggle::On,
             color_scheme: ColorScheme::Dark,
@@ -146,8 +139,9 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     }]);
 
     // Wire `POST /api/play` -> `stitch_profile_add_media_source` on this live profile.
-    cfg.media
-        .attach_stitch_profile(profile.handle().raw(), cfg.origin.clone());
+    cfg.ctx
+        .media
+        .attach_stitch_profile(profile.handle().raw(), origin.clone());
 
     let (cw, ch) = window.content_size();
     let initial_state = ViewState {
@@ -156,7 +150,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     };
     let (view, _) = ViewHandle::create_owned(&ViewConfig::new(
         profile.handle(),
-        &cfg.launch_url,
+        &launch_url,
         initial_state,
     ))
     .map_err(|e| format!("failed to create Stitch view: {e}"))?;
@@ -192,7 +186,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     let win_weak = Rc::downgrade(&window);
     let app_weak = Rc::downgrade(&app);
     let view_handle = view.handle();
-    let store = Arc::clone(&cfg.store);
+    let store = Arc::clone(&cfg.ctx.store);
     window.on_event(move |ev| match ev {
         WindowEvent::Resize { width, height } => {
             if let Some(w) = win_weak.upgrade() {
@@ -214,12 +208,10 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
         WindowEvent::Focus(_) => {}
     });
 
-    // Settings opens the page's own, at #settings: a move within the page once it has its
-    // document, else the launch's redirect carries it.
-    let settings_url = format!("{}/#settings", cfg.origin);
-    let settings = cfg.settings.clone();
+    // Only the development server has a pending cookie exchange to preserve.
+    let settings_url = format!("{origin}/#settings");
     app.on_settings(move || {
-        if settings.ask() {
+        if settings.as_ref().is_none_or(|request| request.ask()) {
             let _ = view_handle.navigate(Navigate::Load {
                 url: &settings_url,
                 replace: false,
@@ -241,7 +233,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     app.run();
 
     // Clean teardown order: detach media streams, drop view, profile, engine, window.
-    cfg.media.detach_stitch_profile();
+    cfg.ctx.media.detach_stitch_profile();
     let _ = window.unmount(child);
     drop(view);
     drop(profile);

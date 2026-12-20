@@ -111,14 +111,15 @@ if (firstCard === null) fail('no card on the home screen in 30 s');
 // null when the launch's document came before DevTools did (a fast warm launch)
 const viewports = await evaluate('globalThis.__viewports ?? null');
 if (new Set(viewports ?? []).size > 1) fail(`the launch laid the page out at ${viewports.join(', ')}`);
-const origin = await evaluate(
-  "[location.href, performance.getEntriesByType('navigation')[0]?.name ?? ''].some(url => url.includes('token')) ? null : location.origin",
-);
-if (!origin) fail('the launch did not return a token-free origin');
-// the session is the page's cookie: the API answers the page, and nobody without it
-const own = await evaluate("fetch('/api/bootstrap').then((r) => r.status)");
-const stranger = (await fetch(`${origin}/api/bootstrap`)).status;
-if (own !== 200 || stranger !== 401) fail(`the API answered the page ${own} and a request without its cookie ${stranger}`);
+const privatePage = await evaluate(String.raw`
+  /^https:\/\/[0-9a-f]{32}\.stitch\.invalid$/.test(location.origin) &&
+  location.href === location.origin + '/' &&
+  [performance.getEntriesByType('navigation')[0]?.name ?? '', ...performance.getEntriesByType('resource').map(e => e.name)]
+    .every(url => !url.includes('token'))`);
+if (!privatePage) fail('the launch did not use a private, token-free Stitch origin');
+const status = (path) => evaluate(`fetch(${JSON.stringify(path)}, { credentials: 'omit' }).then(r => r.status)`);
+if ((await status('/api/bootstrap')) !== 200) fail('the app API required a cookie');
+if ((await status('/?api=https://example.invalid')) !== 403) fail('the document accepted an external API override');
 
 const settingsOpen = async () => {
   for (let i = 0; i < 500; i++) {

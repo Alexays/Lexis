@@ -231,6 +231,13 @@ struct RegistryState {
     stitch: Option<(u64, String)>,
 }
 
+impl RegistryState {
+    fn session(&self, id: &str) -> Option<Arc<MediaSession>> {
+        let session = &self.active.as_ref()?.session;
+        (session.session_id() == id).then(|| session.clone())
+    }
+}
+
 /// Owns at most one active playback session at a time, binding it to the
 /// live Stitch `ProfileHandle` when running inside the native Stitch host.
 #[derive(Default)]
@@ -246,7 +253,7 @@ impl MediaRegistry {
         Self::default()
     }
 
-    /// Binds this registry to a live Stitch profile and UI origin (`http://127.0.0.1:<port>`).
+    /// Binds this registry to a live Stitch profile and the exact origin of its UI.
     pub fn attach_stitch_profile(&self, profile_raw: u64, origin: String) {
         let mut state = self.state.lock();
         state.stitch = Some((profile_raw, origin));
@@ -346,12 +353,15 @@ impl MediaRegistry {
 
     /// Returns the active session if its opaque `session_id` matches.
     pub fn get_session(&self, session_id: &str) -> Option<Arc<MediaSession>> {
+        self.state.lock().session(session_id)
+    }
+
+    pub(crate) fn headless_session(&self, session_id: &str) -> Option<Arc<MediaSession>> {
         let state = self.state.lock();
-        state
-            .active
-            .as_ref()
-            .filter(|a| a.session.session_id() == session_id)
-            .map(|a| Arc::clone(&a.session))
+        if state.stitch.is_some() {
+            return None;
+        }
+        state.session(session_id)
     }
 
     pub fn has_active(&self) -> bool {

@@ -431,6 +431,39 @@ connection readers waiting for another request and eight idle API
 workers. These are induced bursts. They do not explain a separate stall after a
 successful play response or establish a startup speedup.
 
+#### Private Stitch origin
+
+Repeat the four-read burst above on the M4 Pro with a single debug build
+of the native origin prototype (Lexis base `cce365e7`, Stitch base
+`9b3db6aac2`). Alternate the order of ten fresh launch pairs, with
+`--port 0` for HTTP and no port option for native dispatch. Use the same
+instrumented UI, cached model and muted 3840x2160 HEVC PQ remux with
+DTS-HD MA. Require all four reads, both POSTs returning 200, and a
+playing video with readyState >= 3 and currentTime > 0.1 s. Sample up
+to 40 times at 50 ms intervals. One-minute load was 110.98 to 118.59.
+
+| Transport | Successful launches | Median click to playing, 9 complete pairs | TCP listeners without debugging |
+| --- | ---: | ---: | ---: |
+| HTTP | 9/10 | 169.3 ms | 1 |
+| Native | 10/10 | 133.1 ms | 0 |
+
+Pair 7 had four reads and neither POST response over HTTP. Its native
+launch took 591 ms, bringing the median over all ten native launches
+to 135.1 ms. The small sample under heavy build load cannot establish
+a speedup. Count listeners separately with lsof across all four app
+processes without DevTools. This measures transport and player startup,
+not frame drops or audio sync.
+
+Run `seek.mjs` with the same muted clip, the uninstrumented muted UI
+and the native debug host. In three fresh `steady 2` runs (one-minute
+load 29.24 to 43.05), each first fresh snapshot at media time
+1.995 to 2.010 s already reported one dropped frame. The next two
+five-second waits added 276, 280 and 277 frames respectively, with
+zero further drops and zero corrupt frames. All three runs failed
+the zero-drop requirement. A separate `muted 100` run hit all 100
+target timestamps, median 72.25 ms and p95 98.7 ms. This checks the
+video callback timestamp without comparing displayed pixels.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis

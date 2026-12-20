@@ -6,7 +6,8 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 
 - **`core/` (`lexis-core`)**: Unchanged Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
-  - Authenticated loopback HTTP/1.1 API (`127.0.0.1:<port>`) with strict `Host`/`Origin` validation and a per-launch 128-bit session token (`Authorization: Bearer <token>`).
+  - The native window loads its assets and API from a private HTTPS origin on the Stitch profile. It needs no HTTP listener, session token, launch redirect or login cookie.
+  - `--headless-api`, `--dev-origin` or an explicit `--port` selects the development server on `127.0.0.1`. It validates `Host` and `Origin` and requires a per-launch 128-bit session token for API access.
   - Static SPA hosting for `ui/dist` (automatically picked up when present, or passed via `--ui-dir`).
   - Zero-leak playback bridge (`StitchMediaSource`): `POST /api/play` opens `LexisStream` inside Rust, registers an opaque `stitch-source:` AppSource on the live Stitch `ProfileHandle`, discovers sibling `.srt`/`.vtt`/`.ass`/`.ssa` sidecar subtitles inside the local media root (bounded to 4 MiB, converted on the fly to WebVTT at `GET /api/subtitles/:session_id/:idx`), reads MKV (SeekHead + Chapters) and MP4 (`chpl`) chapters with a few bounded reads, and pauses background scans/artwork passes until `POST /api/stop`.
 - **`ui/` (`lexis-ui`)**: Minimal Svelte 5 + TypeScript + Vite frontend with semantic CSS tokens mirroring `tv/Sources/App/Theme.swift`, full EN/FR catalog matching `tv/Sources/App/Catalog.swift`, 10-foot spatial keyboard navigation, and zero idle timers.

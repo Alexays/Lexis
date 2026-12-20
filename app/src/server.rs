@@ -1,6 +1,4 @@
-//! Authenticated local loopback HTTP/1.1 server (`127.0.0.1:<port>`) with
-//! strict Host/Origin validation, 128-bit session token authentication, bounded
-//! worker threads (zero idle polling), and static SPA UI hosting.
+//! UI assets and API for the private Stitch origin and authenticated development server.
 
 use crate::api::{self, ApiResponse, AppContext};
 use crate::store::{constant_time_eq, random_token_128};
@@ -15,7 +13,6 @@ use std::thread::JoinHandle;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const WORKER_THREADS: usize = 8;
-const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 const DOCUMENT_PENDING: u8 = 0;
 const SETTINGS_ASKED: u8 = 1;
@@ -213,6 +210,75 @@ fn has_valid_token(req: &Request, query: &HashMap<String, String>, expected: &st
     })
 }
 
+fn route(url: &str) -> (&str, HashMap<String, String>) {
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    (path, api::parse_query(query))
+}
+
+fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
+}
+
+// Stitch authenticates the requesting document against the registered profile
+// before handing a request to a worker. No URL parameter can grant that access.
+#[cfg(feature = "stitch")]
+pub(crate) fn app_handler(
+    ctx: Arc<AppContext>,
+    ui_dir: Option<PathBuf>,
+) -> impl Fn(stitch_sdk::AppRequest) -> stitch_sdk::AppResponse {
+    let root = ui_dir.and_then(|p| fs::canonicalize(p).ok());
+    move |request| {
+        let (path, query) = route(&request.path);
+        let mut response = if !path.starts_with('/')
+            || path.starts_with("//")
+            || path.contains('\\')
+            || query.contains_key("token")
+            || query.contains_key("api")
+        {
+            ApiResponse::err(403, "forbidden", "invalid app request")
+        } else if is_api(path) {
+            api::dispatch(
+                &ctx,
+                &request.method,
+                path,
+                &query,
+                &request.body,
+                request.range.as_deref(),
+                request.if_none_match.as_deref(),
+            )
+        } else {
+            serve_static(root.as_deref(), path, &request.method)
+        };
+        if response.content_type.starts_with("text/html") {
+            // Chapter previews use blob URLs, progress bars use inline styles,
+            // and sidecar tracks come from the API beside the opaque video.
+            response.headers.extend([
+                ("Content-Security-Policy", concat!(
+                    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
+                    "connect-src 'self'; img-src 'self' blob:; media-src 'self' stitch-source:; ",
+                    "font-src 'self'; worker-src 'none'; base-uri 'none'; ",
+                    "form-action 'none'; frame-ancestors 'none'",
+                ).into()),
+                ("Referrer-Policy", "no-referrer".into()),
+            ]);
+        }
+        stitch_sdk::AppResponse {
+            status: response.status,
+            content_type: response.content_type.into(),
+            headers: response
+                .headers
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+            body: if request.method == "HEAD" {
+                Vec::new()
+            } else {
+                response.body
+            },
+        }
+    }
+}
+
 fn handle_request(st: &SharedState, mut req: Request) {
     // 1. Strict Host validation against DNS rebinding.
     match header_value(&req, "Host") {
@@ -253,79 +319,47 @@ fn handle_request(st: &SharedState, mut req: Request) {
         return;
     }
 
+    let response = loopback_response(st, &mut req);
+    respond(req, response, cors_origin.as_deref());
+}
+
+fn loopback_response(st: &SharedState, req: &mut Request) -> ApiResponse {
     let raw_url = req.url().to_string();
-    let (path, query_str) = match raw_url.split_once('?') {
-        Some((p, q)) => (p, q),
-        None => (raw_url.as_str(), ""),
-    };
-    let query = api::parse_query(query_str);
-
-    // 4. API routes require the 128-bit session token.
-    if path.starts_with("/api/") || path == "/api" {
-        if !has_valid_token(&req, &query, &st.token) {
-            respond(
-                req,
-                ApiResponse::err(401, "unauthorized", "missing or invalid session token"),
-                cors_origin.as_deref(),
-            );
-            return;
+    let (path, query) = route(&raw_url);
+    if is_api(path) {
+        if !has_valid_token(req, &query, &st.token) {
+            return ApiResponse::err(401, "unauthorized", "missing or invalid session token");
         }
-
-        let method = req.method().as_str().to_string();
-        let range = header_value(&req, "Range").map(str::to_string);
         let mut body = Vec::new();
         if matches!(
             *req.method(),
             Method::Post | Method::Put | Method::Patch | Method::Delete
-        ) {
-            let mut limited = req.as_reader().take((MAX_BODY_BYTES + 1) as u64);
-            if limited.read_to_end(&mut body).is_err() {
-                respond(
-                    req,
-                    ApiResponse::err(400, "body_read_error", "failed to read request body"),
-                    cors_origin.as_deref(),
-                );
-                return;
-            }
-            if body.len() > MAX_BODY_BYTES {
-                respond(
-                    req,
-                    ApiResponse::err(413, "body_too_large", "request body exceeds 1 MiB limit"),
-                    cors_origin.as_deref(),
-                );
-                return;
-            }
+        ) && req
+            .as_reader()
+            .take((api::MAX_BODY_BYTES + 1) as u64)
+            .read_to_end(&mut body)
+            .is_err()
+        {
+            return ApiResponse::err(400, "body_read_error", "failed to read request body");
         }
-
-        let if_none_match = header_value(&req, "If-None-Match");
-        let api_resp = api::dispatch(
+        return api::dispatch(
             &st.ctx,
-            &method,
+            req.method().as_str(),
             path,
             &query,
             &body,
-            range.as_deref(),
-            if_none_match,
+            header_value(req, "Range"),
+            header_value(req, "If-None-Match"),
         );
-        respond(req, api_resp, cors_origin.as_deref());
-        return;
-    }
-
-    // 5. Static UI asset hosting (with dark built-in fallback page if dist/ is absent).
-    if *req.method() != Method::Get && *req.method() != Method::Head {
-        respond(
-            req,
-            ApiResponse::err(405, "method_not_allowed", "only GET/HEAD allowed"),
-            cors_origin.as_deref(),
-        );
-        return;
     }
     // The launch URL's token becomes a cookie the page's own requests carry, so no
     // artwork or media URL in the page holds it and a reload stays signed in.
     let launch = query
         .get("token")
         .is_some_and(|t| constant_time_eq(t.as_bytes(), st.token.as_bytes()));
-    if launch || (path == "/" && *req.method() == Method::Get) {
+    if (launch && matches!(*req.method(), Method::Get | Method::Head))
+        || (path == "/" && *req.method() == Method::Get)
+    {
         // the page has its document once the request following the launch's redirect asks for
         // it: that one carries the cookie
         let asked = (st.settings.0).fetch_update(Ordering::AcqRel, Ordering::Acquire, |s| {
@@ -344,18 +378,15 @@ fn handle_request(st: &SharedState, mut req: Request) {
                     format!("lexis={}; Path=/; HttpOnly; SameSite=Strict", st.token),
                 ));
             }
-            let resp = ApiResponse {
+            return ApiResponse {
                 status: 303,
                 content_type: "text/plain; charset=utf-8",
                 headers,
                 body: Vec::new(),
             };
-            respond(req, resp, cors_origin.as_deref());
-            return;
         }
     }
-    let static_resp = serve_static(st.ui_dir.as_deref(), path);
-    respond(req, static_resp, cors_origin.as_deref());
+    serve_static(st.ui_dir.as_deref(), path, req.method().as_str())
 }
 
 fn respond(req: Request, api_resp: ApiResponse, cors_origin: Option<&str>) {
@@ -393,40 +424,31 @@ fn add_cors_headers<R: Read>(resp: &mut Response<R>, origin: &str) {
     }
 }
 
-fn serve_static(ui_dir: Option<&Path>, path: &str) -> ApiResponse {
+fn serve_static(ui_dir: Option<&Path>, path: &str, method: &str) -> ApiResponse {
+    if !matches!(method, "GET" | "HEAD") {
+        return ApiResponse::err(405, "method_not_allowed", "only GET/HEAD allowed");
+    }
     let Some(root) = ui_dir else {
         return fallback_status_page();
     };
 
     let rel = path.trim_start_matches('/');
     let rel = if rel.is_empty() { "index.html" } else { rel };
-    let candidate = root.join(rel);
-
-    if let Ok(resolved) = fs::canonicalize(&candidate)
-        && resolved.starts_with(root)
-        && resolved.is_file()
-        && let Ok(bytes) = fs::read(&resolved)
+    // A client route without an extension can also be the SPA document.
+    for name in [Some(rel), (!rel.contains('.')).then_some("index.html")]
+        .into_iter()
+        .flatten()
     {
-        return ApiResponse {
-            status: 200,
-            content_type: mime_for_path(&resolved),
-            headers: vec![("Cache-Control", cache_for_path(&resolved).to_string())],
-            body: bytes,
-        };
-    }
-
-    // SPA fallback for client routes without a file extension.
-    if !rel.contains('.') {
-        let index = root.join("index.html");
-        if let Ok(resolved) = fs::canonicalize(&index)
+        if let Ok(resolved) = fs::canonicalize(root.join(name))
             && resolved.starts_with(root)
-            && let Ok(bytes) = fs::read(&resolved)
+            && resolved.is_file()
+            && let Ok(body) = fs::read(&resolved)
         {
             return ApiResponse {
                 status: 200,
-                content_type: "text/html; charset=utf-8",
-                headers: vec![("Cache-Control", "no-cache".to_string())],
-                body: bytes,
+                content_type: mime_for_path(&resolved),
+                headers: vec![("Cache-Control", cache_for_path(&resolved).to_string())],
+                body,
             };
         }
     }
@@ -499,5 +521,116 @@ fn fallback_status_page() -> ApiResponse {
         content_type: "text/html; charset=utf-8",
         headers: vec![("Cache-Control", "no-store".to_string())],
         body: HTML.as_bytes().to_vec(),
+    }
+}
+
+#[cfg(all(test, feature = "stitch"))]
+mod tests {
+    use super::*;
+    use crate::{media_bridge::MediaRegistry, store::FileHostStore};
+    use lexis_core::api::LexisCore;
+    use stitch_sdk::AppRequest;
+
+    #[test]
+    fn native_ui_and_api_share_a_root_without_launch_credentials() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("ui");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("index.html"), "page").unwrap();
+        fs::write(root.join("app.js"), "script").unwrap();
+        fs::write(data.path().join("private.txt"), "outside").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(data.path().join("private.txt"), root.join("link.txt")).unwrap();
+        let store = Arc::new(FileHostStore::open(data.path()).unwrap());
+        let core = LexisCore::new(
+            data.path().join("cache").to_string_lossy().into_owned(),
+            store.clone(),
+        )
+        .unwrap();
+        let ctx = Arc::new(AppContext {
+            core,
+            store,
+            media: Arc::new(MediaRegistry::new()),
+            jitless: true,
+        });
+        let handle = app_handler(ctx.clone(), Some(root));
+        let send = |method: &str, path: &str, body: Vec<u8>| {
+            handle(AppRequest {
+                method: method.into(),
+                path: path.into(),
+                body,
+                range: None,
+                if_none_match: None,
+            })
+        };
+        let get = |path| send("GET", path, vec![]);
+        for path in ["/", "/index.html", "/library"] {
+            let page = get(path);
+            assert_eq!(page.status, 200);
+            assert_eq!(page.body, b"page");
+            let header = |name| {
+                page.headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.as_str())
+            };
+            assert_eq!(header("referrer-policy"), Some("no-referrer"));
+            assert_eq!(
+                header("x-content-type-options"),
+                None,
+                "Stitch supplies nosniff"
+            );
+            let policy = header("content-security-policy").unwrap();
+            for rule in [
+                "default-src 'none'",
+                "script-src 'self'",
+                "style-src 'self' 'unsafe-inline'",
+                "connect-src 'self'",
+                "img-src 'self' blob:",
+                "media-src 'self' stitch-source:",
+                "worker-src 'none'",
+                "base-uri 'none'",
+                "form-action 'none'",
+                "frame-ancestors 'none'",
+            ] {
+                assert!(policy.split(';').any(|s| s.trim() == rule), "{rule}");
+            }
+            assert!(page.headers.iter().all(|(k, _)| !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "set-cookie" | "location" | "access-control-allow-origin"
+            )));
+        }
+        assert_eq!(get("/app.js").body, b"script");
+        assert!(send("HEAD", "/app.js", vec![]).body.is_empty());
+        assert_eq!(send("POST", "/app.js", vec![]).status, 405);
+        for path in [
+            "/?%61pi=https://example.invalid",
+            "/library?token=bogus",
+            "//example.invalid/",
+            "https://example.invalid/api/bootstrap",
+        ] {
+            assert_eq!(get(path).status, 403, "{path}");
+        }
+        assert_eq!(get("/../private.txt").status, 404);
+        assert_eq!(get("/link.txt").status, 404);
+        assert_eq!(get("/api/bootstrap").status, 200);
+        let stream = lexis_core::ffi::LexisStream::from_reader(Box::new(std::io::Cursor::new(
+            b"movie".to_vec(),
+        )));
+        let opened = ctx.media.open(1, 1, stream, vec![]).unwrap();
+        ctx.media
+            .attach_stitch_profile(1, "https://app.stitch.invalid".into());
+        let id = opened.session_id;
+        assert_eq!(
+            send("GET", &format!("/api/play/{id}/stats"), vec![]).status,
+            200
+        );
+        assert_eq!(send("GET", &format!("/api/media/{id}"), vec![]).status, 404);
+        assert_eq!(get("/api/missing").status, 404);
+        assert_eq!(send("POST", "/api/play", b"{}".to_vec()).status, 400);
+        assert_eq!(
+            send("POST", "/api/play", vec![0; api::MAX_BODY_BYTES + 1]).status,
+            413
+        );
     }
 }

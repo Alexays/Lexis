@@ -15,7 +15,7 @@ struct CliArgs {
     media_dir: Option<PathBuf>,
     stitch_bin_dir: Option<PathBuf>,
     dev_origin: Option<String>,
-    port: u16,
+    port: Option<u16>,
     jitless: bool,
     headless_api: bool,
     devtools: bool,
@@ -56,9 +56,10 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "--port" => {
                 let v = args.next().ok_or("--port requires a port number")?;
-                cli.port = v
-                    .parse::<u16>()
-                    .map_err(|_| format!("invalid --port value: {v}"))?;
+                cli.port = Some(
+                    v.parse::<u16>()
+                        .map_err(|_| format!("invalid --port value: {v}"))?,
+                );
             }
             "--jitless" => cli.jitless = true,
             "--headless-api" => cli.headless_api = true,
@@ -72,7 +73,7 @@ fn parse_args() -> Result<CliArgs, String> {
                        --ui-dir <dir>          Built UI dist directory (default: ./ui/dist if present)\n\
                        --media-dir <dir>       Auto-register a local media folder on startup\n\
                        --stitch-bin-dir <dir>  Directory holding stitch-{{media,rtc,gpu}}\n\
-                       --port <port>           Loopback HTTP port (0 = ephemeral)\n\
+                       --port <port>           Use loopback HTTP on this port (0 = ephemeral)\n\
                        --dev-origin <origin>   Extra allowed CORS origin for UI dev server\n\
                        --jitless               Run Stitch V8 in interpreter-only mode\n\
                        --headless-api          Run loopback API only without opening a window\n\
@@ -136,7 +137,7 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run_main() -> Result<(), String> {
-    let cli = parse_args()?;
+    let mut cli = parse_args()?;
     std::fs::create_dir_all(&cli.data_dir)
         .map_err(|e| format!("failed to create data dir: {e}"))?;
 
@@ -158,24 +159,27 @@ fn run_main() -> Result<(), String> {
         core.scan_and_start_pass(false);
     }
 
-    let media = Arc::new(MediaRegistry::new());
     let ctx = Arc::new(AppContext {
-        core: Arc::clone(&core),
-        store: Arc::clone(&store),
-        media: Arc::clone(&media),
+        core,
+        store,
+        media: Arc::new(MediaRegistry::new()),
         jitless: cli.jitless,
     });
-
-    let server = LoopbackServer::start(
-        ctx,
-        ServerConfig {
-            port: cli.port,
-            ui_dir: cli.ui_dir,
-            dev_origin: cli.dev_origin,
-        },
-    )?;
+    let server = if cli.headless_api || cli.port.is_some() || cli.dev_origin.is_some() {
+        Some(LoopbackServer::start(
+            ctx.clone(),
+            ServerConfig {
+                port: cli.port.unwrap_or_default(),
+                ui_dir: cli.ui_dir.take(),
+                dev_origin: cli.dev_origin,
+            },
+        )?)
+    } else {
+        None
+    };
 
     if cli.headless_api {
+        let server = server.expect("headless API has a loopback server");
         println!(
             "{}",
             json!({
@@ -195,24 +199,18 @@ fn run_main() -> Result<(), String> {
 
     #[cfg(feature = "stitch")]
     {
-        let res = lexis_app::stitch_host::run(lexis_app::stitch_host::StitchLaunchConfig {
-            launch_url: server.launch_url(),
-            origin: server.origin.clone(),
+        lexis_app::stitch_host::run(lexis_app::stitch_host::StitchLaunchConfig {
+            ctx,
+            server,
+            ui_dir: cli.ui_dir,
             profile_dir: cli.data_dir.join("stitch-profile"),
             stitch_bin_dir: cli.stitch_bin_dir,
-            jitless: cli.jitless,
             devtools: cli.devtools,
-            media,
-            store,
-            settings: server.settings.clone(),
-        });
-        server.stop();
-        res
+        })
     }
 
     #[cfg(not(feature = "stitch"))]
     {
-        server.stop();
         Err(
             "built without `stitch` feature; pass --headless-api or rebuild with default features"
                 .to_string(),

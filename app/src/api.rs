@@ -90,6 +90,8 @@ impl ApiResponse {
     }
 }
 
+pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;
+
 /// Dispatches an authenticated `/api/*` request.
 pub fn dispatch(
     ctx: &Arc<AppContext>,
@@ -100,6 +102,9 @@ pub fn dispatch(
     range_header: Option<&str>,
     if_none_match: Option<&str>,
 ) -> ApiResponse {
+    if body.len() > MAX_BODY_BYTES {
+        return ApiResponse::err(413, "body_too_large", "request body exceeds 1 MiB limit");
+    }
     let segs: Vec<&str> = path
         .trim_start_matches('/')
         .split('/')
@@ -1650,7 +1655,7 @@ fn handle_media_range(
     session_id: &str,
     range_header: Option<&str>,
 ) -> ApiResponse {
-    let Some(session) = ctx.media.get_session(session_id) else {
+    let Some(session) = ctx.media.headless_session(session_id) else {
         return ApiResponse::err(404, "session_not_found", "playback session not active");
     };
     let total = session.size();
