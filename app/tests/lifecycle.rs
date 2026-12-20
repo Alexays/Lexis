@@ -260,7 +260,12 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
     assert_eq!(prefs["tonight_passes"], json!(5));
     // no pref the player does not read: a page decodes every track and has no upscaler or HDR choice
-    for key in ["upscaling", "neural_upscaling", "dolby_vision", "audio_route"] {
+    for key in [
+        "upscaling",
+        "neural_upscaling",
+        "dolby_vision",
+        "audio_route",
+    ] {
         assert!(prefs["prefs"].get(key).is_none(), "{key}");
     }
 
