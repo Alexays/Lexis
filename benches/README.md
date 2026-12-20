@@ -389,6 +389,48 @@ median first surface was 254.42 ms
 before renderer creation). Each setting still lost frames. No timing
 change was adopted.
 
+#### Requests that stall before video creation
+
+Use Lexis `a1813e7b`, Stitch `9b3db6aac2` and the debug profile on
+the M4 Pro. In a separate build of tiny_http 0.12.0, change only the
+pool growth condition from zero waiting threads to waiting threads
+less than or equal to queued tasks, under the queue lock. A reader
+woken for an earlier connection still counts as waiting until it
+reacquires that lock. This is a diagnostic build.
+
+First isolate the HTTP server. Keep two, three or four previously
+answered connections open, then release two POST clients together
+at a barrier. After 200 ms without the second request, close one
+older socket. Run three sets of 30 trials per starting count per
+build, reversing build order in the middle set. All 58 stalls cleared
+after closing one socket (median 200.5 µs from close to receipt).
+The candidate had zero stalls in 270 trials. With three held sockets
+the median for both requests was 205.37 ms including the intervention,
+then 0.595 ms.
+
+For each app test alternate launch order over ten pairs, with a fresh
+library and cached model. Instrument the muted UI to record click times,
+media events and HTTP status codes. Use a new process per arm.
+One-minute load ranged from 19.92 to 25.78.
+
+| Completion criterion | Stock | Diagnostic |
+| --- | ---: | ---: |
+| 30 rounds of six concurrent JSON POSTs with `{}` to `/api/play`, all 180 returning 400 | 2/10 | 10/10 |
+| Four concurrent uncached bootstrap reads and playback of the 4K PQ DTS-HD MA remux | 5/10 | 10/10 |
+
+For the first test stop after five 100 ms samples without progress.
+For the second, issue the four reads just before clicking Play in the
+same task. Sample up to 40 times at 50 ms intervals. Require all four
+reads, status 200 for launch and play, a resolved play promise, a
+playing event, muted unpaused video with readyState at least 3 and
+position above 100 ms. Median click to playing among completed trials
+was 192.3 and 160.75 ms respectively. The five failed launches had
+all four reads but neither POST response and no video element. In
+each failed launch, a one-second process sample showed four HTTP
+connection readers waiting for another request and eight idle API
+workers. These are induced bursts. They do not explain a separate stall after a
+successful play response or establish a startup speedup.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis
