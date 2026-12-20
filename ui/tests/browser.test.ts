@@ -390,6 +390,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Tone')?.querySelector('dd').textContent`;
     assert.equal(await page.run(tone), 'Gripping, Mind-bending');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
+    // a tab has no glass under it: its focus fill is white at 82 %, the page showing through
+    await page.press('ArrowUp'); // the remote's modality, so a script focus is :focus-visible
+    await page.run(`document.querySelector('.tabs .tab').focus()`);
+    await page.until(`getComputedStyle(document.activeElement).backgroundColor === 'rgba(244, 241, 250, 0.82)'`);
+    assert.equal(await page.run(`getComputedStyle(document.activeElement).backgroundColor`), 'rgba(244, 241, 250, 0.82)');
     await page.close();
   });
 

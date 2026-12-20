@@ -831,7 +831,9 @@
     color: var(--white);
   }
 
-  .tab:is(:focus-visible, :hover) {
+  /* no glass under a tab: its lit fill lets the page through, as a glassless tvOS filled control */
+  .tab:is(:focus-visible, :hover):not(#_) {
+    background: rgba(244, 241, 250, 0.82);
     box-shadow: var(--shadow-focus);
   }
 
