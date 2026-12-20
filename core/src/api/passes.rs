@@ -297,6 +297,7 @@ impl LexisCore {
                     .name("lexis.pass".into())
                     .spawn(move || {
                         crate::lower_thread_qos();
+                        this.db.hold();
                         run_pass(Arc::downgrade(&this))
                     })
                     .expect("spawn a thread");
@@ -502,6 +503,7 @@ fn run_pass(core: Weak<LexisCore>) {
                     // every queue is drained: the next pass is a launch or a
                     // scan away, and start_pass starts a thread again
                     work.working = false;
+                    this.db.release();
                     return;
                 }
                 let waiting = match work.resume_at {
@@ -516,6 +518,8 @@ fn run_pass(core: Weak<LexisCore>) {
                 if !paused && waiting.is_none() && !this.artwork.busy() {
                     break;
                 }
+                // what the last batches held back is read before the wait
+                this.db.flush();
                 if paused {
                     // the encoder's heap tensors go back to the system for the
                     // length of the film; the next batch reads them off the
@@ -1270,6 +1274,28 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// A running pass wakes the screens waiting on the count about twice a
+    /// second, not once per title or batch it writes.
+    #[test]
+    fn a_pass_raises_the_count_about_twice_a_second() {
+        let server = matching_tmdb(5, 5);
+        let (core, _media, _cache) = library_of(40, &server.base_url);
+        let before = core.db.changes();
+        let start = Instant::now();
+        core.start_pass();
+        until(60, "the pass ends", || {
+            core.pass_now().phase == PassPhase::Done
+        });
+        let secs = start.elapsed().as_secs_f64();
+        let raises = core.db.changes() - before;
+        eprintln!("pass: {raises} raises in {secs:.2} s");
+        // the start, the pass's first and last raises and the taste it kicks
+        assert!(
+            raises as f64 <= 2.0 * secs + 4.0,
+            "{raises} raises in {secs:.2} s"
+        );
     }
 
     #[test]

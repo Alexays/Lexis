@@ -34,13 +34,15 @@ pub struct Db {
     conn: Connection,
 }
 
-/// The one write connection and the count of writes it settled: a lock
-/// released after its statements changed rows raises the count, so no writer
-/// has to remember to.
+/// The one write connection and the count of what it committed: a lock
+/// released after a committed transaction changed rows raises the count, so
+/// no writer has to remember to. A rollback, a read or a write of the same
+/// values raises nothing.
 pub struct Writer {
     db: parking_lot::Mutex<Db>,
     changes: parking_lot::Mutex<u64>,
     changed: parking_lot::Condvar,
+    committed: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct Writing<'a> {
@@ -49,33 +51,54 @@ pub struct Writing<'a> {
     writer: &'a Writer,
 }
 
+/// How often a thread that holds its raises (a scan, a pass) wakes the
+/// screens waiting on the count: every raise is a full re-read for each.
+const HELD_RAISE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// This thread's held raises: the last one it let through, and whether one
+/// is owed since. None while the thread holds nothing.
+struct Held {
+    last: Option<std::time::Instant>,
+    owed: bool,
+}
+
+thread_local! {
+    static HELD: std::cell::RefCell<Option<Held>> = const { std::cell::RefCell::new(None) };
+}
+
 impl Writer {
     pub fn new(db: Db) -> Self {
+        let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let fired = committed.clone();
+        db.conn.commit_hook(Some(move || {
+            fired.store(true, std::sync::atomic::Ordering::Relaxed);
+            false
+        }));
         Self {
             db: parking_lot::Mutex::new(db),
             changes: parking_lot::Mutex::new(0),
             changed: parking_lot::Condvar::new(),
+            committed,
         }
     }
 
     pub fn lock(&self) -> Writing<'_> {
-        let db = self.db.lock();
+        self.writing(self.db.lock())
+    }
+
+    pub fn try_lock(&self) -> Option<Writing<'_>> {
+        Some(self.writing(self.db.try_lock()?))
+    }
+
+    fn writing<'a>(&'a self, db: parking_lot::MutexGuard<'a, Db>) -> Writing<'a> {
+        self.committed
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         let before = db.conn.total_changes();
         Writing {
             db,
             before,
             writer: self,
         }
-    }
-
-    pub fn try_lock(&self) -> Option<Writing<'_>> {
-        let db = self.db.try_lock()?;
-        let before = db.conn.total_changes();
-        Some(Writing {
-            db,
-            before,
-            writer: self,
-        })
     }
 
     pub fn into_inner(self) -> Db {
@@ -98,6 +121,52 @@ impl Writer {
     /// Raises the count for a change held outside the index (a scan's
     /// progress, a pass's phase), which no write releases.
     pub fn settled(&self) {
+        let now = HELD.with_borrow_mut(|held| match held {
+            Some(held) if held.last.is_some_and(|l| l.elapsed() < HELD_RAISE_EVERY) => {
+                held.owed = true;
+                false
+            }
+            Some(held) => {
+                held.last = Some(std::time::Instant::now());
+                held.owed = false;
+                true
+            }
+            None => true,
+        });
+        if now {
+            self.raise();
+        }
+    }
+
+    /// From here until `release`, this thread raises the count at most once
+    /// every `HELD_RAISE_EVERY`: a background walk or pass commits far more
+    /// often than a screen needs to re-read.
+    pub fn hold(&self) {
+        HELD.set(Some(Held {
+            last: None,
+            owed: false,
+        }));
+    }
+
+    /// Raises what this thread held back, and holds nothing from here.
+    pub fn release(&self) {
+        if HELD.take().is_some_and(|held| held.owed) {
+            self.raise();
+        }
+    }
+
+    /// Raises what this thread held back, and keeps holding.
+    pub fn flush(&self) {
+        let owed = HELD.with_borrow_mut(|held| {
+            held.as_mut()
+                .is_some_and(|held| std::mem::take(&mut held.owed))
+        });
+        if owed {
+            self.raise();
+        }
+    }
+
+    fn raise(&self) {
         *self.changes.lock() += 1;
         self.changed.notify_all();
     }
@@ -118,9 +187,15 @@ impl std::ops::DerefMut for Writing<'_> {
 
 impl Drop for Writing<'_> {
     // every statement has committed or rolled back by now: a transaction
-    // borrows the guard, so a reader woken here sees the rows
+    // borrows the guard, so a reader woken here sees the rows. A guard whose
+    // only changes rolled back committed nothing.
     fn drop(&mut self) {
-        if self.db.conn.total_changes() != self.before {
+        if self.db.conn.total_changes() != self.before
+            && self
+                .writer
+                .committed
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
             self.writer.settled();
         }
     }
@@ -2402,7 +2477,8 @@ impl Db {
         self.conn
             .prepare_cached(
                 "INSERT INTO dirs (source_id, path, mtime) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (source_id, path) DO UPDATE SET mtime = excluded.mtime",
+                 ON CONFLICT (source_id, path) DO UPDATE SET mtime = excluded.mtime
+                 WHERE mtime <> excluded.mtime",
             )?
             .execute(params![source_id, path, mtime])?;
         Ok(())
@@ -3751,7 +3827,8 @@ impl Db {
     pub fn store_analysis(&self, identity: &str, mtime: i64, json: &str) -> Result<(), IndexError> {
         self.conn.execute(
             "INSERT INTO media_analysis (identity, mtime, json) VALUES (?1, ?2, ?3)
-             ON CONFLICT(identity) DO UPDATE SET mtime = excluded.mtime, json = excluded.json",
+             ON CONFLICT(identity) DO UPDATE SET mtime = excluded.mtime, json = excluded.json
+             WHERE mtime IS NOT excluded.mtime OR json IS NOT excluded.json",
             params![identity, mtime, json],
         )?;
         Ok(())
@@ -4320,7 +4397,8 @@ impl Db {
         let bytes: Vec<u8> = vector.iter().map(|v| *v as u8).collect();
         self.conn.execute(
             "INSERT INTO anchor_vector (key, model_version, vector) VALUES (?1, ?2, ?3)
-             ON CONFLICT(key, model_version) DO UPDATE SET vector = excluded.vector",
+             ON CONFLICT(key, model_version) DO UPDATE SET vector = excluded.vector
+             WHERE vector IS NOT excluded.vector",
             params![key, model_version, bytes],
         )?;
         Ok(())
@@ -4371,7 +4449,8 @@ impl Db {
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), IndexError> {
         self.conn.execute(
             "INSERT INTO setting (key, value) VALUES (?1, ?2)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value
+             WHERE value IS NOT excluded.value",
             params![key, value],
         )?;
         Ok(())
@@ -4382,7 +4461,8 @@ impl Db {
     pub fn mute_taste(&self, leader_id: i64, until: i64) -> Result<(), IndexError> {
         self.conn.execute(
             "INSERT INTO taste_mute (leader_id, until) VALUES (?1, ?2)
-             ON CONFLICT (leader_id) DO UPDATE SET until = excluded.until",
+             ON CONFLICT (leader_id) DO UPDATE SET until = excluded.until
+             WHERE until IS NOT excluded.until",
             params![leader_id, until],
         )?;
         Ok(())
@@ -4958,7 +5038,8 @@ impl Db {
         {
             let mut role_of = self.conn.prepare_cached(
                 "INSERT INTO tonight_shown (evening, title_id, role) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (evening, title_id) DO UPDATE SET role = excluded.role",
+                 ON CONFLICT (evening, title_id) DO UPDATE SET role = excluded.role
+                 WHERE role IS NOT excluded.role",
             )?;
             for (role, title_id) in cards {
                 role_of.execute(params![session, title_id, role])?;
@@ -5372,6 +5453,82 @@ mod tests {
             rating_key: None,
             media: FileMedia::default(),
         }
+    }
+
+    /// The count moves once per committed transaction that changed a row:
+    /// never for a read, a write of the same values or a rollback.
+    #[test]
+    fn the_count_moves_only_for_a_committed_change() {
+        let db = Writer::new(Db::open_in_memory().unwrap());
+        db.lock();
+        assert_eq!(db.lock().dir_mtime("s1", "Movies").unwrap(), None);
+        assert_eq!(db.changes(), 0, "a lock that only read");
+
+        db.lock().set_dir_mtime("s1", "Movies", 5).unwrap();
+        assert_eq!(db.changes(), 1, "a committed write");
+        db.lock().set_dir_mtime("s1", "Movies", 5).unwrap();
+        assert_eq!(db.changes(), 1, "the same stamp again");
+
+        {
+            let db = db.lock();
+            db.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+            db.set_dir_mtime("s1", "Movies", 6).unwrap();
+            db.set_dir_mtime("s1", "Shows", 6).unwrap();
+            db.conn().execute_batch("ROLLBACK").unwrap();
+        }
+        assert_eq!(db.changes(), 1, "a rolled back transaction");
+
+        {
+            let db = db.lock();
+            db.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+            db.set_dir_mtime("s1", "Movies", 7).unwrap();
+            db.set_dir_mtime("s1", "Shows", 7).unwrap();
+            db.conn().execute_batch("COMMIT").unwrap();
+        }
+        assert_eq!(db.changes(), 2, "one transaction of two rows");
+    }
+
+    /// A thread that holds its raises lets the first through and owes the
+    /// rest, until it releases them in one.
+    #[test]
+    fn a_held_thread_raises_the_count_once_per_interval() {
+        let db = Writer::new(Db::open_in_memory().unwrap());
+        db.hold();
+        for stamp in 1..=10 {
+            db.lock().set_dir_mtime("s1", "Movies", stamp).unwrap();
+            db.settled();
+        }
+        assert_eq!(db.changes(), 1);
+        db.release();
+        assert_eq!(db.changes(), 2);
+        db.release();
+        db.lock().set_dir_mtime("s1", "Movies", 11).unwrap();
+        assert_eq!(db.changes(), 3, "nothing held once released");
+    }
+
+    /// A waiter woken by the count reads, on its own connection, the row
+    /// that raised it.
+    #[test]
+    fn a_waiter_woken_by_the_count_sees_the_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        let db = Writer::new(Db::open(&path).unwrap());
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let n = db.wait_changes(0, std::time::Duration::from_secs(10));
+                (
+                    n,
+                    Db::open(&path).unwrap().dir_mtime("s1", "Movies").unwrap(),
+                )
+            });
+            let db = db.lock();
+            db.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+            db.set_dir_mtime("s1", "Movies", 9).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            db.conn().execute_batch("COMMIT").unwrap();
+            drop(db);
+            assert_eq!(reader.join().unwrap(), (1, Some(9)));
+        });
     }
 
     /// The artwork cache is filed under the title id, so an id must never
