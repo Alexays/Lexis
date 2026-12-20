@@ -116,12 +116,15 @@ const sample = () => {
   const out = execFileSync('/usr/bin/top', ['-l', '2', '-s', String(idleSeconds), '-c', 'd', '-stats', 'pid,cpu,idlew', ...pids.flatMap((p) => ['-pid', String(p)])]).toString();
   const last = out.slice(out.lastIndexOf('PID'));
   const rows = last.split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((r) => r.length === 3);
-  const rss = execFileSync('/bin/ps', ['-o', 'rss=', '-p', pids.join(',')]).toString().trim().split(/\s+/);
+  // each process's phys_footprint (its dirty memory, shared pages not counted again per process)
+  const footprint = execFileSync('/usr/bin/footprint', ['-f', 'bytes', ...pids.map(String)]).toString();
+  const footprints = [...footprint.matchAll(/^(.*) \[\d+\]: \S+\s+Footprint: (\d+) B/gm)].map((m) => [m[1], Math.round(Number(m[2]) / 1048576)]);
   return {
     processes: rows.length,
     cpu_percent: rows.reduce((a, r) => a + parseFloat(r[1]), 0),
     wakeups_per_s: rows.reduce((a, r) => a + parseFloat(r[2]), 0) / idleSeconds,
-    resident_mb: Math.round(rss.reduce((a, kb) => a + Number(kb), 0) / 1024),
+    footprint_mb: footprints.reduce((a, [, mb]) => a + mb, 0),
+    footprints_mb: footprints.map(([name, mb]) => `${name} ${mb}`),
   };
 };
 const idle = sample();
