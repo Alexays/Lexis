@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { Lang, LaunchSurface, PersonDetail } from '../lib/types.ts';
+  import type { Lang, LaunchSurface, PersonDetail, TitleItem } from '../lib/types.ts';
   import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
@@ -33,122 +33,95 @@
       });
   });
 
-  let totalCredits = $derived.by(() => {
-    if (!person) return 0;
-    const ids = new Set<number>();
-    for (const list of [person.acted_in, person.directed, person.wrote, person.scored]) {
-      for (const item of list) ids.add(item.id);
+  let name = $derived(person?.name ?? personName);
+  let jobs = $derived(
+    person
+      ? (
+          [
+            ['person.acting', person.acted_in],
+            ['person.directing', person.directed],
+            ['person.writing', person.wrote],
+            ['person.music', person.scored],
+          ] as const
+        ).filter(([, items]) => items.length > 0)
+      : [],
+  );
+  // a film they directed and acted in is one film in the library
+  let total = $derived(new Set(jobs.flatMap(([, items]) => items.map((i) => i.id))).size);
+  // One rail per job with a shelf's worth of titles; the jobs with fewer share one rail named after all of
+  // them, holding only what the rails above do not show: a rail of one poster is not a row.
+  let rails = $derived.by(() => {
+    const full = jobs.filter(([, items]) => items.length >= 3);
+    const out = full.map(([key, items]) => ({ title: `${translate(lang, key)}  ·  ${items.length}`, items }));
+    const shown = new Set(full.flatMap(([, items]) => items.map((i) => i.id)));
+    const rest: TitleItem[] = [];
+    const restJobs: string[] = [];
+    for (const [key, items] of jobs) {
+      if (items.length >= 3) continue;
+      const fresh = items.filter((i) => !shown.has(i.id) && shown.add(i.id));
+      if (fresh.length === 0) continue;
+      rest.push(...fresh);
+      restJobs.push(translate(lang, key));
     }
-    return ids.size;
+    if (rest.length > 0) out.push({ title: restJobs.join('  ·  '), items: rest });
+    return out;
   });
 </script>
 
 <div class="person-screen">
   <header class="person-head">
-    {#if person}
-      <div class="avatar">
-        <img
-          src={api.artworkUrl('face', person.person_id)}
-          alt={person.name}
-          onerror={(e) => {
-            (e.currentTarget as HTMLImageElement).style.display = 'none';
-          }}
-        />
-        <span aria-hidden="true">{person.name.slice(0, 1).toUpperCase()}</span>
-      </div>
-    {/if}
-    <div>
-      <h1 class="t-title">{person?.name ?? personName}</h1>
+    <span class="disc">
+      <span class="initials">{name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
+      {#if person?.person_id}
+        <img src={api.artworkUrl('face', person.person_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+      {/if}
+    </span>
+    <div class="words">
+      <h1 class="t-display">{name}</h1>
       {#if !loading}
-        <p class="sub t-tabular">
-          {totalCredits > 0
-            ? translate(lang, 'person.inLibrary', { count: totalCredits })
-            : translate(lang, 'person.nothingHere')}
+        {#if jobs.length > 0}
+          <p class="jobs">{jobs.map(([key]) => translate(lang, key)).join('  ·  ')}</p>
+        {/if}
+        <p class="count t-tabular">
+          {total > 0 ? translate(lang, 'person.inLibrary', { count: total }) : translate(lang, 'person.nothingHere')}
         </p>
       {/if}
     </div>
   </header>
 
-  {#if loading}
-    <p class="t-label pad">{translate(lang, 'common.loading')}</p>
-  {:else if person}
-    <div class="rails">
-      {#if person.directed.length > 0}
-        <PosterRow
-          title={translate(lang, 'person.directing')}
-          items={person.directed}
-          {lang}
-          onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })}
-        />
-      {/if}
-      {#if person.acted_in.length > 0}
-        <PosterRow
-          title={translate(lang, 'person.acting')}
-          items={person.acted_in}
-          {lang}
-          onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })}
-        />
-      {/if}
-      {#if person.wrote.length > 0}
-        <PosterRow
-          title={translate(lang, 'person.writing')}
-          items={person.wrote}
-          {lang}
-          onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })}
-        />
-      {/if}
-      {#if person.scored.length > 0}
-        <PosterRow
-          title={translate(lang, 'person.music')}
-          items={person.scored}
-          {lang}
-          onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })}
-        />
-      {/if}
-    </div>
-  {/if}
+  {#each rails as rail (rail.title)}
+    <PosterRow title={rail.title} items={rail.items} {lang} onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })} />
+  {/each}
 </div>
 
 <style>
+  /* tvOS's PersonScreen: the face and the words beside it, then the rails */
   .person-screen {
-    padding: calc(var(--nav-height) + var(--s24)) 0 var(--s64);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s40);
+    padding: var(--s104) 0 var(--s64);
   }
 
   .person-head {
-    padding: 0 var(--gutter);
+    max-width: 1200px;
+    padding: 0 var(--gutter) var(--s40);
     display: flex;
-    align-items: center;
-    gap: var(--s24);
+    align-items: flex-start;
+    gap: var(--s40);
   }
 
-  .person-head h1 {
-    margin: 0;
-  }
-
-  .sub {
-    margin: 6px 0 0;
-    color: var(--text-secondary);
-  }
-
-  .avatar {
+  .disc {
     position: relative;
-    width: 84px;
-    height: 84px;
-    border-radius: 50%;
-    overflow: hidden;
-    background: linear-gradient(155deg, #242136, var(--bg-2));
-    border: 1px solid var(--glass-rule);
+    flex: none;
+    width: 160px;
+    height: 160px;
     display: grid;
     place-items: center;
-    font-size: 28px;
-    font-weight: 700;
-    color: var(--text-muted);
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--bg-2);
+    box-shadow: var(--shadow-rest);
   }
 
-  .avatar img {
+  .disc img {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -156,13 +129,31 @@
     object-fit: cover;
   }
 
-  .pad {
-    padding: 0 var(--gutter);
+  .initials {
+    font-size: 44px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    color: var(--text-secondary);
   }
 
-  .rails {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s24);
+  h1 {
+    margin: 0;
+    max-width: var(--measure);
+  }
+
+  .jobs,
+  .count {
+    margin: var(--s16) 0 0;
+    font-size: var(--type-caption);
+    white-space: pre;
+  }
+
+  .jobs {
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .count {
+    color: var(--text-secondary);
   }
 </style>

@@ -174,6 +174,11 @@ before(async () => {
               const body = { ...detail, after_this: judged ? films[7] : null };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : body));
             }
+            // a director of five who acted in one of them and wrote two others
+            if (url.pathname === '/api/person/5') {
+              const directed = films.slice(10, 15);
+              return void json(res, { person_id: 5, name: 'Ann Example', acted_in: [films[10]], directed, wrote: films.slice(20, 22), scored: [] });
+            }
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
               const body = url.pathname === '/api/search' ? { hits, relaxed: false } : { filters: nobody, items: [] };
@@ -274,6 +279,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
     await sleep(700);
     assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
+    await page.close();
+  });
+
+  it('heads a person with their face, name and jobs, one rail per full job and the rest shared', async () => {
+    const page = await open('person');
+    await page.until(`!!document.querySelector('.row-band')`);
+    const head = await page.run<{ name: number; face: number; lines: string[] }>(`({
+      name: parseFloat(getComputedStyle(document.querySelector('.person-head h1')).fontSize),
+      face: document.querySelector('.person-head .disc').getBoundingClientRect().width,
+      lines: [...document.querySelectorAll('.person-head p')].map((p) => p.textContent.trim()),
+    })`);
+    assert.deepEqual(head, { name: 108, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
+    const rails = await page.run(`[...document.querySelectorAll('.row-band')].map((r) => r.querySelector('h2').textContent + ' ' + r.querySelectorAll('.card').length)`);
+    assert.deepEqual(rails, ['Directing  ·  5 5', 'Writing 2']);
     await page.close();
   });
 

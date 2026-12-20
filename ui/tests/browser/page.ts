@@ -6,6 +6,7 @@ import App from '../../src/App.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
 import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
+import PersonScreen from '../../src/screens/PersonScreen.svelte';
 import PlayerScreen from '../../src/screens/PlayerScreen.svelte';
 import SearchScreen from '../../src/screens/SearchScreen.svelte';
 import SettingsScreen from '../../src/screens/SettingsScreen.svelte';
@@ -21,6 +22,8 @@ if (screen === 'app') {
 } else if (screen === 'detail') {
   const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
   mount(DetailScreen, { target: document.body, props });
+} else if (screen === 'person') {
+  mount(PersonScreen, { target: document.body, props: { lang: 'en', personId: 5, personName: 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
