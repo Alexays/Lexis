@@ -216,6 +216,8 @@ export interface HomeResponse {
   review: TitleItem[];
   library_changed: boolean;
   artwork_settled: number;
+  /** The host's changes count this home was read at. */
+  changes: number;
 }
 
 export interface TonightResponse {

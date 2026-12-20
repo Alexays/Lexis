@@ -10,6 +10,8 @@
     places?: SagaPlace[];
     lang: Lang;
     focusPrefix?: string;
+    /** Its place among the home's reasons, which the hero's room follows. */
+    lane?: number;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
@@ -22,6 +24,7 @@
     places = [],
     lang,
     focusPrefix = '',
+    lane,
     onOpen,
     onFocusItem,
     onSeeAll,
@@ -36,7 +39,7 @@
   }
 </script>
 
-<section class="row-band">
+<section class="row-band" data-lane={lane}>
   <div class="row-header">
     <div class="row-headings">
       <h2 class="t-row-title">{title}</h2>
