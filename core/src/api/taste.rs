@@ -12,11 +12,40 @@ pub(super) struct TasteWorker {
     kick: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Refreshes completed, so a test can wait for its own kick to land.
     completed: std::sync::atomic::AtomicU64,
+    /// Kicks sent, and the last one a landed refresh served: a write that
+    /// kicked answers once its own refresh has written.
+    kicked: std::sync::atomic::AtomicU64,
+    served: Mutex<u64>,
+    landed: parking_lot::Condvar,
 }
 
+/// How long a write waits for the taste it kicked before it answers anyway.
+const TASTE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl LexisCore {
+    /// Holds until every refresh kicked so far has landed, or `TASTE_SETTLE`:
+    /// the count read after this covers the rows the taste deals.
+    pub fn settle_taste(&self) {
+        let want = self
+            .taste_refresh
+            .kicked
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let deadline = std::time::Instant::now() + TASTE_SETTLE;
+        let mut served = self.taste_refresh.served.lock();
+        while *served < want
+            && !self
+                .taste_refresh
+                .landed
+                .wait_until(&mut served, deadline)
+                .timed_out()
+        {}
+    }
+
     pub(super) fn kick_taste_refresh(&self) {
         let mut kick = self.taste_refresh.kick.lock();
+        self.taste_refresh
+            .kicked
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let sender = kick.get_or_insert_with(|| {
             let (sender, kicks) = std::sync::mpsc::channel();
             let core = self.self_ref.clone();
@@ -70,6 +99,10 @@ fn taste_worker(core: std::sync::Weak<LexisCore>, kicks: std::sync::mpsc::Receiv
         let Some(this) = core.upgrade() else {
             return;
         };
+        let serving = this
+            .taste_refresh
+            .kicked
+            .load(std::sync::atomic::Ordering::SeqCst);
         let now = unix_now();
         if let Err(e) = crate::index::taste::refresh(&this.db.lock(), now) {
             eprintln!("[lexis.taste] refresh failed: {e}");
@@ -77,6 +110,8 @@ fn taste_worker(core: std::sync::Weak<LexisCore>, kicks: std::sync::mpsc::Receiv
         this.taste_refresh
             .completed
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *this.taste_refresh.served.lock() = serving;
+        this.taste_refresh.landed.notify_all();
     }
 }
 
@@ -199,14 +234,15 @@ impl LexisCore {
     }
 
     /// "Not because of this": the taste led by this title, or the row seeded
-    /// by it, steps back for 30 days. The fingerprint is recomputed behind
-    /// the press, as for a verdict.
+    /// by it, steps back for 30 days. The fingerprint is recomputed before
+    /// this answers, so the count read after it covers the new rows.
     pub fn mute_taste(&self, leader_title_id: i64) -> Result<(), CoreError> {
         {
             let db = self.db.lock();
             db.mute_taste(leader_title_id, unix_now() + crate::index::taste::MUTE_SECS)?;
         }
         self.kick_taste_refresh();
+        self.settle_taste();
         Ok(())
     }
 
@@ -216,6 +252,7 @@ impl LexisCore {
             db.unmute_taste(leader_title_id)?;
         }
         self.kick_taste_refresh();
+        self.settle_taste();
         Ok(())
     }
 
@@ -308,5 +345,20 @@ mod tests {
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(core.taste_runs(), after);
+    }
+
+    /// A mute answers once the taste it kicked has been recomputed, so the
+    /// count read after it is never one from before the new rows.
+    #[test]
+    fn a_mute_answers_after_its_own_recompute() {
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, show) = scanned_show(&media, &cache);
+        let before = core.taste_runs();
+        core.mute_taste(show).unwrap();
+        let muted = core.taste_runs();
+        assert!(muted > before);
+        core.unmute_taste(show).unwrap();
+        assert!(core.taste_runs() > muted);
     }
 }

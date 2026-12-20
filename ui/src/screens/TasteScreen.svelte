@@ -32,9 +32,8 @@
     } catch {
       return;
     }
+    // the answer comes once the rows the taste deals are recomputed
     onChanges(moved);
-    // the rows the taste deals are recomputed behind the answer
-    void api.changes(moved).then((r) => onChanges(r.changes), () => {});
     await load();
   }
 

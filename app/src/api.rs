@@ -1628,6 +1628,8 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ctx.core.pause_scan(false);
     ctx.core.pause_pass(false);
     ctx.core.pause_artwork(false);
+    // a film played through kicked the taste: the home it lands on reads the new rows
+    ctx.core.settle_taste();
     ApiResponse::ok(&json!({ "stopped": stopped, "changes": ctx.core.changes() }))
 }
 
