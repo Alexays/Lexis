@@ -1453,3 +1453,35 @@ Initial drops per launch (# = one dropped frame)
 DTS-HD MA     #      ####   ####  203.9 ms
 TrueHD        ###    ##     ##    146.3 ms
 ```
+
+## Installed size on macOS
+
+Compare the signed Lexis app against the Electron framework inside each
+reference app. Pass local bundles built for the same single architecture.
+
+```sh
+node benches/size.mjs /path/to/Lexis.app /path/to/Electron.app
+```
+
+Sum logical bytes of regular files, skipping symlinks so framework
+aliases do not duplicate resources. The check verifies the Lexis
+signature and checks its programs against the Electron framework
+executable with lipo. It fails on universal or mismatched builds and
+when the entire Lexis app is at least as large as any reference
+framework. It does not check the architectures of nested Electron
+resources. The comparison excludes downloaded models, caches, user
+data and the reference apps' own code outside their frameworks.
+It measures neither RAM nor compressed download size.
+
+On Apple silicon, the signed arm64 release at 4561f6f6 with Stitch
+6832f21406 occupied 154,010,761 bytes (146.88 MiB). Five installed
+arm64 Electron frameworks measured as follows. A universal sixth
+reference was rejected. Packaging varies across distributions.
+
+| Electron | Framework bytes | Lexis smaller by |
+| --- | ---: | ---: |
+| 43.8.3 | 289,619,520 | 46.8% |
+| 44.10.1 | 249,209,650 | 38.2% |
+| 45.3.1 | 255,759,194 | 39.8% |
+| 45.6.0 | 262,304,231 | 41.3% |
+| 45.7.0 | 261,498,367 | 41.1% |
