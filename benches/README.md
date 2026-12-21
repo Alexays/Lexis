@@ -1364,3 +1364,43 @@ the 250 ms fallback. Indices 8 and 9 were consumed only after playback
 started. A wait for the whole reordered group could stall startup.
 Neither change eliminates early losses. A consumption notification
 cannot confirm display.
+
+### Integrated macOS build with Stitch 9c021a8b15
+
+Compare the ad-hoc signed bundles built with b782db8ad2 and 9c021a8b15.
+Rebuild all bundled helpers at the matching engine revision. The packaged
+UI files match byte for byte. Leave STITCH_BIN_DIR unset and use the same
+muted player, cached model and fresh data directories for both revisions
+in the remux tests. For each file alternate three pairs, reversing the
+order in pair two. This Mac was shared with other builds. The one-minute
+load ranged from 18.77 to 29.46 in normal playback and 34.22 to 41.15
+with the forced stall. The timings are diagnostic.
+
+| File and condition | Engine | Timeouts | Median Play to callback (ms) | Initial drops, total |
+| --- | --- | ---: | ---: | ---: |
+| DTS-HD MA, forced stall | b782db8ad2 | 3/3 | — | — |
+| DTS-HD MA, forced stall | 9c021a8b15 | 0/3 | 2385.8 | 3 |
+| TrueHD, forced stall | b782db8ad2 | 3/3 | — | — |
+| TrueHD, forced stall | 9c021a8b15 | 0/3 | 2415.1 | 2 |
+| DTS-HD MA, normal | b782db8ad2 | 0/3 | 249.9 | 9 |
+| DTS-HD MA, normal | 9c021a8b15 | 0/3 | 187.5 | 6 |
+| TrueHD, normal | b782db8ad2 | 0/3 | 174.3 | 8 |
+| TrueHD, normal | 9c021a8b15 | 0/3 | 233.7 | 5 |
+
+Use the same renderer delay described above for forced stalls and
+`steady 1` for normal runs. Every normal run failed the zero-loss check.
+The five-second wait plus counter refresh took 6.016 to 6.425 seconds
+with no further drops or corruption. The two files moved in opposite directions
+on latency. These samples do not establish a general speedup.
+
+On 9c021a8b15, `muted 100` returned all 200 expected timestamps, with
+median seek times of 67.05 ms for DTS-HD MA and 66.40 ms for TrueHD.
+The loopback Jellyfin fixture with the TrueHD file returned all nine
+expected timestamps in three launches, median 92.5 ms. Its token did
+not appear in any request URL. These checks cover neither real-server
+latency nor pixel accuracy or audible sync.
+
+On the synthetic stripes, `paused 100` on 9c021a8b15 returned 100 correct
+screenshots. In three alternating pairs of `canvas 100`, each revision
+returned the correct timestamp 300 times but read the next picture
+three times. The one-minute load ranged from 26.33 to 28.19.

@@ -3408,6 +3408,8 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "rayon",
+ "security-framework",
+ "security-framework-sys",
  "stitch-bindings",
  "stitch-bytes",
  "stitch-dom",
