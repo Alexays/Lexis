@@ -426,6 +426,52 @@ at the end of the available sample prefix. Both launches missed indices
 index need different drain conditions. This diagnostic does not establish
 physical scanout, audible sync or behavior on Apple TV.
 
+#### Matroska pictures at a partial index
+
+Use the same two remuxes and explicit VideoToolbox diagnostic above.
+Compare Stitch 6832f21406 against that build with a partial-index
+boundary in both the media process and player. For each clock, start
+three fresh processes per build and file. Alternate builds within each
+pair, reversing their order on the second pair and between files.
+Keep the window visible, sound muted and audio track zero selected.
+Hash the sampled luma against the first 120 source pictures per run.
+Count decreasing timestamps at native renderer submission separately
+from missing hashes and renderer drops at about eight seconds.
+
+| Clock | Index | Inversions | Missing / 720 | Native drops | Median first surface (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Usual | Original | 3 | 21 | 11 | 559.23 |
+| Usual | Bounded | 0 | 8 | 1 | 522.62 |
+| JS release | Original | 1 | 4 | 4 | 242.15 |
+| JS release | Bounded | 0 | 2 | 0 | 242.33 |
+
+Missing source indices per launch, one block per index, dot for zero.
+
+```text
+                         DTS-HD MA       TrueHD
+Usual, original          ████ ███ ████   ██ ████ ████
+Usual, bounded           ██   ███ ██     ·  █    ·
+JS release, original     ████ ·   ·      ·  ·    ·
+JS release, bounded      ·    ·   ·      ██ ·    ·
+```
+
+All four inversions went from 375 to 42 ms. The two missing hashes
+under JS release coincide with a 124.9 ms sampling gap on TrueHD.
+Retain both as unobserved. Zero renderer drops cannot establish
+complete scanout. First surface starts at the renderer probe. One-minute
+load ranged from 8.46 to 20.37 with the usual clock and 27.46 to 38.44
+with JS release, so timings do not establish a speedup. One earlier
+control timed out before playback and was excluded before starting
+the paired series.
+
+The diagnostic binary used the initial rank comparison. Replay the
+14,386 timestamps of the clip in decode order, growing the index one
+picture at a time and draining at each step. The final matching algorithm
+and diagnostic agreed on every boundary, including 12,587 with a pending
+picture. At most two decoded pictures remained after a drain and all
+14,386 came out in order. This checks the timestamp logic separately
+from native presentation.
+
 #### First picture and clock release
 
 Compare the muted Svelte UI with a minimal page that calls the same
