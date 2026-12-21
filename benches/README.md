@@ -183,6 +183,23 @@ count is unchanged and the same track alone remains enabled. These checks
 cover the video callback and track selection. Audio decoding and output
 synchronization need separate measurements.
 
+#### Replacing a seek in progress
+
+```sh
+node benches/seek.mjs "$LEXIS" "$MUTED_UI" "$PSSD/scrub-1" scrub 30 "$REMUX"
+```
+
+Each series consumes four seeded targets. Assign three preview positions
+while paused, waiting at least 12 ms after each DevTools response. Seek to
+the fourth target and play. Time only that last seek through its first video
+callback. The three flags in `interrupted` sample `video.seeking` immediately
+before assignments two through four. `replaced` counts all true flags and
+`finalReplaced` counts only the last flag in each series. The run fails
+if none of the timed seeks replaced a pending preview. The reported median
+and p95 include all final seeks. Filter on `row.interrupted[2]` to isolate
+replacements. The flags describe the video element, so they cannot tell
+how many native reads were cancelled.
+
 #### Paired macOS runs, 2026-12-20
 
 On an M4 Pro with concurrent builds, use the release Lexis host at

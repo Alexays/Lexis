@@ -2,7 +2,7 @@
 import { sampleIdle, sampleUsage, usage } from './usage.mjs';
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
 import { cacheModel, media, remux, requireMuted } from './remux.mjs';
-import { playFrame, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
+import { playFrame, replacements, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -13,10 +13,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
 const idle = mode === 'idle';
 const steady = idle || mode === 'steady';
-const muted = steady || mode === 'muted';
-const modes = file ? ['playing', 'muted', 'steady', 'idle'] : ['paused', 'playing', 'canvas', 'canvas-delayed'];
+const scrub = mode === 'scrub';
+const muted = steady || scrub || mode === 'muted';
+const modes = file ? ['playing', 'muted', 'scrub', 'steady', 'idle'] : ['paused', 'playing', 'canvas', 'canvas-delayed'];
 if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|canvas-delayed|muted|steady|idle [1..238] [clip.mkv]');
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|canvas-delayed|muted|scrub|steady|idle [1..238] [clip.mkv]');
 if (muted) requireMuted(ui);
 if (idle && !process.env.LEXIS_USAGE) throw new Error('idle requires LEXIS_USAGE');
 const out = resolve(dir);
@@ -155,11 +156,27 @@ try {
         throw new Error('left the detail page during idle measurement');
     }
   } else for (let i = 0; i < +count; i++) {
+    const preview = [];
+    if (scrub) {
+      for (let j = 0; j < 3; j++) {
+        const { target } = clip.next();
+        await evaluate(`(() => {
+          const v = window.clip;
+          if (!v.paused || v.error || !window.selectionOK()) throw new Error('invalid preview state');
+          if (${j}) window.interrupted.push(v.seeking); else window.interrupted = [];
+          v.currentTime = ${target};
+          return true;
+        })()`);
+        preview.push(target);
+        await sleep(12);
+      }
+    }
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
     await evaluate(`(() => {
       const v = window.clip;
       window.sample = null;
+      ${scrub ? 'window.interrupted.push(v.seeking);' : ''}
       const start = performance.now();
       const record = time => {
         const ms = performance.now() - start;
@@ -170,7 +187,7 @@ try {
         // Cross a 30 fps frame boundary without leaving the callback or timing the delay.
         ${delayed ? 'while (performance.now() - start - ms < 40) {}' : ''}
         const pixels = ${canvas} ? window.readFrame() : null;
-        return { ms, time, pixels };
+        return { ms, time, pixels${scrub ? ', interrupted: window.interrupted' : ''} };
       };
       if (!${playing}) v.addEventListener('seeked', () => window.sample = record(v.currentTime), { once: true });
       v.currentTime = ${target};
@@ -179,7 +196,7 @@ try {
           error => window.sample = 'playback failed ' + error.name);
       }
     })()`);
-    pending = { frame, target, pts };
+    pending = { frame, target, pts, ...(scrub && { preview }) };
     if (!playing) await sleep(250);
     const sample = await until(`window.clip.error ? 'media error ' + window.clip.error.code : typeof window.sample === 'string' ? window.sample :
       window.clip.paused && !window.clip.seeking && window.sample`);
@@ -189,7 +206,7 @@ try {
       const { data } = await call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(out + '/' + i + '.png', Buffer.from(data, 'base64'));
     }
-    rows.push({ frame, target, pts, ...sample });
+    rows.push({ ...pending, ...sample });
     pending = undefined;
   }
   if (!await evaluate('window.stayedVisible?.()')) throw new Error('lost playback document');
@@ -226,9 +243,11 @@ function seekSummary() {
 }
 
 const summary = { source, mode, ...(steady ? playbackWindow(rows) : seekSummary()) };
+if (scrub) Object.assign(summary, replacements(rows));
 if (steady && process.env.LEXIS_USAGE) summary.resources = usage(rows.map(r => r.resources));
 if (idle) summary.afterClose = usage(afterClose);
 writeFileSync(out + '/report.json', JSON.stringify({ summary, rows, ...(idle && { afterClose }) }, null, 2));
 console.log(summary);
+if (scrub && !summary.finalReplaced) throw new Error('no timed seek replaced a pending preview');
 if (steady ? summary.totalDrops || summary.totalCorrupt : summary.wrongTime || summary.wrongPixels)
   process.exitCode = 1;

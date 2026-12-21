@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playFrame, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
+import { playFrame, replacements, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
 
 for (const first of ['frame', 'play']) {
   test(`pause after playback starts and the first frame arrives (${first} first)`, async () => {
@@ -88,4 +88,9 @@ test('a hidden window invalidates playback even between measurements', () => {
   doc.dispatchEvent(new Event('visibilitychange'));
   assert.equal(visible(), false);
   assert.equal(startedHidden(), false);
+});
+
+test('scrubbing distinguishes interrupted previews from the timed replacement', () => {
+  assert.deepEqual(replacements([{ interrupted: [true, false, false] }]), { replaced: 1, finalReplaced: 0 });
+  assert.deepEqual(replacements([{ interrupted: [false, false, true] }]), { replaced: 1, finalReplaced: 1 });
 });

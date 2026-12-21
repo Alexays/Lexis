@@ -8,7 +8,7 @@ test('audio benches refuse a normal UI before opening media or launching Lexis',
   const ui = mkdtempSync(tmpdir() + '/normal-');
   t.after(() => rmSync(ui, { recursive: true, force: true }));
   writeFileSync(ui + '/index.html', '<div id="app"></div>');
-  for (const [bench, ...args] of [['seek', 'idle', '1', 'clip'], ['seek', 'steady', '1', 'clip'], ['seek', 'muted', '1', 'clip'], ['jellyfin', 'clip', 'model']]) {
+  for (const [bench, ...args] of [['seek', 'scrub', '1', 'clip'], ['seek', 'idle', '1', 'clip'], ['seek', 'steady', '1', 'clip'], ['seek', 'muted', '1', 'clip'], ['jellyfin', 'clip', 'model']]) {
     const run = spawnSync(process.execPath, [import.meta.dirname + '/' + bench + '.mjs',
       'missing-host', ui, ui + '/out', ...args], { encoding: 'utf8' });
     assert.equal(run.status, 1);

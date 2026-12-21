@@ -41,3 +41,10 @@ export function watchVisibility(doc) {
   doc.addEventListener('visibilitychange', () => { visible &&= doc.visibilityState === 'visible'; });
   return () => visible && doc.visibilityState === 'visible';
 }
+
+export function replacements(rows) {
+  return {
+    replaced: rows.flatMap(row => row.interrupted).filter(Boolean).length,
+    finalReplaced: rows.filter(row => row.interrupted.at(-1)).length,
+  };
+}
