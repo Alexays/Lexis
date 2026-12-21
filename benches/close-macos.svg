@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="320" viewBox="0 0 720 320" font-family="system-ui,sans-serif" font-size="13" fill="#152843" role="img" aria-labelledby="title description">
+<title id="title">Memory after twelve 4K HDR playback cycles</title>
+<desc id="description">The process tree starts at 90 MiB, reaches 207 MiB after close eleven, and ends at 158 MiB about 39 seconds after close twelve.</desc>
+<rect width="720" height="320" fill="white"/>
+<text x="24" y="30" font-size="17" font-weight="bold">Physical footprint · MiB</text>
+<rect x="429" y="19" width="12" height="12" fill="#086a77"/><text x="448" y="30">Host</text>
+<rect x="515" y="19" width="12" height="12" fill="#93b9de"/><text x="534" y="30">Child processes</text>
+<path d="M56 266.0H702" stroke="#dce4ec"/><text x="46" y="270.0" text-anchor="end">0</text>
+<path d="M56 218.5H702" stroke="#dce4ec"/><text x="46" y="222.5" text-anchor="end">50</text>
+<path d="M56 171.0H702" stroke="#dce4ec"/><text x="46" y="175.0" text-anchor="end">100</text>
+<path d="M56 123.5H702" stroke="#dce4ec"/><text x="46" y="127.5" text-anchor="end">150</text>
+<path d="M56 76.0H702" stroke="#dce4ec"/><text x="46" y="80.0" text-anchor="end">200</text>
+<g transform="translate(78 266)" text-anchor="middle">
+<title>Start · 90.0 MiB total · 50.6 MiB host</title>
+<rect x="-14" y="-85.52" width="28" height="85.52" fill="#93b9de"/>
+<rect x="-14" y="-48.07" width="28" height="48.07" fill="#086a77"/>
+<text y="-91.52">90</text><text y="19">Start</text>
+</g>
+<g transform="translate(124 266)" text-anchor="middle">
+<title>1 · 187.1 MiB total · 125.1 MiB host</title>
+<rect x="-14" y="-177.74" width="28" height="177.74" fill="#93b9de"/>
+<rect x="-14" y="-118.88" width="28" height="118.88" fill="#086a77"/>
+<text y="-183.74">187</text><text y="19">1</text>
+</g>
+<g transform="translate(170 266)" text-anchor="middle">
+<title>2 · 196.3 MiB total · 127.1 MiB host</title>
+<rect x="-14" y="-186.50" width="28" height="186.50" fill="#93b9de"/>
+<rect x="-14" y="-120.73" width="28" height="120.73" fill="#086a77"/>
+<text y="-192.50">196</text><text y="19">2</text>
+</g>
+<g transform="translate(216 266)" text-anchor="middle">
+<title>3 · 200.1 MiB total · 127.8 MiB host</title>
+<rect x="-14" y="-190.14" width="28" height="190.14" fill="#93b9de"/>
+<rect x="-14" y="-121.36" width="28" height="121.36" fill="#086a77"/>
+<text y="-196.14">200</text><text y="19">3</text>
+</g>
+<g transform="translate(262 266)" text-anchor="middle">
+<title>4 · 200.7 MiB total · 127.9 MiB host</title>
+<rect x="-14" y="-190.69" width="28" height="190.69" fill="#93b9de"/>
+<rect x="-14" y="-121.53" width="28" height="121.53" fill="#086a77"/>
+<text y="-196.69">201</text><text y="19">4</text>
+</g>
+<g transform="translate(308 266)" text-anchor="middle">
+<title>5 · 202.3 MiB total · 128.6 MiB host</title>
+<rect x="-14" y="-192.17" width="28" height="192.17" fill="#93b9de"/>
+<rect x="-14" y="-122.14" width="28" height="122.14" fill="#086a77"/>
+<text y="-198.17">202</text><text y="19">5</text>
+</g>
+<g transform="translate(354 266)" text-anchor="middle">
+<title>6 · 203.7 MiB total · 128.9 MiB host</title>
+<rect x="-14" y="-193.49" width="28" height="193.49" fill="#93b9de"/>
+<rect x="-14" y="-122.48" width="28" height="122.48" fill="#086a77"/>
+<text y="-199.49">204</text><text y="19">6</text>
+</g>
+<g transform="translate(400 266)" text-anchor="middle">
+<title>7 · 193.6 MiB total · 129.5 MiB host</title>
+<rect x="-14" y="-183.92" width="28" height="183.92" fill="#93b9de"/>
+<rect x="-14" y="-123.07" width="28" height="123.07" fill="#086a77"/>
+<text y="-189.92">194</text><text y="19">7</text>
+</g>
+<g transform="translate(446 266)" text-anchor="middle">
+<title>8 · 174.5 MiB total · 107.6 MiB host</title>
+<rect x="-14" y="-165.78" width="28" height="165.78" fill="#93b9de"/>
+<rect x="-14" y="-102.24" width="28" height="102.24" fill="#086a77"/>
+<text y="-171.78">175</text><text y="19">8</text>
+</g>
+<g transform="translate(492 266)" text-anchor="middle">
+<title>9 · 201.4 MiB total · 129.8 MiB host</title>
+<rect x="-14" y="-191.33" width="28" height="191.33" fill="#93b9de"/>
+<rect x="-14" y="-123.29" width="28" height="123.29" fill="#086a77"/>
+<text y="-197.33">201</text><text y="19">9</text>
+</g>
+<g transform="translate(538 266)" text-anchor="middle">
+<title>10 · 183.0 MiB total · 108.2 MiB host</title>
+<rect x="-14" y="-173.84" width="28" height="173.84" fill="#93b9de"/>
+<rect x="-14" y="-102.78" width="28" height="102.78" fill="#086a77"/>
+<text y="-179.84">183</text><text y="19">10</text>
+</g>
+<g transform="translate(584 266)" text-anchor="middle">
+<title>11 · 207.3 MiB total · 130.3 MiB host</title>
+<rect x="-14" y="-196.95" width="28" height="196.95" fill="#93b9de"/>
+<rect x="-14" y="-123.77" width="28" height="123.77" fill="#086a77"/>
+<text y="-202.95">207</text><text y="19">11</text>
+</g>
+<g transform="translate(630 266)" text-anchor="middle">
+<title>12 · 206.4 MiB total · 130.3 MiB host</title>
+<rect x="-14" y="-196.08" width="28" height="196.08" fill="#93b9de"/>
+<rect x="-14" y="-123.80" width="28" height="123.80" fill="#086a77"/>
+<text y="-202.08">206</text><text y="19">12</text>
+</g>
+<g transform="translate(676 266)" text-anchor="middle">
+<title>Late · 157.6 MiB total · 86.3 MiB host</title>
+<rect x="-14" y="-149.70" width="28" height="149.70" fill="#93b9de"/>
+<rect x="-14" y="-81.97" width="28" height="81.97" fill="#086a77"/>
+<text y="-155.70">158</text><text y="19">Late</text>
+</g>
+<text x="378" y="309" text-anchor="middle">Close number · late reading about 39 s after the last close</text>
+</svg>

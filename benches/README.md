@@ -1441,6 +1441,26 @@ callback medians were 170.8 and 290.4 ms, and replay medians were 23.5
 and 30.0 ms. One-minute load averages ranged from 20.31 to 24.24.
 Repeat on an idle machine before drawing latency conclusions.
 
+#### Twelve closes in one process
+
+Repeat the changed UI above (Lexis `fb60aaa4`, same signed candidate,
+already indexed profile) without relaunching between plays. Use the same
+muted 4K HDR clip, close after the fresh quality reading (3.05–3.13 s
+of media time), then wait 3.5 s and measure for 5 s as above. After
+cycle twelve wait another 22 s and repeat that 3.5 + 5 s procedure
+without playing. The initial one-minute load average was 25.91.
+
+![Lexis host and child footprints after twelve closes](close-macos.svg)
+
+All 12 starts returned PTS zero on the first callback. All 12 closes
+cleared the source, network and ready states. The renderer reported no
+drops or corruption through the final snapshot of each play. Median
+tree footprint was 196.3 MiB over closes 1–3 and 206.4 MiB over 10–12.
+The last reading fell to 157.6 MiB, still above the initial 90.0 MiB.
+About 74,000 host instructions ran in the last 5 s despite zero package
+idle wakeups. This single run establishes neither a memory bound nor
+complete inactivity.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
