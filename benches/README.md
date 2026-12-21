@@ -472,6 +472,40 @@ picture. At most two decoded pictures remained after a drain and all
 14,386 came out in order. This checks the timestamp logic separately
 from native presentation.
 
+#### Native clock release on explicit VideoToolbox output
+
+Repeat the six alternating remux pairs above with the final index
+matching code from Stitch 9274ff1c7d applied to 6832f21406. Use the same
+instrumented binary in both arms. Keep the Svelte player at rate one.
+In the experimental arm only, hold the native clock on the first
+nonempty sync sample at presentation time zero until the renderer
+reports consumption. Exclude seeks. Record the end of each enqueue
+against its deadline from the native synchronizer. In all six held
+runs the first notification fell between submissions of pictures
+zero and one. Count each picture once even if notified twice.
+
+```text
+First 720 pictures per arm        ordinary           held
+Late submissions                  ############## 14  0
+Missing from surface samples      ########        8  0
+Native drops at ~8 s per run                      0  0
+Submission inversions                             0  0
+```
+
+| Milliseconds from adding the video renderer | Ordinary median | Held median | Median paired change |
+| --- | ---: | ---: | ---: |
+| First submission | 87.09 | 84.17 | −7.03 |
+| Clock start | 14.24 | 118.97 | +102.94 |
+| First observed surface | 138.69 | 133.89 | −14.88 |
+| Surface for picture 119 | 4974.79 | 5080.51 | +107.67 |
+
+Subtract the ordinary time from the held time within each pair before
+taking the median. Picture 119 arrived later in five of six pairs.
+One-minute load ranged from 18.63 to 21.78. The first observed surface
+can represent different pictures, and missing observations do not prove
+native drops. These results cover forced explicit decoding. They do
+not establish a faster start, direct HEVC behavior or audible sync.
+
 #### First picture and clock release
 
 Compare the muted Svelte UI with a minimal page that calls the same
