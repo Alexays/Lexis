@@ -1211,3 +1211,54 @@ The first valid reading after six seconds came at 6.501 s in one
 control and near 6.001 s in the other eleven launches. The counts
 remained stable through eight seconds. Initial sampling gaps reached
 58.88 ms, so the two loss measures are deliberately kept separate.
+
+### First synchronizer use and video readiness
+
+On this Mac the first call to add a video renderer entered Core Audio
+through the shared audio session's property listeners. A stack sample
+inside a standalone video-only process showed the thread waiting for a
+HAL property query. No audio renderer was attached. In each of three
+fresh processes, create four independent synchronizers and display
+layers. Use a monotonic timer around each `addRenderer` with the layer's
+sample buffer renderer. First calls took 1740.5, 1986.5 and 2026.1 ms.
+The median of the nine subsequent calls was 0.027 ms.
+
+In local diagnostic builds, signal a worker just after the card click.
+In the prepared arm it creates a temporary synchronizer, sets rate zero
+at media time zero and current host time, then releases it. The control
+worker receives the same signal without creating a synchronizer. Leave
+the real player's clock and renderer unchanged. Use six fresh process
+pairs per series with the signed executable, muted UI, cached model and
+`steady 1`. Alternate DTS-HD MA and TrueHD, reversing the order of the
+arms for pair two of each track. Compare within each series only.
+
+| Series | Preparation | Click to JS callback (ms) | Play command to ready (ms) | Estimated card to ready (ms) | Drops / 6 launches |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2200 ms | Off | 1804.1 | unavailable | unavailable | 2 |
+| 2200 ms | On card | 47.9 | unavailable | unavailable | 2 |
+| Immediate | Off | 205.3 | 260.9 | 272.6 | 12 |
+| Immediate | On card | 109.3 | 180.5 | 223.8 | 12 |
+| 500 ms | Off | 166.8 | 228.8 | 730.0 | 2 |
+| 500 ms | On Play button detection | 61.2 | 118.7 | 619.0 | 4 |
+
+Each duration is a median. Wait until the detail Play button is detected
+and the indicated time since the card click has elapsed. Polling every
+50 ms makes detection an upper bound on DOM availability. In the 500 ms
+series, send the worker signal only after detection. One-minute load
+averages ranged from 3.37 to 22.76. All drops occurred by the first
+quality reading. No corrupt frames were reported.
+
+For the last two series, use the same local diagnostic observer in both
+arms. Timestamp the Play command marker and the first
+`AVSampleBufferDisplayLayerReadyForDisplayDidChangeNotification` on
+the same monotonic clock. Acknowledge the marker before issuing the JS
+click command (round trip at most 0.91 ms). Require a single notification
+and confirm the layer is ready on the main queue. Add the driver interval from the return of the card click
+to just before sending the marker, then take the median of those sums. Layer readiness does not establish physical presentation.
+
+The immediate series detected the button after 9.2 ms in the control
+and 61.3 ms with preparation. Some of the apparent gain after Play moved
+earlier in navigation. In the 500 ms series, button detection already
+differed before preparation (21.6 vs 62.6 ms), indicating substantial
+variation between runs. This series saw more losses with preparation.
+Keep this experiment outside the shipping app.
