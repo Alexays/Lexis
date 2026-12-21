@@ -18,3 +18,19 @@ export function stableSelection(video, count, selected) {
   const active = [...video.audioTracks].filter(track => track.enabled);
   return active.length === 1 && active[0] === selected;
 }
+
+// Install before the click so the first frame cannot slip between driver polls.
+export function startPlayback(button, page = window) {
+  const observer = new page.MutationObserver(() => {
+    const video = page.document.querySelector('video');
+    if (!video) return;
+    observer.disconnect();
+    page.startVideo = video;
+    video.requestVideoFrameCallback((_, { mediaTime, presentedFrames }) => {
+      page.startup = { callbackMs: page.performance.now() - start, pts: mediaTime, presentedFrames };
+    });
+  });
+  observer.observe(page.document, { childList: true, subtree: true });
+  const start = page.performance.now();
+  button.click();
+}

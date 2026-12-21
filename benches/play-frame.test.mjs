@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playFrame, stableSelection } from './play-frame.mjs';
+import { playFrame, stableSelection, startPlayback } from './play-frame.mjs';
 
 for (const first of ['frame', 'play']) {
   test(`pause after playback starts and the first frame arrives (${first} first)`, async () => {
@@ -45,4 +45,33 @@ test('muted seeks keep exactly the same track selected and all tracks available'
   assert.ok(!stableSelection(video, 2, { enabled: true }));
   video.muted = false;
   assert.ok(!stableSelection(video, 2, selected));
+});
+
+test('startup includes the click and waits for the first callback of the inserted video', () => {
+  let notify, deliver, disconnected = 0, time = 10, video;
+  const page = {
+    performance: { now: () => time },
+    MutationObserver: class {
+      constructor(fn) { notify = fn; }
+      observe(target, options) {
+        assert.equal(target, page.document);
+        assert.ok(options.childList && options.subtree);
+      }
+      disconnect() { disconnected++; }
+    },
+    document: { querySelector: () => video },
+  };
+  const button = { click() {
+    time += 80;
+    notify();
+    video = { requestVideoFrameCallback(fn) { deliver = fn; } };
+    notify();
+  } };
+  startPlayback(button, page);
+  assert.equal(disconnected, 1);
+  assert.equal(page.startup, undefined);
+  time += 60;
+  deliver(100, { mediaTime: 0.042, presentedFrames: 2 });
+  assert.equal(page.startVideo, video);
+  assert.deepEqual(page.startup, { callbackMs: 140, pts: 0.042, presentedFrames: 2 });
 });

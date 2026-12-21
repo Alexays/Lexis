@@ -1149,3 +1149,65 @@ The median is across intervals within this single run.
 | CPU, one core | 1.36% | 4.16% | 1.39% mean |
 | Process power estimate | 31.27 mW | 130.75 mW | 32.77 mW mean |
 | Sampled footprint | 328.68 MiB | 413.55 MiB | 329.38 MiB at end |
+
+### Click to first video callback
+
+In `steady` mode, observe video insertion before clicking Play on the
+detail page. Start the page timer immediately before the click and stop
+it inside the first delivered `requestVideoFrameCallback`. The report
+stores elapsed milliseconds, media PTS in seconds and the presented
+frame counter in `summary.source.startup`. Check the PTS and counter
+alongside latency. A first callback at PTS zero can still be followed
+by dropped frames. This measures application delivery, including player
+setup, without checking pixel identity, scanout or audible playback.
+
+Use the same signed release, cached model and muted UI as above. Run
+`steady 1` with fresh profile directories, alternating the order of the
+two remuxes across three pairs. Keep reports from failed loss checks.
+
+Read the stored callback after all quality samples, so waiting for it
+cannot delay the first quality reading. Stitch computes callback data
+from its clock and video index. All six callbacks reported PTS 0 and
+`presentedFrames = 1`. One-minute load averages ranged from 8.52 to
+15.35, with concurrent disk activity and high audio daemon CPU use.
+
+| First track | Click to callback (ms) | Median (ms) | Initial drops | Later drops |
+| --- | --- | ---: | --- | ---: |
+| DTS-HD MA | 1949.6, 767.4, 1410.9 | 1410.9 | 1, 0, 0 | 0 |
+| TrueHD | 428.8, 1694.8, 1264.4 | 1264.4 | 0, 0, 0 | 0 |
+
+An earlier pilot read the callback before measuring playback quality.
+It yielded medians of 192.6 and 337.2 ms respectively and ten initial
+drops in six launches. Variability between runs is substantial. These
+are baseline observations and cannot establish a codec advantage.
+
+### Renderer startup under load
+
+While the macOS audio daemon was using more than two CPU cores,
+adding a video renderer to a synchronizer could take seconds even in
+a standalone video-only process. This is a correlation. No audio
+renderer or actual playback was required to reproduce the stall.
+
+Repeat the local surface probe on the muted DTS-HD MA file with three
+alternating pairs per series. One-minute load averages were 5.77 to
+9.94. Limit the comparison to source indices 0 through 119 so the
+slowest launch still covers the full window. Times are medians in ms.
+Attachment and first surface are measured from first renderer access.
+The first rate call sets rate zero. Renderer drops are summed at the
+six-second reading, so the amount of media played at that point varies.
+
+| Series | Clock setup | Attached | First rate call | First surface | Missing / 360 | Renderer drops |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| F | Current | 622.01 | 0.03 | 701.52 | 2 | 0 |
+| F | Layer follows synchronizer timebase directly | 0.11 | 1905.13 | 1986.05 | 2 | 2 |
+| G | Current | 506.80 | 0.02 | 598.00 | 9 | 4 |
+| G | Layer follows separate host timebase | 0.11 | 0.01 | 136.25 | 21 | 8 |
+
+Reject both changes. F moves the wait to the first rate call. G uses
+a separate Core Media timebase anchored to the same host times as the
+player, loses more frames and has no verified audio handoff.
+
+The first valid reading after six seconds came at 6.501 s in one
+control and near 6.001 s in the other eleven launches. The counts
+remained stable through eight seconds. Initial sampling gaps reached
+58.88 ms, so the two loss measures are deliberately kept separate.

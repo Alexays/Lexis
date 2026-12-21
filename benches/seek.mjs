@@ -2,7 +2,7 @@
 import { sampleUsage, usage } from './usage.mjs';
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
 import { cacheModel, media, remux, requireMuted } from './remux.mjs';
-import { playFrame, stableSelection } from './play-frame.mjs';
+import { playFrame, stableSelection, startPlayback } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -64,8 +64,13 @@ try {
   }
   clearTimeout(timeout);
   if (!ws) throw new Error('Lexis did not start DevTools');
-  for (const selector of ['main button.card', 'button[data-focus-key="detail:play"]'])
-    await until(`(() => { const b = document.querySelector('${selector}'); if (b) { b.click(); return true } })()`);
+  await until(`(() => { const b = document.querySelector('main button.card'); if (b) { b.click(); return true } })()`);
+  await until(`(() => {
+    const b = document.querySelector('button[data-focus-key="detail:play"]');
+    if (!b) return false;
+    ${steady ? `(${startPlayback})(b)` : 'b.click()'};
+    return true;
+  })()`);
   await until(`(() => { const v = document.querySelector('video');
     if (!v?.currentSrc.startsWith('stitch-source:') || !(Math.abs(v.duration - ${source.duration}) <= .001) || !(v.currentTime >= .1)) return false;
     if (${muted}) {
@@ -100,6 +105,11 @@ try {
       if (process.env.LEXIS_USAGE) row.resources = sampleUsage(process.env.LEXIS_USAGE, app.pid);
       rows.push(row);
     }
+    const startup = await until('window.startVideo === window.clip && window.startup');
+    if (!(Number.isFinite(startup.callbackMs) && startup.callbackMs > 0 && Number.isFinite(startup.pts)
+      && Number.isInteger(startup.presentedFrames) && startup.presentedFrames > 0))
+      throw new Error('invalid startup callback');
+    source.startup = startup;
   } else for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
