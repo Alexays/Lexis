@@ -535,6 +535,23 @@ the request, including five requests with zero completed enqueues.
 Neither setting reliably waits for the first picture. Keep the
 existing synchronizer policy.
 
+In six more alternating pairs, compare A with an experimental host
+that holds the file clock until the renderer accepts the first
+compressed video sample due at zero. Use the same helper binaries,
+host code and sampling window, with the enqueue patch applied to
+Stitch `2ec397287e` for the experimental arm. One-minute loads ranged from 25.02 to 34.32.
+
+| Clock policy | Median first surface | Missing indices | Native drops by run |
+| --- | ---: | ---: | --- |
+| Standard | 164.65 ms | 5/875 | 0, 0, 1, 0, 0, 2 |
+| Wait for enqueue | 172.52 ms | 11/873 | 0, 1, 0, 2, 0, 2 |
+
+Two control starts requested playback with no completed enqueue.
+All six experimental starts had 49 completed enqueues at that point.
+The prototype passed a single-picture test that failed on the
+control, yet the renderer still reported drops in three runs.
+Keep this experiment out of the production player.
+
 #### Library behind the video
 
 On the M4 Pro with Stitch `9b3db6aac2` (debug), compare Lexis
