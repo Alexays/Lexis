@@ -1139,6 +1139,57 @@ the median additional delay was 53.5 ms for the first callback and
 1.8 ms for seek. Callbacks do not establish which pixels reached the
 display. This loopback fixture does not test a live Jellyfin server.
 
+### Signed engine update on macOS, 2026-12-21
+
+On an M4 Pro running macOS 27.2.1, compare signed arm64 releases with
+Stitch 6832f21406 (A) and b5948fc102 (B) on the same USB SSD. Run
+`scripts/smoke-app.mjs` with a cached model and five seconds at idle.
+All eight launches exited without residual processes. Three warm launches
+per build gave a median 83 MiB footprint each and zero median idle wakes/s.
+Three warm runs lacked viewport samples, so launch times are inconclusive.
+
+For playback, use the signed executables with the muted benchmark UI,
+fresh profiles and the two 600.021 s 4K HDR remuxes. Run `steady 2` in
+ABBAAB order per file, alternating files. Wait for a visible Play button
+before starting and keep the visibility check throughout playback.
+A process-local library disabled macOS window restoration in both arms.
+Before obtaining usable A runs, two windows were hidden, one timed out
+waiting for visible Play and one failed to start DevTools. After the first
+six valid runs, increase the DevTools launch timeout from 20 to 60 seconds
+and retain stderr. No playback thresholds changed.
+
+Medians of three runs per row, with total drops including startup.
+CPU and estimated power cover the process tree. Memory is the median
+of the largest of three footprint samples per run.
+
+| Audio | Build | First callback ms | Drops | CPU % | mW | MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| DTS-HD MA | A | 225.7 | 1 | 3.39 | 95 | 585 |
+| DTS-HD MA | B | 424.1 | 0 | 3.49 | 97 | 603 |
+| TrueHD | A | 681.4 | 0 | 3.04 | 91 | 579 |
+| TrueHD | B | 1098.4 | 0 | 3.74 | 107 | 521 |
+
+All 12 first callbacks reported PTS zero and one presented frame. The
+single drop preceded the first snapshot. No further drops or corrupt
+frames were reported over the following 10–12 seconds. Concurrent builds
+shared the SSD. The slowest B callback took 5883.5 ms. Both B medians
+were slower and this run cannot establish the cause.
+
+Run `muted 100` in the same order within each file, TrueHD first.
+Reuse ffprobe packet timestamps keyed by device, inode, size and
+modification time after the first TrueHD run to avoid repeated 4 GB
+scans. Verify the same 100 target PTS values in each report for a file.
+All 1,200 first callback timestamps were within 0.5 ms of the expected
+PTS. This checks neither displayed pixels nor audible sync.
+
+| Audio | Median seek ms A → B | Median of run p95 ms A → B |
+| --- | ---: | ---: |
+| DTS-HD MA | 70.20 → 69.35 | 103.3 → 104.6 |
+| TrueHD | 80.30 → 72.15 | 380.1 → 107.8 |
+
+The first TrueHD A run had a p95 of 2599.6 ms. Treat these timings
+as observations under variable load, without attributing gains to B.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
@@ -1735,3 +1786,11 @@ with `-ur` (145.41 MiB, down 1.47 MiB). The resulting app was
 38.8–47.4% smaller than the five frameworks above. All four Mach-O
 UUIDs, imports and fixups matched across options. Keep the unstripped
 Cargo outputs for crash symbolication.
+
+With Stitch b5948fc102, the signed arm64 bundle measured 152,506,809
+bytes (145.44 MiB), 38.8–47.3% below those same five frameworks.
+The four executables accounted for 140,570,096 bytes, including the
+host that also runs the page helper. Their combined size increased by
+33,584 bytes over the stripped 6832f21406 build. The Svelte UI stayed
+at 271,462 bytes. These figures describe Lexis with its embedded engine.
+They do not isolate the size of V8.
