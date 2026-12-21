@@ -85,6 +85,45 @@ before it, sorted from ffprobe packet timestamps. An absolute callback error
 of 0.5 ms or more fails the run. A timeout saves the pending target and
 completed observations in partial.json. Keep incomplete runs separate.
 
+#### Avoiding a full file scan before each launch
+
+By default, Matroska seek and Jellyfin runs save the sorted video PTS
+in `timestamps.json`. Set `LEXIS_PTS` to that file on later runs of the
+same immutable clip. The short stream probe still checks the tracks
+and duration. A missing, stale or damaged reference fails the run.
+The file identity check uses device, inode, size, birth time and
+modification time. The checksum covers the saved data. It does not
+verify the media bytes. Regenerate after editing or replacing media.
+
+```sh
+unset LEXIS_PTS
+node benches/seek.mjs "$LEXIS" "$UI" "$PSSD/reference" playing 100 "$PSSD/probe.mkv"
+LEXIS_PTS="$PSSD/reference/timestamps.json" node benches/seek.mjs \
+  "$LEXIS" "$UI" "$PSSD/repeat" playing 100 "$PSSD/probe.mkv"
+```
+
+Group results by `summary.source.ptsSource` (Jellyfin: `ptsSource`).
+`ffprobe` reads all packets and can prime the OS cache. `saved` skips
+that scan but cannot guarantee cold storage. Prepare one reference
+per clip before comparing builds. Neither steady nor idle scans PTS.
+
+On the shared M4 Pro, preparing the 4,051,941,657-byte DTS-HD MA
+remux took 392.8 ms with the original driver and 30.5 ms with saved
+timestamps (medians of three warm runs, AB BA AB, Node 26.15.0).
+Time the `remux()` call with `performance.now()` in one Node process,
+including the metadata probe and hard link into each fresh directory.
+The initial reference took 3.81 s separately. Every run reproduced
+all 100 target, frame and PTS triples. This measures setup only.
+
+With the saved JSON reference and no native observer, the pinned
+release below matched 100/100 local muted callback timestamps
+(median 66.65 ms, p95 95.1 ms). The loopback Jellyfin episode fixture
+matched 9/9 across three fresh launches, pooled median 87.2 ms.
+Play to first callback took 204.2 ms in the median. No fixture token
+appeared in request URLs. This uses a local test server.
+
+#### Earlier silent fixture
+
 On 2026-12-20 the synthetic 4K HDR HEVC + PGS clip had 14,386 timestamps
 over 600.016 s. Debug Lexis on Apple Silicon with concurrent builds stalled
 on request 82 in all three trials (Stitch 0bba029363 with the a18589b16f
@@ -249,6 +288,39 @@ paired runs the playback slopes between 1 and 6 s were 1.000226× and
 1.000179×. Drop counters were stable in those intervals but already
 showed one or two drops at the first reading. Optical presentation and
 physical A/V sync remain unmeasured.
+
+#### Native seek check on the pinned engine, 2026-12-21
+
+Repeat the first-surface method above with the unmodified release host
+at Lexis `c04f85bf`, Stitch `b5948fc102`, muted UI `fb60aaa4` and the
+same 100 targets (99 distinct frames). Use a fresh profile and cached
+model per run. App and UI on internal SSD, files and profiles on a
+shared USB SSD, M4 Pro, macOS 27.2.1, one-minute load 8.08–14.99.
+Alternate DTS-HD MA then TrueHD three times. For each file, run a
+full packet scan for launch 1. For launches 2 and 3 the diagnostic
+driver reused a common text file of verified video timestamps. These two files
+have identical HEVC packet payloads and matching target triples.
+
+| Track | Launch | First surface median / p95 (ms) | Callback median / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| DTS-HD MA | 1 | 54.83 / 81.37 | 67.70 / 94.80 |
+| TrueHD | 1 | 51.29 / 82.68 | 67.10 / 93.80 |
+| DTS-HD MA | 2 | 507.19 / 1524.20 | 507.40 / 1535.30 |
+| TrueHD | 2 | 111.11 / 675.34 | 114.95 / 673.20 |
+| DTS-HD MA | 3 | 466.12 / 1306.64 | 467.55 / 1308.90 |
+| TrueHD | 3 | 80.35 / 141.21 | 85.60 / 140.50 |
+
+All 600 first observed surfaces matched the expected luma and carried
+PQ and BT.2020. All 600 first callback PTS matched within 0.5 ms,
+including 204 seeks within 15 ms of the next PTS. Track zero of three
+remained selected. After pausing, 491/600 still matched and the other
+109 showed the next frame. Six individual
+reads returned no surface before a change. The largest sampling gap
+was 8.91 ms. Native timing starts before the DevTools round trip,
+callback timing at the seek in the page. These are separate clocks.
+The slowest first surface took 2.19 s. Storage contention and cache
+state varied. These timings cannot isolate the effect of codec or
+pre-reading. Audio was muted and physical presentation was not measured.
 
 #### Where the drop counter changes
 

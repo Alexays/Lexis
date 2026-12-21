@@ -17,7 +17,7 @@ const out = resolve(dir);
 mkdirSync(out);
 // remux also creates a local library link. Never expose that directory to Lexis.
 mkdirSync(out + '/media/Movies', { recursive: true });
-const clip = remux(file, out, true);
+const clip = remux(file, out, true, process.env.LEXIS_PTS);
 const size = statSync(file).size;
 const series = { Id: 'show', Name: 'Relay Nine', Type: 'Series' };
 const episode = { Id: 'ep', Name: 'Signal', Type: 'Episode', SeriesId: series.Id, SeriesName: series.Name,
@@ -160,7 +160,7 @@ try {
     rows.push({ frame, target, pts, rangeIndex, ...sample });
   }
   if (exposed) throw new Error('fixture token appeared in a request URL');
-  const report = { catalogueMs, first, start, ranges, rows };
+  const report = { ptsSource: clip.ptsSource, catalogueMs, first, start, ranges, rows };
   writeFileSync(out + '/report.json', JSON.stringify(report, null, 2));
   console.log(report);
 } finally {

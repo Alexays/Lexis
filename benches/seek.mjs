@@ -26,8 +26,8 @@ const canvas = mode === 'canvas' || delayed;
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
 if (process.env.LEXIS_MODEL) cacheModel(process.env.LEXIS_MODEL, out);
-const clip = file && (steady ? media : remux)(file, out, muted);
-const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8 };
+const clip = file && (steady ? media(file, out, muted) : remux(file, out, muted, process.env.LEXIS_PTS));
+const source = { kind: clip ? 'matroska' : 'stripes', duration: clip?.duration ?? 8, ptsSource: clip?.ptsSource };
 // Encode frame + 1 in eight vertical stripes. Black cannot pass as frame zero.
 if (!clip) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
   'nullsrc=s=8x2:r=30:d=8,geq=lum=16+219*mod(floor((N+1)/pow(2\\,X))\\,2):cb=128:cr=128,scale=1920:1080:flags=neighbor,setsar=1',
