@@ -1116,3 +1116,36 @@ notification alone does not guarantee a continuous start. Keep the PTS
 hints. The fixed hold in C moved frame 139 later by 173.5 ms and left
 the native clock up to 269 ms behind Rust. This is a diagnostic only.
 Audio output was muted and physical A/V sync was not measured.
+
+### Extended muted playback on macOS
+
+Use the process probe above with the signed release, muted UI and
+DTS-HD MA remux from the private-origin test. Unset the two engine
+overrides as above. Keep the report even when the loss check exits 1.
+
+```sh
+LEXIS_USAGE="$OUT/usage" LEXIS_MODEL="$MODEL" node benches/seek.mjs \
+  "$LEXIS" "$MUTED_UI" "$OUT/long" steady 90 "$REMUX"
+node benches/plot.mjs "$OUT/long/report.json" > "$OUT/long.svg"
+```
+
+One launch, 91 readings, 90 five-second waits plus counter refreshes.
+The one-minute load average was 15.48 at launch. The machine was shared
+and external disk maintenance overlapped part of the run. The first
+reading at 2.008 s already showed two drops, so the run **failed**.
+From there to 508.880 s, the renderer counted 12,154 more frames,
+zero additional drops and zero corrupt frames in 506.923 s of wall time.
+This covers part of one file. It does not measure audible sync.
+
+![Process use and additional drops over 507 seconds](remux-macos.svg)
+
+The chart uses elapsed wall time and a separate zero-based scale per
+panel. Power and CPU are interval averages for the five processes.
+Footprint is the larger of the two endpoint sums in each interval.
+The median is across intervals within this single run.
+
+| Measure | Interval median | Interval maximum | Whole run |
+| --- | ---: | ---: | ---: |
+| CPU, one core | 1.36% | 4.16% | 1.39% mean |
+| Process power estimate | 31.27 mW | 130.75 mW | 32.77 mW mean |
+| Sampled footprint | 328.68 MiB | 413.55 MiB | 329.38 MiB at end |
