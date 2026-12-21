@@ -351,6 +351,81 @@ All 18 attachment checks passed. These checks cover metadata only.
 The renderer cannot count frames lost before submission. Both paths submitted PTS zero in all runs. The opening picture was
 unobserved twice on the ordered path, which remains experimental.
 
+#### When the first picture reaches VideoToolbox
+
+On macOS arm64, use the signed Lexis 6932b900 release with Stitch
+6832f21406 and a diagnostic build that routes the first clear video
+samples through Stitch's existing `Reads::Decoded` path. Compare the
+two muted 3840 × 2160 HEVC Main 10 remuxes with DTS-HD MA and TrueHD.
+Each comparison uses three pairs per file, alternating the starting arm
+and reversing it for pair two. Use a fresh process for every run and
+keep the window visible from Play. Check that the enabled track stays
+at index zero. Exclude setup pilots, including a run rejected by a
+visibility check armed before the window appeared.
+
+For the diagnostic build, verify a single hardware session with
+`kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder`.
+Timestamp decode entry, output callback, return, reorder drain and
+renderer submission against the Core Media host clock. Join by PTS.
+For a positive rate, compute each deadline as the host anchor plus
+(PTS − media anchor) / rate. Apply the latest applicable anchor after
+a stall. Check against the running native timebase. Require successful
+callbacks with images and a matching enqueue for each of the first
+120 source pictures. Compare observed luma hashes against the same
+source indices. Check PQ and BT.2020 metadata on surfaces 0, 24 and 144.
+
+The first comparison used the usual playback clock. The direct renderer
+missed 5 of 720 observations and reported 3 drops. The explicit decoder
+missed 8 of 720 and reported zero drops. All 15 late image submissions
+on the explicit path were already late at decode entry. The first call
+started a median 52.89 ms after its deadline and reached the callback
+in 10.99 ms. The direct renderer's internal decode times remain unknown.
+These surface observations can miss brief frames and do not measure
+screen scanout.
+
+For the next comparisons, signal the driver on return from the first
+decoded image enqueue in both arms. In the experimental UI only, start
+at playback rate zero and release to 1× via JavaScript on that signal.
+The host can process the release later than the enqueue. Record the
+actual rate anchor. Keep the same decoder, observer and visible window
+checks. The repeat also times session creation and the hardware query.
+
+| Six launches per row | Missing / 720 | Late enqueues / 720 | Native drops | First observed surface (ms) | First interval (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Usual clock | 13 | 18 | 2 | 220.91 | 16.21 |
+| Release via JS | 0 | 0 | 0 | 251.26 | 41.60 |
+| Repeat, usual clock | 12 | 27 | 5 | 342.01 | 29.29 |
+| Repeat, release via JS | 4 | 6 | 4 | 225.03 | 49.73 |
+
+Times are medians from renderer acquisition to first observation and
+between the first two distinct observations, which can be different
+pictures in each run. Count native drops separately about eight seconds
+after the first metric. One-minute load averages ranged from 15.00 to
+57.14 across the clock comparisons. Each block below is one missing
+source index, grouped by run. A dot means all 120 were observed.
+
+```text
+                       DTS-HD MA      TrueHD
+Usual clock            ██ ███ ██      ██ ██ ██
+Release via JS         ·  ·   ·       ·  ·  ·
+Repeat, usual clock    ████ · ██      ██ ██ ██
+Repeat, release via JS · ████ ·       ·  ·  ·
+```
+
+Session creation took a median 63.55 ms across the 12 repeat launches.
+The hardware query took 0.11 ms. Two to four images had already been
+submitted at the experimental clock anchor. The paired median delay
+to picture 119 from the end of renderer attachment rose by 114.38 ms and 107.60 ms
+in the two comparisons. A clock hold alone does not establish a faster
+start or guarantee complete presentation.
+
+In two repeat launches, one in each arm, the decoded renderer received
+PTS 0, 209, 375, then 42 ms. The reorder drain used an unbounded limit
+at the end of the available sample prefix. Both launches missed indices
+1–4. Preserve these runs in the totals. A complete stream and a partial
+index need different drain conditions. This diagnostic does not establish
+physical scanout, audible sync or behavior on Apple TV.
+
 #### First picture and clock release
 
 Compare the muted Svelte UI with a minimal page that calls the same
