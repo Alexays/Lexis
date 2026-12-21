@@ -1237,6 +1237,89 @@ difference was **+37.58 ms** for B. The corresponding callback difference
 was +87.20 ms. The callback tracked the renderer more closely in B.
 These measurements do not establish faster startup.
 
+#### Preparing the synchronizer after Play
+
+Use only the signed B build above. In both arms signal a diagnostic
+worker immediately after the Play click returns to the driver. In the
+prepared arm, create a temporary render synchronizer on that worker,
+set its rate to zero at the current host time and release it. Leave the
+real display layer, clock and sample marks alone. Repeat the six native
+pairs above and reverse every pair in a second series. One-minute load
+averages ranged from 12.39 to 26.37. The worker started a median 1.40 ms
+after Play in the prepared arm. Timing includes the preparation.
+
+| Median paired difference, prepared minus control (ms) | First series | Reversed | All 12 pairs |
+| --- | ---: | ---: | ---: |
+| Time inside video addRenderer | −76.08 | −33.35 | −46.35 |
+| Play to layer readiness notification | −80.00 | −34.41 | −49.49 |
+| Play to first observed surface | −80.02 | −31.87 | −49.36 |
+| Play to picture 119 | −80.52 | −35.94 | −53.44 |
+
+The first surface arrived earlier in 11 pairs and 185.4 ms later in
+one. The prepared runs had all 1,440 observations in order and zero
+native drops. One DTS-HD MA control reported one native drop and
+missed observations 0–6. Its first surface arrived 301 ms after layer
+readiness. A TrueHD control produced an extra observation of picture
+15 before 7, with the same surface ID and seed again at 15. The strict
+ordering check failed. Retain both runs in the timing table. Sampling
+a reused surface cannot establish that the panel showed the extra
+picture. The driver does not measure when the engine opens the file,
+so this experiment alone cannot justify shipping preparation.
+
+#### Moving the trigger into Rust
+
+Repeat both orders with a single signed diagnostic executable using
+the same pin. Keep the driver worker inactive in both arms. Switch on
+one asynchronous initialization per process in the candidate at
+`Player::open`, immediately after the initial file pump for a video
+element. The dispatch queue owns and releases the temporary clock.
+One-minute load averages ranged from 9.37 to 39.89.
+
+| Paired median in ms | First six pairs | Reversed six | All 12 |
+| --- | ---: | ---: | ---: |
+| Play to first surface | −2.53 | +5.70 | −2.53 |
+| Play to picture 119 | −2.91 | −28.58 | −2.91 |
+
+Both arms had one native drop, both in the reversed series on DTS-HD MA.
+The control missed eight observations and the candidate missed 15.
+Both failed the zero-drop target. The measured difference fell short of
+the experimental 20 ms startup savings target. A video element can
+open for preload without play intent. Discard this trigger. In Lexis, waiting for the engine Play
+command would also be late because the player requests playback on
+metadata delivery, after renderer attachment.
+
+#### Explicit playback request in Lexis
+
+Build a second signed Rust diagnostic. Move the same one-time dispatch
+to the Lexis play handler after resolving the requested file ID and
+before opening the stream. Leave the driver signal inactive. Compare
+off and on in that binary only, using both orders and the same two
+remuxes. One-minute load averages ranged from 12.25 to 22.04. The
+largest page-to-host clock intersection was 0.94 ms wide.
+
+| Paired median in ms | First six pairs | Reversed six | All 12 |
+| --- | ---: | ---: | ---: |
+| Play to first surface | −28.93 | −52.45 | −34.04 |
+| Play to picture 119 | −29.79 | −57.67 | −37.35 |
+
+```text
+Play to first observed surface, median ms (each block ~10 ms)
+DTS-HD MA  off  ████████████████████████    236.6
+            on  ██████████████████████      215.1
+TrueHD     off  ██████████████████████████  262.8
+            on  ███████████████████████     225.3
+```
+
+Ten of 12 pairs were faster. The two slower starts cost 9.9 and 79.9 ms.
+All 2,880 expected picture observations were present and ordered across
+the 24 starts. Both arms reported zero native drops and zero corruption.
+The first 120 pictures cover about five seconds of each file.
+
+This is a candidate for an idle-machine comparison. A failed stream open
+could consume the single preparation. No timing here covers audio output,
+a second play in the same process, or an Apple TV. None of the three
+diagnostic triggers is enabled in the shipping builds.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
