@@ -1740,6 +1740,44 @@ seek accuracy. A case passes only with all metrics measured, no playback
 failure, no wrong frame, zero drops, the A/V bound met, and Lexis matching or
 beating Infuse on every metric (median paired difference ≤ 0).
 
+### Hardware decoder probe, 2026-12-21
+
+A separate UIKit probe used Stitch media b5948fc102 on AppleTV14,1 with
+tvOS 27.3. The four-second synthetic HEVC Matroska clip had SHA-256
+`ac57b3f4364e1a7f359c6681ea5c11e172925e39a22853be2bac88db082528a5`.
+Each seek opened a fresh VideoToolbox decoder at the indexed sync sample.
+All three sessions reported hardware acceleration and produced 3840 × 2160
+10-bit video-range IOSurfaces tagged BT.2020 PQ. Metal wrote a PTS marker
+and its complement to the luma plane before enqueue. The paused renderer
+returned these markers after the probe waited two seconds.
+
+| Target (ms) | Sync (ms) | Renderer PTS (ms) | Following PTS (ms) | Decoded / submitted |
+| ---: | ---: | ---: | ---: | ---: |
+| 3200 | 3003 | 3170 | 3212 | 24 / 24 |
+| 1800 | 1001 | 1793 | 1835 | 72 / 77 |
+| 200 | 0 | 167 | 209 | 96 / 96 |
+
+No buffer-consumption notification arrived before the deadline. The probe
+then had no time left to observe refreshes. All three visible seek timings
+are unavailable. TrueHD and DTS each produced 192,000 six-channel PCM frames
+at 48 kHz in memory. Audio output and A/V offset remain unmeasured.
+
+On Mac16,8 with macOS 27.2.1 the same five missing-reference errors occurred
+at 876, 792, 834, 918 and 959 ms. These HEVC leading pictures depend on a
+group before the 1001 ms clean random access point. In the revised probe,
+skip only clear samples containing exclusively RASL slices (types 8 and 9)
+before that initial point in presentation order. Compare SHA-256 over active
+Y and UV rows before marking, by target and PTS. All 192 decoded outputs
+matched across both runs, covering 96 timestamps and three distinct images.
+
+With the consumption notification deliberately disabled, run three pairs
+in AB, BA, AB order, three seeks per run. Starting the display link on
+readiness independently of consumption gave two refresh callbacks in 9/9
+seeks versus 0/9. Median time from enqueue to the end of the observation
+fell from 2004.28 to 18.84 ms. The offscreen Mac renderer returned no
+displayed buffer. These results validate probe scheduling only. The revised
+probe still needs a device run.
+
 ## Standalone macOS launch and idle, 2026-12-20
 
 Release bundle built from the integrated Lexis sources (helper selection
