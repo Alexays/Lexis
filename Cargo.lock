@@ -3392,6 +3392,7 @@ dependencies = [
  "cssparser",
  "dispatch2",
  "euclid",
+ "indexmap",
  "kurbo",
  "libc",
  "mio",
