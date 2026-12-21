@@ -53,22 +53,28 @@ impl LexisStream {
         if buf.is_empty() {
             return Ok(0);
         }
-        self.inner.seek(SeekFrom::Start(offset))?;
         let mut total = 0;
         while total < buf.len() {
-            match self.inner.read(&mut buf[total..]) {
+            match self.read_some(offset + total as u64, &mut buf[total..]) {
                 Ok(0) => break,
                 Ok(n) => total += n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    if total > 0 {
-                        return Ok(total);
-                    }
-                    return Err(e);
-                }
+                Err(_) if total > 0 => break,
+                Err(e) => return Err(e),
             }
         }
         Ok(total)
+    }
+
+    /// One read at byte `offset`: returns what has arrived without waiting to
+    /// fill `buf`, so the caller can cancel between reads. `0` is EOF.
+    pub fn read_some(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.seek(SeekFrom::Start(offset))?;
+        loop {
+            match self.inner.read(buf) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                result => return result,
+            }
+        }
     }
 }
 

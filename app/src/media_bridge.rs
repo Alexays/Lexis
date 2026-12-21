@@ -128,8 +128,8 @@ impl MediaSession {
         self.closed.load(Ordering::Acquire)
     }
 
-    /// Reads up to `buf.len()` bytes at `offset` into a caller-owned buffer;
-    /// `0` when closed or at EOF.
+    /// Reads the bytes available at `offset`, at most `buf.len()`, without
+    /// waiting to fill `buf`; `0` when closed or at EOF.
     pub fn read_into(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.is_closed() || offset >= self.file_size {
             return Ok(0);
@@ -139,7 +139,7 @@ impl MediaSession {
         let Some(mut stream) = self.stream.lock().take() else {
             return Ok(0);
         };
-        let result = stream.read_at(offset, &mut buf[..to_read]);
+        let result = stream.read_some(offset, &mut buf[..to_read]);
         let mut slot = self.stream.lock();
         if self.is_closed() {
             return Ok(0);
@@ -159,8 +159,16 @@ impl MediaSession {
         let remaining = (self.file_size - offset) as usize;
         let to_read = len.min(remaining);
         let mut buf = vec![0u8; to_read];
-        let n = self.read_into(offset, &mut buf)?;
-        buf.truncate(n);
+        let mut filled = 0;
+        while filled < to_read {
+            match self.read_into(offset + filled as u64, &mut buf[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(_) if filled > 0 => break,
+                Err(e) => return Err(e),
+            }
+        }
+        buf.truncate(filled);
         Ok(buf)
     }
 
@@ -1365,6 +1373,35 @@ mod tests {
             Err(std::sync::mpsc::TryRecvError::Disconnected)
         );
         assert_eq!(session.bytes_read(), 0);
+    }
+
+    #[test]
+    fn a_media_read_hands_over_arrived_bytes_without_waiting_for_more() {
+        // Serves two bytes per read, as a socket returns what has arrived.
+        struct Trickle(std::io::Cursor<Vec<u8>>, Arc<AtomicU64>);
+        impl std::io::Seek for Trickle {
+            fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.0.seek(pos)
+            }
+        }
+        impl Read for Trickle {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.1.fetch_add(1, Ordering::Relaxed);
+                let n = buf.len().min(2);
+                self.0.read(&mut buf[..n])
+            }
+        }
+
+        let reads = Arc::new(AtomicU64::new(0));
+        let source = Trickle(std::io::Cursor::new((0..9).collect()), reads.clone());
+        let stream = LexisStream::from_reader(Box::new(source));
+        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let mut buf = [0; 8];
+        assert_eq!(session.read_into(3, &mut buf).unwrap(), 2);
+        assert_eq!(buf[..2], [3, 4]);
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        assert_eq!(session.read_at(1, 20).unwrap(), (1..9).collect::<Vec<u8>>());
+        assert_eq!(session.bytes_read(), 10);
     }
 
     #[test]
