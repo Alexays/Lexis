@@ -506,6 +506,40 @@ can represent different pictures, and missing observations do not prove
 native drops. These results cover forced explicit decoding. They do
 not establish a faster start, direct HEVC behavior or audible sync.
 
+#### Native clock release on direct HEVC output
+
+Repeat the same six pairs with the direct renderer. Disable window
+restoration in the probe process and require a visible player throughout
+playback. Verify that every submitted sample is compressed and compare
+its PTS with the source in **decode order**. All 12 launches matched
+the first 120 source timestamps, including 30 expected backward steps
+per launch. Use the same decoded luma hashes for surface observations.
+
+```text
+Six launches per arm              Ordinary    Held
+Late submissions / 720            ##### 5     0
+Missing from samples / 720        ####  4     0
+Native drops at ~8 s per run      ##    2     0
+```
+
+| Milliseconds from adding the video renderer | Ordinary median | Held median | Median paired change |
+| --- | ---: | ---: | ---: |
+| First submission | 12.85 | 13.48 | −0.19 |
+| Clock start | 9.85 | 86.61 | +77.14 |
+| First observed surface | 80.60 | 87.50 | +2.50 |
+| Surface for picture 119 | 4972.10 | 5045.65 | +72.68 |
+
+The held clock eliminated observed drops in this sample. Picture 119
+arrived later in five of six pairs. One-minute load ranged from 13.88
+to 24.30. Report the cost alongside the drop counts. The muted probe
+does not measure audible sync or compare against Infuse.
+
+Eight preliminary launches failed before the paired series. The probe
+initially asserted that compressed samples contained decoded images.
+Six launches timed out waiting for a visible library card and one
+diagnostic expression failed. AppKit exposed an alert panel while
+the player window was hidden. No visibility check was relaxed.
+
 #### First picture and clock release
 
 Compare the muted Svelte UI with a minimal page that calls the same
