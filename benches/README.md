@@ -1320,6 +1320,28 @@ could consume the single preparation. No timing here covers audio output,
 a second play in the same process, or an Apple TV. None of the three
 diagnostic triggers is enabled in the shipping builds.
 
+#### After successful Stitch source registration
+
+Repeat both orders in another signed diagnostic. Dispatch from the
+Stitch branch of the Lexis media bridge immediately after source
+registration succeeds. This excludes failed stream opens, registration
+errors and the HTTP fallback. Use the same binary for both arms and
+disable the earlier triggers. One-minute load averages were 8.79–26.15.
+
+| Median Play to first surface (ms) | Off | On |
+| --- | ---: | ---: |
+| DTS-HD MA | 240.59 | 206.14 |
+| TrueHD | 248.45 | 217.66 |
+
+The paired median difference was −23.03 ms in the first order and
+−44.85 ms in reverse. Across the 12 pairs it was −39.95 ms for the
+first surface and −35.01 ms for picture 119. All measured first-surface
+differences favored preparation, but the smallest (0.4 ms) was within
+sampling uncertainty. The largest clock intersection was 0.61 ms wide.
+Both arms returned all 1,440 expected picture observations in order
+and reported no drops or corruption. This result under load warrants
+an idle-machine check before shipping. Compare only within this binary.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
