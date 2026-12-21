@@ -11,12 +11,14 @@ import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
-const steady = mode === 'steady';
+const idle = mode === 'idle';
+const steady = idle || mode === 'steady';
 const muted = steady || mode === 'muted';
-const modes = file ? ['playing', 'muted', 'steady'] : ['paused', 'playing', 'canvas', 'canvas-delayed'];
+const modes = file ? ['playing', 'muted', 'steady', 'idle'] : ['paused', 'playing', 'canvas', 'canvas-delayed'];
 if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|canvas-delayed|muted|steady [1..238] [clip.mkv]');
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|canvas-delayed|muted|steady|idle [1..238] [clip.mkv]');
 if (muted) requireMuted(ui);
+if (idle && !process.env.LEXIS_USAGE) throw new Error('idle requires LEXIS_USAGE');
 const out = resolve(dir);
 const playing = mode !== 'paused';
 const delayed = mode === 'canvas-delayed';
@@ -36,7 +38,7 @@ const app = spawn(resolve(binary), ['--data-dir', out + '/data', '--ui-dir', res
   '--media-dir', out + '/media', '--devtools'], { stdio: ['ignore', 'pipe', 'ignore'] });
 let ws, pending;
 async function call(method, params) {
-  const reply = once(ws, 'message', { signal: AbortSignal.timeout(15000) });
+  const reply = once(ws, 'message', { signal: AbortSignal.timeout(idle && !rows.length ? 60000 : 15000) });
   ws.send(JSON.stringify({ id: 1, method, params }));
   const [event] = await reply;
   const { id, error, result } = JSON.parse(event.data);
@@ -59,7 +61,14 @@ async function until(expression) {
   }
   throw new Error('timeout waiting for ' + expression);
 }
+async function indexed() {
+  const expression = "fetch('/api/bootstrap').then(r => r.json()).then(b => b.scan_progress === null && b.pass_run.phase === 'done')";
+  const { result } = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  return result.value === true;
+}
+
 const rows = [];
+const afterClose = [];
 try {
   const timeout = setTimeout(() => app.kill(), 20000).unref();
   for await (const line of createInterface({ input: app.stdout })) {
@@ -73,7 +82,7 @@ try {
   await until(`(() => { const b = document.querySelector('main button.card'); if (b) { b.click(); return true } })()`);
   await until(`(() => {
     const b = document.querySelector('button[data-focus-key="detail:play"]');
-    if (!b) return false;
+    if (!b || document.visibilityState !== 'visible') return false;
     window.stayedVisible = (${watchVisibility})(document);
     ${steady ? `(${startPlayback})(b)` : 'b.click()'};
     return true;
@@ -117,6 +126,35 @@ try {
       && Number.isInteger(startup.presentedFrames) && startup.presentedFrames > 0))
       throw new Error('invalid startup callback');
     source.startup = startup;
+    if (idle) {
+      await evaluate(`document.querySelector('.hud .rounds > button:last-of-type').click()`);
+      await until(`!document.querySelector('video') && !!document.querySelector('button[data-focus-key="detail:play"]')`);
+      const released = await evaluate(`(() => {
+        const v = window.clip;
+        delete window.clip;
+        delete window.startVideo;
+        delete window.selected;
+        delete window.selectionOK;
+        return !v.isConnected && !v.hasAttribute('src') && v.networkState === 0 && v.readyState === 0;
+      })()`);
+      if (!released) throw new Error('detached video retained its source');
+      const closed = performance.now();
+      while (!await indexed()) {
+        if (performance.now() - closed > 120000) throw new Error('library not indexed after close');
+        await sleep(500);
+      }
+      // Leave at least 30 s to settle, including a quiet second after the last bootstrap.
+      await sleep(Math.max(1000, 30000 - (performance.now() - closed)));
+      source.settleMs = performance.now() - closed;
+      // Keep DevTools silent throughout the three intervals.
+      for (let i = 0; i <= 3; i++) {
+        if (i) await sleep(20000);
+        afterClose.push(sampleUsage(process.env.LEXIS_USAGE, app.pid));
+      }
+      if (!await indexed()) throw new Error('indexing at end of measurement');
+      if (!await evaluate(`!document.querySelector('video') && !!document.querySelector('button[data-focus-key="detail:play"]')`))
+        throw new Error('left the detail page during idle measurement');
+    }
   } else for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
@@ -163,7 +201,7 @@ try {
       paused: v.paused, time: v.currentTime, seeking: v.seeking, ready: v.readyState,
       error: v.error?.code, sample: window.sample };
   })()`).catch(() => null) : null;
-  writeFileSync(out + '/partial.json', JSON.stringify({ source, rows, pending, state }));
+  writeFileSync(out + '/partial.json', JSON.stringify({ source, rows, pending, state, ...(idle && { afterClose }) }));
   throw error;
 } finally {
   ws?.close();
@@ -190,7 +228,8 @@ function seekSummary() {
 
 const summary = { source, mode, ...(steady ? playbackWindow(rows) : seekSummary()) };
 if (steady && process.env.LEXIS_USAGE) summary.resources = usage(rows.map(r => r.resources));
-writeFileSync(out + '/report.json', JSON.stringify({ summary, rows }, null, 2));
+if (idle) summary.afterClose = usage(afterClose);
+writeFileSync(out + '/report.json', JSON.stringify({ summary, rows, ...(idle && { afterClose }) }, null, 2));
 console.log(summary);
 if (steady ? summary.totalDrops || summary.totalCorrupt : summary.wrongTime || summary.wrongPixels)
   process.exitCode = 1;

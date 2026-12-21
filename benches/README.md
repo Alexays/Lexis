@@ -844,6 +844,11 @@ LEXIS_USAGE="$OUT/usage" LEXIS_MODEL="$MODEL" node benches/seek.mjs \
 
 Each row stores PID, process start ticks, monotonic ns, user plus system
 CPU ns, energy nJ, physical footprint bytes and package idle wakeups.
+New probes append retired instructions and interrupt wakeups. Use one
+format throughout a run. Seven-field recordings still work and omit
+the two new totals. For each new counter, sum the per-process deltas
+over the full window. Do not add interrupt wakeups to package idle
+wakeups or infer their cause from the counters alone.
 Use the first and last readings per process, dividing each delta by
 that process's elapsed time before summing rates. CPU is percent of a
 single core. Power is the kernel's process energy estimate per second
@@ -1441,6 +1446,45 @@ callback medians were 170.8 and 290.4 ms, and replay medians were 23.5
 and 30.0 ms. One-minute load averages ranged from 20.31 to 24.24.
 Repeat on an idle machine before drawing latency conclusions.
 
+#### Measuring the minute after playback
+
+Use the same probe and cached model as for steady playback. Build
+the muted UI with `node ui/bench.mjs` and keep its window visible.
+
+```sh
+LEXIS_USAGE="$OUT/usage" LEXIS_MODEL="$MODEL" node benches/seek.mjs \
+  "$LEXIS" ui/dist-muted "$OUT/idle-1" idle 1 "$REMUX"
+```
+
+The count selects playback intervals, as in `steady`. After the last
+reading the driver clicks Back, waits for the title page, checks that
+the detached video has no source or media state and releases its
+references. It checks indexing via bootstrap, allowing up to 120 s for
+the scan and background pass to finish. Settling lasts at least 30 s
+and includes a quiet second after the last pre-sample bootstrap request.
+The measured interval starts after `summary.source.settleMs`. Four
+process-tree snapshots spaced 20 s apart populate `afterClose`. The
+aggregate is `summary.afterClose`. The driver sends no DevTools commands
+between those snapshots. It checks indexing and the page again at the
+end. A pass that starts and finishes between checks can escape detection.
+This checks the video element, not the response to the stop request.
+
+One diagnostic run on an M4 Pro with macOS 27.2.1 used the release
+host at 9474e6fe and Stitch b5948fc102 with experimental clock
+preparation enabled (since discarded), the muted UI at fb60aaa4 and
+the 600.021 s HEVC 4K HDR BT.2020 PQ Matroska with DTS-HD MA. The app
+and UI ran from internal storage, media and a fresh profile with a
+cached model from external storage. Window restoration was disabled
+for this process. Other builds were active.
+
+After 30.001 s of settling, the five processes used 0.0173% of one
+core over 60.022 s and ended at 185.50 MiB of combined physical
+footprint. All 24 interrupt wakeups and 27,976,560 instructions came
+from the host. The four children recorded zero of each. No package
+idle wakeups were recorded, which alone cannot establish inactivity
+on a busy machine. This single window cannot measure a performance
+change or establish the behavior of the shipping build.
+
 #### Twelve closes in one process
 
 Repeat the changed UI above (Lexis `fb60aaa4`, same signed candidate,
@@ -1460,6 +1504,30 @@ The last reading fell to 157.6 MiB, still above the initial 90.0 MiB.
 About 74,000 host instructions ran in the last 5 s despite zero package
 idle wakeups. This single run establishes neither a memory bound nor
 complete inactivity.
+
+#### Rechecking clock preparation with the updated UI
+
+Repeat the single-executable diagnostic with the release-on-close UI
+and one shared indexed profile. Run four adjacent pairs (AB BA BA AB)
+of muted DTS-HD MA starts, with no explicit file pre-read. One control
+timed out before playback during setup. Restart the entire series with
+the UI on the internal SSD, a longer DevTools timeout and the same
+media and profile on the external SSD. One-minute load averages at
+launch ranged from 10.16 to 10.84.
+
+| Timing (ms) | Off median | On median | Paired median change |
+| --- | ---: | ---: | ---: |
+| Renderer attachment duration | 308.09 | 420.24 | +44.54 |
+| First callback | 429.25 | 544.00 | +43.25 |
+| First observed surface | 429.96 | 546.36 | +45.30 |
+| Picture 119 | 5388.63 | 5504.64 | +43.03 |
+
+All 960 expected pictures were observed in order with PQ and BT.2020
+checks and no reported drops or corruption. Only one of four pairs
+reached the first surface sooner with preparation. Attachment alone
+ranged from 41 to 506 ms. Keep preparation out of the release until the
+gain reproduces under controlled load. These measurements cannot isolate
+a UI effect from changes in load, profile state or storage.
 
 ## Apple TV comparison protocol
 

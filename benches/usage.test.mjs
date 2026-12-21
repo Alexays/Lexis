@@ -18,3 +18,20 @@ test('rejects partial, replaced, duplicated and stale process counters', () => {
     assert.throws(() => usage([[host, helper], bad]));
   assert.throws(() => usage([[host], [[80, 10, 300, 75, 240, 26, 0]]]));
 });
+
+test('zero package wakes can hide instructions and interrupt wakes in child processes', () => {
+  const start = [[...host, 80, 5], [...helper, 200, 3]];
+  const end = [[...last[0], 300, 6], [...last[1], 120, 6]];
+  const totals = usage([start, end]);
+  assert.equal(totals.instructions, 140);
+  assert.equal(totals.interruptWakes, 4);
+  assert.equal(totals.idleWakesPerSecond, 0);
+  for (const bad of [last[0], [...last[0], 300], [...last[0], 199, 6], [...last[0], 300, 2]])
+    assert.throws(() => usage([start, [bad, end[1]]]));
+});
+
+test('rejects totals that cannot be represented exactly across processes', () => {
+  const start = [[...host, 0, 0], [...helper, 0, 0]];
+  const end = [[...last[0], Number.MAX_SAFE_INTEGER, 0], [...last[1], 2, 0]];
+  assert.throws(() => usage([start, end]), /overflow/);
+});
