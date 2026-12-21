@@ -783,7 +783,7 @@ const CHUNK: u64 = 2 * 1024 * 1024;
 /// the span amortises the same latency over twice the bytes with no second
 /// buffer and no thread, which is what the byte cache upstream of the demuxer
 /// cannot do for us. Kept low because a seek drops whatever of the chunk is
-/// still in flight. A seek or any backward move resets it to `FIRST_CHUNK`.
+/// still in flight. A discontinuity resets growth.
 const SEQUENTIAL_BEFORE_GROW: u32 = 3;
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
@@ -791,10 +791,8 @@ const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 /// connection nothing has warmed yet: 10.7 Mbps measured, where a full
 /// 2 MiB span holds that slow connection for 1.6 s. Every later request
 /// rides the warm connection at 130 Mbps and takes the full span, where the
-/// larger span is what amortises the latency. A seek starts over from this
-/// span too, since a seek is often followed by another. It is also how far
-/// ahead of the bytes in hand a read still reads on through the open body
-/// rather than asking again.
+/// larger span is what amortises the latency. This is also the minimum
+/// span after a seek and the furthest skip through an open response.
 const FIRST_CHUNK: u64 = 256 * 1024;
 
 /// The pause before each new attempt at a range that failed in transit: a
@@ -880,12 +878,10 @@ pub struct RangeReader {
     /// When the current response's headers arrived: its rate so far is
     /// `filled` over the time since.
     body_started: std::time::Instant,
-    /// What the next request asks for. `FIRST_CHUNK` on open and after any
-    /// discontinuity, `CHUNK` once one has been answered, doubling per run of
-    /// sequential chunks up to `MAX_CHUNK`.
+    /// Next request size, growing with sequential reads up to `MAX_CHUNK`.
     span: u64,
     /// Consecutive chunk-boundary crossings in one direction: the growth
-    /// signal. Any discontinuity zeroes it and the span with it.
+    /// signal. Any discontinuity zeroes it.
     sequential: u32,
     /// Failures in transit since the last byte that arrived, which is what
     /// indexes `RETRY_BACKOFF_MS`.
@@ -1124,9 +1120,6 @@ impl Read for RangeReader {
                     "the server served no bytes before the end of the file",
                 ));
             }
-            // contiguity is what says "keep growing" from "start over": a
-            // reader walking the file earns bigger spans, a seeker pays the
-            // small ones again
             if self.filled > 0 && self.pos == arrived {
                 self.sequential += 1;
                 if self.sequential >= SEQUENTIAL_BEFORE_GROW {
@@ -1134,7 +1127,9 @@ impl Read for RangeReader {
                 }
             } else {
                 self.sequential = 0;
-                self.span = FIRST_CHUNK;
+                // Fill a playback buffer in one trip, but limit speculative
+                // bytes if a large read is abandoned after the first packet.
+                self.span = (buf.len() as u64).clamp(FIRST_CHUNK, 2 * FIRST_CHUNK);
             }
             // from pos itself: whatever lies before it is either in the chunk
             // just read or was left behind by a seek
@@ -1254,6 +1249,36 @@ mod tests {
     }
 
     #[test]
+    fn one_range_supplies_the_first_buffer_after_a_seek() {
+        let data = body((4 * CHUNK) as usize);
+        let server = range_server(data.clone());
+        let mut r = reader(&server);
+        let mut buf = vec![0; 512 * 1024];
+        let mut counts = Vec::new();
+        for start in [3 * CHUNK + 17, CHUNK + 9, 2 * CHUNK + 5] {
+            let before = server.requests().len();
+            r.seek(SeekFrom::Start(start)).unwrap();
+            r.read_exact(&mut buf).unwrap();
+            assert_eq!(buf, data[start as usize..start as usize + buf.len()]);
+            counts.push(server.requests().len() - before);
+        }
+        assert_eq!(counts, [1, 1, 1]);
+        for req in &server.requests()[1..] {
+            assert_eq!(requested_span(req), Some(buf.len() as u64));
+        }
+        // A caller accepting a short read may abandon the rest on another seek.
+        r.rewind().unwrap();
+        buf.resize(CHUNK as usize, 0);
+        let n = r.read(&mut buf).unwrap();
+        assert!(n > 0);
+        assert_eq!(buf[..n], data[..n]);
+        assert_eq!(
+            requested_span(server.requests().last().unwrap()),
+            Some(512 * 1024)
+        );
+    }
+
+    #[test]
     fn a_sequential_reader_grows_its_span_and_a_seek_resets_it() {
         let data = body((MAX_CHUNK * 3) as usize);
         let server = range_server(data.clone());
@@ -1278,8 +1303,9 @@ mod tests {
         // any jump backwards starts over from the short first span, then the
         // steady one
         r.seek(SeekFrom::Start(0)).unwrap();
-        let mut head = vec![0u8; FIRST_CHUNK as usize + 8];
+        let mut head = vec![0u8; FIRST_CHUNK as usize];
         r.read_exact(&mut head).unwrap();
+        r.read_exact(&mut [0; 8]).unwrap();
         let requests = server.requests();
         let spans: Vec<u64> = requests[requests.len() - 2..]
             .iter()

@@ -1099,6 +1099,57 @@ cached data, so `rangeIndex` only marks where its observation began.
 These measurements cover local HTTP playback and callback timing.
 They exclude hardware scanout, speaker output and real server latency.
 
+### First range after a remote seek, 2026-12-21
+
+On an M4 Pro running macOS 27.2.1, compare release Lexis `0d4f4b29`
+(A) with the same host requesting the first read size after a jump,
+bounded to 256–512 KiB (B). Both used Stitch `b5948fc102`, the same
+muted UI, fresh profiles, a cached model and saved timestamps for the
+600.021 s DTS-HD MA remux. One-minute load was 8.19–15.87. Run six
+pairs in AB BA AB BA AB BA order. A1 preceded the candidate build.
+
+For this diagnostic, modify the loopback fixture before launch. Serve
+the first 96 MiB, the last 2 MiB and 96 MiB from each target range
+start (2589436211, 1312678207, 2508452900) out of memory. Reject reads
+outside these windows. Record the start and length of each requested
+range. Delay each video response by 10 ms before sending its headers.
+Find each target start between its observation index and the next
+one, skipping outstanding reads and the Matroska index. Count the
+contiguous requests covering the first 512 KiB there.
+
+| Metric | A | B |
+| --- | ---: | ---: |
+| Requests for first 512 KiB across 18 jumps | 36 | 18 |
+| Median total range requests per launch | 49 | 49.5 |
+| Correct first callback PTS | 18/18 | 18/18 |
+| Median of six run median seek times (ms) | 125.95 | 115.85 |
+| Median play to first callback (ms) | 1279.25 | 991.00 |
+
+Seek time by pair in ms, one block per 5 ms saved (rounded).
+
+```text
+Pair      A       B      A minus B
+ 1      126.3   116.0    ██  10.3
+ 2      127.8   119.0    ██   8.8
+ 3      127.8   107.1    ████ 20.7
+ 4      125.6   116.4    ██   9.2
+ 5      123.8   115.7    ██   8.1
+ 6      118.6   112.2    █    6.4
+```
+
+The median paired difference of run medians was 9.0 ms. Comparing
+each corresponding target instead, 14 of 18 improved with a median
+difference of 5.7 ms. Only the first buffer consistently required fewer
+requests. The initial 18 ranges were identical within every pair.
+Startup varied widely, with no established gain. A short read abandoned
+after a jump can now leave up to 256 KiB more in flight. Opening still
+requests 256 KiB and sequential growth still stops at 4 MiB.
+
+Three additional B launches using the ordinary file-backed fixture
+without added delay matched 9/9 callback PTS, pooled median 88.4 ms.
+No fixture token appeared in the request URLs. Neither setup measures
+a remote server, physical presentation or audible synchronization.
+
 ### Private app origin, 2026-12-21
 
 Run the loopback Jellyfin fixture on an M4 Pro with the optimized
