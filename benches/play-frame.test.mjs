@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playFrame, stableSelection, startPlayback } from './play-frame.mjs';
+import { playFrame, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
 
 for (const first of ['frame', 'play']) {
   test(`pause after playback starts and the first frame arrives (${first} first)`, async () => {
@@ -74,4 +74,18 @@ test('startup includes the click and waits for the first callback of the inserte
   deliver(100, { mediaTime: 0.042, presentedFrames: 2 });
   assert.equal(page.startVideo, video);
   assert.deepEqual(page.startup, { callbackMs: 140, pts: 0.042, presentedFrames: 2 });
+});
+
+test('a hidden window invalidates playback even between measurements', () => {
+  const doc = new EventTarget();
+  doc.visibilityState = 'visible';
+  const visible = watchVisibility(doc);
+  assert.equal(visible(), true);
+  doc.visibilityState = 'hidden';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  const startedHidden = watchVisibility(doc);
+  doc.visibilityState = 'visible';
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(visible(), false);
+  assert.equal(startedHidden(), false);
 });

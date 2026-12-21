@@ -34,3 +34,10 @@ export function startPlayback(button, page = window) {
   const start = page.performance.now();
   button.click();
 }
+
+// Hidden pages can advance playback without delivering frame callbacks.
+export function watchVisibility(doc) {
+  let visible = doc.visibilityState === 'visible';
+  doc.addEventListener('visibilitychange', () => { visible &&= doc.visibilityState === 'visible'; });
+  return () => visible && doc.visibilityState === 'visible';
+}

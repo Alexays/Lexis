@@ -2,7 +2,7 @@
 import { sampleUsage, usage } from './usage.mjs';
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
 import { cacheModel, media, remux, requireMuted } from './remux.mjs';
-import { playFrame, stableSelection, startPlayback } from './play-frame.mjs';
+import { playFrame, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -43,8 +43,13 @@ async function call(method, params) {
   if (id !== 1 || error || result.exceptionDetails) throw new Error(method + ' failed');
   return result;
 }
-async function evaluate(expression) {
+async function inspect(expression) {
   return (await call('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+}
+async function evaluate(expression) {
+  const value = await inspect(`window.stayedVisible && !window.stayedVisible() ? { hiddenRun: true } : (${expression})`);
+  if (value?.hiddenRun) throw new Error('invalid measurement: playback window was hidden');
+  return value;
 }
 async function until(expression) {
   for (let i = 0; i < 150; i++) {
@@ -69,6 +74,7 @@ try {
   await until(`(() => {
     const b = document.querySelector('button[data-focus-key="detail:play"]');
     if (!b) return false;
+    window.stayedVisible = (${watchVisibility})(document);
     ${steady ? `(${startPlayback})(b)` : 'b.click()'};
     return true;
   })()`);
@@ -114,7 +120,6 @@ try {
   } else for (let i = 0; i < +count; i++) {
     const stripe = 1 + (i * 103 + 47) % 238;
     const { frame, target, pts } = clip ? clip.next() : { frame: stripe, target: (stripe + .25) / 30 };
-    pending = { frame, target, pts };
     await evaluate(`(() => {
       const v = window.clip;
       window.sample = null;
@@ -137,6 +142,7 @@ try {
           error => window.sample = 'playback failed ' + error.name);
       }
     })()`);
+    pending = { frame, target, pts };
     if (!playing) await sleep(250);
     const sample = await until(`window.clip.error ? 'media error ' + window.clip.error.code : typeof window.sample === 'string' ? window.sample :
       window.clip.paused && !window.clip.seeking && window.sample`);
@@ -147,11 +153,13 @@ try {
       writeFileSync(out + '/' + i + '.png', Buffer.from(data, 'base64'));
     }
     rows.push({ frame, target, pts, ...sample });
+    pending = undefined;
   }
+  if (!await evaluate('window.stayedVisible?.()')) throw new Error('lost playback document');
 } catch (error) {
-  const state = ws?.readyState === WebSocket.OPEN ? await evaluate(`(() => {
+  const state = ws?.readyState === WebSocket.OPEN ? await inspect(`(() => {
     const v = window.clip || document.querySelector('video');
-    return v && { muted: v.muted, audioTracks: v.audioTracks?.length, duration: v.duration,
+    return v && { visibleThroughout: window.stayedVisible?.(), muted: v.muted, audioTracks: v.audioTracks?.length, duration: v.duration,
       paused: v.paused, time: v.currentTime, seeking: v.seeking, ready: v.readyState,
       error: v.error?.code, sample: window.sample };
   })()`).catch(() => null) : null;

@@ -5,7 +5,11 @@
 Build [the app and UI](../docs/stitch-rewrite.md#build--run) with the matching
 Stitch helper programs. Use Node 22.4+ and FFmpeg with libx264. Run from the
 repository root with a visible window, the system runtime temporary directory
-and a fresh output directory for each run.
+and a fresh output directory for each run. Keep the playback window
+visible from the Play click through the final sample. Hidden pages can
+advance without frame callbacks. The driver invalidates the run and
+records `visibleThroughout: false` in `partial.json` if it detects that
+the window was hidden, even if it becomes visible again.
 
 ```sh
 bin="$CARGO_TARGET_DIR/debug/lexis"
