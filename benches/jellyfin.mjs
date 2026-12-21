@@ -1,4 +1,4 @@
-// node benches/jellyfin.mjs <lexis> <muted ui/dist> <new directory> <clip.mkv> <cached model directory>
+// node benches/jellyfin.mjs <lexis> <muted ui/dist> <new directory> <clip.mkv> <cached model directory> [steady|stall]
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createReadStream, mkdirSync, statSync, writeFileSync } from 'node:fs';
@@ -10,9 +10,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { cacheModel, remux, requireMuted } from './remux.mjs';
 import { playFrame, stableSelection } from './play-frame.mjs';
 
-const [binary, ui, dir, file, model] = process.argv.slice(2);
+const [binary, ui, dir, file, model, mode] = process.argv.slice(2);
 if (!model) throw new Error('need Lexis, muted UI, new directory, Matroska clip and cached model');
 requireMuted(ui);
+if (mode !== undefined && !['steady', 'stall'].includes(mode)) throw new Error('expected steady or stall');
 const out = resolve(dir);
 mkdirSync(out);
 // remux also creates a local library link. Never expose that directory to Lexis.
@@ -24,6 +25,9 @@ const episode = { Id: 'ep', Name: 'Signal', Type: 'Episode', SeriesId: series.Id
   ParentIndexNumber: 1, IndexNumber: 1, RunTimeTicks: Math.round(clip.duration * 1e7),
   MediaSources: [{ Id: 'source', Size: size }] };
 const ranges = [];
+const clients = new Set();
+const delayed = [];
+let lastEnd, lastSize;
 const token = 'bench-access-781';
 let exposed = false;
 const catalogue = Promise.withResolvers();
@@ -47,10 +51,31 @@ const server = createServer(async (req, res) => {
   const match = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
   const start = Number(match?.[1]), end = Math.min(Number(match?.[2] || size - 1), size - 1);
   if (!(start <= end)) return res.writeHead(416).end();
-  ranges.push(start);
+  const length = end - start + 1;
+  const stall = mode === 'stall' && length === 2 ** 21 && lastSize === length && lastEnd + 1 === start;
+  lastEnd = end;
+  lastSize = length;
+  const index = ranges.push(start) - 1;
+  if (mode) clients.add(req.socket);
+  if (mode) await sleep(10);
+  if (res.destroyed) return;
   res.writeHead(206, { 'Content-Type': 'video/x-matroska', 'Content-Length': end - start + 1,
     'Content-Range': `bytes ${start}-${end}/${size}` });
-  pipeline(createReadStream(file, { start, end }), res, () => {});
+  const stream = createReadStream(file, { start, end });
+  if (!stall) return pipeline(stream, res, () => {});
+  pipeline(stream, async function* (chunks) {
+    let remaining = length;
+    for await (const chunk of chunks) {
+      remaining -= chunk.length;
+      if (remaining) yield chunk;
+      else {
+        yield chunk.subarray(0, -1);
+        delayed.push(index);
+        await sleep(350);
+        yield chunk.subarray(-1);
+      }
+    }
+  }, res, () => {});
 });
 
 cacheModel(model, out);
@@ -144,7 +169,7 @@ try {
   if (typeof start === 'string') throw new Error(start);
   if (!ranges.includes(0)) throw new Error('missing episode stream');
   const rows = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < (mode ? 12 : 3); i++) {
     const { frame, target, pts } = clip.next();
     const rangeIndex = ranges.length;
     await evaluate(`(() => {
@@ -161,6 +186,9 @@ try {
   }
   if (exposed) throw new Error('fixture token appeared in a request URL');
   const report = { ptsSource: clip.ptsSource, catalogueMs, first, start, ranges, rows };
+  if (mode === 'stall' && !delayed.some(i => i >= rows[0].rangeIndex))
+    throw new Error('no stalled range requested during seeks, use a longer clip');
+  if (mode) Object.assign(report, { mode, delayed, connections: clients.size });
   writeFileSync(out + '/report.json', JSON.stringify(report, null, 2));
   console.log(report);
 } finally {

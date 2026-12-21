@@ -1143,6 +1143,61 @@ cached data, so `rangeIndex` only marks where its observation began.
 These measurements cover local HTTP playback and callback timing.
 They exclude hardware scanout, speaker output and real server latency.
 
+### Synchronous range reads during Jellyfin seeks, 2026-12-21
+
+Use the same muted UI, model and host setup. Extend the synthetic 4.021 s
+`remux-av.mkv` fixture by stream copy (FFmpeg 9.1). The resulting file
+here was 443,181,698 bytes, 1,448.996 s, 34,560 distinct 4K HDR video
+timestamps, with TrueHD, DTS, E-AC-3 and AAC tracks. Reuse that file
+across runs. Run each mode in three pairs, alternating AB, BA, AB with
+a new output directory per invocation.
+
+```sh
+ffmpeg -stream_loop 359 -i remux-av.mkv -map 0 -c copy "$OUT/long.mkv"
+node benches/jellyfin.mjs "$LEXIS" "$MUTED_UI" "$OUT/$RUN" "$OUT/long.mkv" "$MODEL" "$MODE"
+```
+
+Both modes wait 10 ms before each video response. In `stall`, when
+two consecutive 2 MiB ranges are adjacent, the server holds the final
+byte of the second for 350 ms. The report lists the zero-based range
+indices where the server reached this delay. At least one such range
+must have been requested during the seek sequence. The delay can
+overlap playback or a discarded request. `connections` counts distinct
+media sockets. Omitting the mode preserves the three-seek smoke test.
+
+A was the archived pre-change release (host SHA-256
+`91c293949b32f5c230bb221bd352fc86097f1a5d23801ffc1d2a91dc7bd6f778`).
+B was Lexis `9589d2c5`, built with Stitch `b5948fc102`, reusing A's helpers.
+Neither run includes the subsequent Stitch index scheduling change.
+The Mac was compiling in parallel (one-minute load 45.89–49.63).
+The 12 targets matched in all 12 runs and all 144 first callback PTS
+matched ffprobe exactly. Pool 36 seeks per cell for the median and
+nearest-rank p95. Socket counts are medians per run.
+
+| Mode | Host | Median ms | p95 ms | Over 300 ms | Sockets |
+| --- | --- | ---: | ---: | ---: | ---: |
+| steady | A | 57.15 | 78.2 | 0/36 | 2 |
+| steady | B | 53.0 | 77.4 | 0/36 | 12 |
+| stall | A | 383.9 | 408.4 | 33/36 | 1 |
+| stall | B | 62.0 | 395.8 | 12/36 | 9 |
+
+```text
+Seeks over 300 ms under stall (one block per seek)
+A  █████████████████████████████████  33/36
+B  ████████████                       12/36
+```
+
+Two exploratory A runs with an earlier delay injector timed out
+waiting for callbacks on seeks 1 and 9. Their cause remains unresolved.
+The table covers the complete paired series with the final driver.
+The server reached the delay on 36 responses with A and 28 with B,
+including startup. The request sequences determine which responses
+qualify, so individual seeks did not all face the same delay.
+The steady difference is too small to interpret under this load.
+The delayed p95 remains near 400 ms and the extra sockets may cost
+more on a remote TLS connection. This fixture measures a loopback
+Jellyfin simulation, with no evidence about physical output or Infuse.
+
 ### First range after a remote seek, 2026-12-21
 
 On an M4 Pro running macOS 27.2.1, compare release Lexis `0d4f4b29`
