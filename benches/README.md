@@ -1198,6 +1198,31 @@ The delayed p95 remains near 400 ms and the extra sockets may cost
 more on a remote TLS connection. This fixture measures a loopback
 Jellyfin simulation, with no evidence about physical output or Infuse.
 
+#### Sampling a stalled Jellyfin seek
+
+To distinguish time spent reading a socket from time spent idle in the
+media worker, repeat B once with `-stream_loop 99` and change the
+350 ms sleep to 1,600 ms in a diagnostic copy of the driver. Use a fresh
+ffprobe scan. With the Node process's monotonic clock, log each video GET,
+the start and end of the sleep, and the return of the DevTools evaluation
+that sets `currentTime`. At that return, arm a 200 ms timer and cancel it
+when the frame arrives. The first time it fires, run
+`sample "$LEXIS_PID" 1 5 -file worker.txt` on the spawned host. Keep this
+run separate from the paired timings above.
+
+All 12 first callback timestamps matched. On the first seek the
+`lexis.media.io` thread was in `__recvfrom` for 147 of 150 samples.
+The first GET after the server resumed continued at byte 4,456,448,
+followed by the index and then the target. On the seven seeks over one
+second (median 1,643.1 ms), the first GET after DevTools acknowledged
+the seek arrived 0.29–2.21 ms after the server's sleep ended (median
+0.61 ms). The other five seeks took 44.2 ms in the median. Two needed
+no new GET and two completed while an older response was still held.
+
+The server logged its wakeup before yielding the byte. This does not
+measure when the client received it. The stripped host's stack identifies
+neither the socket nor the Rust caller. Only the first seek was sampled.
+
 ### First range after a remote seek, 2026-12-21
 
 On an M4 Pro running macOS 27.2.1, compare release Lexis `0d4f4b29`
