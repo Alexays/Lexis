@@ -1,7 +1,7 @@
 use super::{on_thread, source_error, CoreError, LexisCore};
 use crate::ffi::{lexis_stream_close, AnalysisKey, LexisStream};
 use crate::index::queries::file_location;
-use std::sync::atomic::Ordering;
+use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,47 +51,49 @@ impl LexisCore {
     /// its work on a thread of its own. A second call does nothing, and the
     /// thread stops when the core it warms is dropped.
     pub fn keep_sources_warm(&self) {
-        if self.warming.swap(true, Ordering::Relaxed) {
+        let (changed, changes) = mpsc::sync_channel(1);
+        if self.warming.set(changed).is_err() {
             return;
         }
         let weak = self.self_ref.clone();
         std::thread::spawn(move || {
             crate::lower_thread_qos();
-            let mut first = true;
-            loop {
-                let Some(this) = weak.upgrade() else {
-                    return;
-                };
-                let ids: Vec<String> = this
-                    .configs
-                    .lock()
-                    .iter()
-                    .map(|c| c.id().to_string())
-                    .collect();
-                // no lock is held across `warm`: it is a round trip to a server
-                let t0 = std::time::Instant::now();
-                for id in ids {
-                    if let Some(source) = this.built_source(&id) {
-                        source.warm();
+            while let Some(core) = weak.upgrade() {
+                let renew = core.warm_sources();
+                drop(core);
+                // Only a connection needs a timer. Dropping the core disconnects the channel.
+                if renew {
+                    if changes.recv_timeout(WARM_EVERY) == Err(mpsc::RecvTimeoutError::Disconnected)
+                    {
+                        break;
                     }
+                } else if changes.recv().is_err() {
+                    break;
                 }
-                // only the first: it is the one that pays, and the rest would
-                // be a line every twenty seconds for the life of the process
-                if first {
-                    eprintln!(
-                        "[lexis.open] sources warm after {} ms",
-                        t0.elapsed().as_millis()
-                    );
-                    first = false;
-                }
-                drop(this);
-                std::thread::sleep(WARM_EVERY);
             }
         });
     }
 }
 
 impl LexisCore {
+    fn warm_sources(&self) -> bool {
+        let ids: Vec<_> = self
+            .configs
+            .lock()
+            .iter()
+            .map(|c| c.id().to_owned())
+            .collect();
+        // Keep no lock across a round trip, and visit every source even after the first renewal.
+        let mut renew = false;
+        for id in ids {
+            if let Some(source) = self.built_source(&id) {
+                source.warm();
+                renew |= source.needs_renewal();
+            }
+        }
+        renew
+    }
+
     /// Opens a seekable `LexisStream` directly in Rust without crossing a raw
     /// pointer boundary: credentials and filesystem paths stay inside Rust.
     pub fn open_stream_direct(&self, file_id: i64) -> Result<LexisStream, CoreError> {
@@ -262,6 +264,18 @@ mod stream_tests {
         })
     }
 
+    fn configure_plex(core: &LexisCore, server: &FakeServer) {
+        core.add_or_replace(
+            PlexModule.id(),
+            "plex1".into(),
+            std::collections::BTreeMap::from([
+                ("base_url".to_string(), server.base_url.clone()),
+                ("token".to_string(), "s3cr3t".into()),
+            ]),
+        )
+        .unwrap();
+    }
+
     fn indexed_local() -> (tempfile::TempDir, tempfile::TempDir, Arc<LexisCore>) {
         let media = tempfile::tempdir().unwrap();
         fs::create_dir_all(media.path().join("Movies")).unwrap();
@@ -384,15 +398,7 @@ mod stream_tests {
             Arc::new(MemStore::default()),
         )
         .unwrap();
-        core.add_or_replace(
-            PlexModule.id(),
-            "plex1".into(),
-            std::collections::BTreeMap::from([
-                ("base_url".to_string(), server.base_url.clone()),
-                ("token".to_string(), "s3cr3t".into()),
-            ]),
-        )
-        .unwrap();
+        configure_plex(&core, &server);
         core.scan_all(false).unwrap();
 
         let titles = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap();
@@ -452,15 +458,7 @@ mod stream_tests {
             Arc::new(MemStore::default()),
         )
         .unwrap();
-        core.add_or_replace(
-            PlexModule.id(),
-            "plex1".into(),
-            std::collections::BTreeMap::from([
-                ("base_url".to_string(), server.base_url.clone()),
-                ("token".to_string(), "s3cr3t".into()),
-            ]),
-        )
-        .unwrap();
+        configure_plex(&core, &server);
         core.scan_all(false).unwrap();
 
         let file_id = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0]
@@ -518,15 +516,7 @@ mod stream_tests {
             Arc::new(MemStore::default()),
         )
         .unwrap();
-        core.add_or_replace(
-            PlexModule.id(),
-            "plex1".into(),
-            std::collections::BTreeMap::from([
-                ("base_url".to_string(), server.base_url.clone()),
-                ("token".to_string(), "tok".into()),
-            ]),
-        )
-        .unwrap();
+        configure_plex(&core, &server);
         core.scan_all(false).unwrap();
         let file_id = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0]
             .first_file_id
@@ -566,9 +556,51 @@ mod stream_tests {
 
         core.keep_sources_warm();
 
+        expect_warm(&server, after_scan);
+    }
+
+    #[test]
+    fn local_and_empty_libraries_need_no_renewal_timer() {
+        let (_media, _cache, core) = indexed_local();
+        assert!(!core.warm_sources());
+        assert!(core.remove_source("local1".into()).unwrap());
+        assert!(!core.warm_sources());
+    }
+
+    #[test]
+    fn a_new_server_is_warmed_without_waiting_for_the_next_renewal() {
+        let (core, _, _, first) = slow_plex_file(0);
+        let after_scan = first.requests().len();
+        core.keep_sources_warm();
+        expect_warm(&first, after_scan);
+
+        add_and_expect_warm(&core);
+    }
+
+    #[test]
+    fn adding_a_server_wakes_a_local_only_library() {
+        let (_media, _cache, core) = indexed_local();
+        core.built_sources.lock().clear();
+        core.keep_sources_warm();
+        // Wait until the worker has taken the local-only snapshot.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !core.built_sources.lock().contains_key("local1") {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        add_and_expect_warm(&core);
+    }
+
+    fn add_and_expect_warm(core: &LexisCore) {
+        let next = slow_library_with_parts(Vec::new(), 0);
+        configure_plex(core, &next);
+        expect_warm(&next, 0);
+    }
+
+    fn expect_warm(server: &FakeServer, after_scan: usize) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            match warm_ups(&server, after_scan).first() {
+            match warm_ups(server, after_scan).first() {
                 Some(warm) => {
                     // reachability, not a request that needed a credential:
                     // the whole point is that it happens before the viewer

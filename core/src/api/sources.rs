@@ -483,6 +483,9 @@ impl LexisCore {
         let bytes =
             serde_json::to_vec(configs).map_err(|e| CoreError::Storage { msg: e.to_string() })?;
         self.store.set(SOURCES_KEY.to_string(), bytes);
+        if let Some(changed) = self.warming.get() {
+            let _ = changed.try_send(());
+        }
         Ok(())
     }
 

@@ -32,6 +32,10 @@ impl LocalDirSource {
 }
 
 impl Source for LocalDirSource {
+    fn needs_renewal(&self) -> bool {
+        false
+    }
+
     fn id(&self) -> &str {
         &self.id
     }

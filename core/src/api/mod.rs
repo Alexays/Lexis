@@ -310,9 +310,8 @@ pub struct LexisCore {
     /// Whether a scan has changed the library since `take_library_changed`
     /// last read it.
     library_changed: AtomicBool,
-    /// Whether `keep_sources_warm` already has its thread running, so that
-    /// calling it again costs nothing and never starts a second one.
-    warming: AtomicBool,
+    /// One pending notification covers any number of changes to the source list.
+    warming: OnceLock<std::sync::mpsc::SyncSender<()>>,
     /// Whether the week's trending is being asked TMDB about, so a second
     /// `start_pass` meanwhile starts no second fetch.
     trending: AtomicBool,
@@ -491,7 +490,7 @@ impl LexisCore {
             scan_paused: crate::source::Pause::new(),
             running_scan: Mutex::new(None),
             library_changed: AtomicBool::new(false),
-            warming: AtomicBool::new(false),
+            warming: OnceLock::new(),
             trending: AtomicBool::new(false),
             writeback: watch::WritebackMailbox::default(),
             taste_refresh: taste::TasteWorker::default(),
