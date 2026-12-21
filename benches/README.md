@@ -540,6 +540,32 @@ Six launches timed out waiting for a visible library card and one
 diagnostic expression failed. AppKit exposed an alert panel while
 the player window was hidden. No visibility check was relaxed.
 
+#### Reusing the seek mechanism for file startup
+
+Repeat the direct HEVC comparison above using the media files from
+Stitch 65331a8bbf on the pinned 6832f21406 engine. Use one signed
+release build with a diagnostic switch at the first direct sync sample
+to enable the new call to `Feed::start`. Keep the same landing logic
+in both arms. Leave the switch off for the ordinary arm. This isolates
+the initial hold. The switch is absent from production code.
+
+```text
+Six launches per arm              Ordinary    Held
+Late submissions / 720            #### 4      0
+Missing from samples / 720        #### 4      0
+Native drops at ~8 s per run      ##   2      0
+```
+
+| Milliseconds from adding the video renderer | Ordinary median | Held median | Median paired change |
+| --- | ---: | ---: | ---: |
+| Clock start | 19.15 | 92.33 | +64.89 |
+| First observed surface | 102.10 | 96.12 | −11.27 |
+| Surface for picture 119 | 4979.73 | 5053.98 | +63.38 |
+
+One-minute load ranged from 24.27 to 32.97. The initial hold preserved
+the first pictures while delaying clock progression. The separate
+loopback test below measures the effect on the page callback.
+
 #### First picture and clock release
 
 Compare the muted Svelte UI with a minimal page that calls the same
@@ -1089,6 +1115,29 @@ All 12 starts and 36 seeks returned the expected timestamps. Each
 build had the faster first callback in three pairs. The earlier startup
 slowdown did not recur consistently. Keep both series separate because
 the order, scope and instrumentation changed.
+
+### First direct picture with the delayed episode fixture
+
+Use the signed startup diagnostic described above with `jellyfin.mjs`,
+the muted Svelte UI and window restoration disabled for the probe
+process. Require a visible document before releasing the catalogue
+and reject any visibility loss through the last seek. Alternate three
+pairs per input, reversing the starting arm for round two and again
+for TrueHD. No surface sampler ran here. One-minute load was 25.06
+to 30.37. Each seek entry is the median of three per-run medians.
+
+| Episode input | Play to first callback, ordinary → held (ms) | Seek, ordinary → held (ms) |
+| --- | ---: | ---: |
+| Short clip | 125.5 → 165.3 | 40.1 → 41.9 |
+| DTS-HD MA | 127.3 → 182.1 | 86.0 → 87.0 |
+| TrueHD | 112.6 → 171.8 | 93.7 → 87.6 |
+
+All 18 first callbacks reported picture one at PTS zero. All 54 seek
+callbacks matched the reference within 0.5 ms. No fixture token appeared
+in a request URL or the tested media source URL. Across the nine pairs
+the median additional delay was 53.5 ms for the first callback and
+1.8 ms for seek. Callbacks do not establish which pixels reached the
+display. This loopback fixture does not test a live Jellyfin server.
 
 ## Apple TV comparison protocol
 
