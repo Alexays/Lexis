@@ -1333,3 +1333,34 @@ logged a media timeout before playback. All six patched launches
 reported PTS zero and count one, with no later drops or corruption in
 the short sampling window. This test measures resilience to a forced
 stall. It cannot establish normal startup latency or audible sync.
+
+### Packet delivery during the first reordered pictures
+
+Use the signed b782db8ad2 build and the same muted DTS-HD MA probe as
+L. For each comparison, alternate three fresh launches per arm. Start
+the native clock at layer readiness with an explicit host anchor in
+the control. Keep the same tags on compressed samples in both arms.
+The one-minute load ranged from 23.63 to 29.46. Only compare within
+a pair of rows, as the controls themselves varied by four drops.
+
+| Series | Change | First surface (ms) | Missing / 420 | Renderer drops |
+| --- | --- | ---: | ---: | ---: |
+| M | Control | 183.04 | 6 | 4 |
+| M | Pause the feed after eight samples | 180.08 | 4 | 3 |
+| N | Control | 188.98 | 0 | 0 |
+| N | Wait for consumption of samples 1 through 7 | 189.04 | 2 | 2 |
+
+M stops requesting video at eight enqueues and resumes at a one-shot
+125 ms media-time boundary. All three callbacks ran between 125.05
+and 125.10 ms. The probe still missed pictures 2 and 3 twice in
+three launches. None of the sampled indices 4 through 139 was
+missing in either arm.
+
+N delays the native start until both layer readiness and the consumption
+notifications for decode indices 1 through 7, counting each index once.
+The effective rate changed 62 to 66 ms after the layer signaled
+readiness. Both missed pictures were index 1. In a separate diagnostic, waiting through index 9 reached
+the 250 ms fallback. Indices 8 and 9 were consumed only after playback
+started. A wait for the whole reordered group could stall startup.
+Neither change eliminates early losses. A consumption notification
+cannot confirm display.
