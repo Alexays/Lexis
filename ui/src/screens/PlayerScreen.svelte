@@ -213,12 +213,14 @@
     return Number.isInteger(speed) ? `${speed}.0` : String(speed);
   }
 
+  function resetHud(visible = true) {
+    if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
+    hideHudTimer = null;
+    hudVisible = visible;
+  }
+
   function bumpHud() {
-    hudVisible = true;
-    if (hideHudTimer !== null) {
-      window.clearTimeout(hideHudTimer);
-      hideHudTimer = null;
-    }
+    resetHud();
     if (playing && layer === 'none' && !asking) {
       hideHudTimer = window.setTimeout(() => {
         hudVisible = false;
@@ -701,18 +703,14 @@
     if (videoEl) {
       videoEl.playbackRate = playbackSpeed;
     }
-    bumpHud();
+    if (hudVisible) bumpHud();
   }
 
   function handlePause() {
     playing = false;
     paused = !videoEl?.ended;
     reportProgress('paused', true);
-    hudVisible = true;
-    if (hideHudTimer !== null) {
-      window.clearTimeout(hideHudTimer);
-      hideHudTimer = null;
-    }
+    resetHud();
   }
 
   function handleEnded() {
@@ -775,7 +773,6 @@
   async function handleError() {
     playError = translate(lang, 'player.failed');
     playErrorDetail = videoEl?.error?.message ?? '';
-    hudVisible = false;
     await tick();
     failEl?.querySelector('button')?.focus();
   }
@@ -799,6 +796,8 @@
   // Reset per-session flags when switching episodes inside player
   $effect(() => {
     void session.session_id;
+    resetHud();
+    barOnly = false;
     stoppedSent = false;
     autoAudioApplied = false;
     autoSubApplied = false;
@@ -924,9 +923,7 @@
             closeLayer();
           } else if (hudVisible) {
             // as the remote's menu: the controls go first, the film on the next press
-            if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
-            hideHudTimer = null;
-            hudVisible = false;
+            resetHud(false);
           } else {
             exitPlayer();
           }

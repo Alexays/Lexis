@@ -108,8 +108,8 @@ let tasteCase: Promise<void> | 'long' | null = null;
 let door = false;
 // the titles a pushed row reads, none by default
 let rowFilms: unknown[] = [];
-// screens whose chunk the server fails (true, or after -ms) or answers late (ms), as after a host update or on a slow link
-const chunks: Record<string, true | number> = {};
+// Fail a request, delay it in milliseconds, or hold it until the test releases it.
+const chunks: Record<string, true | number | Promise<void>> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
@@ -139,6 +139,7 @@ before(async () => {
             const url = new URL(req.url ?? '/', 'http://test');
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             const chunk = chunks[url.pathname];
+            if (chunk instanceof Promise) return void chunk.then(() => next());
             // a negative wait fails after that long
             if (chunk === true || (typeof chunk === 'number' && chunk < 0)) {
               res.statusCode = 500;
@@ -518,19 +519,27 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
     await page.until(`!!${play}`);
     const plays = served['/api/play'] ?? 0;
-    await page.run(`${play}.focus(); ${play}.click()`);
-    await page.until(`document.querySelector('video')?.readyState >= 1`);
+    await page.run(`${play}.focus()`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
     // the stream drops two seconds in
-    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 2; v.dispatchEvent(new Event('error')); })()`);
+    await page.run(`(() => { const v = document.querySelector('video'); v.currentTime = 2; v.dispatchEvent(new Event('error')); })()`);
     await page.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
+    const retry = Promise.withResolvers<void>();
+    chunks['/tests/browser/chapters.webm'] = retry.promise;
     await page.press(' ');
     await page.press(' ');
-    await page.until(`document.querySelector('video')?.src.includes('session=s${plays + 2}') && document.querySelector('video').readyState >= 1`);
-    await sleep(400);
+    await page.until(`document.querySelector('video')?.src.includes('session=s${plays + 2}') && document.querySelector('video').readyState === 0`);
+    // The failed session's auto-hide deadline passes while the new stream loads.
+    await sleep(3400);
+    assert.ok(await page.run(`document.activeElement.matches('.hud:not(.hidden) .scrubber')`));
+    await page.run(`document.querySelector('video').addEventListener('play', e => { window.resumedAt = e.target.currentTime }, { once: true })`);
+    retry.resolve();
+    await page.until(`window.resumedAt !== undefined`);
     assert.equal(served['/api/play'], plays + 2, 'one new session for the retry');
-    assert.ok(Math.abs((await page.run<number>(`document.querySelector('video').currentTime`)) - 2) < 0.5, 'from where it failed');
+    assert.ok(Math.abs((await page.run<number>(`window.resumedAt`)) - 2) < 0.5, 'from where it failed');
     assert.equal(await page.run(`!!document.querySelector('.failure')`), false);
-    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote is on the bar');
+    assert.ok(await page.run(`document.activeElement.matches('.hud:not(.hidden) .scrubber')`), 'the remote is on the visible bar');
     await page.close();
   });
 
@@ -967,6 +976,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
     await page.until(`!!${play}`);
     queued = true;
+    const media = Promise.withResolvers<void>();
+    chunks['/tests/browser/chapters.webm'] = media.promise;
     const y = await page.run<number>(`${play}.focus(); window.scrollTo(0, 120); window.scrollY`);
     assert.ok(y > 0);
     await page.press('Enter');
@@ -979,8 +990,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`), 'the player covers the viewport');
     assert.equal(await page.run(`document.querySelector('main').getClientRects().length`), 0, 'no layout under the film');
     await page.press('Escape');
-    await sleep(100);
-    assert.ok(await page.run(`!!document.querySelector('.scrubber')`), 'the first menu hides the controls, the film goes on');
+    await page.until(`!!document.querySelector('.hud.hidden')`);
+    media.resolve();
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    assert.ok(await page.run(`!!document.querySelector('.hud.hidden .scrubber')`), 'playback starting keeps the controls hidden');
     await page.press('Escape');
     await page.until(`!document.querySelector('.scrubber') && document.activeElement === ${play}`);
     assert.equal(await page.run(`window.scrollY`), y, 'back at the same position');
