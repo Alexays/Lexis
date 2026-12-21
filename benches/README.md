@@ -1272,7 +1272,8 @@ it byte for byte against unique FFmpeg reference hashes. Count missing
 indices 0 through 139 per launch. Separately total the renderer's drop
 counter at the first valid reading at or after six seconds from renderer
 access. First surface is the median time from that access in ms. The
-machine was shared (one-minute load 5.81 to 10.64). Timings are
+machine was shared (one-minute load 5.81 to 10.64 for H through K,
+13.79 to 21.12 for L). Timings are
 diagnostic and the runs cannot establish a speed advantage.
 
 | Comparison | Start and sample timing | First surface (ms) | Missing / 420 | Renderer drops |
@@ -1285,6 +1286,8 @@ diagnostic and the runs cannot establish a speed advantage.
 | J | Same, advance decode times by 84 ms | 241.27 | 4 | 2 |
 | K | Start on layer readiness | 244.29 | 5 | 3 |
 | K | Same, omit decode times | 172.79 | 6 | 3 |
+| L | Start at time zero with an explicit host anchor on readiness | 181.95 | 5 | 5 |
+| L | Same, set only the synchronizer rate | 174.17 | 4 | 4 |
 
 H tags the first packets as in D and uses a future host anchor of
 2002/24000 s. For I through K keep presentation timestamps unchanged.
@@ -1292,10 +1295,13 @@ The file's early presentation timestamps precede the synthetic decode
 timestamps by up to 84 ms. I replaces sample timing in the experimental
 arm only. J and K use the same timing-copy operation on both sides.
 K passes an invalid Core Media decode time in the experimental arm.
+L starts at layer readiness in both arms. With only the rate set, the probe
+missed pictures 2 and 3 twice in three launches. Both arms had a median
+of two renderer drops per launch.
 The readiness variants change only the native clock in the probe, so
 Rust can run ahead. None is a production change.
 
-All missing samples in the 24 completed launches were among indices
+All missing samples in the 30 completed launches were among indices
 0 through 7. In I the renderer counted no drops with adjusted timing,
 but the probe missed frame zero three times. Sampling gaps can hide a
 picture. A separate K control launch timed out before the first sample
