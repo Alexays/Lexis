@@ -201,6 +201,17 @@ pub fn semantic_pending(
     now: i64,
     slice: &Slice,
 ) -> Result<SemanticStats, IndexError> {
+    semantic_until(db, held, version, limit, now, || slice.expired())
+}
+
+fn semantic_until(
+    db: &Writer,
+    held: &Mutex<Option<Library>>,
+    version: i64,
+    limit: u32,
+    now: i64,
+    mut expired: impl FnMut() -> bool,
+) -> Result<SemanticStats, IndexError> {
     let (stale, stamp) = {
         let guard = db.lock();
         (
@@ -249,7 +260,7 @@ pub fn semantic_pending(
     for title_id in &stale {
         // the seeds already done are written below whatever stops the batch
         // here, so the sweep resumes at this one rather than at the first
-        if slice.expired() {
+        if expired() {
             break;
         }
         attempted += 1;
@@ -1209,72 +1220,28 @@ mod tests {
 
     #[test]
     fn a_sweep_stops_at_the_seed_its_deadline_ran_out_on() {
-        // one seed here is a scan of every vector in the library, so what a
-        // seed costs is the library's own size and no count of them means the
-        // same thing on two devices. The vectors are written straight to the
-        // index: what is under test is the sweep's own arithmetic, not the
-        // encoder's.
-        let db = Db::open_in_memory().unwrap();
-        for i in 0..500i32 {
-            let id = db
-                .upsert_title(MediaKind::Movie, &format!("film {i:03}"), Some(2000))
-                .unwrap();
-            db.upsert_embedding(&EmbeddingRecord {
-                title_id: id,
-                model_version: SMALL,
-                source_hash: i64::from(i),
-                vector: (0..384).map(|d| (((d + i) % 61) - 30) as i8).collect(),
-                computed_at: NOW,
-            })
-            .unwrap();
-        }
-        let db = Writer::new(db);
-
-        // The library is read and held by a batch stopped before its first
-        // seed: on a loaded machine that read alone outlasts the 20 ms.
+        let (db, trilogy, singles) = shelf();
         let held = Mutex::new(None);
-        let stopped = AtomicBool::new(true);
-        let warm = semantic_pending(
-            &db,
-            &held,
-            SMALL,
-            500,
-            NOW + 1,
-            &Slice::of(Duration::from_secs(60), &stopped),
-        )
-        .unwrap();
-        assert_eq!(warm.attempted, 0);
-
         let running = AtomicBool::new(false);
-        let cut = semantic_pending(
-            &db,
-            &held,
-            SMALL,
-            500,
-            NOW + 1,
-            &Slice::of(Duration::from_millis(20), &running),
-        )
+        let paused = AtomicBool::new(true);
+        for stop in [
+            Slice::of(Duration::ZERO, &running),
+            Slice::of(Duration::from_secs(60), &paused),
+        ] {
+            let stopped = semantic_pending(&db, &held, SMALL, 100, NOW, &stop).unwrap();
+            assert_eq!(stopped.attempted, 0);
+        }
+
+        // Expire at the third seed boundary regardless of host speed.
+        let mut budget = 2;
+        let cut = semantic_until(&db, &held, SMALL, 100, NOW, || {
+            budget -= 1;
+            budget < 0
+        })
         .unwrap();
-
-        assert!(cut.attempted >= 1, "the sweep did nothing at all");
-        assert!(
-            cut.attempted < 500,
-            "the deadline passed and the sweep read the library out: {} seeds",
-            cut.attempted
-        );
-
-        // the seeds it reached are banked, so the next batch starts at the one
-        // it stopped on rather than at the first
-        let banked: i64 = db
-            .lock()
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM semantic_computed WHERE title_id <> 0",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(banked, i64::from(cut.attempted));
+        assert_eq!(cut.attempted, 2);
+        let rest = semantic_pending(&db, &held, SMALL, 100, NOW + 1, &Slice::open()).unwrap();
+        assert_eq!(rest.attempted as usize, trilogy.len() + singles.len() - 2);
     }
 
     /// The real cost of a full sweep, against a real library: point
