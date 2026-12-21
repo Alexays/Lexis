@@ -1342,6 +1342,105 @@ Both arms returned all 1,440 expected picture observations in order
 and reported no drops or corruption. This result under load warrants
 an idle-machine check before shipping. Compare only within this binary.
 
+#### Signed candidate without the diagnostic switch
+
+Compare two separate arm64 binaries built from the same pin. Keep the
+original signed B executable as control. In the candidate call the
+one-time preparation directly after successful source registration.
+Repeat the first six pairs above with the same external surface probe
+and muted UI. One-minute load averages ranged from 9.46 to 20.13.
+
+| Time from Play (ms) | Control median | Candidate median | Paired median change |
+| --- | ---: | ---: | ---: |
+| First callback | 256.95 | 193.90 | −52.05 |
+| First observed surface | 255.52 | 197.42 | −47.37 |
+| Picture 119 | 5211.96 | 5152.51 | −50.32 |
+
+All 12 starts returned the expected first 120 pictures in order, with
+zero native drops or corruption. The signed candidate remained
+152,506,809 bytes. One control took 539.0 ms to reach the first surface.
+Keep these loaded-machine results separate from an idle release gate.
+Cancellation after registration can still start the one-time setup.
+
+#### After closing the player
+
+Use the same signed builds and muted 600 s HDR Matroska clip with DTS-HD
+MA. Disable window restoration for the process and keep the window visible.
+Start six processes in ABBAAB order (A control, B candidate). In each,
+open the title, play twice from PTS zero and close with the player button
+each time. Check track selection and read cumulative renderer counters
+after two frame-count advances past the first nonzero sample taken at or
+after 1.5 s. These counters end before close and do not date a drop.
+
+On the title page before Play and after each close, settle for 3.5 s,
+then sample the same process tree twice, 5 s apart. Sum user and system
+CPU deltas per process relative to elapsed time (100% is one core).
+Sum physical footprints at the second sample, including the additional
+media process after playback. Report medians of three launches per arm.
+The system was busy throughout. These are diagnostic observations only.
+
+With a fresh profile and locally cached model per process, indexing
+reached the end of the semantic pass in only two of six logs. After the
+second close, one control still used 13.72% CPU despite zero package idle
+wakeups. The candidate reported two dropped frames on its first process's
+second play. The other eleven plays reported none. No corruption was
+reported. Do not treat fresh-profile numbers as steady-state idle cost.
+
+Repeat with the same already indexed profile across all six launches.
+This allows order effects. All 12 plays reported zero drops and zero
+corruption through the final snapshot (2.13–3.16 s of media time).
+
+| Indexed profile | Control CPU | Candidate CPU | Control MiB | Candidate MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Before Play | 0.865% | 0.867% | 89.3 | 89.8 |
+| After first close | 0.029% | 0.008% | 292.3 | 325.1 |
+| After second close | 0.024% | 0.130% | 303.0 | 335.7 |
+
+After the second close, the median sum of instruction deltas across the
+tree was 5.58 million for the control and 20.29 million for the candidate
+over 5 s. Both had zero package idle wakeups. The extra footprint and
+work need isolation before integration. Two closes cannot establish a leak.
+
+To isolate preparation, repeat on the indexed profile with the earlier
+single diagnostic executable (SHA-256 prefix `f40396c81cc2`). Leave
+`DIAG_CLOCK` unset for A and set it to 1 for B. Run BAABABBA, pairing
+adjacent launches. Take a host VM map only after the final sample.
+All 16 plays reported zero drops and corruption. After the second close
+the median tree footprints were 307.29 and 314.53 MiB. The four paired
+changes ranged from −46.61 to +22.39 MiB with a median of +2.20 MiB.
+Median instruction counts over the second post-close window were 11.39
+and 7.22 million respectively. This run did not reproduce the earlier
+32.7 MiB difference or consistently higher instruction count. Both arms
+still retained over 200 MiB above their initial median footprints.
+
+#### Explicit release on player teardown
+
+Keep the signed candidate and indexed profile fixed. Compare the old
+muted UI (A) with the same build after replacing pause on exit with
+source removal and `load()` on teardown (B). Repeat ABBAAB as above,
+pairing adjacent launches. Hold a reference to the video until the
+detail page returns, record its state, then release the reference before
+the settling interval. This checks teardown independently of GC.
+
+All six control closes left the disconnected video with a source,
+`NETWORK_LOADING` and `HAVE_ENOUGH_DATA`. All six changed closes had no
+source, `NETWORK_EMPTY` and `HAVE_NOTHING`. The browser regression test
+also checks the saved position after retrying from a 60 s resume point.
+
+| Process tree footprint (MiB) | A median | B median | Paired median change |
+| --- | ---: | ---: | ---: |
+| Before Play | 91.8 | 92.0 | +0.2 |
+| After first close | 324.2 | 231.6 | −94.0 |
+| After second close | 379.7 | 238.6 | −153.2 |
+
+All three pairs used less memory after the second close. Median tree
+instructions over 5 s went from 4.55 to 14.66 million after the first
+close and from 28.43 to 3.10 million after the second. Idle work remains.
+All 12 short plays reported zero drops and corruption. The first Play
+callback medians were 170.8 and 290.4 ms, and replay medians were 23.5
+and 30.0 ms. One-minute load averages ranged from 20.31 to 24.24.
+Repeat on an idle machine before drawing latency conclusions.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
