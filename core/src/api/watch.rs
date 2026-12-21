@@ -109,7 +109,7 @@ pub(super) enum MarkFailure {
 /// restarts it, the way the warming thread comes and goes with the core.
 #[derive(Default)]
 pub(super) struct WritebackMailbox {
-    jobs: Mutex<VecDeque<WritebackJob>>,
+    jobs: Mutex<VecDeque<(i64, WritebackJob)>>,
     /// True while a worker thread is alive. Flipped under the jobs lock when
     /// it stands down, so a producer either sees it true or spawns a fresh
     /// worker itself; no job can be lost in between.
@@ -133,7 +133,7 @@ fn mark_outcome_key(source_id: &str, rating_key: &str) -> String {
 /// online path that used to sit inline in `report_playback` and
 /// `mark_watched`: send, supersede what the server just took, queue what it
 /// refused and might take later.
-fn run_writeback(core: &LexisCore, job: WritebackJob) {
+fn run_writeback(core: &LexisCore, (recorded, job): (i64, WritebackJob)) {
     match job {
         WritebackJob::Position {
             source,
@@ -179,7 +179,7 @@ fn run_writeback(core: &LexisCore, job: WritebackJob) {
                             // the timeline just sent
                             w: if finished_now { Some(true) } else { None },
                             wl: None,
-                            t: unix_now(),
+                            t: recorded,
                         });
                     }
                     let failure = match e {
@@ -221,7 +221,7 @@ fn run_writeback(core: &LexisCore, job: WritebackJob) {
                             dur: 0.0,
                             w: Some(watched),
                             wl: None,
-                            t: unix_now(),
+                            t: recorded,
                         });
                     }
                     let failure = match e {
@@ -386,15 +386,18 @@ impl LexisCore {
         // and read timeout.
         match self.writeback_target(&file) {
             Some((source, rating_key)) => {
-                self.enqueue_writeback(WritebackJob::Position {
-                    source,
-                    rating_key,
-                    path: file.path,
-                    pos: position_secs,
-                    dur: duration_secs,
-                    state,
-                    finished_now,
-                });
+                self.enqueue_writeback(
+                    now,
+                    WritebackJob::Position {
+                        source,
+                        rating_key,
+                        path: file.path,
+                        pos: position_secs,
+                        dur: duration_secs,
+                        state,
+                        finished_now,
+                    },
+                );
                 Ok(())
             }
             None => self.store_watch(&[WatchEntry {
@@ -471,12 +474,15 @@ impl LexisCore {
             match self.writeback_target(file) {
                 Some((source, rating_key)) => {
                     owed.push((source.id().to_string(), rating_key.clone()));
-                    self.enqueue_writeback(WritebackJob::Watched {
-                        source,
-                        rating_key,
-                        path: file.path.clone(),
-                        watched,
-                    });
+                    self.enqueue_writeback(
+                        now,
+                        WritebackJob::Watched {
+                            source,
+                            rating_key,
+                            path: file.path.clone(),
+                            watched,
+                        },
+                    );
                 }
                 None => entries.push(WatchEntry {
                     s: file.source_id.clone(),
@@ -534,8 +540,8 @@ impl LexisCore {
     /// running flip and the push both sit under the jobs lock on the worker's
     /// stand-down side, so exactly one of the two of us ends up responsible
     /// for every job in the queue.
-    fn enqueue_writeback(&self, job: WritebackJob) {
-        self.writeback.jobs.lock().push_back(job);
+    fn enqueue_writeback(&self, recorded: i64, job: WritebackJob) {
+        self.writeback.jobs.lock().push_back((recorded, job));
         self.writeback.pending.fetch_add(1, Ordering::SeqCst);
         if !self.writeback.running.swap(true, Ordering::SeqCst) {
             let core = self.self_ref.clone();
@@ -2498,6 +2504,34 @@ mod tests {
         assert_eq!(row(&core, file_id).position_secs, 3000.0);
         assert_eq!(row(&core, file_id).updated_at, t1);
         assert_eq!(core.queued_writes(), 0);
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_time_of_the_action() {
+        let server = refusing_library(Arc::new(AtomicBool::new(true)), 503, false);
+        let (_cache, _store, core, file_id) = queued_core(&server);
+        let file = core.read_db.lock().file_ref(file_id).unwrap().unwrap();
+        let (source, rating_key) = core.writeback_target(&file).unwrap();
+        let recorded = unix_now() - 60;
+        let job = WritebackJob::Position {
+            source: source.clone(),
+            rating_key: rating_key.clone(),
+            path: file.path.clone(),
+            pos: 3000.0,
+            dur: 9000.0,
+            state: PlaybackState::Playing,
+            finished_now: false,
+        };
+        run_writeback(&core, (recorded, job));
+        assert_eq!(core.queue.lock()[0].t, recorded);
+        let mark = WritebackJob::Watched {
+            source,
+            rating_key,
+            path: file.path,
+            watched: true,
+        };
+        run_writeback(&core, (recorded + 1, mark));
+        assert_eq!(core.queue.lock()[0].t, recorded + 1);
     }
 
     #[test]
