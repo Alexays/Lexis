@@ -66,6 +66,8 @@ pub struct MediaSession {
     title_id: i64,
     file_id: i64,
     file_size: u64,
+    // Serialize cursor access without making close wait for network I/O.
+    reader: Mutex<()>,
     stream: Mutex<Option<LexisStream>>,
     subtitles: Vec<SidecarSubtitle>,
     closed: AtomicBool,
@@ -90,6 +92,7 @@ impl MediaSession {
             title_id,
             file_id,
             file_size,
+            reader: Mutex::new(()),
             stream: Mutex::new(Some(stream)),
             subtitles,
             closed: AtomicBool::new(false),
@@ -132,11 +135,17 @@ impl MediaSession {
             return Ok(0);
         }
         let to_read = buf.len().min((self.file_size - offset) as usize);
-        let mut guard = self.stream.lock();
-        let Some(stream) = guard.as_mut() else {
+        let _reader = self.reader.lock();
+        let Some(mut stream) = self.stream.lock().take() else {
             return Ok(0);
         };
-        let n = stream.read_at(offset, &mut buf[..to_read])?;
+        let result = stream.read_at(offset, &mut buf[..to_read]);
+        let mut slot = self.stream.lock();
+        if self.is_closed() {
+            return Ok(0);
+        }
+        *slot = Some(stream);
+        let n = result?;
         self.bytes_read.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
@@ -179,8 +188,7 @@ impl MediaSession {
         true
     }
 
-    /// Releases the underlying `LexisStream` immediately (closing its file
-    /// descriptor or HTTP connection) so no handles leak.
+    /// An in-flight read owns the stream until it returns, discarding its result on close.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
         #[cfg(feature = "stitch")]
@@ -1318,6 +1326,45 @@ mod tests {
         on_stitch_release(ctx);
         assert!(session.is_closed());
         assert!(session.next_read().is_none());
+    }
+
+    #[test]
+    fn closing_a_session_does_not_wait_for_a_blocked_read() {
+        use std::io::{Seek, SeekFrom};
+        use std::sync::mpsc::{Receiver, Sender, channel};
+        use std::time::Duration;
+
+        struct Pending(Sender<()>, Receiver<()>);
+        impl Seek for Pending {
+            fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+                Ok(u64::from(matches!(pos, SeekFrom::End(_))))
+            }
+        }
+        impl Read for Pending {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.0.send(()).unwrap();
+                let _ = self.1.recv_timeout(Duration::from_secs(2));
+                buf[0] = 1;
+                Ok(1)
+            }
+        }
+
+        let (entered, reading) = channel();
+        let (resume, wait) = channel();
+        let stream = LexisStream::from_reader(Box::new(Pending(entered, wait)));
+        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        std::thread::scope(|scope| {
+            let read = scope.spawn(|| session.read_at(0, 1).unwrap());
+            reading.recv_timeout(Duration::from_secs(2)).unwrap();
+            session.close();
+            resume.send(()).expect("close waited for the read");
+            assert!(read.join().unwrap().is_empty());
+        });
+        assert_eq!(
+            reading.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        );
+        assert_eq!(session.bytes_read(), 0);
     }
 
     #[test]
