@@ -1485,3 +1485,11 @@ reference was rejected. Packaging varies across distributions.
 | 45.3.1 | 255,759,194 | 39.8% |
 | 45.6.0 | 262,304,231 | 41.3% |
 | 45.7.0 | 261,498,367 | 41.1% |
+
+Using the same four arm64 release binaries, we packaged three copies
+per strip option and ad-hoc signed each copy. Median logical size
+fell from 154,010,761 bytes with Apple strip `-x` to 152,473,225 bytes
+with `-ur` (145.41 MiB, down 1.47 MiB). The resulting app was
+38.8–47.4% smaller than the five frameworks above. All four Mach-O
+UUIDs, imports and fixups matched across options. Keep the unstripped
+Cargo outputs for crash symbolication.

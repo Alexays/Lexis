@@ -65,7 +65,7 @@ cat >"$app/Contents/Info.plist" <<EOF
 EOF
 plutil -lint -s "$app/Contents/Info.plist"
 # Apple's strip, not rustc's: rustc's misaligns a chained fixups image (.cargo/config.toml).
-strip -x "$app/Contents/MacOS/"*
+strip -ur "$app/Contents/MacOS/"*
 for program in stitch-media stitch-rtc stitch-gpu; do
   codesign --force --sign - "$app/Contents/MacOS/$program"
 done
