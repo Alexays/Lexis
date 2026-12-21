@@ -1404,3 +1404,52 @@ On the synthetic stripes, `paused 100` on 9c021a8b15 returned 100 correct
 screenshots. In three alternating pairs of `canvas 100`, each revision
 returned the correct timestamp 300 times but read the next picture
 three times. The one-minute load ranged from 26.33 to 28.19.
+
+### Reading the seek picture inside the video callback on macOS
+
+Use the signed release bundles with matching helpers and the same UI,
+cached model and bench driver. Unset STITCH_BIN_DIR. Run both commands
+below with fresh output paths per launch. For each mode, run three pairs
+of old and new builds, reversing the second pair. One-minute load on
+the shared Mac ranged from 9.95 to 14.72 at launch.
+
+```sh
+node benches/seek.mjs "$binary" ui/dist "$out/immediate" canvas 100
+node benches/seek.mjs "$binary" ui/dist "$out/delayed" canvas-delayed 100
+```
+
+The silent 1080p stripes encode a frame number at 30 fps. After each
+playing seek, sample the first video callback's timestamp and read the
+stripes synchronously. The delayed case spends at least 40 ms inside
+that callback before reading, longer than one frame period. It stresses
+picture retention. The seek timer stops before that delay and pixel read.
+
+| Read | Stitch | Wrong pictures | Median seek (ms) | p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Immediate | 9c021a8b15 | 0/300 | 27.35 | 41.9 |
+| Immediate | 6832f21406 | 0/300 | 27.85 | 40.7 |
+| Delayed | 9c021a8b15 | 300/300 | 28.40 | 42.3 |
+| Delayed | 6832f21406 | 0/300 | 27.70 | 41.5 |
+
+Each latency column reports the median of three run statistics. All
+1,200 timestamps matched. The intermittent immediate failure above did
+not recur in this comparison. Only the delayed check distinguished the
+builds. This measures callback pixels, not screen presentation or speedup.
+
+On 6832f21406, muted remux seeks matched 200/200 timestamps (100 each,
+median 69.9 ms DTS-HD MA and 65.8 ms TrueHD). The TrueHD loopback
+Jellyfin fixture matched 9/9 across three launches, pooled median 85.7 ms,
+with no fixture token in request URLs.
+
+All six separate muted `steady 1` runs failed the zero-loss check.
+Alternate DTS-HD MA and TrueHD three times on the same release, with
+fresh output directories. One-minute load was 21.61 to 23.81.
+The first counters already included the losses below. No further drops
+or corruption appeared over the next 6.02 to 6.04 seconds per run.
+
+```text
+Initial drops per launch (# = one dropped frame)
+              1      2      3     Median Play to callback
+DTS-HD MA     #      ####   ####  203.9 ms
+TrueHD        ###    ##     ##    146.3 ms
+```

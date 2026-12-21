@@ -13,13 +13,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const [binary, ui, dir, mode, count = '200', file] = process.argv.slice(2);
 const steady = mode === 'steady';
 const muted = steady || mode === 'muted';
-const modes = file ? ['playing', 'muted', 'steady'] : ['paused', 'playing', 'canvas'];
+const modes = file ? ['playing', 'muted', 'steady'] : ['paused', 'playing', 'canvas', 'canvas-delayed'];
 if (!modes.includes(mode) || !Number.isInteger(+count) || +count < 1 || +count > 238)
-  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|muted|steady [1..238] [clip.mkv]');
+  throw new Error('usage: node benches/seek.mjs <lexis> <ui/dist> <new directory> paused|playing|canvas|canvas-delayed|muted|steady [1..238] [clip.mkv]');
 if (muted) requireMuted(ui);
 const out = resolve(dir);
 const playing = mode !== 'paused';
-const canvas = mode === 'canvas';
+const delayed = mode === 'canvas-delayed';
+const canvas = mode === 'canvas' || delayed;
 mkdirSync(out);
 mkdirSync(out + '/media/Movies', { recursive: true });
 if (process.env.LEXIS_MODEL) cacheModel(process.env.LEXIS_MODEL, out);
@@ -124,6 +125,8 @@ try {
           return 'invalid playback state';
         }
         if (${muted} && !window.selectionOK()) return 'unexpected audio selection';
+        // Cross a 30 fps frame boundary without leaving the callback or timing the delay.
+        ${delayed ? 'while (performance.now() - start - ms < 40) {}' : ''}
         const pixels = ${canvas} ? window.readFrame() : null;
         return { ms, time, pixels };
       };
