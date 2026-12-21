@@ -1017,3 +1017,62 @@ a five-second idle sample per launch.
 All six launches reported zero wakeups per second and no remaining
 processes after exit. The slowest first card took 1,780 ms. These
 measurements cover the home screen with synthetic library entries.
+
+### Private-origin macOS release, 2026-12-21
+
+Lexis `c1d07db7` with Stitch `b782db8ad2`, M4 Pro. The release executable
+and helpers were built offline. The UI was rebuilt before packaging
+and compared byte for byte with the packaged assets. The ad-hoc signed
+app passed `codesign --verify --deep --strict`. Its installed size on
+the internal SSD was 150,364 KiB, including 118,672 KiB for the host.
+
+Repeat the cached-model procedure above on three fresh profiles,
+reopening each once. One-minute load averages at the start of the
+pairs were 19.79–21.90. Medians include the first launch, which took
+1,719 ms to reach the first card.
+
+| Library | First card | Index wait | Idle CPU | Idle footprint |
+| --- | ---: | ---: | ---: | ---: |
+| New | 289 ms | 1,511 ms | 0.1% | 191 MiB |
+| Reopened | 285 ms | 3 ms | 0.1% | 68 MiB |
+
+All six five-second samples measured zero idle wakeups. No helper
+survived shutdown. The measured CPU use rules out a claim of zero
+idle work.
+
+For playback, keep the packaged host and helpers and override the UI
+with the muted build from the same source. Set `LEXIS_MODEL` to the
+cached model and use the 600.021 s HEVC Main 10 PQ remuxes with three
+audio tracks. Use a fresh directory per run on the media volume.
+
+```sh
+unset STITCH_BIN_DIR STITCH_ENGINE_JITLESS
+node ui/bench.mjs
+for track in dtshd truehd; do
+  node benches/seek.mjs "$app/Contents/MacOS/Lexis" ui/dist-muted \
+    "$out/seek-$track" muted 100 "$clips/remux-$track.mkv"
+done
+```
+
+| First track | Median seek | p95 | First callback within 0.5 ms of expected PTS |
+| --- | ---: | ---: | ---: |
+| DTS-HD MA | 64.60 ms | 100.2 ms | 100/100 |
+| TrueHD | 63.95 ms | 93.1 ms | 100/100 |
+
+These timings measure the callback. Pixel identity and physical A/V
+sync remain unverified.
+
+Run three alternating pairs in the same setup, replacing `muted 100`
+with `steady 2` and using new directories. One-minute load averages
+were 24.91–34.80. The player ran through two five-second waits. All
+six runs failed the zero-loss check. Include the failed runs using
+their saved reports.
+
+| First track | Drops at first reading | Additional drops | Corrupt | Median media progress after first reading |
+| --- | ---: | ---: | ---: | ---: |
+| DTS-HD MA | 1, 1, 1 | 0 | 0 | 11,403 ms |
+| TrueHD | 2, 2, 1 | 0 | 0 | 11,411 ms |
+
+The renderer counted eight drops by the first readings. Later samples
+showed no additional drops in these short windows. This leaves startup
+loss and sustained playback over a full episode open.
