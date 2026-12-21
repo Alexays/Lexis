@@ -6,7 +6,6 @@ use crate::store::random_token_128;
 use lexis_core::ffi::LexisStream;
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -52,9 +51,9 @@ pub enum SubtitleLoadError {
 }
 
 #[cfg(feature = "stitch")]
-use std::ffi::c_void;
+use std::collections::VecDeque;
 #[cfg(feature = "stitch")]
-use std::sync::mpsc;
+use std::ffi::c_void;
 
 /// Size of the one buffer each media I/O thread reuses for every read and
 /// `stitch_profile_media_write`; cancellation is checked between chunks.
@@ -70,7 +69,10 @@ pub struct MediaSession {
     stream: Mutex<Option<LexisStream>>,
     subtitles: Vec<SidecarSubtitle>,
     closed: AtomicBool,
-    cancelled: Mutex<HashSet<u64>>,
+    #[cfg(feature = "stitch")]
+    reads: Mutex<VecDeque<ReadJob>>,
+    #[cfg(feature = "stitch")]
+    available: parking_lot::Condvar,
     bytes_read: AtomicU64,
 }
 
@@ -91,7 +93,10 @@ impl MediaSession {
             stream: Mutex::new(Some(stream)),
             subtitles,
             closed: AtomicBool::new(false),
-            cancelled: Mutex::new(HashSet::new()),
+            #[cfg(feature = "stitch")]
+            reads: Mutex::default(),
+            #[cfg(feature = "stitch")]
+            available: parking_lot::Condvar::new(),
             bytes_read: AtomicU64::new(0),
         }))
     }
@@ -155,22 +160,34 @@ impl MediaSession {
         self.bytes_read.load(Ordering::Relaxed)
     }
 
-    pub fn cancel_stream(&self, stream_id: u64) {
-        self.cancelled.lock().insert(stream_id);
+    // The single reader leaves its job at the front until completion or cancellation.
+    #[cfg(feature = "stitch")]
+    fn next_read(&self) -> Option<ReadJob> {
+        let mut reads = self.reads.lock();
+        self.available
+            .wait_while(&mut reads, |q| q.is_empty() && !self.is_closed());
+        reads.front().copied()
     }
 
-    pub fn clear_cancelled(&self, stream_id: u64) {
-        self.cancelled.lock().remove(&stream_id);
-    }
-
-    pub fn is_stream_cancelled(&self, stream_id: u64) -> bool {
-        self.is_closed() || self.cancelled.lock().contains(&stream_id)
+    #[cfg(feature = "stitch")]
+    fn finish_read(&self, stream: u64) -> bool {
+        let mut reads = self.reads.lock();
+        let Some(index) = reads.iter().position(|job| job.stream == stream) else {
+            return false;
+        };
+        reads.remove(index);
+        true
     }
 
     /// Releases the underlying `LexisStream` immediately (closing its file
     /// descriptor or HTTP connection) so no handles leak.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
+        #[cfg(feature = "stitch")]
+        {
+            let _reads = self.reads.lock();
+            self.available.notify_one();
+        }
         let _ = self.stream.lock().take();
     }
 }
@@ -195,8 +212,6 @@ struct StitchRegistration {
     profile_raw: u64,
     #[cfg(feature = "stitch")]
     source_url: String,
-    #[cfg(feature = "stitch")]
-    ctx: Arc<StitchSourceContext>,
 }
 
 impl ActivePlayback {
@@ -204,9 +219,6 @@ impl ActivePlayback {
         self.session.close();
         #[cfg(feature = "stitch")]
         if let Some(reg) = self.stitch_registration {
-            // Close the worker channel immediately so `lexis.media.io` exits without
-            // waiting for Stitch's asynchronous `release` callback.
-            let _ = reg.ctx.tx.lock().take();
             let profile = stitch_embed::StitchProfile {
                 raw: reg.profile_raw,
             };
@@ -304,19 +316,14 @@ impl MediaRegistry {
         let (url, is_stitch_source, stitch_registration) = match &state.stitch {
             #[cfg(feature = "stitch")]
             Some((profile_raw, origin)) => {
-                let (source_url, ctx) = register_stitch_media_source(
-                    *profile_raw,
-                    origin,
-                    &session_id,
-                    Arc::clone(&session),
-                )?;
+                let source_url =
+                    register_stitch_media_source(*profile_raw, origin, Arc::clone(&session))?;
                 (
                     format!("{source_url}/{session_id}"),
                     true,
                     Some(StitchRegistration {
                         profile_raw: *profile_raw,
                         source_url,
-                        ctx,
                     }),
                 )
             }
@@ -376,18 +383,11 @@ impl Drop for MediaRegistry {
 }
 
 #[cfg(feature = "stitch")]
+#[derive(Clone, Copy)]
 struct ReadJob {
     stream: u64,
     offset: u64,
     length: u64,
-    valid_path: bool,
-}
-
-#[cfg(feature = "stitch")]
-struct StitchSourceContext {
-    session_id: String,
-    session: Arc<MediaSession>,
-    tx: Mutex<Option<mpsc::Sender<ReadJob>>>,
 }
 
 #[cfg(feature = "stitch")]
@@ -403,21 +403,27 @@ extern "C" fn on_stitch_open(
     }
     // SAFETY: `ctx` was created by `Arc::into_raw` in `register_stitch_media_source`
     // and remains valid until `on_stitch_release` runs after all `open`/`close` calls end.
-    let state = unsafe { &*(ctx as *const StitchSourceContext) };
+    let state = unsafe { &*(ctx as *const MediaSession) };
     let req_path = if path.text.is_null() || path.length == 0 {
         &[][..]
     } else {
         // SAFETY: Stitch guarantees `path.text` is valid for `path.length` bytes during the callback.
         unsafe { std::slice::from_raw_parts(path.text, path.length) }
     };
-    let valid_path = req_path == state.session_id.as_bytes();
-    if let Some(tx) = state.tx.lock().as_ref() {
-        let _ = tx.send(ReadJob {
+    let mut reads = state.reads.lock();
+    if !state.is_closed() {
+        reads.push_back(ReadJob {
             stream,
             offset,
-            length,
-            valid_path,
+            length: if req_path == state.session_id.as_bytes() {
+                length
+            } else {
+                0
+            },
         });
+        if reads.len() == 1 {
+            state.available.notify_one();
+        }
     }
 }
 
@@ -427,8 +433,8 @@ extern "C" fn on_stitch_close(ctx: *mut c_void, stream: u64) {
         return;
     }
     // SAFETY: same lifetime invariant as `on_stitch_open`.
-    let state = unsafe { &*(ctx as *const StitchSourceContext) };
-    state.session.cancel_stream(stream);
+    let state = unsafe { &*(ctx as *const MediaSession) };
+    state.finish_read(stream);
 }
 
 #[cfg(feature = "stitch")]
@@ -438,19 +444,16 @@ extern "C" fn on_stitch_release(ctx: *mut c_void) {
     }
     // SAFETY: `on_stitch_release` is called exactly once by Stitch (either on add failure
     // or once removed and no player reads it), matching the `Arc::into_raw` in register.
-    let state = unsafe { Arc::from_raw(ctx as *const StitchSourceContext) };
-    state.session.close();
-    let _ = state.tx.lock().take();
+    let state = unsafe { Arc::from_raw(ctx as *const MediaSession) };
+    state.close();
 }
 
 #[cfg(feature = "stitch")]
 fn register_stitch_media_source(
     profile_raw: u64,
     origin: &str,
-    session_id: &str,
     session: Arc<MediaSession>,
-) -> Result<(String, Arc<StitchSourceContext>), String> {
-    let (tx, rx) = mpsc::channel::<ReadJob>();
+) -> Result<String, String> {
     let worker_session = Arc::clone(&session);
     std::thread::Builder::new()
         .name("lexis.media.io".into())
@@ -458,18 +461,20 @@ fn register_stitch_media_source(
             let profile = stitch_embed::StitchProfile { raw: profile_raw };
             let file_size = worker_session.size();
             let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
-            while let Ok(job) = rx.recv() {
-                if !job.valid_path || worker_session.is_stream_cancelled(job.stream) {
-                    let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
-                    worker_session.clear_cancelled(job.stream);
-                    continue;
-                }
+            while let Some(job) = worker_session.next_read() {
                 let mut offset = job.offset;
                 let end = job.offset.saturating_add(job.length).min(file_size);
-                while offset < end && !worker_session.is_stream_cancelled(job.stream) {
+                let current = || {
+                    worker_session
+                        .reads
+                        .lock()
+                        .front()
+                        .is_some_and(|head| head.stream == job.stream)
+                };
+                while offset < end && current() {
                     let want = ((end - offset) as usize).min(io_buf.len());
                     match worker_session.read_into(offset, &mut io_buf[..want]) {
-                        Ok(n) if n > 0 => {
+                        Ok(n) if n > 0 && current() => {
                             let status = unsafe {
                                 stitch_embed::stitch_profile_media_write(
                                     profile,
@@ -487,19 +492,14 @@ fn register_stitch_media_source(
                         Ok(_) | Err(_) => break,
                     }
                 }
-                let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
-                worker_session.clear_cancelled(job.stream);
+                if worker_session.finish_read(job.stream) {
+                    let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
+                }
             }
         })
         .map_err(|e| format!("failed to spawn media I/O thread: {e}"))?;
 
-    let ctx = Arc::new(StitchSourceContext {
-        session_id: session_id.to_string(),
-        session,
-        tx: Mutex::new(Some(tx)),
-    });
-    let ctx_ptr = Arc::into_raw(Arc::clone(&ctx)) as *mut c_void;
-
+    let ctx_ptr = Arc::into_raw(session) as *mut c_void;
     let source = stitch_embed::StitchMediaSource {
         origin: stitch_embed::StitchText {
             text: origin.as_ptr(),
@@ -526,7 +526,7 @@ fn register_stitch_media_source(
     }
     let url = String::from_utf8(url_buf.to_vec())
         .map_err(|e| format!("invalid UTF-8 media source URL from Stitch: {e}"))?;
-    Ok((url, ctx))
+    Ok(url)
 }
 
 /// Discovers sibling `.srt`, `.vtt`, `.ass`, and `.ssa` subtitle files matching
@@ -1280,6 +1280,44 @@ mod tests {
         assert!(ja_vtt.contains("00:00:02.100 --> 00:00:05.200\nLaunch\nNow\n\n"));
         let en_vtt = load_subtitle_vtt(en).unwrap();
         assert!(en_vtt.contains("00:00:03.000 --> 00:00:06.500\nReady.\n\n"));
+    }
+
+    #[cfg(feature = "stitch")]
+    #[test]
+    fn cancelled_ranges_leave_only_live_reads() {
+        let stream = LexisStream::from_reader(Box::new(std::io::Cursor::new(vec![1u8])));
+        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let ctx = Arc::into_raw(session.clone()) as *mut c_void;
+        let open = |id| {
+            let path = stitch_embed::StitchText {
+                text: b"s".as_ptr(),
+                length: 1,
+            };
+            on_stitch_open(ctx, id, path, 0, 1);
+        };
+        for id in 1..=4096 {
+            open(id);
+            let job = session.next_read().unwrap();
+            assert!(session.finish_read(job.stream));
+            on_stitch_close(ctx, id);
+        }
+        let late = session.reads.lock().len();
+        open(4097);
+        for id in 4098..8194 {
+            open(id);
+            on_stitch_close(ctx, id);
+        }
+        let queued = session.reads.lock().len();
+        assert_eq!((late, queued), (0, 1));
+        assert_eq!(session.next_read().unwrap().stream, 4097);
+        open(8194);
+        on_stitch_close(ctx, 4097);
+        assert!(!session.finish_read(4097));
+        assert_eq!(session.next_read().unwrap().stream, 8194);
+        assert!(session.finish_read(8194));
+        on_stitch_release(ctx);
+        assert!(session.is_closed());
+        assert!(session.next_read().is_none());
     }
 
     #[test]

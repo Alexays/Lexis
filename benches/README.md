@@ -1697,6 +1697,54 @@ ranged from 41 to 506 ms. Keep preparation out of the release until the
 gain reproduces under controlled load. These measurements cannot isolate
 a UI effect from changes in load, profile state or storage.
 
+## Cancelled playback reads on macOS, 2026-12-21
+
+Run `cargo test --release --locked -p lexis-app --lib cancelled_ranges_leave_only_live_reads`.
+The test drives the Rust callbacks directly with a one-byte source. Complete
+4,096 distinct ranges and then deliver each close after completion. Count
+remaining stream IDs. Next, leave one read at the head, open and cancel
+4,096 more ranges without letting the reader advance, and count queued jobs.
+Finally cancel the head and check that completing it again cannot remove its
+successor.
+
+| Retained items | Before | Live queue |
+| --- | ---: | ---: |
+| IDs after late closes | 4,096 | 0 |
+| Jobs including the live read | 4,097 | 1 |
+
+Counts are medians of three runs per revision in an isolated callback harness
+with a stand-in stream and text descriptor. The harness also exercised 512
+requests across a waiting reader and a producer, alternating matching and
+invalid paths, then checked for exit after release. These are counts of
+retained items under forced event ordering. They do not measure process
+memory, network latency or how often this ordering occurs during playback.
+
+The release test reproduced the same counts in three runs per revision.
+For the app check use the muted `scrub` command above with the ten-minute
+4K HEVC DTS-HD Matroska fixture on the shared external SSD, cached PTS,
+fresh profiles and identical Stitch b5948fc102 helpers. Compare Lexis
+89a510f5 (A) to the live queue (B). Alternate AB and BA for six pairs
+of 16 series, then BA and AB for two longer pairs of 64. One-minute load
+averages ranged from 6.54 to 25.68. Pool the final callbacks per version
+within each set. All 448 timestamps matched the requested frames.
+
+| Series per process | Version | Final replacements | Median ms | p95 ms |
+| ---: | --- | ---: | ---: | ---: |
+| 16 | A | 93/96 | 85.35 | 119.8 |
+| 16 | B | 94/96 | 88.40 | 154.6 |
+| 64 | A | 119/128 | 96.00 | 141.9 |
+| 64 | B | 123/128 | 95.25 | 139.0 |
+
+The short runs had a higher p95 with B. This did not repeat in the longer
+runs. For targets where both versions replaced a pending preview, median
+paired differences were +3.0 ms (91 pairs) and −0.35 ms (116 pairs).
+No latency improvement is established. Keep the initial unpaired 30-series
+runs separate. A reached 474.2 ms p95, B reached 5,775.2 ms during competing
+builds, and both had 30 correct timestamps. The cause of the long delays
+remains unverified. Three additional file-backed loopback Jellyfin runs on
+B returned all nine expected timestamps. None of these checks measures
+displayed pixels or sound.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
