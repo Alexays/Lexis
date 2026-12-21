@@ -787,21 +787,13 @@ const CHUNK: u64 = 2 * 1024 * 1024;
 const SEQUENTIAL_BEFORE_GROW: u32 = 3;
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
-/// The span of the very first request, which is the one that pays for a
-/// connection nothing has warmed yet: 10.7 Mbps measured, where a full
-/// 2 MiB span holds that slow connection for 1.6 s. Every later request
-/// rides the warm connection at 130 Mbps and takes the full span, where the
-/// larger span is what amortises the latency. This is also the minimum
+/// Limit the first request on a cold connection. This is also the minimum
 /// span after a seek and the furthest skip through an open response.
 const FIRST_CHUNK: u64 = 256 * 1024;
 
 /// The pause before each new attempt at a range that failed in transit: a
 /// dropped connection or a 5xx is retried, a 4xx is the server's answer.
 const RETRY_BACKOFF_MS: [u64; 3] = [0, 200, 800];
-
-/// The longest a request waits reading out the rest of the body before it to
-/// keep that connection: about what a cold connection's first span costs.
-const DRAIN_SECONDS: f64 = 0.1;
 
 static AGENT_POOL: OnceLock<Mutex<HashMap<String, Arc<ureq::Agent>>>> = OnceLock::new();
 
@@ -875,9 +867,6 @@ pub struct RangeReader {
     expected: usize,
     /// The current response's body, open until `expected` bytes have arrived.
     body: Option<Box<dyn Read + Send + Sync>>,
-    /// When the current response's headers arrived: its rate so far is
-    /// `filled` over the time since.
-    body_started: std::time::Instant,
     /// Next request size, growing with sequential reads up to `MAX_CHUNK`.
     span: u64,
     /// Consecutive chunk-boundary crossings in one direction: the growth
@@ -920,7 +909,6 @@ impl RangeReader {
             filled: 0,
             expected: 0,
             body: None,
-            body_started: std::time::Instant::now(),
             span: FIRST_CHUNK,
             sequential: 0,
             attempt: 0,
@@ -935,8 +923,6 @@ impl RangeReader {
     /// Asks for the next span from `start`, and grows the one after it.
     fn fetch(&mut self, start: u64) -> Result<(), SourceError> {
         let span = self.span;
-        // whatever this one costs, the connection is warm behind it, and the
-        // next request is never smaller than the steady-state floor
         self.span = CHUNK.max(self.span);
         self.attempt = 0;
         // a start near u64::MAX comes from a seek there
@@ -946,22 +932,9 @@ impl RangeReader {
     /// Sends one range request and keeps its body open, retrying what fails
     /// in transit. Whatever the last response had delivered is dropped.
     fn request(&mut self, start: u64, end: u64) -> Result<(), SourceError> {
-        // A body dropped mid-way closes its connection, and this request
-        // would then pay for a cold one. A rest the body's own rate brings in
-        // within `DRAIN_SECONDS` costs less to read out, and ureq hands the
-        // connection back to the pool once the last declared byte is in. The
-        // rate is only trusted over a first span's worth: the bytes riding
-        // in with the headers say nothing of the link. A slow link drops it,
-        // as a seek must not wait.
-        if let Some(body) = self.body.take() {
-            let rest = (self.expected - self.filled) as f64;
-            let elapsed = self.body_started.elapsed().as_secs_f64();
-            if self.filled as u64 >= FIRST_CHUNK
-                && rest * elapsed <= self.filled as f64 * DRAIN_SECONDS
-            {
-                let _ = io::copy(&mut body.take(rest as u64), &mut io::sink());
-            }
-        }
+        // Even a fast response can stall on its last byte. Only completed
+        // responses return their connection to the pool.
+        self.body = None;
         // no answer yet: this is the open's request
         let first = self.len == 0;
         let t0 = std::time::Instant::now();
@@ -1012,7 +985,6 @@ impl RangeReader {
                     self.len = total;
                     self.chunk_start = chunk_start;
                     self.filled = 0;
-                    self.body_started = std::time::Instant::now();
                     self.body = Some(resp.into_reader());
                     return Ok(());
                 }
@@ -1423,6 +1395,32 @@ mod tests {
             }
         });
         (base, ranges)
+    }
+
+    #[test]
+    fn a_distant_seek_never_reads_the_abandoned_response() {
+        struct Stalled;
+        impl Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                panic!("read from the abandoned response");
+            }
+        }
+
+        let target = 3 * CHUNK;
+        let server = range_server(body(target as usize + 1));
+        let mut r = reader(&server);
+        // Only the last byte stalls after a fast sequential transfer.
+        r.read_exact(&mut vec![0; FIRST_CHUNK as usize]).unwrap();
+        r.fetch(FIRST_CHUNK).unwrap();
+        r.body = Some(Box::new(
+            r.body.take().unwrap().take(CHUNK - 1).chain(Stalled),
+        ));
+        r.read_exact(&mut vec![0; CHUNK as usize - 1]).unwrap();
+        assert_eq!(r.expected - r.filled, 1);
+        r.seek(SeekFrom::Start(target)).unwrap();
+        let mut byte = [0];
+        r.read_exact(&mut byte).unwrap();
+        assert_eq!(byte[0], (target % 251) as u8);
     }
 
     #[test]

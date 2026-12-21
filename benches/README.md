@@ -1086,6 +1086,33 @@ in the DTS core, DTS-HD MA and TrueHD fixtures.
 cargo test -p stitch-embed --lib a_decoded_track_feeds_its_renderer_the_reference_pcm
 ```
 
+## Seeking past a stalled HTTP range on macOS, 2026-12-21
+
+Run `cargo test --locked -p lexis-core --lib a_distant_seek_never_reads_the_abandoned_response`.
+This replaces the final byte of a response with a reader that fails the
+test if touched. It covers the shared Plex and Jellyfin range reader.
+
+For timing, compare the test profile at `f9fccdf4` and this change on the
+same Mac. Use a fresh default ureq agent per trial and an HTTP/1.1 server
+on loopback serving 8 MiB with Content-Length and Content-Range. Read
+256 KiB + 2 MiB − 1 byte sequentially. In the second response send all
+but the last byte together, then send that byte immediately or after
+350 ms. Time the seek to 6 MiB through reading one correct byte there.
+Check three GETs starting at 0, 262144 and 6291456 and that the first two
+use the same client port. Six pairs per condition, reversing order on
+each pair. One-minute load average 23.58. Times are medians.
+
+| Final byte | Before | Drop incomplete response | Trials opening a second connection before → after |
+| --- | ---: | ---: | ---: |
+| Immediate | 0.336 ms | 0.288 ms | 0/6 → 1/6 |
+| Delayed | 352.614 ms | 0.375 ms | 0/6 → 6/6 |
+
+With no delay the reader can already have buffered the last byte. The
+small timing difference under load does not establish a speedup there.
+A new connection can cost more over TLS or a distant network. This
+measures the reader only. A read already blocked in the socket and short
+forward skips within the current response still depend on that response.
+
 ## Delayed Jellyfin catalogue and episode playback on macOS
 
 Use Node 22.4+, ffprobe, the host and matching helpers from the same
