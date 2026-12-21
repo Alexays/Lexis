@@ -1262,3 +1262,44 @@ earlier in navigation. In the 500 ms series, button detection already
 differed before preparation (21.6 vs 62.6 ms), indicating substantial
 variation between runs. This series saw more losses with preparation.
 Keep this experiment outside the shipping app.
+
+### Startup timing and the first eight pictures
+
+Repeat the muted DTS-HD MA surface probe above on the signed release
+with Stitch b782db8ad2. Use fresh processes and three alternating pairs
+per comparison. Sample the same central 512 × 256 luma region, matching
+it byte for byte against unique FFmpeg reference hashes. Count missing
+indices 0 through 139 per launch. Separately total the renderer's drop
+counter at the first valid reading at or after six seconds from renderer
+access. First surface is the median time from that access in ms. The
+machine was shared (one-minute load 5.81 to 10.64). Timings are
+diagnostic and the runs cannot establish a speed advantage.
+
+| Comparison | Start and sample timing | First surface (ms) | Missing / 420 | Renderer drops |
+| --- | --- | ---: | ---: | ---: |
+| H | Start on layer readiness | 205.87 | 4 | 1 |
+| H | Same, host anchor two frame periods ahead | 280.97 | 6 | 4 |
+| I | Current | 231.79 | 9 | 4 |
+| I | Advance decode times by 84 ms | 627.57 | 3 | 0 |
+| J | Start on layer readiness | 263.33 | 8 | 4 |
+| J | Same, advance decode times by 84 ms | 241.27 | 4 | 2 |
+| K | Start on layer readiness | 244.29 | 5 | 3 |
+| K | Same, omit decode times | 172.79 | 6 | 3 |
+
+H tags the first packets as in D and uses a future host anchor of
+2002/24000 s. For I through K keep presentation timestamps unchanged.
+The file's early presentation timestamps precede the synthetic decode
+timestamps by up to 84 ms. I replaces sample timing in the experimental
+arm only. J and K use the same timing-copy operation on both sides.
+K passes an invalid Core Media decode time in the experimental arm.
+The readiness variants change only the native clock in the probe, so
+Rust can run ahead. None is a production change.
+
+All missing samples in the 24 completed launches were among indices
+0 through 7. In I the renderer counted no drops with adjusted timing,
+but the probe missed frame zero three times. Sampling gaps can hide a
+picture. A separate K control launch timed out before the first sample
+and was retained as a failure outside the table. The interval from first renderer
+access to the return of `addRenderer` was 2.316 s. At eight seconds
+the player was still at zero with no selected track, no callback and
+no sampled surface. A replacement pair supplied the third comparison.
