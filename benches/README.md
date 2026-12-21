@@ -1190,6 +1190,53 @@ PTS. This checks neither displayed pixels nor audible sync.
 The first TrueHD A run had a p95 of 2599.6 ms. Treat these timings
 as observations under variable load, without attributing gains to B.
 
+#### First callback versus the first native image
+
+Repeat with `steady 1` on the same Mac, one file at a time in ABBAAB
+order. Read the first 32 MiB and last 8 MiB immediately before each
+launch. This primes only part of each file. One-minute load averages
+were 22.06–27.66. Record metadata delivery in the video insertion
+observer. Medians in ms across three launches per row, drops summed.
+
+| Audio | Build | Play to metadata | Metadata to callback | Play to callback | Drops |
+| --- | --- | ---: | ---: | ---: | ---: |
+| DTS-HD MA | A | 164.9 | 19.1 | 183.2 | 3 |
+| DTS-HD MA | B | 192.8 | 87.3 | 285.0 | 0 |
+| TrueHD | A | 153.9 | 16.9 | 166.7 | 1 |
+| TrueHD | B | 159.9 | 83.0 | 242.9 | 0 |
+
+For a separate native trace, copy the same signed programs and muted UI
+to the internal SSD, verify signatures and keep media and profiles on
+USB. Alternate tracks, three pairs each, reversing arm order for TrueHD
+and again for pair two. Use the diagnostic surface sampler described
+above. Match the central 512 × 256 luma crop against decoded references
+for the first 120 pictures and check PQ and BT.2020 tags at observed
+indices 0, 24 and 144. Reject hidden windows. Bracket seven page clock
+readings with host timestamps, allowing 0.1 ms per side for page clock
+rounding. Use the midpoint of the intersection, at most 0.39 ms wide.
+Sampling and pixel copies add overhead. These times describe the first
+observed renderer buffer, including cases where picture zero was missed.
+They cannot establish when the panel lit up.
+
+```text
+First observed surface minus first callback (ms, positive means callback came first)
+                 DTS-HD MA                 TrueHD
+A          +91.8  +59.4  +66.2       +57.9  +59.9  +48.6
+B           -2.6  +13.2   -2.2        -0.3   +0.4   -0.4
+
+Median absolute gap (each block represents about 2 ms)
+A  ██████████████████████████████  59.65
+B  █                                1.28
+```
+
+All 12 callbacks claimed frame one at PTS zero. A missed six of 720
+picture observations and reported three native drops. B missed none
+and reported zero drops. All 36 HDR checks passed. Median Play to first
+surface was 369.68 ms for A and 345.45 ms for B, but the median within-pair
+difference was **+37.58 ms** for B. The corresponding callback difference
+was +87.20 ms. The callback tracked the renderer more closely in B.
+These measurements do not establish faster startup.
+
 ## Apple TV comparison protocol
 
 No paired device results are available yet. Keep the simulator and macOS
