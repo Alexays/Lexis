@@ -1312,13 +1312,15 @@ until at least 2316 ms have elapsed. Apply the same delay on both arms.
 Keep the original playback clock, frame timestamps and two-second media
 answer timeout. Use the same signed release configuration, muted UI and
 cached model, three alternating pairs per file. Compare Stitch b782db8ad2
-with that revision plus the dispatch clock change from 403e38644a.
-One-minute load averaged 15.55 to 19.64 across these launches.
+with that revision plus the dispatch clock change from f8eb854c71.
+The patched deadline starts at the later of session time and monotonic
+time at dispatch. The host can advance session time independently.
+One-minute load ranged from 15.16 to 19.20 across these launches.
 
 | First track | Control timeouts | Patched timeouts | Patched Play to callback, median (ms) | Patched startup drops, total |
 | --- | ---: | ---: | ---: | ---: |
-| DTS-HD MA | 3/3 | 0/3 | 2401.8 | 3 |
-| TrueHD | 3/3 | 0/3 | 2388.6 | 2 |
+| DTS-HD MA | 3/3 | 0/3 | 2408.4 | 3 |
+| TrueHD | 3/3 | 0/3 | 2377.9 | 2 |
 
 Median attachment time was 2317.0 ms in both arms. All six controls
 logged a media timeout before playback. All six patched launches
