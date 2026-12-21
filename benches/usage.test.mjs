@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { usage } from './usage.mjs';
+import { sampleIdle, usage } from './usage.mjs';
 
 const host = [80, 10, 100, 5, 200, 30, 0];
 const helper = [81, 11, 120, 10, 100, 10, 0];
@@ -34,4 +34,29 @@ test('rejects totals that cannot be represented exactly across processes', () =>
   const start = [[...host, 0, 0], [...helper, 0, 0]];
   const end = [[...last[0], Number.MAX_SAFE_INTEGER, 0], [...last[1], 2, 0]];
   assert.throws(() => usage([start, end]), /overflow/);
+});
+
+test('idle disconnects DevTools before settling to avoid transport pings', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const socket = new EventTarget();
+  let closing = false;
+  socket.close = () => { closing = true; };
+  let samples = 0;
+  const done = sampleIdle(socket, performance.now(), () => samples++);
+  const next = () => new Promise(resolve => setImmediate(resolve));
+  assert.ok(closing);
+  t.mock.timers.tick(30000);
+  await next();
+  assert.equal(samples, 0);
+  socket.dispatchEvent(new Event('close'));
+  await next();
+  t.mock.timers.tick(30000);
+  await next();
+  assert.equal(samples, 1);
+  for (let i = 2; i <= 4; i++) {
+    t.mock.timers.tick(20000);
+    await next();
+    assert.equal(samples, i);
+  }
+  await done;
 });

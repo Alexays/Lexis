@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import timers from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 
 export function sampleUsage(program, pid) {
@@ -49,4 +51,18 @@ export function usage(samples) {
     throw new Error('process counter overflow');
   return { processes: size, cpuPercent, powerMw: powerMw || null, idleWakesPerSecond, maxSampledBytes, endBytes,
     ...(width === 9 && { instructions, interruptWakes }) };
+}
+
+export async function sampleIdle(socket, closed, sample) {
+  // A connected inspector pings every 30 s even without DevTools commands.
+  const detached = once(socket, 'close', { signal: AbortSignal.timeout(5000) });
+  socket.close();
+  await detached;
+  await timers.setTimeout(Math.max(1000, 30000 - (performance.now() - closed)));
+  const settleMs = performance.now() - closed;
+  for (let i = 0; i <= 3; i++) {
+    if (i) await timers.setTimeout(20000);
+    sample();
+  }
+  return settleMs;
 }

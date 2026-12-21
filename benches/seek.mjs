@@ -1,5 +1,5 @@
 // Run from the repository root with Node 22+ and FFmpeg. See README.md.
-import { sampleUsage, usage } from './usage.mjs';
+import { sampleIdle, sampleUsage, usage } from './usage.mjs';
 import { freshSnapshot, playbackWindow, snapshot } from './quality.mjs';
 import { cacheModel, media, remux, requireMuted } from './remux.mjs';
 import { playFrame, stableSelection, startPlayback, watchVisibility } from './play-frame.mjs';
@@ -37,6 +37,10 @@ if (!clip) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
 const app = spawn(resolve(binary), ['--data-dir', out + '/data', '--ui-dir', resolve(ui),
   '--media-dir', out + '/media', '--devtools'], { stdio: ['ignore', 'pipe', 'ignore'] });
 let ws, pending;
+async function connect(url) {
+  ws = new WebSocket(url);
+  await once(ws, 'open', { signal: AbortSignal.timeout(5000) });
+}
 async function call(method, params) {
   const reply = once(ws, 'message', { signal: AbortSignal.timeout(idle && !rows.length ? 60000 : 15000) });
   ws.send(JSON.stringify({ id: 1, method, params }));
@@ -73,8 +77,7 @@ try {
   const timeout = setTimeout(() => app.kill(), 20000).unref();
   for await (const line of createInterface({ input: app.stdout })) {
     if (!line.includes('"devtools"')) continue;
-    ws = new WebSocket('ws://' + new URL(JSON.parse(line).devtools).searchParams.get('ws'));
-    await once(ws, 'open', { signal: AbortSignal.timeout(5000) });
+    await connect('ws://' + new URL(JSON.parse(line).devtools).searchParams.get('ws'));
     break;
   }
   clearTimeout(timeout);
@@ -143,14 +146,10 @@ try {
         if (performance.now() - closed > 120000) throw new Error('library not indexed after close');
         await sleep(500);
       }
-      // Leave at least 30 s to settle, including a quiet second after the last bootstrap.
-      await sleep(Math.max(1000, 30000 - (performance.now() - closed)));
-      source.settleMs = performance.now() - closed;
-      // Keep DevTools silent throughout the three intervals.
-      for (let i = 0; i <= 3; i++) {
-        if (i) await sleep(20000);
+      source.settleMs = await sampleIdle(ws, closed, () => {
         afterClose.push(sampleUsage(process.env.LEXIS_USAGE, app.pid));
-      }
+      });
+      await connect(ws.url);
       if (!await indexed()) throw new Error('indexing at end of measurement');
       if (!await evaluate(`!document.querySelector('video') && !!document.querySelector('button[data-focus-key="detail:play"]')`))
         throw new Error('left the detail page during idle measurement');

@@ -1460,17 +1460,18 @@ The count selects playback intervals, as in `steady`. After the last
 reading the driver clicks Back, waits for the title page, checks that
 the detached video has no source or media state and releases its
 references. It checks indexing via bootstrap, allowing up to 120 s for
-the scan and background pass to finish. Settling lasts at least 30 s
-and includes a quiet second after the last pre-sample bootstrap request.
-The measured interval starts after `summary.source.settleMs`. Four
+the scan and background pass to finish. It disconnects DevTools since
+an idle connection triggers a ping after 30 s. Settling targets 30 s or
+longer and includes a quiet second after the connection closes. The
+measured interval starts after `summary.source.settleMs`. Four
 process-tree snapshots spaced 20 s apart populate `afterClose`. The
-aggregate is `summary.afterClose`. The driver sends no DevTools commands
-between those snapshots. It checks indexing and the page again at the
-end. A pass that starts and finishes between checks can escape detection.
-This checks the video element, not the response to the stop request.
+aggregate is `summary.afterClose`. The driver reconnects to check
+indexing and the page after the last sample. A pass that starts and
+finishes between checks can escape detection. The driver checks the
+video element but does not confirm the response to the stop request.
 
-One diagnostic run on an M4 Pro with macOS 27.2.1 used the release
-host at 9474e6fe and Stitch b5948fc102 with experimental clock
+An earlier run with DevTools connected on an M4 Pro with macOS
+27.2.1 used release host 9474e6fe and Stitch b5948fc102 with clock
 preparation enabled (since discarded), the muted UI at fb60aaa4 and
 the 600.021 s HEVC 4K HDR BT.2020 PQ Matroska with DTS-HD MA. The app
 and UI ran from internal storage, media and a fresh profile with a
@@ -1484,6 +1485,33 @@ from the host. The four children recorded zero of each. No package
 idle wakeups were recorded, which alone cannot establish inactivity
 on a busy machine. This single window cannot measure a performance
 change or establish the behavior of the shipping build.
+
+The follow-up used the same setup with the release host rebuilt
+from c04f85bf and unmodified Stitch b5948fc102, without clock
+preparation. Three pairs used fresh profiles in connected/disconnected,
+disconnected/connected, connected/disconnected order. Each run used
+one muted playback interval. Settling took 30.0–42.7 s, followed by
+60.01–60.52 s of observation. The machine was shared with other work.
+
+| Median over three runs | Connected | Disconnected |
+| --- | ---: | ---: |
+| DevTools session threads per snapshot | 2 | 0 |
+| Interrupt wakeups (range) | 12 (7–20) | 25 (2–76) |
+| Instructions | 12,246,661 | 28,236,826 |
+| CPU (% of one core) | 0.00735 | 0.01594 |
+| End footprint (MiB) | 223.91 | 230.38 |
+
+For this check a diagnostic probe also enumerated the host threads
+with `PROC_PIDLISTTHREADS` and `PROC_PIDTHREADINFO` before each process
+sample. Both `stitch-devtools-connect` and `stitch-devtools-write` were
+present in all 12 connected snapshots and absent in all 12 disconnected
+ones. The listener remains. The named `stitch` thread accrued no
+measurable CPU time. All four child processes recorded zero additional
+instructions and interrupt wakeups in all six windows. In the busiest
+disconnected window, the main thread used 31.034 ms of CPU and
+`com.apple.NSEventThread` used 5.065 ms. These counters cannot assign
+wakeups to individual threads. Disconnecting removes inspection traffic
+from the measurement. The results show no overall CPU or wakeup gain.
 
 #### Twelve closes in one process
 
