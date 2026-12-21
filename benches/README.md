@@ -1076,3 +1076,43 @@ their saved reports.
 The renderer counted eight drops by the first readings. Later samples
 showed no additional drops in these short windows. This leaves startup
 loss and sustained playback over a full episode open.
+
+### First 140 source frames on macOS
+
+Use the same signed executable and muted DTS-HD MA fixture as above.
+These are local instrumented diagnostics. The probe runs outside the
+shipping code and changes only the AVFoundation start, leaving the Rust
+clock running. Each row covers three fresh launches. Alternate the two
+conditions within each pair. Compare within each series only. One-minute
+load averages ranged from 22.33 to 46.96. Timings are medians from first renderer
+access. Compare the same source frame (index 139) across starts, since
+the second distinct surface can already be frame 4.
+
+Sample `copyDisplayedPixelBuffer` in a worker with a 1.7 ms sleep.
+Match luma hashes from distinct IOSurface ID/seed pairs against unique
+reference samples in PTS order. Count missing indices 0 through 139
+across the three launches. Separately sum the raw renderer drop counts
+at the first valid reading at or after six seconds per launch. Sampling
+can miss a surface. Neither measurement establishes physical scanout
+or identifies the exact stage of a lost frame.
+
+| Pair | Start condition | Missing / 420 | Renderer drops | First surface (ms) | Frame 139 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | Current | 9 | 4 | 169.4 | 5889.5 |
+| A | Display ready | 9 | 5 | 187.0 | 5979.4 |
+| B | Current | 7 | 4 | 172.9 | 5892.9 |
+| B | Omit minimum upcoming PTS hints | 138 | 74 | 178.4 | 5890.1 |
+| C | Display ready | 6 | 3 | 179.0 | 5970.3 |
+| C | Hold rate zero another 167 ms | 0 | 0 | 172.5 | 6143.8 |
+| D | Display ready, tagged samples | 5 | 3 | 187.4 | 5979.1 |
+| D | Same tags, extra 167 ms | 0 | 0 | 180.3 | 6135.0 |
+| E | Display ready, tagged samples | 4 | 3 | 210.2 | 6002.2 |
+| E | Also wait for consumption of the 42 ms sample | 3 | 2 | 203.8 | 6017.8 |
+
+For D and E request buffer-consumed notifications for the first 14
+packets, preserving any existing attachments. In E use the first
+notification for the immediate successor in presentation order. The
+notification alone does not guarantee a continuous start. Keep the PTS
+hints. The fixed hold in C moved frame 139 later by 173.5 ms and left
+the native clock up to 269 ms behind Rust. This is a diagnostic only.
+Audio output was muted and physical A/V sync was not measured.
