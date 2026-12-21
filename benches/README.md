@@ -1303,3 +1303,25 @@ and was retained as a failure outside the table. The interval from first rendere
 access to the return of `addRenderer` was 2.316 s. At eight seconds
 the player was still at zero with no selected track, no callback and
 no sampled surface. A replacement pair supplied the third comparison.
+
+### Slow renderer attachment and the demux timeout
+
+Reproduce the failed launch above with a test probe in the macOS host.
+Time the native call to add the video renderer, then hold its return
+until at least 2316 ms have elapsed. Apply the same delay on both arms.
+Keep the original playback clock, frame timestamps and two-second media
+answer timeout. Use the same signed release configuration, muted UI and
+cached model, three alternating pairs per file. Compare Stitch b782db8ad2
+with that revision plus the dispatch clock change from 403e38644a.
+One-minute load averaged 15.55 to 19.64 across these launches.
+
+| First track | Control timeouts | Patched timeouts | Patched Play to callback, median (ms) | Patched startup drops, total |
+| --- | ---: | ---: | ---: | ---: |
+| DTS-HD MA | 3/3 | 0/3 | 2401.8 | 3 |
+| TrueHD | 3/3 | 0/3 | 2388.6 | 2 |
+
+Median attachment time was 2317.0 ms in both arms. All six controls
+logged a media timeout before playback. All six patched launches
+reported PTS zero and count one, with no later drops or corruption in
+the short sampling window. This test measures resilience to a forced
+stall. It cannot establish normal startup latency or audible sync.
