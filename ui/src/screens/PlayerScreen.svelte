@@ -425,9 +425,6 @@
   }
 
   function exitPlayer() {
-    if (videoEl) {
-      videoEl.pause();
-    }
     onClose(sendStopOnce());
   }
 
@@ -1080,6 +1077,9 @@
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
       cancelScrub();
       sendStopOnce();
+      // Release the decoder after reading the position, even if the detached video survives.
+      videoEl?.removeAttribute('src');
+      videoEl?.load();
     };
   });
   let shownTime = $derived(scrub ?? currentTime);

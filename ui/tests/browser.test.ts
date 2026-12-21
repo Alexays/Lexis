@@ -562,6 +562,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(300);
     assert.ok((await page.run<number>(`document.querySelector('video').currentTime`)) >= 59, 'from the resume point');
     const sessionId = new URL(await page.run<string>(`document.querySelector('video').src`)).searchParams.get('session');
+    await page.run(`window.finishedVideo = document.querySelector('video'); true`);
     // the film closes on a stop that writes where it was: every position written is past the resume point
     // the controls go first, the film on the next press
     for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) {
@@ -575,6 +576,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(written.every((p) => (p.body as { session_id?: string }).session_id === sessionId), 'all progress belongs to the retry');
     assert.ok(written.some((p) => p.path === '/api/stop'), JSON.stringify(written));
     assert.ok(written.every((p) => (p.body as { position_secs: number }).position_secs >= 59), JSON.stringify(written));
+    assert.deepEqual(
+      await page.run(`[window.finishedVideo.hasAttribute('src'), window.finishedVideo.networkState, window.finishedVideo.readyState]`),
+      [false, 0, 0],
+      'closing releases the media even while the element is retained',
+    );
     await page.close();
   });
 
