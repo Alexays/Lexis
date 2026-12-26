@@ -970,7 +970,7 @@ mod tests {
             solaris.overview_en.as_deref(),
             Some("A psychologist is sent.")
         );
-        assert_eq!(solaris.genres, "Science Fiction");
+        assert_eq!(solaris.genres, "Science-Fiction");
         assert_eq!(solaris.poster_path.as_deref(), Some("/solaris.jpg"));
 
         let show = row(&db, "The Expanse");

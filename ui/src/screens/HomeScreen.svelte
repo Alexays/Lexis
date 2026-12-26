@@ -8,12 +8,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, onIndexed } from '../lib/api.ts';
-  import { formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
+  import { formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
     DetailResponse,
-    EveningState,
     HomeReason,
     Lang,
     LaunchSurface,
@@ -24,7 +23,6 @@
   import type { Light } from '../lib/light.ts';
   import Backdrop from '../components/Backdrop.svelte';
   import Hero from '../components/Hero.svelte';
-  import Menu from '../components/Menu.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
@@ -36,7 +34,6 @@
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
-    onOpenTaste: () => void;
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
   }
 
@@ -48,7 +45,6 @@
     onOpenTitle,
     onOpenRow,
     onOpenSettings,
-    onOpenTaste,
     onPlay,
   }: Props = $props();
 
@@ -88,7 +84,6 @@
         }
       }
       home = data;
-      if (data.evening) evening = data.evening;
       kept = data.rows.length || data.queue.length ? data : null;
       if (!opened) {
         opened = true;
@@ -133,6 +128,13 @@
     lane = at ? Number(at.dataset.lane) : -1;
   }
 
+  // A page scrolled by anything but the remote leaves its lane: the title held over it goes too.
+  function onScrollEnd() {
+    if (lane < 0 || !root?.offsetParent) return;
+    const top = document.activeElement?.closest('.lane')?.getBoundingClientRect().top;
+    if (top === undefined || Math.abs(top / innerHeight - 0.58) > 0.05) lane = -1;
+  }
+
   $effect(() => () => clearTimeout(settling));
 
   async function answerReview(titleId: number, verdict: ApiVerdict | null) {
@@ -154,8 +156,8 @@
     if (!home || changes > home.changes) untrack(() => void loadHome());
   });
 
-  // What the evening proposes, one title at a time: what answers the questions asked outside the
-  // core's hours, else the core's own picks, then the head of each reason it dealt.
+  // What the evening proposes, one title at a time: the core's own picks, then the head of each
+  // reason it dealt, else whatever the home holds.
   interface Pick {
     item: TitleItem;
     card?: TonightCard;
@@ -163,11 +165,8 @@
     surface: LaunchSurface;
   }
   const ROLE_SURFACE = { safe_bet: 'tonight_safe', gamble: 'tonight_gamble', familiar: 'tonight_familiar' } as const;
-  let asked = $state<TitleItem[] | null>(null);
-  let evening = $state<Omit<EveningState, 'passes_left'>>({ window_minutes: null, mood: null });
   let picks = $derived.by((): Pick[] => {
     if (!home) return [];
-    if (asked) return asked.map((item) => ({ item, surface: { surface: 'ask' } }));
     const trio = home.tonight;
     const dealt: Pick[] = [
       ...(trio?.cards ?? []).map((card): Pick => ({ item: card.item, card, surface: { surface: ROLE_SURFACE[card.role] } })),
@@ -180,7 +179,8 @@
       seen.add(item.id);
       dealt.push({ item, why: formatHomeReason(row.reason, lang).title, surface: { surface: 'home_row', reason: row.reason } });
     }
-    return dealt;
+    if (dealt.length > 0) return dealt;
+    return [...home.queue.map((q) => q.item), ...home.rows.flatMap((r) => r.items)].slice(0, 1).map((item) => ({ item, surface: { surface: 'queue' } }));
   });
   let turn = $state(0);
   let pick = $derived(picks.length > 0 ? picks[turn % picks.length] : null);
@@ -201,53 +201,6 @@
       })
       .catch(() => {});
   }
-
-  async function answer(change: Partial<typeof evening>) {
-    evening = { ...evening, ...change };
-    turn = 0;
-    const { window_minutes, mood } = evening;
-    try {
-      const res = home?.tonight ? await api.setEvening({ window_minutes, mood }) : null;
-      if (home && res?.trio?.cards.length) {
-        home = { ...home, tonight: res.trio };
-        asked = null;
-      } else if (window_minutes || mood) {
-        const filters = { max_minutes: window_minutes, kind: null, unseen: false, rewatch: false, decade: null, people: [], mood, tonight: false, text: '' };
-        asked = (await api.askWith(filters)).items;
-      } else {
-        asked = null;
-      }
-    } catch {
-      asked = [];
-    }
-  }
-
-  const TIMES = [90, 120, 150, 180];
-  let answers = $derived.by(() => {
-    if (!home) return [];
-    const mood = (key: string) => translate(lang, `mood.${key}`);
-    const time = (m: number | null) => (m ? formatDuration(m * 60, lang) : translate(lang, 'evening.free'));
-    return [
-      {
-        label: 'evening.mood',
-        value: evening.mood ? mood(evening.mood) : translate(lang, 'evening.any'),
-        items: [null, ...home.moods.map((m) => m.key)].map((key) => ({
-          label: key ? mood(key) : translate(lang, 'evening.any'),
-          checked: evening.mood === key,
-          run: () => void answer({ mood: key }),
-        })),
-      },
-      {
-        label: 'evening.time',
-        value: time(evening.window_minutes),
-        items: [null, ...TIMES].map((m) => ({
-          label: time(m),
-          checked: evening.window_minutes === m,
-          run: () => void answer({ window_minutes: m }),
-        })),
-      },
-    ];
-  });
 
   // An empty home while the first scan runs is read again once the scan indexes titles or ends.
   $effect(() => {
@@ -277,14 +230,11 @@
   });
   const ROLE = { safe_bet: 'tonight.safe', gamble: 'tonight.gamble', familiar: 'tonight.familiar' };
   let role = $derived(pick?.card ? translate(lang, ROLE[pick.card.role]) : '');
-  let why = $derived(pick?.why ?? formatEvidence(shown?.evidence ?? null, lang));
-  // A taste vein, or the taste a title belongs to when nothing else says why, opens the taste screen.
-  let heroDoor = $derived.by(() => {
-    const ev = shown?.evidence;
-    if (ev?.kind === 'vein') return ev.leader;
-    return ev ? '' : (shown?.taste?.leader ?? '');
+  let why = $derived.by(() => {
+    if (pick?.why) return pick.why;
+    const leader = !shown?.evidence && shown?.taste?.leader;
+    return leader ? translate(lang, 'evidence.vein', { leader }) : formatEvidence(shown?.evidence ?? null, lang) || role;
   });
-
   interface Lane {
     title: string;
     subtitle?: string;
@@ -331,7 +281,7 @@
   const HUES: Record<string, number> = { light: 42, gripping: 4, moving: 330, chills: 205, escape: 150, mind: 265, cosy: 24 };
 </script>
 
-<svelte:window onfocusin={onFocusIn} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
+<svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
 
 <div class="home-screen" bind:this={root} style:--ink={light?.ink} style:--light={light?.glow}>
   {#if loading && !home}
@@ -371,17 +321,9 @@
     {#if pick}
       <section class="tonight" class:past={lane >= 0}>
         <div class="pick">
-          <h2 class="t-title">{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.watchAfternoon' : 'tonight.watch') : 'tonight.watchNow')}</h2>
+          <h2>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.watchAfternoon' : 'tonight.watch') : 'tonight.watchNow')}</h2>
           <Hero {lang} item={pick.item} data={shown?.item.id === pick.item.id ? shown : null} />
-          <div class="why">
-            {#if role}<strong>{role}</strong>{/if}
-            {#if heroDoor && !pick.why}
-              <button type="button" class="door lit" data-focus-key="home:taste" onclick={onOpenTaste}>
-                {translate(lang, 'evidence.vein', { leader: heroDoor })}
-              </button>
-            {:else if why}<span>{why}</span>{/if}
-            {#if ends}<span>{ends}</span>{/if}
-          </div>
+          <p class="why">{[why, ends].filter(Boolean).join('. ')}</p>
           <div class="actions" data-focus-section="head">
             <button
               type="button"
@@ -400,12 +342,18 @@
             </button>
           </div>
         </div>
-        {@render side()}
-      </section>
-    {:else}
-      <section class="tonight" class:past={lane >= 0}>
-        <div class="pick"><h2 class="t-title">{translate(lang, asked ? 'evening.none' : 'home.emptyTitle')}</h2></div>
-        {@render side()}
+        {#if home.review.length > 0}
+          <!-- last night's film: what did you make of it -->
+          {@const rev = home.review[0]}
+          <aside class="review glass-panel">
+            <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
+            <div class="verdicts" data-focus-section>
+              {#each [['up', 'detail.like'], ['down', 'detail.dislike'], [null, 'review.later']] as const as [verdict, key] (key)}
+                <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
+              {/each}
+            </div>
+          </aside>
+        {/if}
       </section>
     {/if}
 
@@ -461,34 +409,9 @@
   {/if}
 </div>
 
-<!-- the evening's questions, under yesterday's one: what did you make of it -->
-{#snippet side()}
-  <aside>
-    {#if home && home.review.length > 0}
-      {@const rev = home.review[0]}
-      <div class="review glass-panel">
-        <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
-        <div class="verdicts" data-focus-section>
-          {#each [['loved', 'review.loved'], ['up', 'review.up'], ['down', 'review.down'], [null, 'review.later']] as const as [verdict, key] (key)}
-            <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
-          {/each}
-        </div>
-      </div>
-    {/if}
-    <div class="questions glass-panel" data-focus-section>
-      {#each answers as q (q.label)}
-        <Menu label={translate(lang, q.label)} trigger="question lit" items={q.items}>
-          <span>{translate(lang, q.label)}</span>
-          <strong>{q.value}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></strong>
-        </Menu>
-      {/each}
-    </div>
-  </aside>
-{/snippet}
-
 <style>
   .home-screen {
-    /* where the lane under the remote stands, its cards one header lower */
+    /* where the lane under the remote stands (onScrollEnd reads it too), its cards one header lower */
     --lane-top: 58vh;
     --lane-head: 3.75rem;
     min-height: 100vh;
@@ -528,11 +451,11 @@
     fill: currentColor;
   }
 
-  /* the first screen, the head of what was started showing at its foot */
+  /* the first lane opens where the remote holds a lane: going down to it moves nothing */
   .tonight {
-    height: calc(100vh - 7.5rem);
-    min-height: 40rem;
-    padding: 0 var(--gutter) 2.5rem;
+    height: var(--lane-top);
+    min-height: 38rem;
+    padding: 0 var(--gutter) 2.25rem;
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
@@ -550,37 +473,26 @@
   }
 
   .pick > h2 {
-    margin: 0 0 1.5rem;
-    font-size: 3.25rem;
-    letter-spacing: -0.034em;
-  }
-
-  .why {
-    margin-top: 1.25rem;
-    min-height: 6.825rem;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: flex-end;
-    font-size: 1.625rem;
-    line-height: 1.4;
+    margin: 0 0 0.75rem;
+    font-size: 1.875rem;
+    font-weight: 600;
+    letter-spacing: -0.024em;
     color: var(--text-secondary);
   }
 
-  .why strong {
-    font-weight: 600;
-    color: var(--white);
-  }
-
-  .door {
-    margin-left: -1rem;
-    padding: 0 1rem;
-    border-radius: var(--radius-pill);
-    font-size: inherit;
+  .why {
+    margin: 1.125rem 0 0;
+    min-height: 1lh;
+    font-size: 1.625rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .actions {
-    margin-top: 2.25rem;
+    margin-top: 1.75rem;
     display: flex;
     gap: 1rem;
   }
@@ -592,15 +504,9 @@
     font-weight: 600;
   }
 
-  aside {
+  .review {
     flex: none;
     width: 31.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-  }
-
-  .review {
     padding: 1.625rem 1.75rem;
   }
 
@@ -621,39 +527,6 @@
   .verdicts .chip {
     padding: 0.75rem 1.25rem;
     font-size: 1.375rem;
-  }
-
-  .questions {
-    padding: 0.75rem;
-  }
-
-  .questions :global(.question) {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
-    height: 4.875rem;
-    padding: 0 1.375rem;
-    border-radius: 1.25rem;
-    font-size: 1.5625rem;
-    color: var(--text-secondary);
-  }
-
-  .questions strong {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    font-weight: 600;
-    color: var(--white);
-  }
-
-  .questions :global(.question:is(:focus-visible, :hover) strong) {
-    color: inherit;
-  }
-
-  .questions svg {
-    width: 1.375rem;
-    height: 1.375rem;
   }
 
   .hero {
@@ -776,7 +649,7 @@
     box-shadow: 0 0.375rem 0.875rem rgb(0 0 0 / 0.4);
   }
 
-  /* one column: the proposal, then its questions side by side */
+  /* one column: the proposal, then last night's film */
   @media (max-width: 900px) {
     .tonight {
       height: auto;
@@ -793,26 +666,8 @@
       max-width: none;
     }
 
-    aside {
+    .review {
       width: auto;
-    }
-
-    .questions {
-      display: flex;
-    }
-
-    .questions :global(.question) {
-      flex: 1;
-      flex-direction: column;
-      align-items: flex-start;
-      justify-content: center;
-      gap: 0.375rem;
-      height: 6.25rem;
-      font-size: 1.375rem;
-    }
-
-    .questions svg {
-      display: none;
     }
   }
 
@@ -821,13 +676,8 @@
       text-align: center;
     }
 
-    .pick > h2 {
-      font-size: 2.25rem;
-      margin-bottom: 0.5rem;
-    }
-
     .why {
-      align-items: center;
+      white-space: normal;
     }
 
     .actions {

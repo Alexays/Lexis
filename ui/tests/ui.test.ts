@@ -20,6 +20,7 @@ import {
   formatRelativeTime,
   formatTimecode,
   mediaBadges,
+  trackNames,
 } from '../src/lib/format.ts';
 import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
 
@@ -220,6 +221,20 @@ describe('format helpers', () => {
       formatHomeReason({ type: 'because_you_watched', seed: 'Solaris', seed_id: 7 }, 'en').title,
       'Because You Watched Solaris',
     );
+  });
+
+  it('names a track in everyday words, its codec left out, two alike told apart', () => {
+    const track = (language: string, label: string) => ({ language, label });
+    assert.deepEqual(
+      trackNames([track('fre', 'FR VFi : EAC3 5.1'), track('fre', 'FR VFQ : AC3 5.1'), track('eng', 'EN VO : TrueHD 7.1 Atmos'), track('eng', 'Commentary')], 'fr'),
+      ['Français', 'Français, Québec', 'Anglais, version originale', 'Anglais, commentaires'],
+    );
+    assert.deepEqual(
+      trackNames([track('fr', 'FR Forced : SRT'), track('fr', 'FR Full : SRT'), track('fr', 'FR SDH'), track('en', '')], 'fr'),
+      ['Français, passages étrangers seulement', 'Français', 'Français, pour malentendants', 'Anglais'],
+    );
+    assert.deepEqual(trackNames([track('en', 'DTS 5.1'), track('en', 'Stereo'), track('en', 'Stereo')], 'en'), ['English, 5.1', 'English, Stereo', 'English, Stereo 2']);
+    assert.deepEqual(trackNames([track('und', 'Main mix'), track('', ''), track('zz', '')], 'en'), ['Main mix', 'Track 2', 'Track 3']);
   });
 
   it('counts a moment ago as a minute, as tvOS does', () => {

@@ -37,13 +37,10 @@ if (screen === 'app') {
   const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');
   mount(RowScreen, { target: level(), props: { lang: 'en', title: 'Saga', reason: { type: 'watchlist' }, onOpenTitle: () => {} } });
 } else if (screen === 'person') {
-  mount(PersonScreen, { target: level(), props: { lang: 'en', personId: Number(new URLSearchParams(location.search).get('person') ?? 5), personName: 'Ann Example', onOpenTitle: () => {} } });
+  mount(PersonScreen, { target: level(), props: { lang: 'en', personName: new URLSearchParams(location.search).get('person') ?? 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
   mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
-} else if (screen === 'taste') {
-  const { default: TasteScreen } = await import('../../src/screens/TasteScreen.svelte');
-  mount(TasteScreen, { target: level(), props: { lang: 'en', onChanges: () => {} } });
 } else if (screen === 'stats') {
   const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
   mount(StatsScreen, { target: level(), props: { lang: 'en' } });

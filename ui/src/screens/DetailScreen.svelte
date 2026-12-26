@@ -20,7 +20,7 @@
     originSurface?: LaunchSurface;
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
-    onOpenPerson: (personId: number | undefined, personName: string) => void;
+    onOpenPerson: (personName: string) => void;
   }
 
   let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
@@ -79,9 +79,12 @@
     }
   }
 
+  // two answers are asked: a title loved is a title liked
+  const given = (v: ApiVerdict | null) => (v === 'loved' ? 'up' : v);
+
   function setVerdict(v: ApiVerdict) {
     if (!data) return;
-    const next = data.detail.verdict === v ? null : v;
+    const next = given(data.detail.verdict) === v ? null : v;
     const id = data.item.id;
     void write({ verdict: next }, () => api.setVerdict(id, next));
   }
@@ -100,21 +103,12 @@
     if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
 
-  // TMDB is asked on the first open: the trailer is read again each time the host settles work, until it lands
+  // The trailer, the ratings and the faces are asked for on the first open: the title is read again as
+  // the host settles work, until nothing is out.
   $effect(() => {
-    if (data?.trailer?.state !== 'fetching') return;
-    const id = data.item.id;
-    let since = data.changes;
+    if (!data?.pending) return;
     let live = true;
-    void (async () => {
-      while (live) {
-        await api.changes(since);
-        const read = await api.trailer(id);
-        if (!live || data?.item.id !== id) return;
-        if (read.trailer?.state !== 'fetching') return void (data.trailer = read.trailer);
-        since = read.changes;
-      }
-    })().catch(() => {});
+    void api.changes(data.changes).then(() => void (live && loadDetail(titleId)), () => {});
     return () => {
       live = false;
     };
@@ -246,11 +240,10 @@
     }
     items.push({ label: translate(lang, 'detail.groupVerdict') });
     for (const [v, key] of [
-      ['loved', 'detail.love'],
       ['up', 'detail.like'],
       ['down', 'detail.dislike'],
     ] as const) {
-      items.push({ label: translate(lang, key), checked: d.verdict === v, run: () => setVerdict(v) });
+      items.push({ label: translate(lang, key), checked: given(d.verdict) === v, run: () => setVerdict(v) });
     }
     items.push({
       label: translate(lang, deferred ? 'detail.deferred' : 'tonight.notTonight'),
@@ -317,7 +310,7 @@
     {@const film = data.item.kind === 'movie'}
     <section class="head" class:film>
       <div class="words">
-        <Hero {lang} item={data.item} {data} media={shownMedia} scored={!film} />
+        <Hero {lang} item={data.item} {data} media={shownMedia} />
         <div class="story">
           {#if story}
             <!-- a few lines and a press for the rest -->
@@ -358,7 +351,7 @@
             {@const key = trailerKey}
             <button
               type="button"
-              class="round lit"
+              class="act lit"
               data-focus-key="detail:trailer"
               aria-label={translate(lang, 'detail.trailer')}
               onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
@@ -369,7 +362,7 @@
           {/if}
           <button
             type="button"
-            class="round lit"
+            class="act lit"
             class:on={data.detail.in_watchlist}
             data-focus-key="detail:list"
             aria-label={translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}
@@ -381,11 +374,11 @@
             }}
           >
             {@render glyph(data.detail.in_watchlist ? 'check' : 'plus')}
-            <span class="name">{translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}</span>
+            <span class="name">{translate(lang, 'nav.watchlist')}</span>
           </button>
           <button
             type="button"
-            class="round lit"
+            class="act lit"
             class:on={data.detail.watched}
             data-focus-key="detail:watched"
             aria-label={translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}
@@ -397,15 +390,14 @@
             }}
           >
             {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
-            <span class="name">{translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}</span>
+            <span class="name">{translate(lang, 'detail.seen')}</span>
           </button>
-          <Menu label={translate(lang, 'detail.more')} trigger="round lit" focusKey="detail:more" items={moreItems}>
+          <Menu label={translate(lang, 'detail.more')} trigger="act lit" focusKey="detail:more" items={moreItems}>
             {@render glyph('more')}
             <span class="name">{translate(lang, 'detail.more')}</span>
           </Menu>
         </div>
       </div>
-      {#if film}<Scores {lang} detail={data.detail} panel />{/if}
 
       {#if seasons.length > 1}
         <div class="seasons glass-panel" data-focus-section="current" bind:this={seasonBar}>
@@ -458,7 +450,7 @@
           <h2 class="t-row-title">{translate(lang, 'detail.sectionCast')}</h2>
           <div class="rail faces" data-rail data-focus-section>
             {#each people as person, i (i)}
-              <button type="button" class="face" onclick={() => onOpenPerson(person.person_id, person.name)}>
+              <button type="button" class="face" onclick={() => onOpenPerson(person.name)}>
                 <span class="disc highlight">
                   <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
                   {#if person.person_id}
@@ -486,6 +478,7 @@
       {#if facts.length > 0}
         <section>
           <h2 class="t-row-title">{translate(lang, 'detail.sectionInfo')}</h2>
+          <Scores {lang} detail={data.detail} panel />
           <!-- nothing to press, but the remote has to reach it to bring it into sight -->
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
           <dl class="facts glass-panel" tabindex="0">
@@ -528,25 +521,11 @@
   }
 
   .film {
-    flex-direction: row;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: var(--s64);
-    padding: var(--overscan) var(--gutter) 6.5rem;
-  }
-
-  .film :global(.scores) {
-    flex: none;
+    padding-bottom: 6.5rem;
   }
 
   .words {
-    min-width: 0;
-    max-width: 62rem;
-  }
-
-  .head:not(.film) .words {
     padding: 0 var(--gutter);
-    max-width: calc(62rem + 2 * var(--gutter));
   }
 
   .story {
@@ -638,24 +617,28 @@
   }
 
   .play,
-  .actions :global(.round) {
+  .actions :global(.act) {
+    flex: none;
     height: 4.875rem;
-    border-radius: var(--radius-pill);
-    background: var(--glass);
-    box-shadow: var(--glass-edge);
-    color: var(--text);
-  }
-
-  .play {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 1rem;
     padding: 0 2.25rem;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: var(--glass-edge);
     font-size: 1.6875rem;
     font-weight: 600;
     letter-spacing: -0.018em;
+    color: var(--text);
     white-space: nowrap;
+  }
+
+  .actions :global(.act) {
+    padding: 0 1.75rem;
+    font-size: 1.5rem;
+    font-weight: 550;
   }
 
   .played {
@@ -688,15 +671,7 @@
     opacity: 0.7;
   }
 
-  .actions :global(.round) {
-    position: relative;
-    flex: none;
-    width: 4.875rem;
-    display: grid;
-    place-items: center;
-  }
-
-  .actions :global(.round.on) {
+  .actions :global(.act.on) {
     background: rgb(255 255 255 / 0.26);
   }
 
@@ -722,26 +697,8 @@
     stroke: none;
   }
 
-  :global(.round:is(:focus-visible, :hover)) .g-eye-fill circle {
+  :global(.act:is(:focus-visible, :hover)) .g-eye-fill circle {
     fill: var(--white);
-  }
-
-  /* under its button, out of the row: no name moves it */
-  .name {
-    position: absolute;
-    top: calc(100% + 0.5rem);
-    left: 50%;
-    translate: -50% 0;
-    font-size: 1.375rem;
-    font-weight: 500;
-    color: var(--white);
-    white-space: nowrap;
-    opacity: 0;
-    transition: opacity var(--dur-focus) ease-out;
-  }
-
-  :global(.round:is(:focus-visible, :hover)) .name {
-    opacity: 1;
   }
 
   .seasons {
@@ -965,6 +922,10 @@
     color: var(--text-muted);
   }
 
+  .below :global(.scores) {
+    margin: 1.5rem var(--gutter) 0;
+  }
+
   .facts {
     margin: 1.5rem var(--gutter) 0;
     padding: 2.25rem 2.5rem;
@@ -987,12 +948,6 @@
 
   /* one column under the picture, at the thumb's size */
   @media (max-width: 900px) {
-    .film {
-      flex-direction: column;
-      align-items: stretch;
-      justify-content: flex-end;
-    }
-
     .season {
       height: 4.5rem;
     }
@@ -1012,17 +967,12 @@
       padding-bottom: 3rem;
     }
 
-    .film {
-      gap: 2rem;
-    }
-
     .head:not(.film) .story {
       height: 3lh;
     }
 
     .overview,
-    .starring,
-    .name {
+    .starring {
       text-align: center;
     }
 
@@ -1034,10 +984,8 @@
 
     .actions {
       flex-wrap: wrap;
-      justify-content: space-around;
-      gap: 1.5rem 0;
-      /* two lines of name */
-      padding-bottom: 3.5rem;
+      justify-content: center;
+      gap: 1rem;
     }
 
     .play {
@@ -1045,13 +993,15 @@
       height: 5.25rem;
     }
 
-    .name {
-      width: 8.5rem;
+    /* its name under each */
+    .actions :global(.act) {
+      flex: 1;
+      height: 6.5rem;
+      flex-direction: column;
+      gap: 0.5rem;
+      padding: 0 0.5rem;
+      border-radius: var(--radius-card);
       font-size: 1.25rem;
-      line-height: 1.2;
-      color: var(--text-secondary);
-      white-space: normal;
-      opacity: 1;
     }
 
     .seasons {

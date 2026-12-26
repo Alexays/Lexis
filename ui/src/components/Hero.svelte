@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { formatDuration, mediaMarks } from '../lib/format.ts';
+  import { formatDuration, genreName, mediaMarks } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { DetailResponse, Lang, TitleItem, TitleMedia } from '../lib/types.ts';
   import Logo from './Logo.svelte';
@@ -14,18 +14,16 @@
     /** Said first on the line of facts: the episode to carry on with. */
     lead?: string;
     media?: TitleMedia | null;
-    /** The scores stand elsewhere on the screen. */
-    scored?: boolean;
     children?: Snippet;
   }
 
-  let { lang, item, data, lead = '', media = data?.detail.media ?? null, scored = true, children }: Props = $props();
+  let { lang, item, data, lead = '', media = data?.detail.media ?? null, children }: Props = $props();
 
   let seasons = $derived(new Set(data?.episodes.map((e) => e.season).filter(Boolean)).size);
   let words = $derived(
     [
       item.year,
-      data?.detail.genres.slice(0, 2).join(', '),
+      data?.detail.genres.slice(0, 2).map((g) => genreName(g, lang)).join(', '),
       item.kind === 'movie' && data ? formatDuration(data.detail.runtime_secs, lang) : '',
       seasons > 1 ? translate(lang, 'detail.seasonCount', { n: seasons }) : '',
     ].filter(Boolean),
@@ -35,7 +33,7 @@
 <Logo titleId={item.id} name={item.name} />
 <div class="facts t-tabular">
   {#if lead}<strong>{lead}</strong>{/if}
-  {#if data && scored}<Scores {lang} detail={data.detail} />{/if}
+  {#if data}<Scores {lang} detail={data.detail} />{/if}
   {#each words as word (word)}<span>{word}</span>{/each}
   {#each mediaMarks(media) as mark (mark)}<span class="tag">{mark}</span>{/each}
 </div>

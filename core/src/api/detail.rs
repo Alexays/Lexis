@@ -6,6 +6,7 @@ use crate::index::rows::{
     credited_to, same_cast, same_genre, same_saga, similar_titles, PERSON_LIMIT, ROW_LIMIT,
 };
 use crate::source::{KindScore, ScoreKind, Source};
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Everything the detail screen shows beyond what a listing already carries. A
@@ -111,7 +112,7 @@ impl From<Score> for TitleScore {
 
 /// One name on a title's billing. The name is what opens the person and what
 /// their filmography is looked up by; `person_id` is only ever the key to
-/// their photograph, and 0 means this library has never seen the name tagged.
+/// their photograph, and 0 means this library holds none.
 #[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct CastCredit {
     pub person_id: i64,
@@ -239,36 +240,66 @@ impl LexisCore {
         Some((self.built_source(&source_id)?, rating_key))
     }
 
-    /// Reads every rating a title's catalogue holds, the first time its page
-    /// is opened, on a thread of its own: the page never waits for it, and the
-    /// write that stores them is the change that has it read again.
-    pub fn learn_scores(&self, title_id: i64) {
+    /// Reads what a title's catalogue holds beside its listing, every rating
+    /// and the faces of its credits, the first time its page is opened. It
+    /// answers whether that is still out: the page never waits for it, and
+    /// reads the title again once the change count moves.
+    pub fn learn_title(&self, title_id: i64) -> bool {
         // the player owns the network while a film is up
-        if !matches!(self.read_db.lock().scores(title_id), Ok(Some(None)))
-            || self.artwork.work.lock().paused
-        {
-            return;
+        if self.artwork.work.lock().paused {
+            return false;
         }
-        let Some((source, rating_key)) = self.catalogued(title_id) else {
-            return;
-        };
+        let unscored = matches!(self.read_db.lock().scores(title_id), Ok(Some(None)));
+        if !unscored && !self.lacks_faces(title_id) {
+            return false;
+        }
         let Some(this) = self.self_ref.upgrade() else {
-            return;
+            return false;
         };
-        if !self.scores_asked.lock().insert(title_id) {
-            return;
-        }
+        match self.learning.lock().entry(title_id) {
+            Entry::Occupied(asked) => return *asked.get(),
+            Entry::Vacant(slot) => slot.insert(true),
+        };
         std::thread::spawn(move || {
-            let Some(Ok(scores)) = source.catalogue().map(|c| c.scores(&rating_key)) else {
-                return;
-            };
-            let Ok(json) = serde_json::to_string(&scores) else {
-                return;
-            };
-            if this.db.lock().set_scores(title_id, &json).is_ok() {
-                this.scores_asked.lock().remove(&title_id);
+            let answered = !unscored || this.learn_scores(title_id);
+            this.learn_faces(title_id);
+            let mut learning = this.learning.lock();
+            if answered {
+                learning.remove(&title_id);
+            } else {
+                learning.insert(title_id, false);
             }
+            drop(learning);
+            this.db.settled();
         });
+        true
+    }
+
+    fn learn_scores(&self, title_id: i64) -> bool {
+        let Some((source, rating_key)) = self.catalogued(title_id) else {
+            return false;
+        };
+        let Some(Ok(scores)) = source.catalogue().map(|c| c.scores(&rating_key)) else {
+            return false;
+        };
+        serde_json::to_string(&scores)
+            .is_ok_and(|json| self.db.lock().set_scores(title_id, &json).is_ok())
+    }
+
+    /// Whether a title TMDB never matched is billed under a lead with no
+    /// photograph, and its server was not asked for one this launch.
+    fn lacks_faces(&self, title_id: i64) -> bool {
+        if self.faces_asked.lock().contains(&title_id) {
+            return false;
+        }
+        let db = self.read_db.lock();
+        let Ok(Some(row)) = db.metadata(title_id) else {
+            return false;
+        };
+        let lead = row.cast_names.split(',').next().unwrap_or("");
+        row.tmdb_id.is_none()
+            && !lead.is_empty()
+            && !matches!(db.person(lead), Ok(Some((_, face))) if !face.is_empty())
     }
 }
 
@@ -280,22 +311,10 @@ impl LexisCore {
     /// detail screen only, since it is a request to the server. True when
     /// faces were filed, and the credits are worth reading again.
     pub fn learn_faces(&self, title_id: i64) -> bool {
-        if !self.faces_asked.lock().insert(title_id) {
+        if !self.lacks_faces(title_id) {
             return false;
         }
-        {
-            let db = self.read_db.lock();
-            let Ok(Some(row)) = db.metadata(title_id) else {
-                return false;
-            };
-            let lead = row.cast_names.split(',').next().unwrap_or("").to_string();
-            if row.tmdb_id.is_some() || lead.is_empty() {
-                return false;
-            }
-            if matches!(db.person(&lead), Ok(Some((_, face))) if !face.is_empty()) {
-                return false;
-            }
-        }
+        self.faces_asked.lock().insert(title_id);
         let Some((source, rating_key)) = self.catalogued(title_id) else {
             return false;
         };
@@ -386,8 +405,8 @@ impl LexisCore {
                 None,
             ),
         };
-        // the id keys a photograph and nothing else: a name this library has
-        // never tagged is still a credit that opens, just one with no face.
+        // the id keys a photograph and nothing else: a name without one is
+        // still a credit that opens.
         // One IN query for every name on the screen, not one per name.
         let (cast, directors, writers, composers) = {
             let db = self.read_db.lock();
@@ -400,7 +419,7 @@ impl LexisCore {
             all.extend(director_names.iter().cloned());
             all.extend(writer_names.iter().cloned());
             all.extend(composer_names.iter().cloned());
-            let ids = db.person_ids(&all).map_err(CoreError::from)?;
+            let ids = db.face_ids(&all).map_err(CoreError::from)?;
             let credit = |names: Vec<String>, characters: &str| -> Vec<CastCredit> {
                 let mut parts = characters.split(',');
                 names
@@ -742,9 +761,8 @@ mod tests {
         let detail = core.title_detail(id).unwrap();
         let billed: Vec<&str> = detail.cast.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(billed, ["Timothee Chalamet", "Rebecca Ferguson"]);
-        // every billed name is one this library can open, whether or not
-        // anything has ever found a photograph of them
-        assert!(detail.cast.iter().all(|c| c.person_id > 0));
+        // nothing has found a photograph of either
+        assert!(detail.cast.iter().all(|c| c.person_id == 0));
         // a title nothing has rated, timed or described a file of: the screens
         // draw no score, no runtime and no technical block rather than a zero
         assert!(detail.critics.is_none() && detail.audience.is_none());
@@ -935,9 +953,9 @@ mod tests {
                 .collect()
         };
         let learn = |id: i64| {
-            core.learn_scores(id);
+            core.learn_title(id);
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            while core.scores_asked.lock().contains(&id) {
+            while core.learning.lock().get(&id) == Some(&true) {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::sleep(Duration::from_millis(5));
             }

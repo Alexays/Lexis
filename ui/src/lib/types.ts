@@ -194,17 +194,10 @@ export interface TonightTrio {
   afternoon: boolean;
 }
 
-export interface EveningState {
-  window_minutes: number | null;
-  passes_left: number;
-  mood: string | null;
-}
-
 export interface HomeResponse {
   scan_changes: number | null;
   rows: HomeRow[];
   tonight: TonightTrio | null;
-  evening: EveningState | null;
   queue: QueueItem[];
   moods: MoodShelf[];
   review: TitleItem[];
@@ -212,12 +205,6 @@ export interface HomeResponse {
   artwork_settled: number;
   /** The host's changes count this home was read at. */
   changes: number;
-}
-
-export interface TonightResponse {
-  trio: TonightTrio | null;
-  evening: EveningState | null;
-  passes_budget: number;
 }
 
 export interface LibraryLetter {
@@ -343,6 +330,8 @@ export interface DetailResponse {
   similar: TitleItem[];
   taste: TitleTasteInfo | null;
   trailer: { state: string; youtube_key?: string } | null;
+  /** More of it is being asked for: `changes` moves once it lands. */
+  pending: boolean;
 }
 
 export interface PersonDetail {
@@ -387,43 +376,6 @@ export interface AskFilters {
 export interface AskResult {
   filters: AskFilters;
   items: TitleItem[];
-}
-
-export interface ProfileFacet {
-  leader_id: number;
-  leader: string;
-  share: number;
-  genres: string[];
-  keywords: string[];
-  directors: string[];
-  decade_from: number;
-  decade_to: number;
-  tones: string[];
-}
-
-export interface TasteProfile {
-  facets: ProfileFacet[];
-  avoid: string[];
-}
-
-export interface ApiTasteFacet {
-  leader_id: number;
-  leader: string;
-  weight: number;
-  muted: boolean;
-  shift: number | null;
-}
-
-export interface ApiTasteEvent {
-  at: number;
-  kind: 'finished' | 'verdict' | 'deferred' | 'queued';
-  title: string;
-}
-
-export interface TasteResponse {
-  profile: TasteProfile;
-  facets: ApiTasteFacet[];
-  ledger: ApiTasteEvent[];
 }
 
 export interface SurfaceStat {
@@ -548,11 +500,11 @@ export type LaunchSurface =
   | { surface: 'review' }
   | { surface: 'other' };
 
-export type TopTab = 'search' | 'home' | 'movies' | 'series' | 'watchlist' | 'settings';
+export type TopTab = 'search' | 'home' | 'movies' | 'series' | 'settings';
 
 export type Route =
   | { name: TopTab }
-  | { name: 'taste' | 'stats' }
+  | { name: 'stats' }
   | { name: 'detail'; titleId: number; surface?: LaunchSurface }
-  | { name: 'person'; personId?: number; personName: string }
+  | { name: 'person'; personName: string }
   | { name: 'row'; title: string; reason: HomeReason };

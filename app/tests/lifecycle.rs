@@ -490,25 +490,16 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(detail_after_verdict["detail"]["in_watchlist"], json!(true));
     assert_eq!(detail_after_verdict["detail"]["verdict"], json!("loved"));
 
-    let taste = h.get_json("/api/taste");
-    assert!(taste["profile"]["facets"].is_array());
-
     // any write to the library moves the changes count a screen waits on
     let before = h.get_json("/api/sources")["changes"].as_u64().unwrap();
-    let muted = h.post_json(
-        "/api/taste/mute",
-        json!({ "leader_title_id": movie_id, "muted": true }),
+    h.post_json(
+        "/api/verdict",
+        json!({ "title_id": movie_id, "verdict": "up" }),
     );
     let after = h.get_json("/api/sources")["changes"].as_u64().unwrap();
     assert!(after > before, "{before} -> {after}");
-    // the ticket is the count the recompute lands at: the long poll reaches it
-    let ticket = muted["ticket"].as_u64().unwrap();
-    assert!(
-        ticket > before,
-        "the mute answers a ticket past its own write"
-    );
-    let waited = h.get_json(&format!("/api/changes?since={}", ticket - 1));
-    assert!(waited["changes"].as_u64().unwrap() >= ticket);
+    let waited = h.get_json(&format!("/api/changes?since={before}"));
+    assert!(waited["changes"].as_u64().unwrap() >= after);
 
     let stats = h.get_json("/api/stats?days=30&tz=0");
     assert!(stats["launches"].is_number());

@@ -4,13 +4,13 @@
 use crate::chapters;
 use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles};
 use crate::store::{FileHostStore, HostPrefs};
+use lexis_core::api::artwork::TrailerState;
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark};
 use lexis_core::api::library::{ApiMediaKind, LibraryFilter, LibrarySort};
 use lexis_core::api::passes::tmdb_attribution;
 use lexis_core::api::rows::HomeReason;
 use lexis_core::api::stats::{InterestKind, LaunchSurface};
-use lexis_core::api::tonight::Ambient;
 use lexis_core::api::verdicts::ApiVerdict;
 use lexis_core::api::{CoreError, LexisCore};
 use lexis_core::source::module::ChoicesState;
@@ -120,11 +120,8 @@ pub fn dispatch(
         },
         ("POST", ["api", "row-items"]) => handle_row_items(ctx, body),
 
-        ("GET", ["api", "tonight"]) => handle_tonight_get(ctx, query),
-        ("POST", ["api", "tonight", "evening"]) => handle_tonight_evening(ctx, body),
         ("POST", ["api", "tonight", "defer"]) => handle_tonight_defer(ctx, body),
         ("POST", ["api", "tonight", "queue"]) => handle_tonight_queue(ctx, body),
-        ("POST", ["api", "tonight", "ambient"]) => handle_tonight_ambient(ctx, body),
 
         ("GET", ["api", "queue"]) => ApiResponse::ok(&json!({
             "queue": ctx.core.queue(20).unwrap_or_default(),
@@ -132,13 +129,6 @@ pub fn dispatch(
         ("GET", ["api", "library"]) => handle_library(ctx, query),
         ("GET", ["api", "detail", id]) => handle_detail(ctx, id),
         ("GET", ["api", "detail", id, "more"]) => handle_detail_more(ctx, id, query),
-        ("GET", ["api", "detail", id, "trailer"]) => match parse_i64(id, "title_id") {
-            Ok(id) => ApiResponse::ok(&json!({
-                "changes": ctx.core.changes(),
-                "trailer": ctx.core.trailer_now(id).ok(),
-            })),
-            Err(resp) => resp,
-        },
         // held until background work settles something after `since`: a screen
         // waiting for data that lands later reads it again then, never on a timer
         ("GET", ["api", "changes"]) => ApiResponse::ok(&json!({
@@ -148,14 +138,11 @@ pub fn dispatch(
             ),
         })),
         ("GET", ["api", "episodes", id]) => handle_episodes(ctx, id),
-        ("GET", ["api", "person"]) => handle_person_query(ctx, query),
-        ("GET", ["api", "person", id_or_name]) => handle_person_param(ctx, id_or_name),
+        ("GET", ["api", "person"]) => handle_person(ctx, query),
 
         ("GET", ["api", "search"]) => handle_search(ctx, query),
         ("POST", ["api", "ask"]) => handle_ask(ctx, body),
 
-        ("GET", ["api", "taste"]) => handle_taste(ctx, query),
-        ("POST", ["api", "taste", "mute"]) => handle_taste_mute(ctx, body),
         ("POST", ["api", "taste", "dismiss-review"]) => match ctx.core.dismiss_review() {
             Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
             Err(e) => ApiResponse::core_err(e),
@@ -307,7 +294,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         Err(e) => return ApiResponse::core_err(e),
     };
     let tonight = ctx.core.tonight(tz).ok().flatten();
-    let evening = ctx.core.evening(tz).ok();
     let queue = ctx.core.queue(20).unwrap_or_default();
     let moods = ctx.core.moods().unwrap_or_default();
     let review = ctx.core.evening_review(tz).unwrap_or_default();
@@ -317,7 +303,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "scan_changes": scan_changes,
         "rows": rows,
         "tonight": tonight,
-        "evening": evening,
         "queue": queue,
         "moods": moods,
         "review": review,
@@ -340,48 +325,6 @@ fn handle_row_items(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     match ctx.core.row_items(req.reason, req.tz_offset_secs) {
         Ok(items) => ApiResponse::ok(&json!({ "items": items })),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-fn handle_tonight_get(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
-    let tz = query_i32(query, "tz", 0);
-    let trio = match ctx.core.tonight(tz) {
-        Ok(t) => t,
-        Err(e) => return ApiResponse::core_err(e),
-    };
-    let evening = ctx.core.evening(tz).ok();
-    let passes_budget = ctx.core.tonight_passes().unwrap_or(3);
-    ApiResponse::ok(&json!({
-        "trio": trio,
-        "evening": evening,
-        "passes_budget": passes_budget,
-    }))
-}
-
-#[derive(Deserialize)]
-struct SetEveningRequest {
-    #[serde(default)]
-    window_minutes: Option<u32>,
-    #[serde(default)]
-    mood: Option<String>,
-    #[serde(default)]
-    tz_offset_secs: i32,
-}
-
-fn handle_tonight_evening(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: SetEveningRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    match ctx
-        .core
-        .set_evening(req.window_minutes, req.mood, req.tz_offset_secs)
-    {
-        Ok(trio) => {
-            let evening = ctx.core.evening(req.tz_offset_secs).ok();
-            ApiResponse::ok(&json!({ "trio": trio, "evening": evening }))
-        }
         Err(e) => ApiResponse::core_err(e),
     }
 }
@@ -418,20 +361,6 @@ fn handle_tonight_queue(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
         Err(e) => ApiResponse::core_err(e),
     }
-}
-
-#[derive(Deserialize)]
-struct AmbientRequest {
-    ambient: Option<Ambient>,
-}
-
-fn handle_tonight_ambient(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: AmbientRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    ctx.core.set_ambient(req.ambient);
-    ApiResponse::ok(&json!({ "ok": true }))
 }
 
 fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
@@ -519,7 +448,7 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     // read before what it covers, so a change landing between the two wakes the wait
     let changes = ctx.core.changes();
     let trailer = ctx.core.trailer_now(title_id).ok();
-    ctx.core.learn_scores(title_id);
+    let learning = ctx.core.learn_title(title_id);
 
     ApiResponse::ok(&json!({
         "changes": changes,
@@ -531,6 +460,8 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         "evidence": evidence,
         "similar": similar,
         "taste": taste,
+        // more is on its way: the page reads the title again once the count moves
+        "pending": learning || matches!(trailer, Some(TrailerState::Fetching)),
         "trailer": trailer,
     }))
 }
@@ -582,37 +513,12 @@ fn handle_episodes(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     }))
 }
 
-fn handle_person_query(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
-    if let Some(id) = query_i64(query, "id") {
-        return handle_person_by_id(ctx, id);
-    }
+fn handle_person(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
     let Some(name) = query.get("name").filter(|s| !s.is_empty()) else {
-        return ApiResponse::err(400, "missing_param", "missing person name or id");
+        return ApiResponse::err(400, "missing_param", "missing person name");
     };
     match ctx.core.person_detail(name.clone()) {
         Ok(detail) => ApiResponse::ok(&detail),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-fn handle_person_param(ctx: &Arc<AppContext>, id_or_name: &str) -> ApiResponse {
-    if let Ok(person_id) = id_or_name.parse::<i64>() {
-        return handle_person_by_id(ctx, person_id);
-    }
-    let decoded = percent_decode(id_or_name);
-    match ctx.core.person_detail(decoded) {
-        Ok(detail) => ApiResponse::ok(&detail),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-fn handle_person_by_id(ctx: &Arc<AppContext>, person_id: i64) -> ApiResponse {
-    match ctx.core.person_name(person_id) {
-        Ok(Some(name)) => match ctx.core.person_detail(name) {
-            Ok(detail) => ApiResponse::ok(&detail),
-            Err(e) => ApiResponse::core_err(e),
-        },
-        Ok(None) => ApiResponse::err(404, "not_found", format!("person {person_id} not found")),
         Err(e) => ApiResponse::core_err(e),
     }
 }
@@ -649,44 +555,6 @@ fn handle_ask(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     match result {
         Ok(res) => ApiResponse::ok(&res),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-fn handle_taste(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
-    let since_secs = query_i64(query, "since_secs").unwrap_or(30 * 24 * 3600);
-    let ledger_limit = query_u32(query, "ledger_limit", 50).min(200);
-    let profile = match ctx.core.taste_profile() {
-        Ok(p) => p,
-        Err(e) => return ApiResponse::core_err(e),
-    };
-    let facets = ctx.core.taste_facets(since_secs).unwrap_or_default();
-    let ledger = ctx.core.taste_ledger(ledger_limit).unwrap_or_default();
-    ApiResponse::ok(&json!({
-        "profile": profile,
-        "facets": facets,
-        "ledger": ledger,
-    }))
-}
-
-#[derive(Deserialize)]
-struct TasteMuteRequest {
-    leader_title_id: i64,
-    muted: bool,
-}
-
-fn handle_taste_mute(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: TasteMuteRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    let res = if req.muted {
-        ctx.core.mute_taste(req.leader_title_id)
-    } else {
-        ctx.core.unmute_taste(req.leader_title_id)
-    };
-    match res {
-        Ok(()) => ApiResponse::ok(&json!({ "ok": true, "ticket": ctx.core.taste_ticket() })),
         Err(e) => ApiResponse::core_err(e),
     }
 }

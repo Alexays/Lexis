@@ -9,12 +9,10 @@
     lang: Lang;
     title: string;
     reason: HomeReason;
-    /** The My List tab, whose bar is at the foot of a phone, with no back button at its head. */
-    tab?: boolean;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
 
-  let { lang, title, reason, tab = false, onOpenTitle }: Props = $props();
+  let { lang, title, reason, onOpenTitle }: Props = $props();
 
   let items = $state<TitleItem[]>([]);
   let loading = $state(true);
@@ -41,7 +39,7 @@
   });
 </script>
 
-<div class="row-screen" class:tab use:screenRead={loading}>
+<div class="row-screen" use:screenRead={loading}>
   <header class="head">
     <h1 class="t-display">{title}</h1>
     {#if !loading && items.length > 0}
@@ -156,11 +154,8 @@
 
   @media (max-width: 600px) {
     .row-screen {
-      padding-bottom: 10rem;
-    }
-
-    .row-screen:not(.tab) {
       padding-top: 7.5rem;
+      padding-bottom: 10rem;
     }
 
     .grid {

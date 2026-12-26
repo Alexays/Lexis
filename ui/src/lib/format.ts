@@ -1,4 +1,5 @@
 import { translate } from './i18n.ts';
+import { normalizeLangCode } from './prefs.ts';
 import type {
   EpisodeRef,
   HomeReason,
@@ -92,6 +93,49 @@ export function mediaMarks(media: TitleMedia | null): string[] {
   ].filter(Boolean);
 }
 
+// The library holds each genre under its French name; one with the same name in English is not listed.
+const GENRES_EN: Record<string, string> = {
+  Actualités: 'News', 'Arts martiaux': 'Martial Arts', Aventure: 'Adventure', Biographie: 'Biography', Comédie: 'Comedy',
+  'Court-métrage': 'Short', Cuisine: 'Food', Documentaire: 'Documentary', Drame: 'Drama', Familial: 'Family',
+  Fantastique: 'Fantasy', Feuilleton: 'Soap', Guerre: 'War', Histoire: 'History', Horreur: 'Horror', Jeunesse: 'Kids',
+  'Jeu télévisé': 'Game Show', 'Mini-série': 'Miniseries', Musique: 'Music', Mystère: 'Mystery',
+  'Science-Fiction': 'Science Fiction', 'Talk-show': 'Talk Show', Téléfilm: 'TV Movie', Téléréalité: 'Reality', Voyage: 'Travel',
+};
+
+export const genreName = (genre: string, lang: Lang): string => (lang === 'en' && GENRES_EN[genre]) || genre;
+
+const TRACK_KINDS = [
+  [/forced|forc[ée]/i, 'track.forced'],
+  [/\b(sdh|cc)\b|hearing|sourds|malentendant/i, 'track.sdh'],
+  [/\bad\b|audio.?desc|descriptive/i, 'track.described'],
+  [/comment/i, 'track.commentary'],
+  [/\bvfq\b|qu[ée]b|canad/i, 'track.quebec'],
+  [/\bvo\b|original/i, 'track.original'],
+] as const;
+const TRACK_SOUNDS = [/atmos/i, /\b7\.1\b/, /\b5\.1\b/, /\b2\.0\b|stereo/i];
+
+/** What each track is in everyday words: its language and what sets it apart, its codec left out. */
+export function trackNames(tracks: ReadonlyArray<{ label: string; language: string }>, lang: Lang): string[] {
+  const languages = new Intl.DisplayNames(lang, { type: 'language', fallback: 'none' });
+  let names = tracks.map(({ label, language }, i) => {
+    const code = normalizeLangCode(language);
+    const name = /^[a-z]{2,3}$/.test(code) && languages.of(code);
+    if (!name) return label || translate(lang, 'track.unnamed', { n: i + 1 });
+    const kinds = TRACK_KINDS.filter(([said]) => said.test(label)).map(([, key]) => translate(lang, key));
+    return [name[0].toUpperCase() + name.slice(1), ...kinds].join(', ');
+  });
+  const alike = (all: string[], i: number) => all.indexOf(all[i]) !== all.lastIndexOf(all[i]);
+  // two of a kind are told apart by their sound, else by their place
+  names = names.map((name, i) => {
+    const sound = alike(names, i) && TRACK_SOUNDS.map((s) => s.exec(tracks[i].label)?.[0]).find(Boolean);
+    return sound ? `${name}, ${sound}` : name;
+  });
+  return names.map((name, i) => {
+    const before = names.slice(0, i).filter((n) => n === name).length;
+    return before > 0 ? `${name} ${before + 1}` : name;
+  });
+}
+
 const MONTHS_EN = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -121,7 +165,7 @@ export function formatHomeReason(
       return { title: translate(lang, 'row.byDirector', { name: reason.name }) };
     case 'genre_era':
       return {
-        title: translate(lang, 'row.genreEra', { genre: reason.genre, decade: reason.decade }),
+        title: translate(lang, 'row.genreEra', { genre: genreName(reason.genre, lang), decade: reason.decade }),
       };
     case 'recently_added':
       return {

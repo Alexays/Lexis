@@ -18,6 +18,7 @@
 
 <script lang="ts">
   import { api, onIndexed } from '../lib/api.ts';
+  import { genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang, LaunchSurface, LibraryLetter, TitleItem } from '../lib/types.ts';
   import Menu from '../components/Menu.svelte';
@@ -153,7 +154,7 @@
 
   let indexed = $derived(sort === 'name' && letters.length > 1);
   let filtered = $derived(genre !== null || unwatched || uhd);
-  let genreLabel = $derived(genre ?? translate(lang, 'library.genre'));
+  let genreLabel = $derived(genre === null ? translate(lang, 'library.genre') : genreName(genre, lang));
   let sortLabel = $derived(
     translate(lang, 'library.sortBy', { order: translate(lang, `library.sort.${sort}.inline`) }),
   );
@@ -199,7 +200,7 @@
       trigger={genre === null ? 'chip pill' : 'chip pill active'}
       items={[
         { label: translate(lang, 'library.allGenres'), checked: genre === null, run: () => (genre = null) },
-        ...genres.map((g) => ({ label: g, checked: g === genre, run: () => (genre = g) })),
+        ...genres.map((g) => ({ label: genreName(g, lang), checked: g === genre, run: () => (genre = g) })),
       ]}
     >
       {@render pill(genreLabel)}

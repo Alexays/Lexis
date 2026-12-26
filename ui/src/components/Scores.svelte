@@ -5,7 +5,7 @@
   interface Props {
     lang: Lang;
     detail: Pick<TitleDetail, 'scores'>;
-    /** A panel of every score, instead of the first few on a line. */
+    /** A panel of every score, instead of the best known on a line. */
     panel?: boolean;
   }
 
@@ -18,7 +18,7 @@
       .map((s) => ({ ...s, key: `${s.source} ${s.kind}` }))
       .filter((s) => ORDER.includes(s.key))
       .sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key))
-      .slice(0, panel ? undefined : 3)
+      .slice(0, panel ? undefined : 1)
       .map(({ key, source, kind, value }) => {
         const share = source === 'rottentomatoes';
         const hundred = share || source === 'metacritic';
@@ -111,21 +111,26 @@
   }
 
   .scores {
-    margin: 0;
-    width: 25rem;
     padding: 0.75rem;
+    display: flex;
   }
 
   .scores > div {
+    flex: 1;
     display: grid;
-    grid-template-columns: 3.75rem 1fr auto;
-    align-items: center;
-    gap: 1rem;
-    padding: 1.125rem 1.25rem;
+    justify-items: center;
+    gap: 0.5rem;
+    padding: 1rem 0.25rem;
   }
 
   .scores > div + div {
-    box-shadow: 0 -1px 0 rgb(255 255 255 / 0.12);
+    box-shadow: -1px 0 0 rgb(255 255 255 / 0.12);
+  }
+
+  .mark {
+    height: 2.5rem;
+    display: grid;
+    place-items: center;
   }
 
   .scores svg {
@@ -134,6 +139,7 @@
   }
 
   dt {
+    order: 1;
     font-size: var(--type-caption);
     color: var(--text-secondary);
   }
@@ -154,28 +160,8 @@
     color: var(--text-muted);
   }
 
-  @media (max-width: 900px) {
-    .scores {
-      width: 100%;
-      display: flex;
-    }
-
-    .scores > div {
-      flex: 1;
-      grid-template-columns: auto;
-      justify-items: center;
-      gap: 0.5rem;
-      padding: 0.75rem 0.25rem;
-    }
-
-    .mark {
-      height: 2.5rem;
-      display: grid;
-      place-items: center;
-    }
-
+  @media (max-width: 600px) {
     dt {
-      order: 1;
       font-size: 1.25rem;
     }
 
@@ -185,10 +171,6 @@
 
     small {
       font-size: 1.125rem;
-    }
-
-    .scores > div + div {
-      box-shadow: -1px 0 0 rgb(255 255 255 / 0.12);
     }
   }
 </style>

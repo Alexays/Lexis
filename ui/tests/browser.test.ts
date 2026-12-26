@@ -102,10 +102,6 @@ let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
-// the taste the host answers: nothing once released, a log longer than a screen, else two tastes
-let tasteCase: Promise<void> | 'long' | null = null;
-// set while the hero names the taste it comes from
-let door = false;
 // the titles a pushed row reads, none by default
 let rowFilms: unknown[] = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
@@ -158,9 +154,9 @@ before(async () => {
               return void json(res, { language: 'en', sources: shownSources });
             if (url.pathname === '/api/home') {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
-                rows: [], queue: [], moods: [], review: [], evening: null, tonight: null });
+                rows: [], queue: [], moods: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, evening: null, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
+              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
               return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -184,7 +180,6 @@ before(async () => {
                 json(res, { stopped: true, ticket: ++hostChanges });
               });
             }
-            if (url.pathname === '/api/taste/mute') return void json(res, { ok: true, ticket: ++hostChanges });
             // a window's launches are its days; a home row of the saga is in the longest window alone
             if (url.pathname === '/api/stats') {
               const d = Number(url.searchParams.get('days'));
@@ -208,7 +203,7 @@ before(async () => {
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'The Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
-              const body = other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, taste: door ? { leader_id: 3, leader: 'Film 003', affinity: 1, rejected: '' } : null, changes: hostChanges };
+              const body = other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, changes: hostChanges };
               return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
             }
             if (url.pathname === '/api/sources') {
@@ -228,10 +223,9 @@ before(async () => {
             }
             if (url.pathname.startsWith('/api/detail/2')) {
               const trailer = landed ? detail.trailer : { state: 'fetching' };
-              const own = url.pathname.endsWith('/trailer');
               if (url.pathname === '/api/detail/2') reads.detail++;
               res.setHeader('content-type', 'application/json');
-              const body = own ? { changes: 1, trailer } : { ...detail, item: films[2], changes: 0, trailer };
+              const body = { ...detail, item: films[2], changes: 0, trailer, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
             if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/watch'].includes(url.pathname)) {
@@ -251,25 +245,12 @@ before(async () => {
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : body));
             }
             // a director of five who acted in one of them and wrote two others
-            if (url.pathname === '/api/person/5') {
+            if (url.pathname === '/api/person') {
+              const name = url.searchParams.get('name');
+              if (name === 'Bo Example') return void json(res, { person_id: 6, name, acted_in: [], directed: [], wrote: [], scored: [] });
               const directed = films.slice(10, 15);
-              return void json(res, { person_id: 5, name: 'Ann Example', acted_in: [films[10]], directed, wrote: films.slice(20, 22), scored: [] });
+              return void json(res, { person_id: 5, name, acted_in: [films[10]], directed, wrote: films.slice(20, 22), scored: [] });
             }
-            // two tastes, one with all a profile can say, and a log of a film finished half a minute ago
-            if (url.pathname === '/api/taste') {
-              if (tasteCase instanceof Promise) return void tasteCase.then(() => json(res, { profile: { facets: [], avoid: [] }, facets: [], ledger: [] }));
-              const log = tasteCase === 'long' ? 40 : 1;
-              const lead = { genres: ['Mystery', 'Drama'], keywords: ['harbours'], directors: ['Ann Example'], decade_from: 2010, decade_to: 2010, tones: ['mind'] };
-              return void json(res, {
-                profile: { facets: [{ leader_id: 3, leader: 'Film 003', share: 0.5, ...lead }], avoid: ['Horror'] },
-                facets: [
-                  { leader_id: 3, leader: 'Film 003', weight: 1, muted: false, shift: 0.12 },
-                  { leader_id: 4, leader: 'Film 004', weight: 0.25, muted: true, shift: null },
-                ],
-                ledger: Array.from({ length: log }, () => ({ at: Math.floor(Date.now() / 1000) - 30, kind: 'finished', title: 'Film 003' })),
-              });
-            }
-            if (url.pathname === '/api/person/6') return void json(res, { person_id: 6, name: 'Bo Example', acted_in: [], directed: [], wrote: [], scored: [] });
             if (url.pathname === '/api/search' || url.pathname === '/api/ask') {
               res.setHeader('content-type', 'application/json');
               const body = url.pathname === '/api/search' ? { hits, relaxed: false } : { filters: nobody, items: [] };
@@ -371,9 +352,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   afterEach(() => {
     indexed.resolve();
     indexed = Promise.withResolvers<void>();
-    scanning = queued = moody = longName = door = false;
+    scanning = queued = moody = longName = false;
     rowFilms = [];
-    tonight = tasteCase = null;
+    tonight = null;
     stream = '';
     resumeMs = detailMs = 0;
     sources.sources = shownSources;
@@ -616,16 +597,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const focused = `document.activeElement.textContent.trim()`;
     await page.press('ArrowDown');
-    assert.equal(await page.run(focused), 'Info');
-    assert.ok(await page.run(`!!document.querySelector('.band .actions')`), 'the Info tab is open');
+    assert.equal(await page.run(focused), 'Language and Subtitles');
+    assert.ok(await page.run(`!!document.querySelector('.band .choices')`), 'its tab is open');
     await page.press('ArrowRight');
     assert.equal(await page.run(focused), 'Chapters');
     await page.press('ArrowRight');
-    assert.equal(await page.run(focused), 'Picture');
+    assert.equal(await page.run(focused), 'More');
     await page.press('ArrowDown');
-    assert.equal(await page.run(focused), '1.0x', 'down lands on the speed in use');
+    assert.equal(await page.run(focused), '1x', 'down lands on the speed in use');
     await page.press('ArrowUp');
-    assert.equal(await page.run(focused), 'Picture', 'up from the band is the open tab');
+    assert.equal(await page.run(focused), 'More', 'up from the band is the open tab');
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
     assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
@@ -670,18 +651,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('shows the settings pane under the focus and closes a depth on back', async () => {
+  it('closes a level of Settings on back, the remote on what opened it', async () => {
     const page = await open('settings');
-    await page.until(`!!document.querySelector('.source')`);
-    await page.run(`document.querySelector('.cat').focus()`);
-    await page.press('ArrowDown');
-    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Video & Audio');
-    await page.press('ArrowUp');
+    await page.until(`!!document.querySelector('.source .state')`);
+    const title = `document.querySelector('h1').textContent`;
+    const sources = `document.activeElement.dataset.opens`;
     await page.run(`document.querySelector('.source').click()`);
-    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Films');
+    assert.equal(await page.run(title), 'Films');
     await page.press('Escape');
-    assert.equal(await page.run(`document.querySelector('.pane-title').textContent`), 'Sources');
-    assert.equal(await page.run(`window.backs`), 0, 'back closed the source, not the screen');
+    assert.equal(await page.run(title), 'Settings');
+    assert.equal(await page.run(sources), 'a');
+    await page.run(`document.querySelector('.door').click()`);
+    assert.equal(await page.run(title), 'Advanced');
+    await page.run(`document.querySelector('input').focus()`);
+    await page.press('Escape');
+    assert.equal(await page.run(sources), 'advanced', 'back from a field too');
+    assert.equal(await page.run(`window.backs`), 0, 'back closed the level, not the screen');
     await page.close();
   });
 
@@ -702,27 +687,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     sources.sources = [{ ...shownSources[0], last_error: 'the folder is gone' }];
     const page = await open('settings');
     await page.until(`!!document.querySelector('.source.failed')`);
-    const colors = `(() => { const s = document.querySelector('.source'); return [s.querySelector('.state'), s.querySelector('.source-name'), s.querySelector('.muted')].map((e) => e && getComputedStyle(e).color); })()`;
+    const colors = `(() => { const s = document.querySelector('.source'); return [s.querySelector('.state'), s.querySelector('.name'), s.querySelector('.muted')].map((e) => e && getComputedStyle(e).color); })()`;
     const rest = await page.run<string[]>(colors);
     await page.run(`document.querySelector('.source').focus()`);
     await sleep(200);
     sources.sources = shownSources;
     assert.deepEqual(await page.run<string[]>(colors), rest);
     assert.equal(rest[0], await page.run(`getComputedStyle(document.querySelector('.source .well')).color`), 'the state says it in the error red');
-    await page.close();
-  });
-
-  it('shows in Video & Audio only what the player honors: the sound the output takes', async () => {
-    const page = await open('settings&system');
-    await page.until(`!!document.querySelector('.cat')`);
-    const cats = await page.run<string[][]>(`[...document.querySelectorAll('.sidebar > .cat')].map((c) => [c.querySelector('.cat-label').textContent, c.querySelector('.cat-sub').textContent])`);
-    assert.deepEqual(cats.slice(0, 3).map(([label]) => label), ['Sources', 'Video & Audio', 'Language']);
-    assert.equal(cats[1][1], 'Converted', 'a page decodes every track');
-    await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
-    await page.until(`document.querySelector('.pane-title')?.textContent === 'Video & Audio'`);
-    assert.equal(await page.run(`document.querySelectorAll('.pane-content .setting').length`), 0, 'no switch the player cannot honor');
-    await page.until(`/channel/.test(document.querySelector('.pane-content .setting-card')?.innerText ?? '')`);
-    assert.match(await page.run(`document.querySelector('.pane-content .setting-card').innerText`), /^Sound\n+The sound does not leave through HDMI: Lexis decodes every track, lossless ones included, for up to \d+ channels?\.$/);
     await page.close();
   });
 
@@ -733,11 +704,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const tab = (name: string) => `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === '${name}' || t.textContent.includes('${name}')).click()`;
     for (let i = 0; i < 2; i++) {
       await page.run(tab('Settings'));
-      await page.until(`document.querySelectorAll('.sidebar > .cat').length > 1`);
-      await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
-      await page.until(`/channel/.test(document.querySelector('.pane-content .setting-card')?.innerText ?? '')`);
+      await page.until(`/\\nSound\\n/.test(document.querySelector('.setting-card')?.innerText ?? '')`);
       await page.run(tab('Tonight'));
-      await page.until(`!document.querySelector('.sidebar')`);
+      await page.until(`!document.querySelector('.settings-screen')`);
     }
     assert.equal(await page.run(`window.made`), 1);
     await page.close();
@@ -745,11 +714,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('offers to follow the system language, first, and shows it chosen', async () => {
     const page = await open('settings&system');
-    await page.until(`!!document.querySelector('.cat')`);
-    const cat = `[...document.querySelectorAll('.cat')].find((c) => c.textContent.includes('Language'))`;
-    assert.ok(await page.run(`${cat}.textContent.includes('System')`), 'the category says the system is followed');
-    await page.run(`${cat}.focus()`);
-    await page.until(`document.querySelector('.pane-title')?.textContent === 'Language'`);
+    await page.until(`!!document.querySelector('.segmented')`);
     const chips = `[...document.querySelectorAll('.segmented .chip')]`;
     assert.deepEqual(await page.run(`${chips}.map((c) => c.textContent.trim())`), ['System', 'Français', 'English']);
     assert.equal(await page.run(`document.querySelector('.segmented [aria-current]').textContent.trim()`), 'System');
@@ -793,11 +758,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('waits for a trailer being fetched instead of reading the title again on a timer', async () => {
+  it('waits for a trailer being fetched and reads the title again then, never on a timer', async () => {
     const page = await open('detail&title=2');
     await page.until(`!!document.querySelector('.actions [aria-label="Trailer"]')`);
     await sleep(2500);
-    assert.deepEqual(reads, { detail: 1, changes: 1 }, 'one read of the title and one held wait, nothing at idle after');
+    assert.deepEqual(reads, { detail: 2, changes: 1 }, 'read once more after one held wait, nothing at idle after');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'the trailer that landed has its button');
     await page.close();
   });
@@ -821,7 +786,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     scanning = 'series';
     const before = reads.changes;
     const page = await open('app');
-    await page.run(`document.querySelector('nav button:nth-child(4)').click()`);
+    await page.run(`document.querySelector('nav button:nth-child(3)').click()`);
     await page.until(`!!document.querySelector('.library-screen .empty-box')`);
     const empty = asks.length;
     scanning = 'indexed';
@@ -849,36 +814,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('focuses Proposals without opening it, and backs out of a pane to its category', async () => {
+  it('opens the figures of the proposals from the advanced settings', async () => {
     const page = await open('settings');
-    await page.until(`!!document.querySelector('.source')`);
-    await page.run(`document.querySelector('.proposals .cat').focus()`);
-    assert.equal(await page.run(`window.stats`), 0, 'focus alone opens nothing');
-    await page.run(`document.querySelector('.proposals .cat').click()`);
+    await page.until(`!!document.querySelector('.door')`);
+    await page.run(`document.querySelector('.door').click()`);
+    assert.equal(await page.run(`document.querySelectorAll('.setting-card').length`), 3);
+    await page.run(`document.querySelector('.door').click()`);
     assert.equal(await page.run(`window.stats`), 1);
-    await page.run(`document.querySelector('.cat').focus()`);
-    await page.press('ArrowDown');
-    await page.press('ArrowDown');
-    await page.press('ArrowRight');
-    assert.ok(await page.run(`!!document.activeElement.closest('.pane-content')`), 'in the Language pane');
-    await page.press('Backspace');
-    assert.equal(await page.run(`document.activeElement.querySelector('.cat-label')?.textContent`), 'Language');
-    assert.equal(await page.run(`window.backs`), 0, 'back left the pane, not the screen');
-    await page.close();
-  });
-
-  it('enters Diagnostics beside its category, backs out of the key field to it, and shows two cards', async () => {
-    const page = await open('settings');
-    await page.until(`!!document.querySelector('.source')`);
-    const label = `document.activeElement.querySelector('.cat-label')?.textContent ?? document.activeElement.textContent.trim()`;
-    await page.run(`[...document.querySelectorAll('.cat')].find((c) => c.textContent.includes('Diagnostics')).focus()`);
-    await page.press('ArrowRight');
-    assert.equal(await page.run(label), 'Save Key', 'the button level with the category, as tvOS lands it');
-    await page.run(`document.querySelector('.pane-content input').focus()`);
-    await page.press('Escape');
-    assert.equal(await page.run(label), 'Diagnostics', 'back from the field lands its category');
-    assert.equal(await page.run(`window.backs`), 0);
-    assert.equal(await page.run(`document.querySelectorAll('.pane-content .setting-card').length`), 2);
     await page.close();
   });
 
@@ -1027,6 +969,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     );
     assert.ok(hero <= row, `above the reason under the remote (${hero}, ${row})`);
     assert.ok(await page.run(`document.activeElement.getBoundingClientRect().bottom <= 1020`), 'its cards clear of the overscan inset');
+    await page.run(`window.scrollBy({ top: 300, behavior: 'instant' })`);
+    await page.until(`!document.querySelector('.hero')`);
+    assert.equal(await page.run(`document.querySelectorAll('.lane.past').length`), 0, 'a page scrolled away shows every reason, and no title over them');
     await page.close();
   });
 
@@ -1090,15 +1035,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens Settings with the remote on the category shown', async () => {
-    const page = await open('app');
-    await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`document.querySelector('.bar [aria-label="Settings"]').focus(); document.activeElement.click()`);
-    await page.until(`!!document.querySelector('.cat')`);
-    assert.equal(await page.run(`document.activeElement.querySelector('.cat-label')?.textContent`), 'Sources');
-    await page.close();
-  });
-
   it('goes from the bar to Play, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
@@ -1108,14 +1044,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowDown');
     const column = (n: number) => `[...document.querySelectorAll('[data-lane="${n}"] [data-focus-key]')].indexOf(document.activeElement)`;
     assert.equal(await page.run(column(0)), 0, 'on the head of the first lane');
-    // the bar scrolled off, and the proposal gone from under the hero
-    await page.until(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`);
+    // nothing moved, and the proposal is gone from under the hero
+    assert.equal(await page.run(`window.scrollY`), 0);
     await page.until(`getComputedStyle(document.querySelector('.tonight')).opacity === '0'`);
     for (let i = 0; i < 3; i++) await page.press('ArrowRight');
     // the card under the remote opens at the head of its rail
     await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 88`);
     await page.press('ArrowDown');
     assert.equal(await page.run(column(1)), 0, 'down lands under it');
+    await page.until(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`);
     await page.press('ArrowUp');
     assert.equal(await page.run(column(0)), 3, 'and up on the card left');
     await page.close();
@@ -1237,9 +1174,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const focused = `document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim()`;
     assert.equal(await page.run(`document.querySelector('.ask span').textContent`), 'What did you think of');
     assert.equal(await page.run(`document.querySelector('.ask strong').textContent`), 'Film 001');
-    assert.equal(await page.run(focused), 'Love', 'the heart takes the remote');
+    assert.equal(await page.run(focused), 'I Liked It', 'the first answer takes the remote');
     await page.press('ArrowRight');
-    assert.equal(await page.run(focused), 'Like');
+    assert.equal(await page.run(focused), 'Not for Me');
+    await page.press('ArrowLeft');
     await page.press('Escape');
     assert.ok(await page.run(`!!document.querySelector('.hud.hidden') && !!document.querySelector('.ask')`), 'back hides the controls, the question stays');
     await sleep(600);
@@ -1316,7 +1254,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('offers Back on a person with nothing in the library, the remote on it', async () => {
-    const page = await open('person&person=6');
+    const page = await open('person&person=Bo%20Example');
     await page.until(`document.activeElement?.classList.contains('level-back')`);
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Back');
     await page.run(`document.activeElement.click()`);
@@ -1326,18 +1264,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('offers Back on a screen left with nothing to focus once read, and only then', async () => {
     const empty = Promise.withResolvers<void>();
-    tasteCase = empty.promise;
-    const page = await open('taste');
-    await page.until(`!!document.querySelector('.taste-screen')`);
+    chunks['/api/row-items'] = empty.promise;
+    const page = await open('row');
+    await page.until(`!!document.querySelector('.row-screen')`);
     assert.equal(await page.run(`!!document.querySelector('.level-back')`), false, 'nothing while it is read');
     empty.resolve();
     await page.until(`document.activeElement?.classList.contains('level-back')`);
     const box = await page.run<[number, string]>(`[document.activeElement.getBoundingClientRect().top, getComputedStyle(document.activeElement).bottom]`);
     assert.ok(box[0] >= 60 && box[1] === '60px', `on the screen, clear of the overscan inset (${box})`);
     await page.close();
-    tasteCase = null;
-    const full = await open('taste');
-    await full.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
+    delete chunks['/api/row-items'];
+    rowFilms = films.slice(0, 2);
+    const full = await open('row');
+    await full.until(`document.activeElement?.tagName === 'BUTTON'`);
     assert.equal(await full.run(`!!document.querySelector('.level-back')`), false, 'a screen with somewhere to land has no Back');
     await full.close();
   });
@@ -1360,16 +1299,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const pitch = `(() => { const f = document.querySelectorAll('.row-screen .frame'); return Math.round(f[9].getBoundingClientRect().top - f[1].getBoundingClientRect().top); })()`;
     assert.equal(await row.run(pitch), 296 + 40, 'and the rows as far apart');
     await row.close();
-  });
-
-  it('keeps the note and the run-out under a log longer than the screen', async () => {
-    tasteCase = 'long';
-    const page = await open('taste');
-    await page.until(`document.querySelectorAll('.entry').length === 40`);
-    const [ledger, note, screen] = await page.run<number[]>(`['.ledger', '.note', '.taste-screen'].map((s, i) => { const r = document.querySelector(s).getBoundingClientRect(); return i === 1 ? r.top : r.bottom; })`);
-    assert.ok(note >= ledger, `note ${note} under the log ${ledger}`);
-    assert.ok(screen >= ledger + 40, `the screen holds the log and its run-out (${screen}, log ${ledger})`);
-    await page.close();
   });
 
   it('reads the proposals as one table of the three windows, the remote down its lines, the encoder switched under it', async () => {
@@ -1401,11 +1330,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('draws the screens from the theme tokens, and cuts a long row title with an ellipsis', async () => {
-    const page = await open('taste');
-    await page.until(`document.querySelectorAll('.facet').length === 2`);
-    const taste = await page.run<string[]>(`[getComputedStyle(document.querySelector('.facet .bar')).backgroundColor, (() => { const e = document.body.appendChild(document.createElement('i')); e.style.backgroundColor = 'var(--glass-control)'; return getComputedStyle(e).backgroundColor; })()]`);
-    assert.equal(taste[0], taste[1], 'the bar track is the control glass');
-    await page.close();
     const player = await open('player');
     await player.until(`!!document.querySelector('.failure')`);
     const failure = await player.run(`(() => { const s = getComputedStyle(document.querySelector('.failure')); return s.borderRadius + ' ' + s.paddingTop; })()`);
@@ -1460,7 +1384,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.querySelector('.toast span').textContent`), 'This screen could not be loaded.');
     delete chunks['/src/screens/SettingsScreen.svelte'];
     await page.run(`${settings}.click()`);
-    await page.until(`!!document.querySelector('.cat')`);
+    await page.until(`!!document.querySelector('.settings-screen')`);
     assert.equal(await page.run(`document.querySelector('.toast')`), null, 'the word goes once it loads');
     await page.close();
   });
@@ -1522,15 +1446,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('stands the proposal and the questions on one line, clear of the overscan inset', async () => {
+  it('opens on the proposal and the whole first lane, clear of the overscan inset', async () => {
     const page = await open('app');
-    await page.until(`!!document.querySelector('.tonight .actions')`);
-    const [actions, aside, left, right] = await page.run<number[]>(`(() => {
+    await page.until(`!!document.querySelector('[data-lane="0"] [data-focus-key]')`);
+    const [left, top, bottom] = await page.run<number[]>(`(() => {
       const at = (s) => document.querySelector(s).getBoundingClientRect();
-      return [at('.tonight .actions').bottom, at('.tonight aside').bottom, at('.tonight h1').left, at('.tonight aside').right];
+      return [at('.tonight h1').left, at('.tonight h2').top - at('.bar').bottom, at('[data-lane="0"] [data-focus-key]').bottom];
     })()`);
-    assert.equal(actions, aside);
-    assert.deepEqual([left, 1920 - right], [88, 88]);
+    assert.equal(left, 88);
+    assert.ok(top >= 0, `the proposal stands under the bar (${top})`);
+    assert.ok(bottom <= 1080, `the first lane is whole (${bottom})`);
     await page.close();
   });
 
@@ -1539,64 +1464,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.tab')`);
     await page.press('Enter');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
-    await page.close();
-  });
-
-  it('reads the home again under a taste the viewer mutes', async () => {
-    door = true;
-    tonight = eveningOf(card(30));
-    const page = await open('app');
-    await page.until(`!!document.querySelector('[data-focus-key="home:taste"]')`);
-    await page.run(`document.querySelector('[data-focus-key="home:taste"]').click()`);
-    await page.until(`document.querySelectorAll('.facet').length === 2`);
-    const before = served['/api/home'];
-    const waits = reads.changes;
-    await page.run(`document.querySelector('.facet button').click()`);
-    await sleep(150);
-    assert.equal(served['/api/home'], before, 'the home waits for the ticket');
-    await sleep(400);
-    assert.ok(reads.changes > waits, 'the ticket is waited for on the long poll');
-    assert.equal(served['/api/home'], before + 1, 'the home under the taste read again');
-    await page.close();
-  });
-
-  it('lists the tastes with the log in a column to their right, the remote on the first one', async () => {
-    const page = await open('taste');
-    await page.until(`document.querySelectorAll('.facet').length === 2 && document.activeElement.tagName === 'BUTTON'`);
-    const got = await page.run(`(() => {
-      const box = (e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width)]; };
-      const text = (e) => e?.textContent.trim() ?? '';
-      return {
-        head: getComputedStyle(document.querySelector('.section-head h1')).textTransform,
-        rule: Math.round(document.querySelector('.section-head').getBoundingClientRect().bottom),
-        first: box(document.querySelector('.facet')),
-        facets: [...document.querySelectorAll('.facet')].map((f) => [
-          text(f.querySelector('h2')), text(f.querySelector('.shift')), Math.round(f.querySelector('.fill').getBoundingClientRect().width),
-          [...f.querySelectorAll('.line')].map(text), text(f.querySelector('button')),
-        ]),
-        spaced: getComputedStyle(document.querySelector('.line')).whiteSpace,
-        avoid: text(document.querySelector('.avoid')),
-        ledger: box(document.querySelector('.ledger')),
-        entry: [document.querySelector('.when').innerText, text(document.querySelector('.what'))],
-        note: Math.round(document.querySelector('.note').getBoundingClientRect().bottom),
-        focused: text(document.activeElement),
-      };
-    })()`);
-    assert.deepEqual(got, {
-      head: 'none',
-      rule: 157,
-      first: [88, 221, 1032],
-      facets: [
-        ['led by Film 003', '+12 this month', 1032, ['Mystery, Drama  ·  the 2010s  ·  mind-bending', 'by Ann Example  ·  about harbours'], 'Less of This'],
-        ['led by Film 004', 'muted for now', 258, [], 'Unmute'],
-      ],
-      spaced: 'pre-wrap',
-      avoid: 'You tend to pass on Horror',
-      ledger: [1224, 221, 608],
-      entry: ['1 minute ago', 'Film 003, finished'],
-      note: 1020,
-      focused: 'Less of This',
-    });
     await page.close();
   });
 

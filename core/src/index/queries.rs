@@ -1,6 +1,7 @@
 use super::db::{Db, IndexError, IN_PROGRESS};
 use super::tonight;
 use super::MediaKind;
+use crate::metadata::genre;
 use rusqlite::params;
 use std::sync::LazyLock;
 use unicode_normalization::char::is_combining_mark;
@@ -547,12 +548,8 @@ const FACETS: &str = "SELECT t.year, COALESCE(m.genres, '')
   LEFT JOIN metadata m ON m.title_id = t.id
   WHERE t.kind = ?1";
 
-/// A tag is kept exactly as its source wrote it: no case-folding, no merging
-/// "Sci-Fi" into "Science Fiction". The browse filter (list_titles) matches a
-/// genre whole and literally against the same comma list, so every chip this
-/// returns is guaranteed at least the title it came from; folding tags here
-/// without folding them at write time would only let a chip claim titles the
-/// filter then fails to find.
+/// The browse filter (list_titles) matches a genre whole and literally against
+/// the same comma list, so a tag is returned as it is stored.
 pub fn library_facets(db: &Db, kind: MediaKind) -> Result<Facets, IndexError> {
     let mut stmt = db.conn().prepare_cached(FACETS)?;
     let rows = stmt.query_map(params![kind.as_str()], |r| {
@@ -697,13 +694,17 @@ fn words(query: &str) -> Vec<&str> {
 /// Those words as an FTS5 expression: each quoted and given a trailing star,
 /// so every one of them is a prefix of something. `all` is the ordinary
 /// search, where a word that matches nothing matches nothing at all; without
-/// it any one word is enough.
+/// it any one word is enough. A genre typed in English also asks for the name
+/// it is stored under.
 fn match_expr(words: &[&str], all: bool) -> String {
     words
         .iter()
-        .map(|word| format!("\"{word}\"*"))
+        .map(|word| match genre::unify(word) {
+            genre if genre == *word => format!("\"{word}\"*"),
+            genre => format!("(\"{word}\"* OR \"{genre}\")"),
+        })
         .collect::<Vec<_>>()
-        .join(if all { " " } else { " OR " })
+        .join(if all { " AND " } else { " OR " })
 }
 
 /// Which column answered, name first: a title carrying the word is why it is
@@ -1757,6 +1758,7 @@ mod tests {
         assert_eq!(found(&db, "harri"), ["Blade Runner"]);
         // and the genre
         assert_eq!(found(&db, "comedie"), ["Am\u{e9}lie"]);
+        assert_eq!(found(&db, "drama solaris"), ["Solaris"]);
         // two words narrow rather than widen: both have to match
         assert_eq!(found(&db, "blade harrison"), ["Blade Runner"]);
         // nothing carries both of these, and what says so is the relaxed pass

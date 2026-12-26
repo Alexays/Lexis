@@ -7,22 +7,19 @@
 
   interface Props {
     lang: Lang;
-    personId?: number;
     personName: string;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
 
-  let { lang, personId, personName, onOpenTitle }: Props = $props();
+  let { lang, personName, onOpenTitle }: Props = $props();
 
   let person = $state<PersonDetail | null>(null);
   let loading = $state(true);
 
   $effect(() => {
-    const id = personId;
-    const name = personName;
     loading = true;
     void api
-      .person(id, name)
+      .person(personName)
       .then((res) => {
         person = res;
       })

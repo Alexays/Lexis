@@ -10,14 +10,11 @@
 
   let { lang, activeTab, onSelectTab }: Props = $props();
 
-  // an icon alone where `round`, a word alone elsewhere; both on a phone, where the bar is at the thumb
-  const TABS: { id: TopTab; labelKey: string; round?: boolean; icon: string }[] = [
-    { id: 'search', labelKey: 'nav.search', round: true, icon: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5' },
+  const TABS: { id: TopTab; labelKey: string; icon: string }[] = [
     { id: 'home', labelKey: 'nav.home', icon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z' },
     { id: 'movies', labelKey: 'nav.movies', icon: 'M6 4.5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM8 4.5v15M16 4.5v15M4 12h16' },
     { id: 'series', labelKey: 'nav.series', icon: 'M5.5 6h13a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9 20.5h6' },
-    { id: 'watchlist', labelKey: 'nav.watchlist', icon: 'M7 4.5h10a1 1 0 0 1 1 1v14l-6-4.5-6 4.5v-14a1 1 0 0 1 1-1z' },
-    { id: 'settings', labelKey: 'nav.settings', round: true, icon: 'M4 8h9M19 8h1M4 16h1M11 16h9M18.6 8a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0zM10.6 16a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0z' },
+    { id: 'search', labelKey: 'nav.search', icon: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5' },
   ];
 
   // a television shows the hour nowhere else; one wake a minute, and none on any other screen
@@ -30,17 +27,15 @@
   });
 </script>
 
-<!-- The bar scrolls away with its screen; on a phone it stays at the foot. -->
-<header class="bar">
-  <nav class="pill glass-panel" aria-label="Main navigation" data-focus-section="current">
+<!-- The bar scrolls away with its screen; on a phone the tabs stay at the foot. -->
+<header class="bar" data-focus-section="current">
+  <nav class="pill glass-panel" aria-label="Main navigation">
     {#each TABS as tab (tab.id)}
       <button
         type="button"
         class="tab lit"
-        class:round={tab.round}
         class:active={activeTab === tab.id}
         aria-current={activeTab === tab.id ? 'page' : undefined}
-        aria-label={tab.round ? translate(lang, tab.labelKey) : undefined}
         onclick={() => onSelectTab(tab.id)}
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={tab.icon} /></svg>
@@ -48,7 +43,22 @@
       </button>
     {/each}
   </nav>
-  {#if tv}<time class="t-tabular">{now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</time>{/if}
+  <div class="aside">
+    {#if tv}<time class="t-tabular">{now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</time>{/if}
+    <!-- the panel holds the blur, the button the light: a focus never re-blurs what is behind -->
+    <div class="settings glass-panel">
+      <button
+        type="button"
+        class="tab lit"
+        class:active={activeTab === 'settings'}
+        aria-current={activeTab === 'settings' ? 'page' : undefined}
+        aria-label={translate(lang, 'nav.settings')}
+        onclick={() => onSelectTab('settings')}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9M18.6 8a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0zM10.6 16a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0z" /></svg>
+      </button>
+    </div>
+  </div>
 </header>
 
 <style>
@@ -63,7 +73,8 @@
     pointer-events: none;
   }
 
-  .pill {
+  .pill,
+  .settings {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -71,6 +82,16 @@
     padding: 0.4375rem;
     border-radius: var(--radius-pill);
     pointer-events: auto;
+  }
+
+  .aside {
+    position: absolute;
+    top: 0;
+    right: var(--gutter);
+    height: var(--pill-height);
+    display: flex;
+    align-items: center;
+    gap: 1.75rem;
   }
 
   .tab {
@@ -86,8 +107,9 @@
     white-space: nowrap;
   }
 
-  .round {
-    padding: 0 1.1875rem;
+  .settings .tab {
+    width: calc(var(--pill-height) - 2 * 0.4375rem);
+    padding: 0;
   }
 
   .active {
@@ -96,13 +118,8 @@
     color: var(--white);
   }
 
-  .tab svg,
-  .round span {
+  .pill svg {
     display: none;
-  }
-
-  .round svg {
-    display: block;
   }
 
   svg {
@@ -116,27 +133,20 @@
   }
 
   time {
-    position: absolute;
-    top: 1.125rem;
-    right: var(--gutter);
     font-size: 1.625rem;
     font-weight: 500;
   }
 
   @media (max-width: 600px) {
-    .bar {
-      position: fixed;
-      top: auto;
-      bottom: max(1.25rem, env(safe-area-inset-bottom));
-    }
-
     .pill {
+      position: fixed;
+      bottom: max(1.25rem, env(safe-area-inset-bottom));
       height: 6.25rem;
       width: calc(100% - 2.5rem);
       padding: 0.5rem;
     }
 
-    .tab {
+    .pill .tab {
       flex: 1;
       min-width: 0;
       padding: 0;
@@ -145,12 +155,8 @@
       font-size: 1rem;
     }
 
-    .tab svg,
-    .round span {
+    .pill svg {
       display: block;
-    }
-
-    svg {
       width: 2.25rem;
       height: 2.25rem;
     }

@@ -1,5 +1,6 @@
 use super::{MediaKind, Verdict};
 use crate::metadata::enrich::normalize;
+use crate::metadata::genre;
 use rusqlite::{params, types::ToSql, Connection, OpenFlags, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -1848,7 +1849,7 @@ CREATE INDEX idx_files_title_quality ON files(title_id, quality DESC, id);
 // screen reads: NULL until its page is first opened, "[]" for none.
 const MIGRATE_V54: &str = "ALTER TABLE metadata ADD COLUMN scores TEXT;";
 
-const SCHEMA_VERSION: i64 = 54;
+const SCHEMA_VERSION: i64 = 55;
 
 /// Puts one title back in `stage_show` if it is one, after anything the test
 /// reads moved; `STAGE_CLEAR` runs first.
@@ -2278,6 +2279,24 @@ impl Db {
             if version < 54 {
                 conn.execute_batch(MIGRATE_V54)?;
             }
+            if version < 55 {
+                // every genre under the one name `upsert_metadata` stores
+                let rows: Vec<(i64, String)> = conn
+                    .prepare("SELECT title_id, genres FROM metadata WHERE genres <> ''")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?;
+                let mut stmt =
+                    conn.prepare("UPDATE metadata SET genres = ?2 WHERE title_id = ?1")?;
+                for (title_id, genres) in rows {
+                    let unified = genre::unify(&genres);
+                    if unified != genres {
+                        stmt.execute(params![title_id, unified])?;
+                        write_tags(&conn, title_id, "genre", &unified)?;
+                        conn.execute(STAGE_CLEAR, params![title_id])?;
+                        conn.execute(STAGE_REFRESH, params![title_id])?;
+                    }
+                }
+            }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -2554,6 +2573,7 @@ impl Db {
     /// saga goes the same way: Plex tagging none of its items is not Plex
     /// saying the one TMDB named is wrong.
     pub fn upsert_metadata(&self, m: &MetadataRecord) -> Result<(), IndexError> {
+        let genres = genre::unify(&m.genres);
         // RETURNING, so the tag rows are written from what the row now holds
         // rather than from what this writer offered: the CASE above can keep a
         // director an empty Plex write did not mean to erase, and tags that
@@ -2682,7 +2702,7 @@ impl Db {
                     m.overview_en,
                     m.poster_path,
                     m.backdrop_path,
-                    m.genres,
+                    genres,
                     m.cast_names,
                     m.director_names,
                     m.writer_names,
@@ -2710,7 +2730,7 @@ impl Db {
         // tile opens the person. The four credits also get a `people` row,
         // so a library that has only ever been scanned can still open one.
         let columns = [
-            ("genre", m.genres.as_str(), false),
+            ("genre", genres.as_str(), false),
             ("cast", stored_cast.as_str(), true),
             ("collection", stored_collections.as_str(), false),
             ("director", stored_directors.as_str(), true),
@@ -2869,9 +2889,9 @@ impl Db {
 
     /// One lookup for many names: a detail screen credits up to a dozen
     /// people, and a point query per name on the hottest screen is a textbook
-    /// N+1 even when every hit is indexed. Names this library has never
-    /// tagged are simply absent from the answer.
-    pub fn person_ids(&self, names: &[String]) -> Result<HashMap<String, i64>, IndexError> {
+    /// N+1 even when every hit is indexed. A name nothing has a photograph of
+    /// is absent from the answer.
+    pub fn face_ids(&self, names: &[String]) -> Result<HashMap<String, i64>, IndexError> {
         let mut out = HashMap::with_capacity(names.len());
         if names.is_empty() {
             return Ok(out);
@@ -2879,7 +2899,10 @@ impl Db {
         // the IN list is tiny and bounded by MAX_CAST + MAX_DIRECTORS, so
         // binding positionally per call is cheaper than any temp-table dance
         let placeholders = vec!["?"; names.len()].join(", ");
-        let sql = format!("SELECT id, name FROM people WHERE name IN ({placeholders})");
+        let sql = format!(
+            "SELECT id, name FROM people
+             WHERE profile_path <> '' AND name IN ({placeholders})"
+        );
         let mut stmt = self.conn.prepare(&sql)?;
         let params: Vec<&dyn ToSql> = names.iter().map(|n| n as &dyn ToSql).collect();
         let mut rows = stmt.query(params.as_slice())?;

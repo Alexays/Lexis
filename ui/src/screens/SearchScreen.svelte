@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeCode, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { AskFilters, AskResult, Lang, LaunchSurface, QueueItem, SearchHit, SearchResults } from '../lib/types.ts';
 
@@ -193,7 +193,7 @@
         r.kind === 'cast' || r.kind === 'director' || r.kind === 'crew'
           ? r.who
           : r.kind === 'genre'
-            ? r.what
+            ? genreName(r.what, lang)
             : r.kind === 'episode'
               ? [formatEpisodeCode(r.season, r.episode, lang), r.name].filter(Boolean).join(' · ')
               : '';
@@ -538,11 +538,13 @@
 
   @media (max-width: 600px) {
     .search-screen {
-      padding: var(--s64) 0 10rem;
+      padding: calc(var(--pill-top) - 0.65rem) 0 10rem;
     }
 
     .field-row {
       height: 5.8rem;
+      /* beside the settings button */
+      margin-right: 6rem;
       gap: 1rem;
       padding-left: 1.75rem;
     }

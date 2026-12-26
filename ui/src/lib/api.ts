@@ -7,7 +7,6 @@ import type {
   BootstrapResponse,
   DetailResponse,
   EpisodeRef,
-  EveningState,
   HomeReason,
   HomeResponse,
   HostPrefs,
@@ -25,7 +24,6 @@ import type {
   SourceInfo,
   SourcesResponse,
   StepAsideReach,
-  TasteResponse,
   TitleItem,
   TonightTrio,
 } from './types.ts';
@@ -212,8 +210,6 @@ export function createApiClient(config: ApiClientConfig) {
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
-    setEvening: (answers: Omit<EveningState, 'passes_left'>) =>
-      request<{ trio: TonightTrio | null }>('POST', '/api/tonight/evening', { ...answers, tz_offset_secs: localTzOffsetSecs() }),
     deferTonight: (titleId: number) =>
       request<{ trio: TonightTrio | null }>('POST', '/api/tonight/defer', {
         title_id: titleId,
@@ -242,8 +238,6 @@ export function createApiClient(config: ApiClientConfig) {
     },
 
     detail: (titleId: number) => request<DetailResponse>('GET', `/api/detail/${titleId}`),
-    trailer: (titleId: number) =>
-      request<Pick<DetailResponse, 'changes' | 'trailer'>>('GET', `/api/detail/${titleId}/trailer`),
     /** Answers once the host settles background work after `since` (a held request, never a timer). */
     changes,
     /** Answers the count once it reaches a write's ticket: the work that write kicked has landed. */
@@ -259,10 +253,7 @@ export function createApiClient(config: ApiClientConfig) {
         'GET',
         `/api/episodes/${titleId}`,
       ),
-    person: (personId: number | undefined, personName: string) =>
-      personId !== undefined
-        ? request<PersonDetail>('GET', `/api/person/${personId}`)
-        : request<PersonDetail>('GET', `/api/person?name=${encodeURIComponent(personName)}`),
+    person: (name: string) => request<PersonDetail>('GET', `/api/person?name=${encodeURIComponent(name)}`),
 
     search: (q: string, limit = 50) =>
       request<SearchResults>('GET', `/api/search?q=${encodeURIComponent(q)}&limit=${limit}`),
@@ -312,12 +303,6 @@ export function createApiClient(config: ApiClientConfig) {
       }),
     queueTonight: (titleId: number) => request<{ ok: boolean }>('POST', '/api/tonight/queue', { title_id: titleId }),
 
-    taste: () => request<TasteResponse>('GET', '/api/taste'),
-    muteTaste: (leaderTitleId: number, muted: boolean) =>
-      request<{ ok: boolean; ticket: number }>('POST', '/api/taste/mute', {
-        leader_title_id: leaderTitleId,
-        muted,
-      }),
     dismissReview: () => request<{ ok: boolean }>('POST', '/api/taste/dismiss-review', {}),
 
     stats: (days = 30) =>

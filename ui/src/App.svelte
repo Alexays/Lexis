@@ -148,8 +148,8 @@
     pushRoute({ name: 'detail', titleId, surface });
   }
 
-  function openPerson(personId: number | undefined, personName: string) {
-    pushRoute({ name: 'person', personId, personName });
+  function openPerson(personName: string) {
+    pushRoute({ name: 'person', personName });
   }
 
   function openRow(title: string, reason: HomeReason) {
@@ -229,6 +229,8 @@
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
     </div>
     {#if stack.length > 1}
+      <!-- what scrolls under the button goes dark first -->
+      <div class="edge"></div>
       <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
       <button type="button" class="back glass-panel" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" /></svg>
@@ -245,28 +247,13 @@
             onOpenTitle={openTitle}
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
-            onOpenTaste={() => pushRoute({ name: 'taste' })}
             onPlay={startPlayback}
           />
         {:else if route.name === 'movies' || route.name === 'series'}
           <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
-        {:else if route.name === 'watchlist'}
-          <RowScreen
-            {lang}
-            title={translate(lang, 'nav.watchlist')}
-            reason={{ type: 'watchlist' }}
-            tab
-            onOpenTitle={openTitle}
-          />
         {:else if route.name === 'search'}
           {#await import('./screens/SearchScreen.svelte') then { default: SearchScreen }}
             <SearchScreen {lang} onOpenTitle={openTitle} />
-          {:catch}
-            <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
-          {/await}
-        {:else if route.name === 'taste'}
-          {#await import('./screens/TasteScreen.svelte') then { default: TasteScreen }}
-            <TasteScreen {lang} onChanges={(n) => (changes = Math.max(changes, n))} />
           {:catch}
             <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
           {/await}
@@ -291,7 +278,7 @@
             onOpenPerson={openPerson}
           />
         {:else if route.name === 'person'}
-          <PersonScreen {lang} personId={route.personId} personName={route.personName} onOpenTitle={openTitle} />
+          <PersonScreen {lang} personName={route.personName} onOpenTitle={openTitle} />
         {:else if route.name === 'row'}
           <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
         {/if}
@@ -321,6 +308,25 @@
     min-height: 100vh;
   }
 
+  .edge {
+    display: none;
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 44;
+    height: calc(var(--pill-top) + 7rem);
+    background: linear-gradient(rgb(var(--ink) / 0.96), rgb(var(--ink) / 0.86) 60%, transparent);
+    pointer-events: none;
+    animation: darken linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 8rem;
+  }
+
+  @keyframes darken {
+    from {
+      opacity: 0;
+    }
+  }
+
   .back {
     display: none;
     position: fixed;
@@ -345,6 +351,10 @@
   }
 
   @media (any-pointer: fine), (any-pointer: coarse) {
+    .edge {
+      display: block;
+    }
+
     .back {
       display: grid;
     }
