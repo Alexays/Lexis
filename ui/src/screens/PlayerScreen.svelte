@@ -844,6 +844,14 @@
   // the remote starts on the bar
   $effect(() => barEl?.focus());
 
+  // over a film with no controls up, the button offered has the remote; once it goes, the bar does
+  let offer = $derived(showUpNext ? '.upnext-card button' : activeSkip && '.skip-pill');
+  $effect(() => {
+    if (!offer || hudVisible || layer !== 'none' || asking) return;
+    containerEl?.querySelector<HTMLElement>(offer)?.focus();
+    return () => void tick().then(() => document.activeElement === document.body && barEl?.focus());
+  });
+
   // Samples the bytes served once a second, only while the figures are shown.
   $effect(() => {
     if (layer !== 'stats' || playError) return;
@@ -933,6 +941,8 @@
           } else if (hudVisible) {
             // as the remote's menu: the controls go first, the film on the next press
             resetHud(false);
+          } else if (showUpNext) {
+            upNextDismissed = true;
           } else {
             exitPlayer();
           }

@@ -266,6 +266,7 @@
             onChangeLang={changeLang}
             onRefreshBootstrap={refreshBootstrap}
             onOpenStats={() => pushRoute({ name: 'stats' })}
+            onFirstSource={() => selectTab('home')}
           />
         {:else if route.name === 'detail'}
           <DetailScreen

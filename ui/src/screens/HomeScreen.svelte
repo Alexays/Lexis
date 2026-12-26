@@ -301,7 +301,8 @@
     <div class="empty-state">
       <h1 class="t-display">{translate(lang, 'home.welcomeTitle')}</h1>
       <p class="empty-body">{translate(lang, 'home.welcomeBody')}</p>
-      <button type="button" class="btn btn-primary" onclick={onOpenSettings}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <button type="button" class="btn btn-primary" autofocus onclick={onOpenSettings}>
         {translate(lang, 'home.openSettings')}
       </button>
     </div>

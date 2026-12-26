@@ -322,7 +322,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.jellyfinConnect': 'Connect',
     'settings.jellyfinConnecting': 'Connecting',
     'settings.linkPlex': 'Link Plex Account',
-    'settings.plexInstruction': 'Open plex.tv/link and enter this code:',
+    'settings.plexInstruction': 'On your phone or computer, open plex.tv/link and enter this code:',
     'settings.plexWaiting': 'Waiting for link confirmation',
     'settings.plexProbing': 'Looking for servers',
     'settings.plexChoose': 'Choose a Server',

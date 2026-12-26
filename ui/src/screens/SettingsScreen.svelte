@@ -17,7 +17,7 @@
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -37,9 +37,11 @@
     onChangeLang: (choice: LangChoice) => void;
     onRefreshBootstrap: () => Promise<void>;
     onOpenStats: () => void;
+    /** The library's first source is in: its films land on the home. */
+    onFirstSource: () => void;
   }
 
-  let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats }: Props = $props();
+  let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats, onFirstSource }: Props = $props();
   // the system first and chosen until a language is pinned, as tvOS offers them
   let language = $derived<LangChoice>(bootstrap?.prefs.language ?? lang);
   let languageNames = $derived([
@@ -53,7 +55,7 @@
   const GLYPH_FOLDER = 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z';
   const GLYPH_SERVER = 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01';
   // the page itself at null, else what is open over it: 'add', 'advanced', or the id of a source
-  let depth = $state<string | null>(null);
+  let depth = $state<string | null>(untrack(() => (bootstrap?.sources.length === 0 ? 'add' : null)));
   let kind = $state<'plex' | 'jellyfin' | 'local'>('plex');
   const channels = outputChannels();
 
@@ -89,6 +91,14 @@
     }
   }
 
+  async function sourcesChanged() {
+    const first = sourcesData?.sources.length === 0;
+    await onRefreshBootstrap();
+    if (first) return onFirstSource();
+    await go(null);
+    await loadSources();
+  }
+
   async function addLocal(e: Event) {
     e.preventDefault();
     const root = localPath.trim();
@@ -98,9 +108,7 @@
     try {
       await api.addLocalSource(root, true);
       localPath = '';
-      await go(null);
-      await loadSources();
-      await onRefreshBootstrap();
+      await sourcesChanged();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -127,9 +135,7 @@
       jfUsername = '';
       jfPassword = '';
       jfApiKey = '';
-      await go(null);
-      await loadSources();
-      await onRefreshBootstrap();
+      await sourcesChanged();
     } catch (err) {
       jfError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -160,9 +166,7 @@
     actionError = '';
     try {
       await api.removeSource(id);
-      await go(null);
-      await loadSources();
-      await onRefreshBootstrap();
+      await sourcesChanged();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -207,9 +211,7 @@
       plexCode = '';
       plexState = 'idle';
       plexChoices = [];
-      await go(null);
-      await loadSources();
-      await onRefreshBootstrap();
+      await sourcesChanged();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -475,7 +477,8 @@
       <div class="setting-card">
         {#if plexState === 'idle' || plexState === 'expired'}
           {#if plexState === 'expired'}<p class="err-inline">{translate(lang, 'settings.plexExpired')}</p>{/if}
-          <button type="button" class="btn btn-primary" disabled={busy} onclick={startPlexLink}>
+          <!-- svelte-ignore a11y_autofocus -->
+          <button type="button" class="btn btn-primary" autofocus disabled={busy} onclick={startPlexLink}>
             {translate(lang, 'settings.linkPlex')}
           </button>
         {:else if plexState === 'choices'}
@@ -490,7 +493,7 @@
             {/each}
           {/if}
         {:else}
-          <p class="muted">{translate(lang, 'settings.plexInstruction')}</p>
+          <p class="lead">{translate(lang, 'settings.plexInstruction')}</p>
           <div class="plex-code t-tabular">{plexCode}</div>
           <p class="muted">
             {translate(lang, plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting')}
@@ -775,9 +778,15 @@
     max-width: 44rem;
   }
 
+  .lead {
+    margin: 0;
+    font-size: var(--type-body);
+  }
+
   .plex-code {
     font-family: var(--font-mono);
-    font-size: 3.5rem;
+    font-size: 7rem;
+    line-height: 1.2;
     font-weight: 700;
     letter-spacing: 0.06em;
     color: var(--white);

@@ -48,9 +48,12 @@ if (screen === 'app') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked
   const system = new URLSearchParams(location.search).has('system');
-  const bootstrap = system ? ({ language: 'system', prefs: { language: 'system' } } as never) : null;
+  // no source yet, the first one added counted in window.first
+  const empty = new URLSearchParams(location.search).has('empty');
+  const bootstrap = system || empty ? ({ language: 'system', prefs: { language: 'system' }, sources: empty ? [] : [{}] } as never) : null;
+  const onFirstSource = () => ((window as unknown as { first?: boolean }).first = true);
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
-  const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats };
+  const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats, onFirstSource };
   const { default: SettingsScreen } = await import('../../src/screens/SettingsScreen.svelte');
   mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
@@ -74,6 +77,7 @@ if (screen === 'app') {
     // a red, green, blue then white second, and many short chapters in the last one
     ...(new URLSearchParams(location.search).has('chapters') && {
       url: '/tests/browser/chapters.webm',
+      intro: new URLSearchParams(location.search).has('intro') ? { start_secs: 0, end_secs: 2 } : null,
       chapters: Array.from({ length: 60 }, (_, i) => ({ title: `Part ${i}`, start_ms: i < 4 ? i * 1000 : 3000 + (i - 3) * 10 })),
     }),
   };

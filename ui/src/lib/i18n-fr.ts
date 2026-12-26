@@ -316,7 +316,7 @@ export default {
   'settings.jellyfinConnect': 'Connecter',
   'settings.jellyfinConnecting': 'Connexion',
   'settings.linkPlex': 'Lier un compte Plex',
-  'settings.plexInstruction': 'Ouvrez plex.tv/link et saisissez ce code :',
+  'settings.plexInstruction': 'Sur votre téléphone ou votre ordinateur, ouvrez plex.tv/link et tapez ce code :',
   'settings.plexWaiting': 'En attente de confirmation',
   'settings.plexProbing': 'Recherche des serveurs',
   'settings.plexChoose': 'Choisir un serveur',

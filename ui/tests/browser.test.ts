@@ -228,7 +228,7 @@ before(async () => {
               const body = { ...detail, item: films[2], changes: 0, trailer, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/watch'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -648,6 +648,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     await page.until(`!document.querySelector('.chapters')`);
     assert.equal(await page.run(`fetch('${freed}').then(() => 'kept', () => 'freed')`), 'freed', 'closing the list frees the frames');
+    await page.close();
+  });
+
+  it('gives the remote to the skip button once the controls are hidden, then back to the bar', async () => {
+    const page = await open('player&chapters&intro');
+    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`Object.assign(document.querySelector('video'), { muted: true }).play()`);
+    await page.until(`document.querySelector('video').currentTime > 0`);
+    await page.run(`document.querySelector('video').playbackRate = 0.1`);
+    await page.until(`!!document.querySelector('.hud.hidden') && document.activeElement.matches('.skip-pill')`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('video').currentTime >= 2 && !document.querySelector('.skip-pill')`);
+    await page.until(`document.activeElement.matches('input[type="range"]')`);
+    await page.close();
+  });
+
+  it('opens Settings on the add form while there is no source, and leaves once the first is in', async () => {
+    sources.sources = [];
+    const page = await open('settings&empty');
+    await page.until(`document.activeElement?.textContent.trim() === 'Link Plex Account'`);
+    await page.run(`[...document.querySelectorAll('.kinds .chip')].at(-1).click()`);
+    await page.run(`(() => { const f = document.querySelector('.field'); f.value = '/films'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await page.run(`document.querySelector('.setting-card [type="submit"]').click()`);
+    await page.until(`window.first === true`);
+    assert.deepEqual(posted.at(-1), { path: '/api/sources/local', body: { root: '/films', scan: true } });
     await page.close();
   });
 
