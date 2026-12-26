@@ -433,6 +433,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.resolution': 'Resolution',
     'player.source': 'Source',
     'player.failed': 'This title could not be played. Check that its source is reachable.',
+    'player.unplayable': 'This device cannot play the format of this title.',
     'player.back': 'Exit Player',
     'player.fullscreen': 'Fullscreen',
     'player.volume': 'Volume {pct}%',

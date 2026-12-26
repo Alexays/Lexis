@@ -821,7 +821,9 @@
 
   // the panel owns the remote while it is up, Try Again under it
   async function handleError() {
-    playError = translate(lang, 'player.failed');
+    // MEDIA_ERR_DECODE: the source answered, in what this device cannot decode
+    const unplayable = videoEl?.error?.code === 3;
+    playError = translate(lang, unplayable ? 'player.unplayable' : 'player.failed');
     playErrorDetail = videoEl?.error?.message ?? '';
     await tick();
     failEl?.querySelector('button')?.focus();

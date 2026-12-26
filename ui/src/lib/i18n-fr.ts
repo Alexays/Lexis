@@ -427,6 +427,7 @@ export default {
   'player.resolution': 'Définition',
   'player.source': 'Source',
   'player.failed': 'Impossible de lire ce titre. Vérifiez que sa source est accessible.',
+  'player.unplayable': 'Cet appareil ne sait pas lire le format de ce titre.',
   'player.back': 'Quitter le lecteur',
   'player.fullscreen': 'Plein écran',
   'player.volume': 'Volume {pct}%',
