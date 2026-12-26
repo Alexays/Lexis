@@ -81,6 +81,17 @@ export function mediaBadges(media: TitleMedia | null): string[] {
   return badges;
 }
 
+/** The marks of a copy worth knowing before it plays: its definition, its range, its sound. */
+export function mediaMarks(media: TitleMedia | null): string[] {
+  if (!media) return [];
+  const res = media.video_resolution.toLowerCase();
+  return [
+    res === '' ? '' : res === '4k' || res === '2160' ? '4K' : res === 'sd' ? 'SD' : 'HD',
+    media.dynamic_range === 'dolby_vision' ? 'Dolby Vision' : media.dynamic_range ? 'HDR' : '',
+    media.atmos ? 'Atmos' : media.audio_channels > 2 ? `${media.audio_channels - 1}.1` : '',
+  ].filter(Boolean);
+}
+
 const MONTHS_EN = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',

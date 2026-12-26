@@ -1,45 +1,24 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
-  import { translate } from '../lib/i18n.ts';
   import type { Lang, TitleItem } from '../lib/types.ts';
 
   interface Props {
     item: TitleItem;
     lang: Lang;
-    subtitle?: string;
-    landscape?: boolean;
+    /** Opens into a wide picture under the remote, which says this under its name, or its episode's, over its foot. */
+    opens?: { line: string; still?: number | null };
+    episode?: string | null;
     progress?: number;
-    /** What is left of a title part way through, said over its bar while focused. */
+    /** What is left of a title part way through. */
     left?: string;
     focusKey?: string;
-    /** False in a grid, where the name is written on the placeholder instead. */
-    caption?: boolean;
-    /** The caption shown under the remote alone, the name written on the placeholder meanwhile. */
-    reveal?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
   }
 
-  let {
-    item,
-    lang,
-    subtitle = '',
-    landscape = false,
-    progress = 0,
-    left = '',
-    focusKey,
-    caption = true,
-    reveal = false,
-    onOpen,
-    onFocusItem,
-  }: Props = $props();
+  let { item, opens, episode, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
 
-  let imgFailed = $state(false);
-
-  let artUrl = $derived(api.artworkUrl(landscape ? 'thumb' : 'poster', item.id));
-  let fallbackUrl = $derived(landscape ? api.artworkUrl('backdrop', item.id) : '');
-  let usedFallback = $state(false);
-  let activeSrc = $derived(usedFallback && fallbackUrl ? fallbackUrl : artUrl);
+  let failed = $state(false);
 
   const ARTICLES = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'the', 'a', 'an']);
   // The first letters of the first two words that are not articles.
@@ -53,125 +32,136 @@
       .toUpperCase();
   });
 
-  function handleImgError() {
-    if (landscape && !usedFallback && fallbackUrl) {
-      usedFallback = true;
-    } else {
-      imgFailed = true;
-    }
+  // The wide picture is asked for once the remote rests here, the episode's own first.
+  const REST = 180;
+  let wide = $state<string[]>([]);
+  let resting = 0;
+
+  function focused() {
+    onFocusItem?.(item);
+    if (!opens) return;
+    const still = opens.still;
+    resting = window.setTimeout(() => {
+      wide = [...(still ? [api.artworkUrl('still', still)] : []), api.artworkUrl('thumb', item.id), api.artworkUrl('backdrop', item.id)];
+    }, REST);
   }
 
-  function handleFocus() {
-    onFocusItem?.(item);
+  function blurred() {
+    clearTimeout(resting);
+    wide = [];
   }
 </script>
 
-<div class="card-wrap" class:landscape>
-  <button
-    type="button"
-    class="card"
-    class:landscape
-    class:reveal
-    data-focusable="true"
-    data-focus-key={focusKey}
-    onclick={() => onOpen(item)}
-    onfocus={handleFocus}
-    onmouseenter={handleFocus}
-  >
-    <div class="frame highlight" class:landscape>
-      <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
-      <div class="fallback" aria-hidden="true">
-        <span class="monogram">{initials}</span>
-        {#if !caption || reveal}<span class="fallback-title">{item.name}</span>{/if}
-      </div>
-      {#if !imgFailed}
-        <img
-          src={activeSrc}
-          alt={item.name}
-          loading="lazy"
-          decoding="async"
-          onerror={handleImgError}
-        />
-      {/if}
-
-      {#if progress > 0}
-        <div class="progress-veil">
-          {#if left}<span class="left">{left}</span>{/if}
-          <div class="progress-track">
-            <div class="progress-fill" style:width={`${Math.min(100, progress * 100)}%`}></div>
-          </div>
-        </div>
-      {/if}
-    </div>
-
-    {#if caption}
-      <div class="caption">
-        <div class="title" class:long={item.name.length > 26} style:--len={item.name.length}>{item.name}</div>
-        <div class="meta t-tabular">
-          {#if subtitle}
-            {subtitle}
-          {:else if item.kind === 'show'}
-            {[translate(lang, 'common.series'), item.year].filter(Boolean).join(' · ')}
-          {:else if item.year}
-            {item.year}
-          {/if}
-        </div>
-      </div>
+<button
+  type="button"
+  class="card"
+  class:opens
+  data-focusable="true"
+  data-focus-key={focusKey}
+  aria-label={[item.name, left].filter(Boolean).join(', ')}
+  onclick={() => onOpen(item)}
+  onfocus={focused}
+  onblur={blurred}
+>
+  <span class="frame highlight">
+    <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
+    <span class="fallback" aria-hidden="true">
+      <span class="monogram">{initials}</span>
+      <span class="fallback-title">{item.name}</span>
+    </span>
+    {#if !failed}
+      <img src={api.artworkUrl('poster', item.id)} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
     {/if}
-  </button>
-</div>
+    {#if wide.length > 0}
+      {#key wide[0]}
+        <img
+          class="wide"
+          src={wide[0]}
+          alt=""
+          onload={(e) => (e.currentTarget as HTMLElement).classList.add('in')}
+          onerror={() => (wide = wide.slice(1))}
+        />
+      {/key}
+    {/if}
+    {#if opens || progress > 0}
+      <span class="foot" class:part={progress > 0}>
+        {#if opens}
+          <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
+        {/if}
+        {#if progress > 0}
+          <span class="bar">
+            <span class="track"><span class="fill" style:width={`${Math.min(100, Math.max(4, progress * 100))}%`}></span></span>
+            {#if left}<span class="left t-tabular">{left}</span>{/if}
+          </span>
+        {/if}
+      </span>
+    {/if}
+  </span>
+</button>
 
 <style>
-  .card-wrap {
-    position: relative;
-    flex: 0 0 auto;
-    --card-w: var(--poster-w);
-    width: var(--card-w);
-  }
-
-  .card-wrap.landscape {
-    --card-w: var(--landscape-w);
-  }
-
   .card {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    text-align: center;
+    flex: none;
+    display: block;
+    width: var(--poster-w);
     outline: none;
+    text-align: left;
   }
 
-  /* No ring: the lift, the deeper shadow and the highlight (theme.css) are the focus, as on tvOS. */
   .frame {
     position: relative;
+    display: block;
     width: 100%;
     aspect-ratio: 2 / 3;
     border-radius: var(--radius-poster);
     overflow: hidden;
     background: var(--bg-1);
     box-shadow: var(--shadow-rest);
-    transition:
-      transform var(--dur-focus) ease-out,
-      box-shadow var(--dur-focus) ease-out;
+    transition: transform var(--dur-focus) ease-out;
   }
 
-  .frame.landscape {
-    aspect-ratio: 16 / 9;
+  .card:not(.opens):focus-visible .frame {
+    transform: scale(var(--focus-lift));
+  }
+
+  .card:hover .frame {
+    transform: scale(1.03);
+  }
+
+  /* a rail's card keeps its height and opens to the shape of a scene */
+  .opens {
+    height: var(--poster-h);
+    transition: width var(--dur-open) var(--ease-calm);
+  }
+
+  .opens .frame {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .opens:focus-visible {
+    width: var(--open-w);
+  }
+
+  .opens:focus-visible .frame {
     border-radius: var(--radius-card);
   }
 
-  .card:hover .frame,
-  .card:focus-visible .frame {
-    transform: scale(1.1);
-    box-shadow: var(--shadow-focus);
-  }
-
-  .frame img {
+  img {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+
+  .wide {
+    opacity: 0;
+    transition: opacity var(--dur-overlay-out) ease-out;
+  }
+
+  .wide:global(.in) {
+    opacity: 1;
   }
 
   .fallback {
@@ -189,8 +179,7 @@
 
   .monogram {
     font-size: var(--type-title);
-    font-weight: 800;
-    letter-spacing: 1px;
+    font-weight: 700;
     line-height: 1;
   }
 
@@ -204,100 +193,84 @@
     overflow: hidden;
   }
 
-  /* tvOS ResumeBar: a veil over the lower 42 %, the bar 20 in from the edges, what is left over it on focus */
-  .progress-veil {
+  .foot {
     position: absolute;
     left: 0;
     right: 0;
     bottom: 0;
-    height: 42%;
-    padding: 0 20px 20px;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    gap: var(--s16);
-    background: linear-gradient(to top, rgba(11, 11, 15, 0.82), transparent);
+    padding: 1rem;
   }
 
+  .foot.part {
+    padding-top: 4rem;
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.6), transparent);
+  }
+
+  .words,
   .left {
-    font-size: var(--type-caption-compact);
-    font-weight: 600;
-    color: var(--white);
-    text-align: left;
-    opacity: 0;
+    display: none;
   }
 
-  .card:hover .left,
-  .card:focus-visible .left {
-    opacity: 1;
+  .opens:focus-visible .foot {
+    padding: 5rem 1.625rem 1.5rem;
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.76), transparent);
   }
 
-  .progress-track {
-    height: 8px;
-    border-radius: var(--radius-pill);
-    background: rgba(244, 241, 250, 0.22);
-    overflow: hidden;
-  }
-
-  .progress-fill {
-    height: 100%;
-    border-radius: var(--radius-pill);
-    background: var(--accent);
-  }
-
-  /* Reserved whether shown or not: a focus moves nothing below it. */
-  .caption {
-    height: var(--poster-caption-h);
-    padding-top: var(--s16);
+  .opens:focus-visible .words {
     display: flex;
     flex-direction: column;
-    gap: var(--s8);
-    transition: transform var(--dur-focus) ease-out;
-  }
-
-  .card:hover .caption,
-  .card:focus-visible .caption {
-    transform: translateY(calc(var(--poster-h) * 0.05));
-  }
-
-  .reveal .caption {
-    opacity: 0;
-    transition:
-      transform var(--dur-focus) ease-out,
-      opacity var(--dur-focus) ease-out;
-  }
-
-  .reveal:is(:hover, :focus-visible) .caption {
-    opacity: 1;
-  }
-
-  .reveal .title:not(.long) + .meta {
-    font-size: var(--type-caption);
-  }
-
-  /* a name steps down to fit its one line, as tvOS fits it: about half an em a letter */
-  .title {
-    font-size: clamp(var(--type-caption-compact), var(--card-w) * 2 / var(--len), var(--type-caption));
-    line-height: 1.2;
-    color: var(--text);
+    width: calc(var(--open-w) - 3.25rem);
+    font-size: 1.375rem;
+    color: var(--text-secondary);
     white-space: nowrap;
+  }
+
+  .words > * {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .title.long {
-    font-size: var(--type-caption-compact);
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
+  .words strong {
+    font-size: 1.6875rem;
+    font-weight: 600;
+    letter-spacing: -0.018em;
+    color: var(--white);
   }
 
-  .meta {
-    font-size: var(--type-caption-compact);
-    line-height: 1.2;
-    color: var(--text-muted);
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 1.125rem;
+  }
+
+  .words + .bar {
+    margin-top: 0;
+  }
+
+  .opens:focus-visible .bar {
+    margin-top: 0.75rem;
+  }
+
+  .opens:focus-visible .left {
+    display: block;
+    font-size: 1.375rem;
+    font-weight: 500;
+    color: var(--text-secondary);
     white-space: nowrap;
+  }
+
+  .track {
+    flex: 1;
+    height: 0.375rem;
+    border-radius: 0.1875rem;
+    background: rgb(255 255 255 / 0.26);
+    overflow: hidden;
+  }
+
+  .fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--white);
   }
 </style>

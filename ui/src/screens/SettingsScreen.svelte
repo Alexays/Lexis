@@ -17,6 +17,7 @@
 </script>
 
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -49,6 +50,7 @@
 
   type Pane = 'sources' | 'room' | 'language' | 'recommendations' | 'diagnostics';
   const GLYPH_LIST = 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01';
+  const GLYPH_CHEVRON = 'M9 5l7 7-7 7';
   const GLYPH_PLUS = 'M12 5v14M5 12h14';
   const GLYPH_FOLDER = 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z';
   const PANES: [Pane, string][] = [
@@ -59,7 +61,8 @@
     ['diagnostics', 'M3 12h4l3-8 4 16 3-8h4'],
   ];
   let pane = $state<Pane>('sources');
-  // the pane's depth: 'add', or the id of the source opened
+  // null on the categories, 'pane' in the category opened (told apart only where one column shows), then
+  // 'add' or the id of the source opened
   let depth = $state<string | null>(null);
   let kind = $state<'local' | 'jellyfin' | 'plex'>('local');
 
@@ -104,7 +107,7 @@
     try {
       await api.addLocalSource(root, true);
       localPath = '';
-      depth = null;
+      await go('pane');
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -133,7 +136,7 @@
       jfUsername = '';
       jfPassword = '';
       jfApiKey = '';
-      depth = null;
+      await go('pane');
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -166,8 +169,7 @@
     actionError = '';
     try {
       await api.removeSource(id);
-      armedRemoveId = null;
-      depth = null;
+      await go('pane');
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -214,7 +216,7 @@
       plexCode = '';
       plexState = 'idle';
       plexChoices = [];
-      depth = null;
+      await go('pane');
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {
@@ -314,26 +316,47 @@
     }
   }
 
-  // Back closes a depth, then leaves the pane for its category, before it leaves the screen.
   let screenEl = $state<HTMLElement>();
   let paneEl = $state<HTMLElement | null>(null);
+  const deep = $derived(depth !== null && depth !== 'pane');
+
+  // a depth lands the focus on what it shows: the category, or the pane's first control, else its way back
+  async function go(to: string | null) {
+    depth = to;
+    armedRemoveId = null;
+    await tick();
+    const target = to
+      ? (paneEl?.querySelector<HTMLElement>(':is(button, input):not(.back, :disabled)') ?? paneEl?.querySelector<HTMLElement>('.back'))
+      : screenEl?.querySelector<HTMLElement>('.cat[aria-current]');
+    if (to) window.scrollTo({ top: 0, behavior: 'instant' });
+    target?.focus();
+  }
+
+  function pick(p: Pane) {
+    if (pane !== p) depth = null;
+    pane = p;
+  }
+
+  async function openPane(p: Pane) {
+    pick(p);
+    if (deep) return go('pane');
+    depth = 'pane';
+    await tick();
+    // beside its pane the category keeps the focus; where the pane takes its place it cannot
+    if (!screenEl?.querySelector('.sidebar')?.checkVisibility()) await go('pane');
+  }
+
+  const goUp = () => go(deep ? 'pane' : null);
+
+  // Back closes a depth, then leaves the pane for its category, before it leaves the screen.
   $effect(() => {
     const back = (e: Event) => {
-      if (depth) depth = null;
-      else if (paneEl?.contains(document.activeElement)) screenEl?.querySelector<HTMLElement>('.cat[aria-current]')?.focus();
-      else return;
+      if (!deep && !paneEl?.contains(document.activeElement)) return;
+      void goUp();
       e.preventDefault();
     };
     screenEl?.addEventListener('back', back);
     return () => screenEl?.removeEventListener('back', back);
-  });
-
-  // a depth opened or closed lands the focus in the pane, on its first source or control
-  let depthSeen: string | null = null;
-  $effect(() => {
-    if (depth === depthSeen) return;
-    depthSeen = depth;
-    paneEl?.querySelector<HTMLElement>('.source, button, input')?.focus();
   });
 
   // Initial load on mount
@@ -398,15 +421,16 @@
 {#snippet category(label: string, sub: string, d: string, current: boolean, pick: () => void, open = pick)}
   <!-- svelte-ignore a11y_autofocus -->
   <button type="button" class="cat lit" aria-current={current || undefined} autofocus={current} onfocus={pick} onclick={open}>
-    <span class="well">{@render glyph(d)}</span>
+    {@render glyph(d)}
     <span class="cat-text">
       <span class="cat-label">{label}</span>
       <span class="cat-sub">{sub}</span>
     </span>
+    <span class="into">{@render glyph(GLYPH_CHEVRON)}</span>
   </button>
 {/snippet}
 
-<!-- one labelled row of a settings card: the picked word wears the accent -->
+<!-- one labelled row of a settings card: the picked word stands on a lighter pill -->
 {#snippet setting(label: string, caption: string, options: string[][], selected: string | undefined, pick: (value: string) => void)}
   <div class="setting">
     <div class="setting-words">
@@ -423,14 +447,11 @@
   </div>
 {/snippet}
 
-<div class="settings-screen" bind:this={screenEl}>
+<div class="settings-screen" class:open={depth !== null} bind:this={screenEl}>
   <aside class="sidebar" data-focus-section>
     <h1 class="t-title">{translate(lang, 'settings.title')}</h1>
     {#each PANES as [p, d] (p)}
-      {@render category(translate(lang, `settings.${p}`), summary(p), d, pane === p, () => {
-        if (pane !== p) depth = null;
-        pane = p;
-      })}
+      {@render category(translate(lang, `settings.${p}`), summary(p), d, pane === p, () => pick(p), () => openPane(p))}
     {/each}
     <div class="proposals">
       {@render category(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), GLYPH_LIST, false, () => {}, onOpenStats)}
@@ -438,14 +459,18 @@
   </aside>
 
   <section class="pane-content" bind:this={paneEl} data-focus-section>
+    <button type="button" class="back lit" class:deep onclick={goUp}>
+      {@render glyph(GLYPH_CHEVRON)}
+      {translate(lang, deep ? 'settings.sources' : 'settings.title')}
+    </button>
     {#if actionError}
       <div class="error-banner" role="alert">{actionError}</div>
     {/if}
 
     {#if pane === 'sources' && depth === 'add'}
-      <h2 class="pane-title">{translate(lang, 'settings.addSource')}</h2>
+      <h2 class="pane-title t-title">{translate(lang, 'settings.addSource')}</h2>
       <p class="pane-sub">{translate(lang, 'settings.addSourceKind')}</p>
-      <div class="kinds">
+      <div class="segmented kinds" role="group" aria-label={translate(lang, 'settings.addSourceKind')}>
         {#each ['local', 'jellyfin', 'plex'] as const as k (k)}
           <button type="button" class="chip" class:active={kind === k} aria-current={kind === k || undefined} onclick={() => (kind = k)}>
             {translate(lang, `sourceModule.${k}.label`)}
@@ -454,7 +479,7 @@
       </div>
 
       {#if kind === 'local'}
-        <form class="panel glass-panel inline-form" onsubmit={addLocal}>
+        <form class="setting-card" onsubmit={addLocal}>
           <input
             class="field"
             type="text"
@@ -467,7 +492,7 @@
           </button>
         </form>
       {:else if kind === 'jellyfin'}
-        <form class="panel glass-panel jf-form" onsubmit={addJellyfin}>
+        <form class="setting-card" onsubmit={addJellyfin}>
           <p class="muted">{translate(lang, 'settings.jellyfinHint')}</p>
           {#if jfError}
             <p class="err-inline" role="alert">{jfError}</p>
@@ -480,32 +505,30 @@
             placeholder={translate(lang, 'settings.jellyfinUrlPlaceholder')}
             autocomplete="url"
           />
-          <div class="jf-creds">
-            <input
-              class="field"
-              type="text"
-              bind:value={jfUsername}
-              aria-label={translate(lang, 'settings.jellyfinUser')}
-              placeholder={translate(lang, 'settings.jellyfinUser')}
-              autocomplete="username"
-            />
-            <input
-              class="field"
-              type="password"
-              bind:value={jfPassword}
-              aria-label={translate(lang, 'settings.jellyfinPassword')}
-              placeholder={translate(lang, 'settings.jellyfinPasswordPlaceholder')}
-              autocomplete="current-password"
-            />
-            <input
-              class="field"
-              type="password"
-              bind:value={jfApiKey}
-              aria-label={translate(lang, 'settings.jellyfinApiKey')}
-              placeholder={translate(lang, 'settings.jellyfinApiKey')}
-              autocomplete="off"
-            />
-          </div>
+          <input
+            class="field"
+            type="text"
+            bind:value={jfUsername}
+            aria-label={translate(lang, 'settings.jellyfinUser')}
+            placeholder={translate(lang, 'settings.jellyfinUser')}
+            autocomplete="username"
+          />
+          <input
+            class="field"
+            type="password"
+            bind:value={jfPassword}
+            aria-label={translate(lang, 'settings.jellyfinPassword')}
+            placeholder={translate(lang, 'settings.jellyfinPasswordPlaceholder')}
+            autocomplete="current-password"
+          />
+          <input
+            class="field"
+            type="password"
+            bind:value={jfApiKey}
+            aria-label={translate(lang, 'settings.jellyfinApiKey')}
+            placeholder={translate(lang, 'settings.jellyfinApiKey')}
+            autocomplete="off"
+          />
           <button
             type="submit"
             class="btn btn-primary"
@@ -517,7 +540,7 @@
           </button>
         </form>
       {:else}
-        <div class="panel glass-panel">
+        <div class="setting-card">
           {#if plexState === 'idle' || plexState === 'expired'}
             {#if plexState === 'expired'}<p class="err-inline">{translate(lang, 'settings.plexExpired')}</p>{/if}
             <button type="button" class="btn btn-primary" disabled={busy} onclick={startPlexLink}>
@@ -545,7 +568,7 @@
         </div>
       {/if}
     {:else if pane === 'sources' && openSource}
-      <h2 class="pane-title">{openSource.name || openSource.id}</h2>
+      <h2 class="pane-title t-title">{openSource.name || openSource.id}</h2>
       <p class="pane-sub">{openSource.detail}</p>
       <p class="pane-sub">{translate(lang, 'settings.holds', { titles: openSource.titles, files: openSource.files })}</p>
       <p class="pane-sub">{scanState(openSource)}</p>
@@ -564,7 +587,7 @@
       {@const sources = sourcesData?.sources ?? []}
       <div class="pane-head">
         <div>
-          <h2 class="pane-title">{translate(lang, 'settings.sources')}</h2>
+          <h2 class="pane-title t-title">{translate(lang, 'settings.sources')}</h2>
           {#if sources.length > 0}
             <p class="pane-sub">
               {translate(lang, 'settings.headerCounts', {
@@ -574,7 +597,7 @@
             </p>
           {/if}
         </div>
-        <button type="button" class="btn" onclick={() => (depth = 'add')}>
+        <button type="button" class="btn" onclick={() => go('add')}>
           {@render glyph(GLYPH_PLUS)}
           {translate(lang, 'settings.addSource')}
         </button>
@@ -584,25 +607,22 @@
         <p class="muted">{translate(lang, 'settings.noSources')}</p>
       {/if}
       {#each sources as src (src.id)}
-        <button type="button" class="source ringed" class:failed={src.last_error} onclick={() => (depth = src.id)}>
+        <button type="button" class="source ringed" class:failed={src.last_error} onclick={() => go(src.id)}>
           <span class="well">{@render glyph(src.module === 'local' ? GLYPH_FOLDER : PANES[0][1])}</span>
           <span class="source-text">
             <span class="source-name">{src.name || src.id}</span>
             <span class="muted">{translate(lang, `sourceModule.${src.module}.label`)} · {src.detail}</span>
             {#if src.last_error}<span class="err-inline">{src.last_error}</span>{/if}
-            {#if src.last_scan}
-              <span class="chips">
-                <span>{translate(lang, 'settings.titlesCount', { n: src.titles })}</span>
-                <span>{translate(lang, 'settings.filesCount', { n: src.files })}</span>
-              </span>
-            {/if}
           </span>
-          <span class="state">{scanState(src)}</span>
+          <span class="source-end">
+            <span class="state">{scanState(src)}</span>
+            {#if src.last_scan}<span class="muted">{translate(lang, 'settings.holds', { titles: src.titles, files: src.files })}</span>{/if}
+          </span>
         </button>
       {/each}
 
       {#if sources.length > 0}
-        <div class="actions row">
+        <div class="actions">
           <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
             {translate(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
           </button>
@@ -616,8 +636,8 @@
         </div>
       {/if}
     {:else if pane === 'recommendations'}
-      <h2 class="pane-title">{translate(lang, 'settings.recommendations')}</h2>
-      <div class="setting-card glass-panel">
+      <h2 class="pane-title t-title">{translate(lang, 'settings.recommendations')}</h2>
+      <div class="setting-card">
         {@render setting(
           'settings.stepAside',
           'settings.stepAsideCaption',
@@ -636,15 +656,15 @@
       </div>
     {:else if pane === 'room'}
       {@const channels = outputChannels()}
-      <h2 class="pane-title">{translate(lang, 'settings.room')}</h2>
+      <h2 class="pane-title t-title">{translate(lang, 'settings.room')}</h2>
       <!-- a page decodes every track and reads neither the HDMI route nor the last film's sound: only the channels the output takes -->
-      <div class="setting-card glass-panel">
+      <div class="setting-card">
         <h3>{translate(lang, 'settings.roomSound')}</h3>
         {#if channels}<p class="muted">{translate(lang, 'settings.roomSoundOther', { channels })}</p>{/if}
       </div>
     {:else if pane === 'language'}
-      <h2 class="pane-title">{translate(lang, 'settings.language')}</h2>
-      <div class="setting-card glass-panel">
+      <h2 class="pane-title t-title">{translate(lang, 'settings.language')}</h2>
+      <div class="setting-card">
         {@render setting(
           'settings.languageInterface',
           'settings.languageCaption',
@@ -654,66 +674,67 @@
         )}
       </div>
     {:else}
-      <h2 class="pane-title">{translate(lang, 'settings.diagnostics')}</h2>
-      <div class="diag">
-        <form class="setting-card glass-panel" onsubmit={saveTmdb}>
-          <div class="card-head">
-            <h3>{translate(lang, 'settings.tmdb')}</h3>
-            {#if sourcesData?.has_tmdb_key}<span class="stored">{translate(lang, 'settings.tokenStoredShort')}</span>{/if}
-          </div>
-          <p class="muted">{translate(lang, sourcesData?.has_tmdb_key ? 'settings.tmdbStored' : 'settings.tmdbMissing')}</p>
-          <p class="muted">{translate(lang, 'settings.tmdbHint')}</p>
-          <input class="field" type="password" bind:value={tmdbInput} aria-label={translate(lang, 'settings.tmdbField')} placeholder={translate(lang, 'settings.tmdbField')} />
-          <div class="actions row">
-            <button type="submit" class="btn" disabled={busy}>{translate(lang, 'settings.saveTmdb')}</button>
-            {#if sourcesData?.has_tmdb_key}
-              <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{translate(lang, 'settings.removeTmdb')}</button>
-            {/if}
-          </div>
-          {#if tmdbSaved}<p class="ok-inline">{translate(lang, 'settings.tmdbStored')}</p>{/if}
-          <p class="muted">{translate(lang, 'settings.tmdbRemoveHint')}</p>
-        </form>
-        <div class="setting-card glass-panel">
-          <h3>{translate(lang, 'settings.library')}</h3>
-          {#if sourcesData}
-            <p class="muted t-tabular">
-              {translate(lang, 'settings.embeddingsStatus', {
-                described: sourcesData.pass_progress.described,
-                total: sourcesData.pass_progress.total,
-                linked: sourcesData.pass_progress.linked,
-                embedded: sourcesData.pass_progress.embedded,
-                phase: sourcesData.pass_run.phase,
-              })}
-            </p>
-            <p class="muted">{translate(lang, 'settings.encoder')}: {sourcesData.encoder || 'small'}</p>
+      <h2 class="pane-title t-title">{translate(lang, 'settings.diagnostics')}</h2>
+      <form class="setting-card" onsubmit={saveTmdb}>
+        <h3>{translate(lang, 'settings.tmdb')}</h3>
+        <p class="muted" class:saved={tmdbSaved} role="status">
+          {translate(lang, sourcesData?.has_tmdb_key ? 'settings.tmdbStored' : 'settings.tmdbMissing')}
+        </p>
+        <input class="field" type="password" bind:value={tmdbInput} aria-label={translate(lang, 'settings.tmdbField')} placeholder={translate(lang, 'settings.tmdbField')} />
+        <div class="actions">
+          <button type="submit" class="btn" disabled={busy}>{translate(lang, 'settings.saveTmdb')}</button>
+          {#if sourcesData?.has_tmdb_key}
+            <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{translate(lang, 'settings.removeTmdb')}</button>
           {/if}
-          <div class="actions row">
-            <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
-              {translate(lang, 'settings.embeddingsDownload')}
-            </button>
-          </div>
         </div>
+        <p class="muted">{translate(lang, 'settings.tmdbHint')} {translate(lang, 'settings.tmdbRemoveHint')}</p>
+      </form>
+      <div class="setting-card">
+        <h3>{translate(lang, 'settings.library')}</h3>
+        {#if sourcesData}
+          <p class="muted t-tabular">
+            {translate(lang, 'settings.embeddingsStatus', {
+              described: sourcesData.pass_progress.described,
+              total: sourcesData.pass_progress.total,
+              linked: sourcesData.pass_progress.linked,
+              embedded: sourcesData.pass_progress.embedded,
+              phase: sourcesData.pass_run.phase,
+            })}
+          </p>
+          <p class="muted">{translate(lang, 'settings.encoder')}: {sourcesData.encoder || 'small'}</p>
+        {/if}
+        <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
+          {translate(lang, 'settings.embeddingsDownload')}
+        </button>
       </div>
       {#if bootstrap?.tmdb_attribution}
-        <p class="muted attrib">{bootstrap.tmdb_attribution}</p>
+        <p class="attrib t-label">{bootstrap.tmdb_attribution}</p>
       {/if}
     {/if}
   </section>
 </div>
 
 <style>
-  /* the column 340 wide at the gutter, the pane 80 to its right and at most 1240 wide */
   .settings-screen {
     padding: calc(var(--nav-height) + var(--s40)) var(--gutter) var(--s64);
     display: grid;
-    grid-template-columns: 340px minmax(0, 1240px);
-    gap: var(--gutter);
+    grid-template-columns: 25rem minmax(0, 1fr);
+    gap: var(--s64);
+  }
+
+  .sidebar,
+  .pane-content,
+  .cat-text,
+  .source-text,
+  .source-end,
+  .setting-words {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
   }
 
   .sidebar {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s8);
+    gap: 0.25rem;
   }
 
   .sidebar h1 {
@@ -721,12 +742,15 @@
   }
 
   .proposals {
-    margin-top: var(--s24);
+    margin-top: var(--s16);
+    padding-top: var(--s16);
+    border-top: 1px solid var(--glass-rule);
   }
 
   svg {
-    width: 24px;
-    height: 24px;
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
@@ -737,40 +761,28 @@
   .cat {
     display: flex;
     align-items: center;
-    gap: var(--s16);
+    gap: 1.25rem;
     width: 100%;
-    padding: var(--s16);
+    padding: 0.875rem var(--s16);
     border-radius: var(--radius-row);
-    background: var(--glass-control);
+    color: var(--text-secondary);
     text-align: left;
   }
 
-  .well {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-card);
-    background: rgba(244, 241, 250, 0.06);
-    color: var(--text-secondary);
-  }
-
-  .cat-text,
-  .source-text {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s8);
-    min-width: 0;
+  .cat-text {
+    flex: 1;
+    gap: 0.25rem;
   }
 
   .cat-label {
     font-size: var(--type-body);
-    line-height: 34px;
+    font-weight: 500;
+    letter-spacing: -0.014em;
+    color: var(--text);
   }
 
   .cat-sub {
-    font-size: var(--type-caption-compact);
+    font-size: var(--type-label);
     color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -778,232 +790,174 @@
   }
 
   .cat[aria-current] {
-    background: var(--lit-accent);
-    color: var(--on-accent);
+    background: var(--glass-control);
   }
 
-  .cat[aria-current] .well {
-    background: rgba(26, 16, 48, 0.16);
-    color: var(--on-accent);
-  }
-
-  .cat[aria-current] .cat-sub,
-  .cat:focus-visible .cat-sub {
+  .cat:is(:focus-visible, :hover) :is(.cat-label, .cat-sub) {
     color: inherit;
-    opacity: 0.7;
   }
 
-  .cat:focus-visible .well {
-    background: rgba(11, 11, 15, 0.1);
-    color: inherit;
+  .into {
+    display: none;
   }
 
   .pane-content {
+    gap: var(--s24);
+  }
+
+  /* beside the categories only a depth needs its way back */
+  .back:not(.deep) {
+    display: none;
+  }
+
+  .back {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--s16);
+    align-items: center;
+    align-self: flex-start;
+    gap: var(--s8);
+    margin: -0.5rem 0 -0.5rem -1rem;
+    padding: 0.5rem 1.25rem 0.5rem 0.75rem;
+    border-radius: var(--radius-pill);
+    color: var(--text-secondary);
+    font-size: var(--type-caption);
   }
 
-  .pane-content > * {
-    width: 100%;
-  }
-
-  .kinds {
-    width: auto;
+  .back svg {
+    transform: scaleX(-1);
   }
 
   .pane-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--s24);
-    margin-bottom: var(--s8);
+    gap: var(--s16) var(--s24);
   }
 
-  .pane-title {
+  .pane-title,
+  .pane-sub,
+  .muted,
+  .attrib,
+  .err-inline,
+  h3 {
     margin: 0;
-    font-size: var(--type-title);
-    font-weight: 700;
-    letter-spacing: -0.5px;
-    color: var(--white);
+  }
+
+  .pane-sub,
+  .muted {
+    color: var(--text-muted);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
 
   .pane-sub {
-    margin: 0;
-    color: var(--text-muted);
+    margin-top: var(--s8);
   }
 
+  .pane-content > .pane-sub {
+    margin-top: calc(-1 * var(--s16));
+  }
+
+  /* the one surface of a pane: a group of rows */
+  .setting-card,
   .source {
-    display: flex;
-    width: 100%;
-    text-align: left;
-    align-items: flex-start;
-    gap: var(--s24);
-    padding: var(--s24);
+    background: rgb(255 255 255 / 0.05);
+    border: 1px solid rgb(255 255 255 / 0.07);
     border-radius: var(--radius-card);
-    background: var(--glass-panel);
-    border: 1px solid var(--glass-rule);
-    font-size: var(--type-caption);
-  }
-
-  .source .well {
-    width: 56px;
-    height: 56px;
-    border-radius: var(--radius-row);
-    background: var(--glass-rule);
-  }
-
-  .source.failed .well,
-  .source.failed .state {
-    color: var(--error);
-  }
-
-  .source-text {
-    flex: 1;
-    gap: 0;
-  }
-
-  .source-name {
-    font-size: var(--type-body);
-    color: var(--text);
-  }
-
-  .source-text .muted,
-  .source-text .err-inline {
-    margin-top: var(--s8);
-  }
-
-  .chips {
-    display: flex;
-    gap: var(--s16);
-    margin-top: var(--s16);
-  }
-
-  .chips span {
-    padding: var(--s8) var(--s16);
-    border-radius: var(--radius-pill);
-    background: var(--glass-panel);
-    border: 1px solid var(--glass-rule);
-    font-size: var(--type-caption-compact);
-    color: var(--text-secondary);
-  }
-
-  .state {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: var(--s16);
-    margin-top: var(--s16);
-    color: var(--text-secondary);
-  }
-
-  .state::before {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-
-  .actions {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--s16);
-    margin-top: var(--s24);
-  }
-
-  .actions.row {
-    flex-direction: row;
-    align-items: center;
-    gap: var(--s24);
-    margin-top: var(--s8);
-  }
-
-  .kinds {
-    display: flex;
-    gap: var(--s16);
-  }
-
-  .panel {
-    padding: var(--s24);
-    display: flex;
-    flex-direction: column;
-    gap: var(--s16);
-  }
-
-  .panel .btn {
-    align-self: flex-start;
-  }
-
-  .inline-form {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-
-  .inline-form .field {
-    flex: 1 1 280px;
-  }
-
-  .jf-creds {
-    display: flex;
-    gap: var(--s16);
-  }
-
-  .jf-creds .field {
-    flex: 1 1 0;
-  }
-
-  .muted {
-    margin: 0;
-    color: var(--text-muted);
-    word-break: break-word;
-  }
-
-  .plex-code {
-    align-self: flex-start;
-    font-family: var(--font-mono);
-    font-size: 44px;
-    font-weight: 800;
-    letter-spacing: 0.22em;
-    color: var(--accent);
-    padding: var(--s16) var(--s24);
-    border-radius: var(--radius-row);
-    background: var(--glass-well);
-  }
-
-  .ok-inline {
-    color: var(--accent);
-  }
-
-  .err-inline {
-    color: var(--error);
-  }
-
-  .error-banner {
-    padding: var(--s16) var(--s24);
-    border-radius: var(--radius-row);
-    background: rgba(255, 107, 107, 0.12);
-    border: 1px solid rgba(255, 107, 107, 0.38);
-    color: var(--error);
+    padding: var(--s24) 1.75rem;
   }
 
   .setting-card {
-    max-width: 1100px;
-    margin: 0;
-    padding: var(--s24);
     display: flex;
     flex-direction: column;
-    gap: var(--s8);
+    gap: var(--s16);
+  }
+
+  .setting-card > .btn {
+    align-self: flex-start;
+    white-space: normal;
   }
 
   .setting-card hr {
     width: 100%;
     height: 1px;
-    margin: var(--s16) 0;
+    margin: var(--s8) 0;
     border: none;
     background: var(--glass-rule);
+  }
+
+  .source {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--s8) var(--s24);
+    width: 100%;
+    font-size: var(--type-caption);
+    text-align: left;
+  }
+
+  .well {
+    color: var(--text-secondary);
+  }
+
+  .source.failed :is(.well, .state),
+  .err-inline {
+    color: var(--error);
+  }
+
+  .source-text,
+  .source-end,
+  .setting-words {
+    gap: var(--s8);
+  }
+
+  .source-end {
+    align-items: flex-end;
+  }
+
+  .source-name,
+  .setting-label,
+  h3 {
+    font-size: var(--type-body);
+    font-weight: 550;
+    letter-spacing: -0.014em;
+    color: var(--text);
+  }
+
+  .state {
+    color: var(--text-secondary);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s16) var(--s24);
+  }
+
+  /* one column: the arrows go down a form in its order, left and right staying the text's own */
+  .setting-card .field {
+    max-width: 44rem;
+  }
+
+  .plex-code {
+    font-family: var(--font-mono);
+    font-size: 3.5rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--white);
+    user-select: text;
+  }
+
+  .saved {
+    color: var(--text);
+  }
+
+  .error-banner {
+    padding: var(--s16) var(--s24);
+    border-radius: var(--radius-row);
+    background: rgb(255 107 107 / 0.12);
+    color: var(--error);
   }
 
   .setting {
@@ -1014,71 +968,98 @@
 
   .setting-words {
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: var(--s8);
-  }
-
-  .setting-label,
-  .setting-card h3 {
-    margin: 0;
-    font-size: var(--type-body);
-    font-weight: 400;
-    color: var(--text);
-  }
-
-  .setting-card h3 {
-    font-weight: 600;
   }
 
   .segmented {
     flex: none;
     display: flex;
-    gap: var(--s8);
-    padding: var(--s8);
+    padding: 0.375rem;
     border-radius: var(--radius-pill);
-    background: var(--glass-panel);
+    background: var(--glass-control);
   }
 
-  .diag {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s24);
+  .kinds {
+    align-self: flex-start;
   }
 
-  .diag .setting-card {
-    flex: 1 1 520px;
-    max-width: 660px;
-  }
-
-  .card-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--s16);
-    margin-bottom: var(--s8);
-  }
-
-  .stored {
-    display: flex;
-    align-items: center;
-    gap: var(--s16);
-    padding: var(--s8) var(--s16);
-    border-radius: var(--radius-pill);
-    background: var(--glass-panel);
-    font-size: var(--type-caption-compact);
+  .segmented .chip {
+    justify-content: center;
     color: var(--text-secondary);
   }
 
-  .stored::before {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent);
+  .segmented .chip:not(.active) {
+    background: none;
+    box-shadow: none;
   }
 
-  .attrib {
-    font-size: var(--type-caption-compact);
+  .segmented .chip.active {
+    color: var(--white);
+  }
+
+  /* one column: the categories, or the pane of the one opened */
+  @media (max-width: 900px) {
+    .settings-screen {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .settings-screen:not(.open) .pane-content,
+    .open .sidebar {
+      display: none;
+    }
+
+    .cat[aria-current] {
+      background: none;
+    }
+
+    .into,
+    .back:not(.deep) {
+      display: flex;
+    }
+
+    .into {
+      color: var(--text-muted);
+    }
+
+    .into svg {
+      width: 1.5rem;
+      height: 1.5rem;
+    }
+
+    .back,
+    .btn,
+    .field,
+    .segmented .chip {
+      min-height: 4.4rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .settings-screen {
+      padding-bottom: 10rem;
+    }
+
+    .source {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .source-end {
+      grid-column: 2;
+      align-items: flex-start;
+    }
+
+    .setting {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--s16);
+    }
+
+    .segmented {
+      align-self: stretch;
+    }
+
+    .segmented .chip {
+      flex: 1 1 auto;
+      padding-inline: 1rem;
+    }
   }
 </style>

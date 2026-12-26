@@ -93,36 +93,36 @@
     </div>
   </header>
 
-  {#each rails as rail (rail.title)}
-    <PosterRow title={rail.title} items={rail.items} poster {lang} onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })} />
-  {/each}
+  <div class="rails">
+    {#each rails as rail (rail.title)}
+      <PosterRow title={rail.title} items={rail.items} {lang} onOpen={(it) => onOpenTitle(it.id, { surface: 'person' })} />
+    {/each}
+  </div>
 </div>
 
 <style>
-  /* tvOS's PersonScreen: the face and the words beside it, then the rails */
   .person-screen {
-    padding: var(--s104) 0 var(--s64);
+    padding: calc(var(--nav-height) + var(--s40)) 0 var(--s64);
   }
 
   .person-head {
-    max-width: 1200px;
-    padding: 0 var(--gutter) var(--s40);
+    padding: 0 var(--gutter) var(--s64);
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: var(--s40);
   }
 
   .disc {
     position: relative;
     flex: none;
-    width: 160px;
-    height: 160px;
+    width: 10rem;
+    height: 10rem;
     display: grid;
     place-items: center;
     border-radius: 50%;
     overflow: hidden;
     background: var(--bg-2);
-    box-shadow: var(--shadow-rest);
+    box-shadow: var(--shadow-rest), 0 0 0 1px var(--glass-rule);
   }
 
   .disc img {
@@ -134,9 +134,8 @@
   }
 
   .initials {
-    font-size: 44px;
+    font-size: 2.75rem;
     font-weight: 600;
-    letter-spacing: 1px;
     color: var(--text-secondary);
   }
 
@@ -148,16 +147,36 @@
   .jobs,
   .count {
     margin: var(--s16) 0 0;
-    font-size: var(--type-caption);
-    white-space: pre;
+    font-size: var(--type-body);
+    white-space: pre-wrap;
   }
 
   .jobs {
-    font-weight: 600;
+    font-weight: 550;
     color: var(--text);
   }
 
   .count {
-    color: var(--text-secondary);
+    margin-top: var(--s8);
+    color: var(--text-muted);
+  }
+
+  .rails {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s16);
+  }
+
+  @media (max-width: 600px) {
+    .person-screen {
+      padding: var(--s64) 0 10rem;
+    }
+
+    .person-head {
+      flex-direction: column;
+      gap: var(--s24);
+      padding-bottom: var(--s40);
+      text-align: center;
+    }
   }
 </style>

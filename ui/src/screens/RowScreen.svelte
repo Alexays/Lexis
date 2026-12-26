@@ -9,7 +9,7 @@
     lang: Lang;
     title: string;
     reason: HomeReason;
-    /** The My List tab: under the bar, and the remote stays on its pill. */
+    /** The My List tab, whose bar is at the foot of a phone, with no back button at its head. */
     tab?: boolean;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
@@ -55,16 +55,12 @@
   {#if loading}
     <p class="t-label">{translate(lang, 'common.loading')}</p>
   {:else if items.length === 0}
-    <!-- the grid's own footprint, empty, under what would fill it -->
     <div class="empty">
-      {#each { length: 8 } as _, i (i)}<span class="slot"></span>{/each}
-      <div class="empty-words">
-        <svg viewBox="0 0 30 46" aria-hidden="true"><path d="M3 4a3 3 0 0 1 3-3h18a3 3 0 0 1 3 3v40l-12-10-12 10z" /></svg>
-        <h2 class="t-title">
-          {translate(lang, reason.type === 'watchlist' ? 'row.emptyWatchlistTitle' : 'common.empty')}
-        </h2>
-        {#if reason.type === 'watchlist'}<p>{translate(lang, 'row.emptyWatchlist')}</p>{/if}
-      </div>
+      <svg viewBox="0 0 30 46" aria-hidden="true"><path d="M3 4a3 3 0 0 1 3-3h18a3 3 0 0 1 3 3v40l-12-10-12 10z" /></svg>
+      <h2 class="t-title">
+        {translate(lang, reason.type === 'watchlist' ? 'row.emptyWatchlistTitle' : 'common.empty')}
+      </h2>
+      {#if reason.type === 'watchlist'}<p>{translate(lang, 'row.emptyWatchlist')}</p>{/if}
     </div>
   {:else}
     <div class="grid">
@@ -82,19 +78,13 @@
 
 <style>
   .row-screen {
-    padding: var(--s64) var(--gutter) var(--grid-run-out);
+    /* under the bar, or the back button in its place */
+    padding: calc(var(--nav-height) + var(--s40)) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
-  .tab {
-    padding-top: calc(var(--nav-height) + 33px);
-  }
-
-  /* the taller line box SwiftUI gives the display face */
   .head {
-    padding: 10px 0 11px;
     display: flex;
     align-items: last baseline;
-    justify-content: space-between;
     gap: var(--s24);
   }
 
@@ -104,33 +94,21 @@
 
   .count {
     font-size: var(--type-body);
-    color: var(--text-secondary);
+    color: var(--text-muted);
+    white-space: nowrap;
   }
 
   .note {
-    max-width: 1180px;
-    margin: var(--s16) 0 0;
+    max-width: var(--measure);
+    margin: var(--s16) 0 var(--s40);
     font-size: var(--type-body);
+    line-height: 1.4;
     color: var(--text-secondary);
+    text-wrap: pretty;
   }
 
   .empty {
-    position: relative;
-    display: flex;
-    gap: var(--s24);
-    padding-top: var(--s40);
-  }
-
-  .slot {
-    width: var(--poster-w);
-    height: var(--poster-h);
-    border-radius: var(--radius-poster);
-    background: var(--bg-1);
-  }
-
-  .empty-words {
-    position: absolute;
-    inset: var(--s40) 0 0;
+    min-height: 50vh;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -139,28 +117,55 @@
     text-align: center;
   }
 
-  .empty-words svg {
-    width: 30px;
-    height: 46px;
-    fill: var(--accent);
+  .empty svg {
+    width: 1.875rem;
+    height: 2.875rem;
+    margin-bottom: var(--s8);
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 2.4;
+    stroke-linejoin: round;
   }
 
-  .empty-words h2,
-  .empty-words p {
+  .empty h2,
+  .empty p {
     margin: 0;
   }
 
-  .empty-words p {
+  .empty p {
+    max-width: var(--measure);
     font-size: var(--type-body);
+    line-height: 1.4;
     color: var(--text-secondary);
+    text-wrap: balance;
   }
 
-  /* each card owns its caption band; rows keep the lift inset and s16 apart */
   .grid {
+    --poster-w: 100%;
     display: grid;
-    grid-template-columns: repeat(8, var(--poster-w));
-    --poster-caption-h: var(--reason-caption-h);
-    gap: calc(var(--reason-inset) + var(--s16)) var(--s24);
-    padding-top: var(--s40);
+    grid-template-columns: repeat(auto-fill, minmax(max(11.75rem, 140px), 1fr));
+    gap: var(--s40) var(--s24);
+  }
+
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+      gap: var(--s24);
+    }
+  }
+
+  @media (max-width: 600px) {
+    .row-screen {
+      padding-bottom: 10rem;
+    }
+
+    .row-screen:not(.tab) {
+      padding-top: 7.5rem;
+    }
+
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+      gap: 1rem;
+    }
   }
 </style>

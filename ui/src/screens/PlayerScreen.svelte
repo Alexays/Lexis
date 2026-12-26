@@ -2,7 +2,7 @@
   import { api } from '../lib/api.ts';
   import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatDuration, formatEpisodeLabel, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeLabel, formatTimecode, mediaMarks } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -25,6 +25,7 @@
   } from '../lib/prefs.ts';
   import type { ApiVerdict, Lang, PlayResponse, SkipWindow, TitleDetail, TitleItem } from '../lib/types.ts';
   import { tick } from 'svelte';
+  import Logo from '../components/Logo.svelte';
 
   interface AudioTrackLike {
     id: string;
@@ -89,7 +90,7 @@
   let askEl = $state<HTMLDivElement | null>(null);
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
-  type Tab ='info' | 'chapters' | 'picture' | 'stats';
+  type Tab = 'info' | 'chapters' | 'picture' | 'stats';
   const TAB_KEYS: Record<Tab, string> = {
     info: 'player.info',
     chapters: 'player.tabChapters',
@@ -160,9 +161,25 @@
   let chapters = $derived(session.chapters ?? []);
   let chapterFrameUrls = $state<(string | null)[]>([]);
   let chaptersEl = $state<HTMLElement>();
-  let badges = $derived(mediaBadges(session.media).slice(0, 2));
+  // an episode reads "S02E05 - Its name" from the host: its name heads the panel, its place under it
+  let heading = $derived.by(() => {
+    const [, season, episode, name] = /^S(\d+)E(\d+)(?: - (.+))?$/.exec(session.subtitle ?? '') ?? [];
+    if (!season) return { title: session.subtitle || session.title, place: '' };
+    const place = translate(lang, 'home.episodeLong', { season: Number(season), episode: Number(episode) });
+    return name ? { title: name, place } : { title: place, place: '' };
+  });
+  // the bar's pieces as shares of the film; one under a hundredth of it joins the one before
+  let pieces = $derived.by(() => {
+    const cuts = [0];
+    for (const ch of duration > 0 ? chapters : []) {
+      const at = ch.start_ms / 1000 / duration;
+      if (at - cuts[cuts.length - 1] >= 0.01 && at <= 0.99) cuts.push(at);
+    }
+    return cuts.map((from, i) => ({ from, share: (cuts[i + 1] ?? 1) - from }));
+  });
   let tabs = $derived<Tab[]>(chapters.length > 0 ? ['info', 'chapters', 'picture', 'stats'] : ['info', 'picture', 'stats']);
-  let tabOpen = $derived(layer !== 'none' && layer !== 'audio' && layer !== 'subtitles');
+  let menuOpen = $derived(layer === 'audio' || layer === 'subtitles');
+  let tabOpen = $derived(layer !== 'none' && !menuOpen);
 
   let currentChapterIndex = $derived(findCurrentChapterIndex(chapters, currentTime));
   let currentChapter = $derived(
@@ -229,6 +246,42 @@
         if (holdTimer === null) mark = null;
       }, 3200);
     }
+  }
+
+  // the last pointer was a finger: it shows and hides the controls, where a mouse pauses
+  let touch = false;
+  // a mouse or a finger was used, so the way out is drawn; a remote has its own
+  let pointed = $state(false);
+  let lastTap = { at: -Infinity, side: 0 };
+  let tapTimer: number | null = null;
+
+  function onPointer(e: PointerEvent) {
+    touch = e.pointerType !== 'mouse';
+    pointed = true;
+    if (!touch) barOnly = false;
+    if (!touch || hudVisible) bumpHud();
+  }
+
+  function clickPicture(e: MouseEvent) {
+    if (!touch) return togglePlay();
+    if (playError) return;
+    const third = Math.floor((e.clientX / window.innerWidth) * 3) - 1;
+    const again = third !== 0 && third === lastTap.side && e.timeStamp - lastTap.at < 300;
+    lastTap = { at: e.timeStamp, side: third };
+    if (tapTimer !== null) window.clearTimeout(tapTimer);
+    tapTimer = null;
+    if (again) tap(third < 0);
+    // at the sides a second tap may follow
+    else if (third !== 0) tapTimer = window.setTimeout(toggleHud, 300);
+    else toggleHud();
+  }
+
+  function toggleHud() {
+    tapTimer = null;
+    if (layer !== 'none') return closeLayer();
+    if (hudVisible && !barOnly) return resetHud(false);
+    barOnly = false;
+    bumpHud();
   }
 
   // one press of left or right on a playing film; a paused film moves at once
@@ -972,7 +1025,9 @@
           } else if (containerEl) {
             // the pills slide while a tab opens: a move out of its band goes by role, not by place
             const band = active?.closest('.band');
-            const moved = moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, menuEl ?? band ?? containerEl);
+            // the tabs and the track buttons are one row: the wide bar over them is not between the two
+            const row = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? active?.closest('.controls') : null;
+            const moved = moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, menuEl ?? band ?? row ?? containerEl);
             if (!moved && band && e.key === 'ArrowUp') {
               containerEl.querySelector<HTMLElement>(`[data-tab="${layer}"]`)?.focus();
             }
@@ -1075,6 +1130,7 @@
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
       if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
+      if (tapTimer !== null) window.clearTimeout(tapTimer);
       cancelScrub();
       sendStopOnce();
       // Release the decoder after reading the position, even if the detached video survives.
@@ -1084,6 +1140,19 @@
   });
   let shownTime = $derived(scrub ?? currentTime);
   let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
+  // in minutes, read again as the film moves or the controls come back: the words change once a minute
+  let nowMinute = $derived.by(() => {
+    void [currentTime, hudVisible];
+    return Math.floor(Date.now() / 60_000);
+  });
+  let endMinute = $derived.by(() => {
+    void hudVisible;
+    return duration > 0 ? Math.floor((Date.now() + ((duration - currentTime) * 1000) / playbackSpeed) / 60_000) : null;
+  });
+
+  function clock(minute: number): string {
+    return new Date(minute * 60_000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+  }
 </script>
 
 <svelte:document onfullscreenchange={() => (fullscreen = document.fullscreenElement !== null)} />
@@ -1114,12 +1183,25 @@
   <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
+<!-- for a pointer or a finger alone: the remote acts on the bar, and a press leaves the focus there -->
+{#snippet pointerButton(name: string, label: string, d: string, act: () => void)}
+  <button
+    type="button"
+    class={`round lit ${name}`}
+    tabindex="-1"
+    aria-label={translate(lang, label)}
+    onmousedown={(e) => e.preventDefault()}
+    onclick={act}>{@render glyph(d)}</button
+  >
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="player-root"
+  class:asking={!!asking}
   bind:this={containerEl}
-  onmousemove={bumpHud}
-  onmousedown={bumpHud}
+  onpointermove={onPointer}
+  onpointerdown={onPointer}
   onfocusin={followFocus}
 >
   <!-- svelte-ignore a11y_media_has_caption -->
@@ -1139,7 +1221,7 @@
       if (holdTimer === null && settleTimer === null) mark = null;
     }}
     onerror={handleError}
-    onclick={togglePlay}
+    onclick={clickPicture}
   >
     {#each sidecarSubtitles as sub (sub.id)}
       <track
@@ -1158,48 +1240,6 @@
     </div>
   {/if}
 
-  {#if activeSkip}
-    <button
-      type="button"
-      class="skip-pill btn btn-primary"
-      onclick={() => activeSkip && seekTo(activeSkip.win.end_secs)}
-    >
-      {translate(
-        lang,
-        activeSkip.kind === 'intro'
-          ? 'player.skipIntro'
-          : activeSkip.kind === 'recap'
-            ? 'player.skipRecap'
-            : 'player.skipCredits',
-      )}
-    </button>
-  {/if}
-
-  {#if showUpNext && session.next_episode}
-    {@const nextEp = session.next_episode}
-    <div class="upnext-card glass-raised">
-      <span class="t-label t-tabular">
-        {translate(lang, 'player.advanceLabel', { seconds: upNextSeconds ?? 0 })}
-      </span>
-      <strong>{formatEpisodeLabel(nextEp, lang)}</strong>
-      <div class="upnext-actions">
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
-          onclick={() => {
-            sendStopOnce();
-            onPlayNext(nextEp.title_id, nextEp.file_id);
-          }}
-        >
-          {translate(lang, 'player.advanceNow')}
-        </button>
-        <button type="button" class="btn btn-sm" onclick={() => (upNextDismissed = true)}>
-          {translate(lang, 'player.advanceCancel')}
-        </button>
-      </div>
-    </div>
-  {/if}
-
   {#if playError}
     <div class="failure glass-panel" bind:this={failEl}>
       <p class="message">{playError}</p>
@@ -1213,106 +1253,128 @@
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
   <div class="scrim" class:hidden={(!hudVisible && layer === 'none' && !asking) || !!playError}></div>
-  <div class="hud" class:hidden={(!hudVisible && layer === 'none') || !!playError} class:shifted={tabOpen} class:bar-only={barOnly}>
-    <div class="chrome">
-      {#if session.subtitle}
-        <span class="context">{session.subtitle}</span>
-      {/if}
-      <div class="title-row">
-        <h1>{session.title}</h1>
-        <div class="rounds">
-          {#if textTracks.length > 0 && !asking}
-            <button
-              type="button"
-              class="round lit"
-              class:open={layer === 'subtitles'}
-              aria-label={translate(lang, 'player.subtitles')}
-              onclick={() => (layer = layer === 'subtitles' ? 'none' : 'subtitles')}
-            >
-              {@render glyph('M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 12h4M13 12h4M7 15.5h6')}
-            </button>
-          {/if}
-          {#if audioTracks.length > 0 && !asking}
-            <button
-              type="button"
-              class="round lit"
-              class:open={layer === 'audio'}
-              aria-label={translate(lang, 'player.audio')}
-              onclick={() => (layer = layer === 'audio' ? 'none' : 'audio')}
-            >
-              {@render glyph('M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3')}
-            </button>
-          {/if}
-          <button type="button" class="round lit" aria-label={translate(lang, 'player.back')} onclick={exitPlayer}>
-            {@render glyph('M7 7l10 10M17 7L7 17')}
-          </button>
-
-          {#if layer === 'audio' || layer === 'subtitles'}
-            <div class="menu glass-raised" role="menu" bind:this={menuEl}>
-              {#if layer === 'audio'}
-                {#each audioTracks as t (t.index)}
-                  <button type="button" class="row lit" role="menuitemradio" aria-checked={t.enabled} onclick={() => selectAudio(t.index)}>
-                    {t.label}
-                  </button>
-                {/each}
-              {:else}
-                <button
-                  type="button"
-                  class="row lit"
-                  role="menuitemradio"
-                  aria-checked={textTracks.every((t) => !t.showing)}
-                  onclick={() => selectSubtitle(null)}
-                >
-                  {translate(lang, 'player.subtitlesOff')}
-                </button>
-                {#each textTracks as t (t.index)}
-                  <button type="button" class="row lit" role="menuitemradio" aria-checked={t.showing} onclick={() => selectSubtitle(t.index)}>
-                    {t.label}
-                  </button>
-                {/each}
-                <div class="menu-head">{translate(lang, 'player.subtitleOffset')}</div>
-                <div class="opts" data-focus-section="current">
-                  <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}>-0.1s</button>
-                  {@render choice(formatSubtitleOffset(subtitleOffset), true, resetSubtitleOffset)}
-                  <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}>+0.1s</button>
-                </div>
-                <div class="menu-head">{translate(lang, 'player.subtitleSize')}</div>
-                <div class="opts" data-focus-section="current">
-                  {#each SUB_SIZES as [sz, key] (sz)}
-                    {@render choice(translate(lang, key), subtitleSize === sz, () => {
-                      subtitleSize = sz;
-                      persistPrefs();
-                    })}
-                  {/each}
-                </div>
-                <div class="menu-head">{translate(lang, 'player.subtitleStyle')}</div>
-                <div class="opts" data-focus-section="current">
-                  {#each SUB_STYLES as [st, key] (st)}
-                    {@render choice(translate(lang, key), subtitleStyle === st, () => {
-                      subtitleStyle = st;
-                      persistPrefs();
-                    })}
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
+  <div
+    class="hud"
+    class:hidden={(!hudVisible && layer === 'none') || !!playError}
+    class:shifted={tabOpen}
+    class:replaced={layer !== 'none'}
+    class:bar-only={barOnly}
+  >
+    <div class="top" class:pointed>
+      {@render pointerButton('exit', 'player.back', 'M14.5 6l-6 6 6 6', exitPlayer)}
+      <Logo titleId={session.title_id} name={session.title} />
+      <div class="clock t-tabular">
+        {clock(nowMinute)}
+        {#if endMinute !== null}<span>{translate(lang, 'player.endsAt', { time: clock(endMinute) })}</span>{/if}
       </div>
+    </div>
 
-      <!-- the bar across the screen, the time played under its needle and the time left at its end -->
-      <div class="scrub-block" style:--played={played}>
-        <div class="scrubber-wrap">
-          {#if chapters.length > 0 && duration > 0}
-            <div class="chapter-ticks" aria-hidden="true">
-              {#each chapters as ch, idx (idx)}
-                {@const pct = (ch.start_ms / 1000 / duration) * 100}
-                {#if pct > 0.5 && pct < 99.5}
-                  <span class="chapter-tick" style:left={`${pct}%`}></span>
-                {/if}
+    <div class="foot">
+      {#if activeSkip && !menuOpen}
+        <button
+          type="button"
+          class="skip-pill btn btn-primary"
+          onclick={() => activeSkip && seekTo(activeSkip.win.end_secs)}
+        >
+          {translate(
+            lang,
+            activeSkip.kind === 'intro'
+              ? 'player.skipIntro'
+              : activeSkip.kind === 'recap'
+                ? 'player.skipRecap'
+                : 'player.skipCredits',
+          )}
+        </button>
+      {/if}
+
+      {#if showUpNext && session.next_episode && !menuOpen}
+        {@const nextEp = session.next_episode}
+        <div class="upnext-card glass-raised">
+          <span class="t-label t-tabular">
+            {translate(lang, 'player.advanceLabel', { seconds: upNextSeconds ?? 0 })}
+          </span>
+          <strong>{formatEpisodeLabel(nextEp, lang)}</strong>
+          <div class="upnext-actions">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              onclick={() => {
+                sendStopOnce();
+                onPlayNext(nextEp.title_id, nextEp.file_id);
+              }}
+            >
+              {translate(lang, 'player.advanceNow')}
+            </button>
+            <button type="button" class="btn btn-sm" onclick={() => (upNextDismissed = true)}>
+              {translate(lang, 'player.advanceCancel')}
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      {#if menuOpen}
+        <div class="menu glass-raised" role="menu" bind:this={menuEl}>
+          {#if layer === 'audio'}
+            {#each audioTracks as t (t.index)}
+              <button type="button" class="row lit" role="menuitemradio" aria-checked={t.enabled} onclick={() => selectAudio(t.index)}>
+                {t.label}
+              </button>
+            {/each}
+          {:else}
+            <button
+              type="button"
+              class="row lit"
+              role="menuitemradio"
+              aria-checked={textTracks.every((t) => !t.showing)}
+              onclick={() => selectSubtitle(null)}
+            >
+              {translate(lang, 'player.subtitlesOff')}
+            </button>
+            {#each textTracks as t (t.index)}
+              <button type="button" class="row lit" role="menuitemradio" aria-checked={t.showing} onclick={() => selectSubtitle(t.index)}>
+                {t.label}
+              </button>
+            {/each}
+            <div class="menu-head">{translate(lang, 'player.subtitleOffset')}</div>
+            <div class="opts" data-focus-section="current">
+              <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP)}>-0.1s</button>
+              {@render choice(formatSubtitleOffset(subtitleOffset), true, resetSubtitleOffset)}
+              <button type="button" class="lit opt t-tabular" onclick={() => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP)}>+0.1s</button>
+            </div>
+            <div class="menu-head">{translate(lang, 'player.subtitleSize')}</div>
+            <div class="opts" data-focus-section="current">
+              {#each SUB_SIZES as [sz, key] (sz)}
+                {@render choice(translate(lang, key), subtitleSize === sz, () => {
+                  subtitleSize = sz;
+                  persistPrefs();
+                })}
+              {/each}
+            </div>
+            <div class="menu-head">{translate(lang, 'player.subtitleStyle')}</div>
+            <div class="opts" data-focus-section="current">
+              {#each SUB_STYLES as [st, key] (st)}
+                {@render choice(translate(lang, key), subtitleStyle === st, () => {
+                  subtitleStyle = st;
+                  persistPrefs();
+                })}
               {/each}
             </div>
           {/if}
+        </div>
+      {/if}
+
+      <div class="panel glass-panel">
+        <div class="heading">
+          <strong class="t-headline">{heading.title}</strong>
+          {#if heading.place}<span>{heading.place}</span>{/if}
+        </div>
+        <div class="tags">
+          {#each mediaMarks(session.media) as mark (mark)}<span class="tag">{mark}</span>{/each}
+        </div>
+
+        <div class="scrubber-wrap" style:--played={played}>
+          {#each pieces as p (p.from)}<span class="piece" style:--from={p.from} style:--share={p.share}></span>{/each}
+          <!-- a drag shows where it would land and seeks once, on the release -->
           <input
             bind:this={barEl}
             class="scrubber"
@@ -1322,40 +1384,79 @@
             step="0.5"
             value={shownTime}
             aria-label="Seek"
-            oninput={(e) => seekTo(Number((e.currentTarget as HTMLInputElement).value))}
+            oninput={(e) => {
+              cancelScrub();
+              scrub = Number(e.currentTarget.value);
+              bumpHud();
+            }}
+            onchange={commitScrub}
           />
         </div>
-        <div class="times t-tabular">
-          <span class="time-now" class:leads={mark?.back}
+
+        <div class="controls">
+          <span class="time-now t-tabular" class:leads={mark?.back}
             >{#if mark?.back}{@render stateMark(mark)}{/if}{formatTimecode(shownTime)}{#if mark && !mark.back}{@render
                 stateMark(mark)}{:else if paused && !mark}<svg class="mark" data-mark="paused" viewBox="0 0 24 24" aria-hidden="true"
                 ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
               >{/if}</span
           >
-          <span class="time-end">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
-        </div>
-      </div>
 
-      <!-- under the question the pills keep their place, so the bar stays where it is -->
-      <div class="pills" role="tablist" data-focus-section="current" style:visibility={asking ? 'hidden' : null}>
-        {#each tabs as tab (tab)}
-          <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
-            {translate(lang, TAB_KEYS[tab])}
-          </button>
-        {/each}
+          {#if !asking}
+            <div class="pills" role="tablist" data-focus-section="current">
+              {#each tabs as tab (tab)}
+                <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab} onclick={(e) => e.currentTarget.focus()}>
+                  {translate(lang, TAB_KEYS[tab])}
+                </button>
+              {/each}
+            </div>
+          {/if}
+
+          <div class="transport">
+            {@render pointerButton('', 'player.skipBack', 'M11 6 5 12l6 6M19 6l-6 6 6 6', () => tap(true))}
+            {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'M8.5 5.5v13M15.5 5.5v13' : 'M8 5.2v13.6L19 12z', togglePlay)}
+            {@render pointerButton('', 'player.skipForward', 'm13 6 6 6-6 6M5 6l6 6-6 6', () => tap(false))}
+          </div>
+
+          {#if !asking}
+            <div class="tools">
+              {#if textTracks.length > 0}
+                <button
+                  type="button"
+                  class="round lit"
+                  class:open={layer === 'subtitles'}
+                  aria-label={translate(lang, 'player.subtitles')}
+                  onclick={() => (layer = layer === 'subtitles' ? 'none' : 'subtitles')}
+                >
+                  {@render glyph('M6.9 5.5h10.2a3.4 3.4 0 0 1 3.4 3.4v6.2a3.4 3.4 0 0 1-3.4 3.4H6.9a3.4 3.4 0 0 1-3.4-3.4V8.9a3.4 3.4 0 0 1 3.4-3.4zM7.5 14.5h4M14.5 14.5h2M7.5 11h2M12.5 11h4')}
+                </button>
+              {/if}
+              {#if audioTracks.length > 0}
+                <button
+                  type="button"
+                  class="round lit"
+                  class:open={layer === 'audio'}
+                  aria-label={translate(lang, 'player.audio')}
+                  onclick={() => (layer = layer === 'audio' ? 'none' : 'audio')}
+                >
+                  {@render glyph('M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3')}
+                </button>
+              {/if}
+            </div>
+          {/if}
+          <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
+        </div>
       </div>
     </div>
 
     {#if tabOpen}
-      <div class="band">
+      <div class="band glass-panel">
         {#if layer === 'info'}
           <div class="poster"><img src={api.artworkUrl('poster', session.title_id)} alt="" onerror={(e) => (e.currentTarget as HTMLImageElement).remove()} /></div>
           <div class="info">
-            <strong class="heading">{session.subtitle || session.title}</strong>
+            <strong class="t-headline">{heading.title}</strong>
             {#if detail?.overview}<p class="summary">{detail.overview}</p>{/if}
             <div class="facts">
-              {[detail?.genres[0], duration >= 30 ? formatDuration(duration, lang) : ''].filter(Boolean).join(' · ')}
-              {#each badges as mark (mark)}<span class="mark">{mark}</span>{/each}
+              {[heading.place, detail?.genres[0], duration >= 30 ? formatDuration(duration, lang) : ''].filter(Boolean).join(' · ')}
             </div>
           </div>
           <div class="actions">
@@ -1431,7 +1532,7 @@
   </div>
 
   {#if asking}
-    <div class="ask" bind:this={askEl}>
+    <div class="ask glass-panel" bind:this={askEl}>
       <div class="ask-words">
         <span>{translate(lang, asking === 'verdict' ? 'player.verdictAsk' : 'player.afterThis')}</span>
         <strong>{asking === 'verdict' ? session.title : asking.name}</strong>
@@ -1463,6 +1564,10 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
+    touch-action: manipulation;
+    /* clear of the screen's foot, and what an open tab or the question takes there */
+    --foot: 4rem;
+    --under: 15.625rem;
   }
 
   .video-el {
@@ -1473,7 +1578,7 @@
     --cue-size: 1.05em;
     --cue-bg: transparent;
     --cue-shadow:
-      0 2px 6px rgba(0, 0, 0, 0.95),
+      0 2px 0.375rem rgba(0, 0, 0, 0.95),
       0 0 2px rgba(0, 0, 0, 0.98);
   }
 
@@ -1496,7 +1601,7 @@
 
   .video-el.sub-style-outline {
     --cue-shadow:
-      0 2px 6px rgba(0, 0, 0, 0.96),
+      0 2px 0.375rem rgba(0, 0, 0, 0.96),
       1px 1px 0 rgba(0, 0, 0, 0.92),
       -1px -1px 0 rgba(0, 0, 0, 0.92),
       1px -1px 0 rgba(0, 0, 0, 0.92),
@@ -1510,7 +1615,7 @@
 
   .video-el.sub-style-glass {
     --cue-bg: rgba(24, 24, 34, 0.56);
-    --cue-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+    --cue-shadow: 0 2px 0.625rem rgba(0, 0, 0, 0.85);
   }
 
   .video-el::cue {
@@ -1523,239 +1628,244 @@
     text-shadow: var(--cue-shadow);
   }
 
-  /* the native player's measures: title row 802, bar 903, times 925, pills 968, a tab's band 794 once the rest moves up 284 */
   .hud,
   .scrim {
     position: absolute;
     inset: 0;
-    transition: opacity var(--dur-overlay-out) var(--ease-calm);
     pointer-events: none;
   }
 
   .scrim {
-    background: linear-gradient(to top, rgba(11, 11, 15, 0.86), rgba(11, 11, 15, 0.5) 230px, transparent 460px) bottom / 100% 460px no-repeat;
+    background:
+      linear-gradient(to top, rgb(var(--ink) / 0.6), transparent 46%),
+      linear-gradient(to bottom, rgb(var(--ink) / 0.55), transparent 22%);
   }
 
-  .hud.hidden,
-  .scrim.hidden {
+  /* each glass fades itself: one under a parent that fades has nothing behind it to blur */
+  .scrim,
+  .top,
+  .panel {
+    transition: opacity 400ms var(--ease-calm);
+  }
+
+  .scrim.hidden,
+  .hud.hidden :is(.top, .panel, .menu, .band),
+  .hud.bar-only .top {
     opacity: 0;
   }
 
-  .chrome {
-    position: absolute;
-    left: var(--gutter);
-    right: var(--gutter);
-    bottom: 44px;
-    display: flex;
-    flex-direction: column;
+  .hud :is(.panel, .menu, .band, .skip-pill, .upnext-card),
+  .top.pointed .exit {
     pointer-events: auto;
-    transition: translate 350ms var(--ease-calm);
   }
 
-  .hud.shifted .chrome {
-    translate: 0 -284px;
-  }
-
-  .hud.hidden .chrome {
+  .hud.hidden :is(.panel, .menu, .band, .exit) {
     pointer-events: none;
   }
 
-  .context {
-    margin: 0 0 14px 4px;
-    font-size: 25px;
-    font-weight: 500;
-    line-height: 30px;
-    color: var(--white);
-  }
-
-  .title-row {
+  .top {
+    position: absolute;
+    top: var(--overscan);
+    left: var(--gutter);
+    right: var(--gutter);
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--s40);
-    height: 69px;
-  }
-
-  h1 {
-    margin: 0 0 0 4px;
-    font-size: 57px;
-    font-weight: 700;
-    line-height: 69px;
-    color: var(--white);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .rounds {
-    position: relative;
-    display: flex;
     gap: var(--s24);
   }
 
-  .round,
-  .pill-tab,
-  .opt {
-    background: var(--glass-control);
-    backdrop-filter: blur(22px) saturate(140%);
-    color: var(--text);
-  }
-
-  .round {
-    display: grid;
-    place-items: center;
-    width: 66px;
-    height: 66px;
-    border-radius: 50%;
-  }
-
-  .round svg {
-    width: 30px;
-    height: 30px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .opt[aria-current='true'] {
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 600;
-  }
-
-  .round.open,
-  .pill-tab[aria-selected='true'] {
-    background: var(--glass-raised);
-  }
-
-  .chapter:focus-visible {
-    outline: none;
-    background: var(--white);
-    color: var(--on-white);
-    transform: scale(var(--focus-wide));
-  }
-
-  .menu {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + var(--s16));
-    width: 450px;
-    max-height: 700px;
-    overflow-y: auto;
-    padding: 12px;
-    border-radius: 36px;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .row {
-    display: flex;
+  .top :global(.logo) {
+    width: 22rem;
+    height: 4.5rem;
+    margin: 0;
     align-items: center;
-    gap: var(--s16);
-    min-height: 66px;
-    padding: 0 20px 0 56px;
-    border-radius: 18px;
-    font-size: var(--type-caption);
+    justify-content: flex-start;
     text-align: left;
   }
 
-  .row[aria-checked='true']::before {
-    content: '\2713';
-    margin-left: -36px;
-    width: 20px;
+  .top :global(.logo img) {
+    object-position: left center;
   }
 
-  .menu-head {
-    margin: var(--s16) 20px var(--s8);
-    font-size: 20px;
+  .top :global(.title) {
+    flex: none;
+    width: max-content;
+    max-width: 50vw;
+    font-size: 3.5rem;
+  }
+
+  .top :global(.title.wrapped) {
+    font-size: 2rem;
+  }
+
+  .top .exit {
+    order: 1;
+    margin-left: auto;
+    opacity: 0;
+    transition: opacity 400ms var(--ease-calm);
+  }
+
+  .top.pointed .exit {
+    opacity: 1;
+  }
+
+  .clock {
+    order: 2;
+    font-size: 1.625rem;
+    font-weight: 500;
+    text-align: right;
+    white-space: nowrap;
+    color: var(--white);
+    text-shadow: 0 0 1rem rgb(0 0 0 / 0.4);
+  }
+
+  .clock span {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 1.375rem;
     color: var(--text-secondary);
   }
 
-  .menu .opts {
-    padding: 0 12px;
+  .foot {
+    position: absolute;
+    inset: 10rem var(--gutter) var(--foot);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: var(--s24);
+    transition: translate 350ms var(--ease-calm);
   }
 
-  .scrub-block {
-    margin-top: 32px;
+  .hud.shifted .foot,
+  .asking .foot {
+    translate: 0 calc(-1 * var(--under) - var(--s16));
+  }
+
+  .player-root.asking {
+    --under: 7rem;
+  }
+
+  .panel {
+    flex: none;
+    width: 100%;
+    display: grid;
+    grid-template:
+      'head head tags' auto
+      'bar bar bar' auto
+      'left play right' auto / minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    padding: 2.125rem 2.5rem 1.875rem;
+    border-radius: 2.75rem;
+  }
+
+  .heading {
+    grid-area: head;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    font-size: var(--type-caption);
+    color: var(--text-secondary);
+  }
+
+  .heading > *,
+  .info strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tags {
+    grid-area: tags;
+    align-self: end;
+    justify-self: end;
+    display: flex;
+    gap: 0.625rem;
+  }
+
+  .tag {
+    display: grid;
+    place-items: center;
+    height: 2.125rem;
+    padding: 0 0.6875rem;
+    border-radius: var(--radius-badge);
+    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.28);
+    font-size: 1.25rem;
+    font-weight: 650;
+    white-space: nowrap;
+    color: var(--text-secondary);
   }
 
   .scrubber-wrap {
+    grid-area: bar;
     position: relative;
-    height: 14px;
+    height: 0.75rem;
+    margin: 1.75rem 0 1.5rem;
   }
 
-  .chapter-ticks {
+  .piece {
+    --end: calc((var(--played) - var(--from)) / var(--share) * 100%);
     position: absolute;
-    inset: 2px 0;
-    pointer-events: none;
-    z-index: 2;
+    inset: 0 auto 0 calc(var(--from) * (100% + 0.4375rem));
+    width: calc(var(--share) * (100% + 0.4375rem) - 0.4375rem);
+    border-radius: 0.375rem;
+    background: linear-gradient(to right, var(--white) var(--end), rgb(255 255 255 / 0.26) var(--end));
   }
 
-  .chapter-tick {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    translate: -1px 0;
-    background: rgba(11, 11, 15, 0.6);
-  }
-
-  /* the played part white over a translucent track, the needle a white tick at its end */
+  /* the pieces are the bar's picture; the range over them is its needle and its reach */
   .scrubber {
     appearance: none;
     position: absolute;
-    inset: 2px 0;
+    inset: 50% 0 auto;
+    translate: 0 -50%;
     width: 100%;
-    height: 10px;
+    height: 2.75rem;
     margin: 0;
-    border-radius: 5px;
-    background: linear-gradient(
-      to right,
-      var(--white) calc(var(--played) * 100%),
-      rgba(244, 241, 250, 0.35) calc(var(--played) * 100%)
-    );
+    background: none;
     cursor: pointer;
     outline: none;
   }
 
   .scrubber::-webkit-slider-thumb {
     appearance: none;
-    width: 2px;
-    height: 17px;
+    width: 0.375rem;
+    height: 0.75rem;
+    border-radius: 0.1875rem;
     background: var(--white);
   }
 
   .scrubber:focus-visible::-webkit-slider-thumb {
-    width: 4px;
-    height: 30px;
+    height: 2.125rem;
+    box-shadow: 0 0.125rem 0.75rem rgb(0 0 0 / 0.5);
   }
 
-  .times {
-    position: relative;
-    height: 28px;
-    margin-top: 8px;
-    font-size: var(--type-caption);
-    font-weight: 600;
+  /* a row for the remote alone: each layout places what it holds */
+  .controls {
+    display: contents;
+  }
+
+  .time-now,
+  .time-end {
+    font-size: 1.5rem;
+    font-weight: 500;
+    white-space: nowrap;
     color: var(--white);
   }
 
-  /* under the needle, kept inside the bar's ends */
   .time-now {
-    position: absolute;
-    left: clamp(0px, calc(var(--played) * 100% - 1.2em), calc(100% - 6em));
+    grid-area: left;
+    justify-self: start;
   }
 
   .time-end {
-    position: absolute;
-    right: 0;
+    grid-area: right;
+    justify-self: end;
   }
 
   .mark {
-    width: 35px;
-    height: 35px;
-    margin: -4px 0 0 10px;
+    width: 2rem;
+    height: 2rem;
+    margin: -0.25rem 0 0 0.625rem;
     vertical-align: middle;
     fill: none;
     stroke: currentColor;
@@ -1763,7 +1873,7 @@
   }
 
   .leads .mark {
-    margin: -4px 10px 0 0;
+    margin: -0.25rem 0.625rem 0 0;
   }
 
   .mark .fill,
@@ -1773,62 +1883,191 @@
   }
 
   .mark text {
-    font-size: 8px;
+    font-size: 0.5rem;
     font-weight: 700;
     text-anchor: middle;
   }
 
   .speed {
-    margin: 0 8px;
+    margin: 0 0.5rem;
   }
 
   /* a skip or a scan from a hidden overlay draws the bar alone */
-  .hud.bar-only .context,
-  .hud.bar-only .title-row,
-  .hud.bar-only .pills {
+  .hud.bar-only .panel {
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+
+  .hud.bar-only :is(.heading, .tags, .pills, .transport, .tools) {
     visibility: hidden;
   }
 
+  /* past the time and its mark, whatever either reads */
   .pills {
+    grid-area: left;
+    justify-self: start;
+    margin-left: 11rem;
     display: flex;
-    gap: var(--s16);
-    margin: 15px 0 0 -4px;
+  }
+
+  .pill-tab,
+  .opt {
+    border-radius: var(--radius-pill);
+    font-weight: 500;
+    white-space: nowrap;
   }
 
   .pill-tab {
-    height: 68px;
-    padding: 0 34px;
-    border-radius: var(--radius-pill);
-    font-size: var(--type-body);
-    font-weight: 500;
+    height: 3.5rem;
+    padding: 0 1.125rem;
+    font-size: 1.375rem;
+    color: var(--text-secondary);
   }
 
-  .band {
+  .round.open,
+  .pill-tab[aria-selected='true'],
+  .opt[aria-current='true'] {
+    background: rgb(255 255 255 / 0.22);
+    color: var(--white);
+  }
+
+  .round {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 4.125rem;
+    height: 4.125rem;
+    border-radius: 50%;
+  }
+
+  .tools .round,
+  .exit,
+  .opt {
+    background: var(--glass-control);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 0 0 1px rgb(255 255 255 / 0.07);
+  }
+
+  .round svg {
+    width: 1.875rem;
+    height: 1.875rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .transport {
+    grid-area: play;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+  }
+
+  .transport .round {
+    width: 4.875rem;
+    height: 4.875rem;
+  }
+
+  .transport .round svg {
+    width: 2.125rem;
+    height: 2.125rem;
+  }
+
+  .transport .toggle {
+    width: 5.75rem;
+    height: 5.75rem;
+    background: var(--lit);
+    color: var(--on-white);
+  }
+
+  .transport .toggle svg {
+    width: 2.375rem;
+    height: 2.375rem;
+    stroke-width: 4;
+  }
+
+  .transport .play svg {
+    fill: currentColor;
+    stroke-width: 2;
+  }
+
+  .tools {
+    grid-area: right;
+    justify-self: end;
+    margin-right: 7.5rem;
+    display: flex;
+    gap: 0.875rem;
+  }
+
+  .menu {
+    flex: 0 1 auto;
+    min-height: 0;
+    width: min(30rem, 100%);
+    overflow-y: auto;
+    scrollbar-width: none;
+    padding: 0.75rem;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--s16);
+    width: 100%;
+    min-height: 4.4rem;
+    padding: 0 1.25rem 0 3.5rem;
+    border-radius: var(--radius-row);
+    font-size: var(--type-caption);
+    text-align: left;
+  }
+
+  .row[aria-checked='true']::before {
+    content: '\2713';
+    margin-left: -2.25rem;
+    width: 1.25rem;
+  }
+
+  .menu-head {
+    margin: var(--s16) 1.25rem var(--s8);
+    font-size: 1.25rem;
+    color: var(--text-secondary);
+  }
+
+  .menu .opts {
+    padding: 0 0.75rem 0.25rem;
+  }
+
+  .band,
+  .ask {
     position: absolute;
     left: var(--gutter);
     right: var(--gutter);
-    bottom: 36px;
-    height: 250px;
+    bottom: var(--foot);
+    min-height: var(--under);
     display: flex;
-    border-radius: 36px;
-    background: var(--glass-panel);
-    backdrop-filter: blur(22px) saturate(140%);
-    pointer-events: auto;
+    border-radius: 2.75rem;
     animation: band-in 350ms var(--ease-calm);
+  }
+
+  .band {
+    height: var(--under);
+    overflow: hidden;
   }
 
   @keyframes band-in {
     from {
       opacity: 0;
-      translate: 0 24px;
+      translate: 0 1.5rem;
     }
   }
 
   .poster {
     flex: none;
-    width: 136px;
-    height: 204px;
-    margin: 23px;
+    width: 8.5rem;
+    height: 12.75rem;
+    margin: 1.4375rem;
     border-radius: var(--radius-poster);
     overflow: hidden;
     background: var(--glass-well);
@@ -1846,18 +2085,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--s8);
-    padding: 33px 0 33px 17px;
-  }
-
-  .heading {
-    font-size: 31px;
-    color: var(--white);
+    padding: 1.75rem 0 1.75rem 0.5rem;
   }
 
   .summary {
-    max-width: 1024px;
+    max-width: 64rem;
     margin: 0;
-    font-size: 24px;
+    font-size: var(--type-caption);
+    line-height: 1.4;
     color: var(--text-secondary);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -1868,41 +2103,28 @@
 
   .facts {
     margin-top: auto;
-    display: flex;
-    align-items: center;
-    gap: var(--s16);
-    font-size: 24px;
+    font-size: var(--type-caption);
     font-weight: 500;
     color: var(--white);
   }
 
-  .mark {
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: rgba(244, 241, 250, 0.85);
-    color: var(--on-white);
-    font-size: 17px;
-    font-weight: 700;
-  }
-
   .actions {
+    align-self: center;
     display: flex;
     flex-direction: column;
     gap: var(--s16);
-    margin: 50px 46px 0 var(--s40);
+    margin: 0 2.5rem;
   }
 
   .actions .btn {
-    width: 368px;
-    min-height: 68px;
-    font-size: 28px;
-    font-weight: 500;
+    min-width: 21rem;
+    min-height: 4.4rem;
   }
 
   .chapters {
     display: flex;
-    gap: var(--s40);
-    padding: 11px 0;
+    gap: var(--s24);
+    padding: 1.25rem;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -1912,19 +2134,23 @@
     isolation: isolate;
     overflow: hidden;
     flex: none;
-    width: 320px;
-    height: 228px;
+    width: 20rem;
+    height: 100%;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     gap: 2px;
-    padding: 14px;
-    border-radius: 20px;
+    padding: 0.875rem 1rem;
+    border-radius: 1.5rem;
     background: var(--glass-well);
-    font-size: 24px;
+    font-size: var(--type-caption);
     text-align: left;
     color: var(--white);
-    transition: transform var(--dur-focus) ease-out;
+  }
+
+  .chapter:focus-visible {
+    outline: var(--focus-ring) solid var(--white);
+    outline-offset: 0.25rem;
   }
 
   .chapter img {
@@ -1941,29 +2167,25 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: linear-gradient(transparent 50%, rgb(11 11 15 / 0.7));
+    background: linear-gradient(transparent 40%, rgb(0 0 0 / 0.72));
   }
 
   .chapter .now {
-    font-size: 17px;
+    font-size: 1.25rem;
     font-weight: 600;
-    text-transform: uppercase;
-    color: var(--text-secondary);
   }
 
   .choices {
     flex: 1;
+    min-width: 0;
     display: grid;
-    grid-template-columns: 360px 1fr;
+    grid-template-columns: 22.5rem minmax(0, 1fr);
     align-content: center;
-    row-gap: var(--s16);
-    padding: 0 var(--s40);
-    font-size: 24px;
+    align-items: center;
+    row-gap: 0.75rem;
+    padding: 0 2.5rem;
+    font-size: var(--type-caption);
     color: var(--text-secondary);
-  }
-
-  .choices > span {
-    align-self: center;
   }
 
   .opts {
@@ -1972,22 +2194,23 @@
   }
 
   .opt {
-    height: 48px;
-    padding: 0 20px;
-    border-radius: var(--radius-pill);
-    font-size: 24px;
+    height: 3.75rem;
+    padding: 0 1.375rem;
+    font-size: 1.375rem;
+    color: var(--text);
   }
-
 
   .stats {
     flex: 1;
+    min-width: 0;
+    align-self: center;
     display: grid;
     grid-auto-flow: column;
-    grid-template-rows: repeat(4, 50px);
+    grid-template-rows: repeat(4, 3rem);
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: var(--s40);
+    column-gap: 3.5rem;
     margin: 0;
-    padding: 25px var(--s40) 0;
+    padding: 0 2.5rem;
   }
 
   .stats div {
@@ -1999,14 +2222,14 @@
   }
 
   .stats dt {
-    font-size: 22px;
+    font-size: 1.375rem;
     color: var(--text-secondary);
     white-space: nowrap;
   }
 
   .stats dd {
     margin: 0;
-    font-size: 24px;
+    font-size: 1.375rem;
     color: var(--white);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2014,57 +2237,42 @@
   }
 
   .skip-pill {
-    position: absolute;
-    right: var(--gutter);
-    bottom: 300px;
-    z-index: 15;
+    flex: none;
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge);
   }
 
-  /* tvOS's AskRow: the words over the bottom margin, the answers in a row at its right, both on the same baseline */
   .ask {
-    position: absolute;
-    left: 84px;
-    right: 84px;
-    bottom: 44px;
-    display: flex;
-    align-items: flex-end;
-    gap: 20px;
+    align-items: center;
+    gap: var(--s16);
+    padding: 1rem 2.5rem;
   }
 
   .ask-words {
     flex: 1;
     min-width: 0;
-    margin-right: 20px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-  }
-
-  .ask-words span {
+    gap: 0.25rem;
     font-size: var(--type-caption);
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--text-secondary);
   }
 
   .ask-words strong {
-    font-size: 57px;
-    font-weight: 700;
-    color: var(--white);
-    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .ask .btn {
-    font-size: var(--type-body);
+    white-space: nowrap;
   }
 
   .ask-glyph {
-    padding: 16px 20px;
+    padding: 1rem 1.5rem;
   }
 
   .ask-glyph svg {
-    width: 22px;
-    height: 22px;
+    width: 1.75rem;
+    height: 1.75rem;
     fill: currentColor;
   }
 
@@ -2073,20 +2281,18 @@
   }
 
   .upnext-card {
-    position: absolute;
-    right: var(--gutter);
-    bottom: 300px;
-    z-index: 16;
-    padding: 18px 20px;
-    max-width: 420px;
+    flex: none;
+    max-width: min(32rem, 100%);
+    padding: 1.5rem;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 0.625rem;
   }
 
   .upnext-actions {
     display: flex;
-    gap: 8px;
+    gap: var(--s8);
+    margin-top: var(--s8);
   }
 
   .failure {
@@ -2096,7 +2302,7 @@
     left: 50%;
     transform: translate(-50%, -50%);
     width: max-content;
-    max-width: 1000px;
+    max-width: min(62.5rem, 100% - 2 * var(--gutter));
     padding: var(--s40);
     display: flex;
     flex-direction: column;
@@ -2123,7 +2329,7 @@
 
   .failure-actions {
     display: flex;
-    gap: 20px;
+    gap: 1.25rem;
     padding-top: var(--s16);
   }
 
@@ -2133,14 +2339,288 @@
 
   .status-pill {
     position: absolute;
-    top: 72px;
+    top: 4.5rem;
     left: 50%;
     transform: translateX(-50%);
     z-index: 19;
-    padding: 8px 16px;
+    padding: 0.5rem 1.25rem;
     border-radius: var(--radius-pill);
-    font-size: 20px;
+    font-size: 1.25rem;
+    white-space: nowrap;
     color: var(--white);
     pointer-events: none;
+  }
+
+  /* tablets and phones on their side: the tabs over the bar, the tags beside the time */
+  @media (max-width: 1199px) {
+    .player-root {
+      --foot: max(2.5rem, env(safe-area-inset-bottom));
+      --under: 18rem;
+    }
+
+    .top {
+      top: 2.5rem;
+    }
+
+    .top .exit {
+      order: 0;
+      margin: 0;
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .clock {
+      margin-left: auto;
+    }
+
+    .panel {
+      grid-template:
+        'head head tabs' auto
+        'bar bar bar' auto
+        'left play right' auto / minmax(0, 1fr) auto minmax(0, 1fr);
+      padding: 1.75rem 2.25rem 1.5rem;
+    }
+
+    .heading {
+      grid-column: 1 / 3;
+      min-height: 4.4rem;
+      justify-content: center;
+    }
+
+    .pills {
+      grid-area: tabs;
+      justify-self: end;
+      margin: 0 -1rem 0 0;
+    }
+
+    .tags {
+      grid-area: left;
+      align-self: center;
+      justify-self: start;
+      gap: 0.375rem;
+      margin-left: 9.5rem;
+    }
+
+    .round,
+    .pill-tab,
+    .opt {
+      height: 4.4rem;
+    }
+
+    .round {
+      width: 4.4rem;
+    }
+
+    .player-root .btn {
+      min-height: 4.4rem;
+    }
+
+    .scrubber-wrap {
+      margin: 2rem 0;
+    }
+
+    .scrubber {
+      height: 4.4rem;
+    }
+
+    .scrubber::-webkit-slider-thumb {
+      width: 1.75rem;
+      height: 1.75rem;
+      border-radius: 50%;
+      box-shadow: 0 0.125rem 0.5rem rgb(0 0 0 / 0.4);
+    }
+
+    .choices {
+      grid-template-columns: 14rem minmax(0, 1fr);
+    }
+
+    .actions {
+      margin: 0 1.75rem;
+    }
+
+    .actions .btn {
+      min-width: 17rem;
+    }
+
+    .stats {
+      column-gap: 2rem;
+      padding: 0 1.75rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .player-root {
+      --under: 30rem;
+    }
+
+    .player-root.asking {
+      --under: 12.5rem;
+    }
+
+    .top {
+      gap: var(--s16);
+    }
+
+    .top :global(.logo) {
+      width: 16rem;
+    }
+
+    .top :global(.title) {
+      font-size: 2.25rem;
+    }
+
+    .panel {
+      grid-template:
+        'head tools' auto
+        'tags tags' auto
+        'bar bar' auto
+        'time time' auto
+        'play play' auto
+        'tabs tabs' auto / minmax(0, 1fr) auto;
+      padding: 1.5rem 1.75rem 1rem;
+    }
+
+    .heading {
+      grid-column: 1;
+    }
+
+    .tools {
+      grid-area: tools;
+      margin: 0 0 0 var(--s16);
+    }
+
+    .scrubber-wrap {
+      margin: 1.75rem 0 1.25rem;
+    }
+
+    .time-now,
+    .time-end {
+      grid-area: time;
+    }
+
+    .tags {
+      grid-area: tags;
+      margin: 0.75rem 0 0;
+    }
+
+    .transport {
+      grid-area: play;
+      justify-self: center;
+      gap: 2.5rem;
+      margin: 0.5rem 0 1rem;
+    }
+
+    .transport .toggle {
+      width: 6.75rem;
+      height: 6.75rem;
+    }
+
+    .pills {
+      justify-self: stretch;
+      justify-content: space-between;
+      margin: 0 -0.75rem;
+    }
+
+    .pill-tab {
+      padding: 0 1rem;
+      font-size: 1.4rem;
+    }
+
+    .band {
+      flex-wrap: wrap;
+      align-content: flex-start;
+    }
+
+    .poster {
+      margin: 1.75rem 1.5rem 1.75rem 1.75rem;
+    }
+
+    .info {
+      height: 16.25rem;
+      padding: 1.75rem 1.75rem 1.75rem 0;
+    }
+
+    .summary {
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+    }
+
+    .facts {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .actions {
+      width: 100%;
+    }
+
+    .chapters {
+      flex-wrap: wrap;
+      gap: var(--s16);
+      height: 100%;
+      overflow: hidden auto;
+    }
+
+    .chapter {
+      width: calc(50% - 0.5rem);
+      height: 12rem;
+    }
+
+    .choices {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 1.75rem 1.75rem 0;
+    }
+
+    .choices .opts {
+      margin-bottom: var(--s8);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .stats {
+      height: 100%;
+      grid-auto-flow: row;
+      grid-template: none / minmax(0, 1fr);
+      grid-auto-rows: 3rem;
+      overflow-y: auto;
+      padding: 1.5rem 1.75rem;
+    }
+
+    .ask {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      align-content: center;
+      padding: 1.5rem 1.75rem;
+    }
+
+    .ask-words {
+      flex: 0 0 100%;
+    }
+
+    .status-pill {
+      top: 9rem;
+      font-size: 1.4rem;
+    }
+  }
+
+  /* no height for both: an open tab or menu stands in the panel's place */
+  @media (max-height: 500px), (max-width: 600px) and (max-height: 700px) {
+    .player-root {
+      --foot: max(1.6rem, env(safe-area-inset-bottom));
+    }
+
+    .top {
+      top: 1.6rem;
+    }
+
+    .hud.replaced .panel {
+      display: none;
+    }
+
+    .hud.replaced .foot {
+      top: 1.6rem;
+      translate: none;
+    }
   }
 </style>

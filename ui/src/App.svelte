@@ -19,8 +19,6 @@
   import LibraryScreen from './screens/LibraryScreen.svelte';
   import PersonScreen from './screens/PersonScreen.svelte';
   import RowScreen from './screens/RowScreen.svelte';
-  import SearchScreen from './screens/SearchScreen.svelte';
-  import TasteScreen from './screens/TasteScreen.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
@@ -211,7 +209,11 @@
   });
 </script>
 
-<svelte:window onhashchange={onHashChange} />
+<svelte:window
+  onhashchange={onHashChange}
+  onfocusin={(e) => document.documentElement.classList.toggle('remote', (e.target as Element).matches(':focus-visible'))}
+  onpointerdown={() => document.documentElement.classList.remove('remote')}
+/>
 
 <div class="app-shell">
   {#if playErrorToast || chunkFailed}
@@ -226,6 +228,12 @@
     <div hidden={stack.length > 1}>
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
     </div>
+    {#if stack.length > 1}
+      <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
+      <button type="button" class="back glass-panel" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" /></svg>
+      </button>
+    {/if}
     {#each stack as { id, route }, i (id)}
       <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
         {#if route.name === 'home'}
@@ -238,7 +246,7 @@
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
             onOpenTaste={() => pushRoute({ name: 'taste' })}
-            onPlay={(tid, fid) => void startPlayback(tid, fid, { surface: 'surprise' }, 0)}
+            onPlay={startPlayback}
           />
         {:else if route.name === 'movies' || route.name === 'series'}
           <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
@@ -251,9 +259,17 @@
             onOpenTitle={openTitle}
           />
         {:else if route.name === 'search'}
-          <SearchScreen {lang} onOpenTitle={openTitle} />
+          {#await import('./screens/SearchScreen.svelte') then { default: SearchScreen }}
+            <SearchScreen {lang} onOpenTitle={openTitle} />
+          {:catch}
+            <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
+          {/await}
         {:else if route.name === 'taste'}
-          <TasteScreen {lang} onChanges={(n) => (changes = Math.max(changes, n))} />
+          {#await import('./screens/TasteScreen.svelte') then { default: TasteScreen }}
+            <TasteScreen {lang} onChanges={(n) => (changes = Math.max(changes, n))} />
+          {:catch}
+            <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
+          {/await}
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
         {:else if route.name === 'settings' && SettingsScreen}
@@ -298,25 +314,51 @@
 <style>
   .app-shell {
     min-height: 100vh;
-    background: var(--bg-0);
-    color: var(--text);
   }
 
   .stage {
+    position: relative;
     min-height: 100vh;
+  }
+
+  .back {
+    display: none;
+    position: fixed;
+    top: var(--pill-top);
+    left: var(--gutter);
+    z-index: 45;
+    width: 4.5rem;
+    height: 4.5rem;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--white);
+  }
+
+  .back svg {
+    width: 1.875rem;
+    height: 1.875rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .back {
+      display: grid;
+    }
   }
 
   .toast {
     position: fixed;
-    bottom: 24px;
+    bottom: 1.5rem;
     right: var(--gutter);
     z-index: 90;
-    padding: 12px 16px;
+    padding: 1rem 1rem 1rem 1.75rem;
     display: flex;
     align-items: center;
-    gap: 12px;
-    border-color: rgba(255, 107, 107, 0.45);
-    color: var(--error);
-    font-size: 14px;
+    gap: 1.25rem;
+    font-size: 1.375rem;
   }
 </style>

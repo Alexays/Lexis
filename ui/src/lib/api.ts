@@ -7,6 +7,7 @@ import type {
   BootstrapResponse,
   DetailResponse,
   EpisodeRef,
+  EveningState,
   HomeReason,
   HomeResponse,
   HostPrefs,
@@ -211,6 +212,8 @@ export function createApiClient(config: ApiClientConfig) {
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
+    setEvening: (answers: Omit<EveningState, 'passes_left'>) =>
+      request<{ trio: TonightTrio | null }>('POST', '/api/tonight/evening', { ...answers, tz_offset_secs: localTzOffsetSecs() }),
     deferTonight: (titleId: number) =>
       request<{ trio: TonightTrio | null }>('POST', '/api/tonight/defer', {
         title_id: titleId,

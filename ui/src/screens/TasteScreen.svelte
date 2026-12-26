@@ -64,7 +64,7 @@
     const points = Math.round(f.shift * 100);
     if (points === 0) return { text: translate(lang, 'taste.unchanged'), tone: 'var(--text-muted)' };
     return points > 0
-      ? { text: translate(lang, 'taste.shiftUp', { n: points }), tone: 'var(--accent)' }
+      ? { text: translate(lang, 'taste.shiftUp', { n: points }), tone: 'var(--text)' }
       : { text: translate(lang, 'taste.shiftDown', { n: -points }), tone: 'var(--error)' };
   }
 
@@ -115,7 +115,9 @@
       <section class="ledger">
         <h2 class="t-label">{translate(lang, 'taste.ledger')}</h2>
         {#each data.ledger as ev, i (`${ev.at}-${i}`)}
-          <div class="entry">
+          <!-- a log longer than the screen is read by moving down it -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div class="entry" tabindex="0">
             <span class="when t-label">{formatRelativeTime(ev.at, lang)}</span>
             <span class="what">{translate(lang, eventKeys[ev.kind], { title: ev.title })}</span>
           </div>
@@ -130,11 +132,9 @@
 </div>
 
 <style>
-  /* the two columns (1080 + 104 + 640) are wider than the screen less two gutters: tvOS centres the overflow,
-     which leaves 48 points each side */
   .taste-screen {
     min-height: 100vh;
-    padding: var(--s64) 48px var(--s40);
+    padding: var(--s64) var(--gutter) var(--overscan);
     display: flex;
     flex-direction: column;
   }
@@ -152,14 +152,14 @@
   }
 
   .columns {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s104);
-    padding-top: var(--s64);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 38rem;
+    align-items: start;
+    gap: var(--s64) var(--s104);
+    padding: var(--s64) 0;
   }
 
   .facets {
-    width: 1080px;
     display: flex;
     flex-direction: column;
     gap: var(--s40);
@@ -168,22 +168,18 @@
   .facet-head {
     display: flex;
     align-items: baseline;
-    gap: var(--s24);
+    gap: var(--s16) var(--s24);
   }
 
   .facet-head h2 {
     margin: 0;
     flex: 1;
+    min-width: 0;
     color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
-  /* a plain label in the filled control: no frame of its own under the padding */
-
   .bar {
-    height: 8px;
+    height: 0.375rem;
     margin-top: var(--s16);
     border-radius: var(--radius-pill);
     background: var(--glass-control);
@@ -192,15 +188,19 @@
   .fill {
     height: 100%;
     border-radius: inherit;
-    background: var(--accent);
+    background: var(--text-secondary);
   }
 
+  /* the double spaces around a separator are kept */
   .line {
-    margin: var(--s8) 0 0;
+    margin: var(--s16) 0 0;
     color: var(--text-secondary);
-    white-space: pre;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.35;
+    white-space: pre-wrap;
+  }
+
+  .line + .line {
+    margin-top: var(--s8);
   }
 
   .avoid,
@@ -208,36 +208,33 @@
   .note,
   .empty {
     margin: 0;
-  }
-
-  .ledger {
-    width: 640px;
+    line-height: 1.35;
   }
 
   .ledger h2 {
-    margin: 0 0 var(--s24);
+    margin: 0 0 var(--s8);
   }
 
   .entry {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--s24);
-    padding: var(--s16) 0;
-    border-bottom: 1px solid var(--glass-rule);
-  }
-
-  .when {
-    flex: none;
-    width: 280px;
-  }
-
-  .what {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--s16);
+    margin: 0 calc(-1 * var(--s16));
+    padding: var(--s16);
+    box-shadow: inset 0 -1px 0 var(--glass-rule);
     color: var(--text-secondary);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
+    outline: none;
+  }
+
+  .entry:focus-visible {
+    border-radius: var(--radius-badge);
+    background: var(--lit);
+    color: var(--on-white);
+  }
+
+  .entry:focus-visible .when {
+    color: inherit;
   }
 
   .empty {
@@ -247,6 +244,54 @@
 
   .note {
     margin-top: auto;
-    max-width: 1180px;
+    max-width: 73.75rem;
+  }
+
+  /* the title stands beside the round Back a finger or a pointer is given, on its middle */
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .taste-screen {
+      padding-top: calc(var(--pill-top) + 1.625rem - 0.51 * var(--type-display));
+    }
+
+    .section-head {
+      padding-left: 6rem;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr);
+      padding: var(--s40) 0;
+    }
+
+    .facet-head .btn {
+      min-height: 4.4rem;
+      padding-block: 0;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .section-head {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+
+    .section-head span {
+      white-space: normal;
+    }
+
+    .facet-head {
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+
+    .facet-head h2 {
+      flex-basis: 100%;
+    }
+
+    .entry {
+      grid-template-columns: 11.5rem minmax(0, 1fr);
+    }
   }
 </style>

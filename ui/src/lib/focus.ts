@@ -24,6 +24,7 @@ export function pickBestCandidate<T>(
   candidates: ReadonlyArray<SpatialCandidate<T>>,
   direction: Direction,
 ): T | null {
+  // a move up or down leaves by the middle of the item, and stands in line with anything that spans it
   const ox = (origin.left + origin.right) / 2;
   const oy = (origin.top + origin.bottom) / 2;
 
@@ -56,12 +57,12 @@ export function pickBestCandidate<T>(
       case 'down':
         if (dy <= 2) continue;
         primary = Math.max(0, r.top - origin.bottom) + dy * 0.35;
-        ortho = Math.abs(dx);
+        ortho = Math.max(0, r.left - ox, ox - r.right);
         break;
       case 'up':
         if (dy >= -2) continue;
         primary = Math.max(0, origin.top - r.bottom) + -dy * 0.35;
-        ortho = Math.abs(dx);
+        ortho = Math.max(0, r.left - ox, ox - r.right);
         break;
     }
 
@@ -105,13 +106,23 @@ function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
 /** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
 const OVERSCAN = 60;
 
+/** A card's width in a rail while closed: the narrower of two neighbours, one of which may be open under the remote. */
+function closedWidth(rail: Element): number {
+  const [a, b = a] = rail.children;
+  return Math.min((a as HTMLElement).offsetWidth, (b as HTMLElement).offsetWidth);
+}
+
 export function moveSpatialFocus(
   direction: Direction,
   root: ParentNode = document.querySelector('dialog[open]') ?? document,
 ): boolean {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // along a rail only its own cards are measured, until its end
+  const rail = direction === 'left' || direction === 'right' ? active?.closest('[data-rail]') : null;
+  if (rail && rail !== root && root.contains(rail) && moveSpatialFocus(direction, rail)) return true;
+
   const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-  const candidates: SpatialCandidate<HTMLElement>[] = [];
+  let candidates: SpatialCandidate<HTMLElement>[] = [];
 
   for (let i = 0; i < all.length; i++) {
     const item = all[i];
@@ -135,13 +146,25 @@ export function moveSpatialFocus(
     return true;
   }
 
-  const origin = active.getBoundingClientRect();
-  let picked = pickBestCandidate(origin, candidates, direction);
-  if (!picked) return false;
+  const { left, top, right, bottom, width, height } = active.getBoundingClientRect();
+  // a card open in its rail leaves for the column it stood in closed
+  const from = active.closest('[data-rail]');
+  const origin = { left, top, right: from && (direction === 'up' || direction === 'down') ? left + closedWidth(from) : right, bottom, width, height };
+  const own = active.closest('[data-focus-section]')?.getBoundingClientRect();
+  let picked: HTMLElement | null;
+  // up and down never cross to a section standing beside this one
+  for (;;) {
+    picked = pickBestCandidate(origin, candidates, direction);
+    if (!picked) return false;
+    const other = direction === 'up' || direction === 'down' ? picked.closest('[data-focus-section]') : null;
+    const box = other?.getBoundingClientRect();
+    if (!own || !box || (own.left < box.right && box.left < own.right) || own.top >= box.bottom || box.top >= own.bottom) break;
+    candidates = candidates.filter((c) => !other!.contains(c.item));
+  }
   // a section hit by its box is entered on its item nearest the move
   if (picked.hasAttribute('data-focus-section')) {
     const box = picked;
-    picked = pickBestCandidate(origin, candidates.slice(0, items).filter((c) => box.contains(c.item)), direction) ?? box.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)!;
+    picked = pickBestCandidate(origin, candidates.filter((c) => c.item !== box && box.contains(c.item)), direction) ?? box.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)!;
   }
   const next = sectionEntry(picked, active);
 
@@ -150,7 +173,15 @@ export function moveSpatialFocus(
   // goes), which leaves a lifted card room to grow; one clear of it stays put
   const box = next.getBoundingClientRect();
   const block = box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
-  next.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const behavior = still ? 'instant' : 'smooth';
+  next.scrollIntoView({ block, inline: 'nearest', behavior });
+  // a rail brings the card to its start, where it stands once the one left has closed
+  const into = next.closest<HTMLElement>('[data-rail]');
+  if (into && next.parentElement === into) {
+    const pitch = closedWidth(into) + parseFloat(getComputedStyle(into).columnGap);
+    into.scrollTo({ left: [...into.children].indexOf(next) * pitch, behavior });
+  }
   return true;
 }
 

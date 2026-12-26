@@ -65,7 +65,7 @@ const detail = {
   detail: {
     overview: null, genres: ['Drama'], cast: [], has_poster: false, tmdb_id: 7, watched: false, plays: 0, in_watchlist: false,
     resume_file_id: null, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 0, directors: [], writers: [],
-    composers: [], critics: null, audience: null, media: null, verdict: null, tones: ['gripping', 'mind'], versions: [],
+    composers: [], critics: null, audience: null, scores: [], media: null, verdict: null, tones: ['gripping', 'mind'], versions: [],
   },
   episodes: [], up_next: null, after_this: null, evidence: null, similar: [films[5]], taste: null,
   trailer: { state: 'ready', youtube_key: 'abc123' },
@@ -113,6 +113,12 @@ const chunks: Record<string, true | number | Promise<void>> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
+// a card of the evening the core deals
+const card = (id: number) => ({
+  item: { ...films[id], first_file_id: id }, role: 'safe_bet', seed: '', runtime_secs: 0, episode: false, closeness: 0,
+  resume_file_id: id, resume_position_secs: 0, resume_season: null, resume_episode: null, plays: 0, last_watched_at: 0,
+});
+const eveningOf = (...cards: ReturnType<typeof card>[]) => ({ more: [], bedtime_minutes: 0, passes_left: 0, gaps: [], afternoon: false, cards });
 const json = (res: ServerResponse, body: unknown) => {
   res.setHeader('content-type', 'application/json');
   res.end(JSON.stringify(body));
@@ -200,7 +206,7 @@ before(async () => {
               const id = Number(other[1]);
               const about = { ...detail.detail, overview: id === 4 ? 'A summary read whole.' : null };
               // films 150 and 151 have long names, the first one still on one line of the display face
-              const name = new Map([[150, 'A House of Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
+              const name = new Map([[150, 'The Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
               const body = other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, taste: door ? { leader_id: 3, leader: 'Film 003', affinity: 1, rejected: '' } : null, changes: hostChanges };
               return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
@@ -395,18 +401,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       face: document.querySelector('.person-head .disc').getBoundingClientRect().width,
       lines: [...document.querySelectorAll('.person-head p')].map((p) => p.textContent.trim()),
     })`);
-    assert.deepEqual(head, { name: 108, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
+    assert.deepEqual(head, { name: 80, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
     const rails = await page.run(`[...document.querySelectorAll('.row-band')].map((r) => r.querySelector('h2').textContent + ' ' + r.querySelectorAll('.card').length)`);
     assert.deepEqual(rails, ['Directing  ·  5 5', 'Writing 2']);
-    // the library's poster, its name on the placeholder, its caption shown under the remote alone; the remote
-    // lands on the first one, as tvOS's default focus
-    const card = `document.querySelector('.row-band .card')`;
-    assert.equal(await page.run(`document.activeElement === ${card}`), true, 'the remote on the first card');
-    const rest = `document.querySelectorAll('.row-band .card')[1]`;
-    const look = `[...(({ width, height }) => [width, height])(${rest}.querySelector('.frame').getBoundingClientRect()), getComputedStyle(${rest}.querySelector('.caption')).opacity, ${rest}.querySelector('.fallback').textContent.includes('Film 011')]`;
-    assert.deepEqual(await page.run(look), [300, 450, '0', true]);
-    await sleep(400);
-    assert.equal(await page.run(`getComputedStyle(${card}.querySelector('.caption')).opacity`), '1');
+    // the remote lands on the first poster, as tvOS's default focus
+    assert.equal(await page.run(`document.activeElement === document.querySelector('.row-band .card')`), true);
+    assert.ok(await page.run(`document.querySelectorAll('.row-band .card .fallback')[1].textContent.includes('Film 011')`), 'its name on the placeholder');
     await page.close();
   });
 
@@ -414,11 +414,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const sizes: number[] = [];
     for (const id of [150, 151]) {
       const page = await open(`detail&title=${id}`);
-      await page.until(`document.querySelector('.title')?.textContent.includes('Hours')`);
-      sizes.push(await page.run<number>(`parseFloat(getComputedStyle(document.querySelector('.title')).fontSize)`));
+      await page.until(`document.querySelector('.logo .title')?.textContent.includes('Hours')`);
+      sizes.push(await page.run<number>(`parseFloat(getComputedStyle(document.querySelector('.logo .title')).fontSize)`));
       await page.close();
     }
-    assert.deepEqual(sizes, [108, 72]);
+    assert.deepEqual(sizes, [80, 60]);
   });
 
   it('reads a summary whole until back, with no button of its own', async () => {
@@ -639,6 +639,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(frames), 0, 'nothing is decoded before the list opens');
     await page.press('ArrowDown');
     await page.press('ArrowRight');
+    // the clip is shorter than the walk through its cards, and its end closes the list
+    await page.until(`document.querySelector('video').currentTime > 0`);
+    await page.run(`document.querySelector('video').pause()`);
     await page.until(`[0, 1, 2, 3].every((i) => document.querySelector('[data-chapter="' + i + '"] img')?.complete)`);
     const colors = await page.run<number[][]>(`(() => {
       const c = document.createElement('canvas').getContext('2d');
@@ -682,18 +685,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('keeps a focused source row on its panel glass with a white ring, as tvOS does', async () => {
+  it('keeps a focused source row on its own surface with a white ring', async () => {
     const page = await open('settings');
     await page.until(`!!document.querySelector('.source')`);
-    await page.run(`document.querySelector('.source').focus()`);
+    await page.run(`window.rest = getComputedStyle(document.querySelector('.source')).backgroundColor; document.querySelector('.source').focus()`);
     await sleep(200);
     const got = await page.run(`(() => {
       const s = getComputedStyle(document.querySelector('.source'));
-      const t = getComputedStyle(document.body);
-      const flat = (v) => v.replace(/ /g, '');
-      return [flat(s.backgroundColor) === flat(t.getPropertyValue('--glass-panel').trim()), s.borderTopColor, s.boxShadow, s.transform];
+      return [s.backgroundColor === window.rest, s.borderTopColor, s.boxShadow, s.transform];
     })()`);
-    assert.deepEqual(got, [true, 'rgb(244, 241, 250)', 'rgb(244, 241, 250) 0px 0px 0px 2px inset', 'matrix(1.04, 0, 0, 1.04, 0, 0)']);
+    assert.deepEqual(got, [true, 'rgb(255, 255, 255)', 'rgb(255, 255, 255) 0px 0px 0px 3px inset', 'matrix(1.04, 0, 0, 1.04, 0, 0)']);
     await page.close();
   });
 
@@ -735,7 +736,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.until(`document.querySelectorAll('.sidebar > .cat').length > 1`);
       await page.run(`document.querySelectorAll('.sidebar > .cat')[1].focus()`);
       await page.until(`/channel/.test(document.querySelector('.pane-content .setting-card')?.innerText ?? '')`);
-      await page.run(tab('Home'));
+      await page.run(tab('Tonight'));
       await page.until(`!document.querySelector('.sidebar')`);
     }
     assert.equal(await page.run(`window.made`), 1);
@@ -758,7 +759,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('types from the inline keyboard and groups the hits by why they are hits', async () => {
-    const page = await open('search');
+    const page = await open('search&remote');
     await page.until(`!!document.querySelector('.key')`);
     await page.run(`document.querySelector('.tab[aria-current]').focus()`);
     await page.press('ArrowDown');
@@ -780,22 +781,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('draws the trailer, the tone and the saga a title has', async () => {
     const page = await open('detail');
-    await page.until(`document.querySelectorAll('.tabs .tab').length === 3`);
-    const tabs = `[...document.querySelectorAll('.tabs .tab')]`;
-    assert.deepEqual(await page.run(`${tabs}.map((t) => t.textContent.trim())`), ['In the Same Collection', 'Related', 'Details']);
-    const names = `[...document.querySelectorAll('.section .card .title')].map((c) => c.textContent)`;
-    assert.deepEqual(await page.run(names), ['Film 002', 'Film 003']);
-    await page.run(`${tabs}[1].click()`);
-    assert.deepEqual(await page.run(names), ['Film 005', 'Film 004'], 'related leaves out the saga, each title once');
-    await page.run(`${tabs}[2].click()`);
+    const rails = `Object.fromEntries([...document.querySelectorAll('.below .row-band')].map((r) => [r.querySelector('h2').textContent, [...r.querySelectorAll('.card')].map((c) => c.getAttribute('aria-label'))]))`;
+    await page.until(`document.querySelectorAll('.below .row-band').length === 2`);
+    assert.deepEqual(await page.run(rails), {
+      'In the Same Collection': ['Film 002', 'Film 003'],
+      Related: ['Film 005', 'Film 004'],
+    }, 'related leaves out the saga, each title once');
     const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Tone')?.querySelector('dd').textContent`;
     assert.equal(await page.run(tone), 'Gripping, Mind-bending');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
-    // a tab has no glass under it: its focus fill is white at 82 %, the page showing through
-    await page.press('ArrowUp'); // the remote's modality, so a script focus is :focus-visible
-    await page.run(`document.querySelector('.tabs .tab').focus()`);
-    await page.until(`getComputedStyle(document.activeElement).backgroundColor === 'rgba(244, 241, 250, 0.82)'`);
-    assert.equal(await page.run(`getComputedStyle(document.activeElement).backgroundColor`), 'rgba(244, 241, 250, 0.82)');
     await page.close();
   });
 
@@ -889,7 +883,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('goes back from an empty search field', async () => {
-    const page = await open('search');
+    const page = await open('search&remote');
     await page.until(`!!document.querySelector('.key')`);
     await page.run(`document.querySelector('.key').focus()`);
     await page.press('Backspace');
@@ -925,20 +919,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens a title over another, and comes back to the tab and card left', async () => {
+  it('opens a title over another, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
     await page.run(`document.querySelector('.row-band .card').click()`);
     const visible = `document.querySelector('main > div:not([hidden]) .detail-screen')`;
-    await page.until(`document.querySelectorAll('main > div:not([hidden]) .tabs .tab').length === 3`);
-    await page.run(`${visible}.querySelectorAll('.tabs .tab')[1].click()`);
-    await page.run(`[...${visible}.querySelectorAll('.section .card')].find((c) => c.textContent.includes('Film 005')).focus()`);
+    const film5 = `[...${visible}.querySelectorAll('.below .card')].find((c) => c.getAttribute('aria-label') === 'Film 005')`;
+    await page.until(`!!${film5}`);
+    await page.run(`${film5}.focus()`);
     await page.run(`document.activeElement.click()`);
     await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`);
     assert.ok(await page.run(`${visible}.textContent.includes('Film 005')`), 'the title opened, not the one under it');
     await page.press('Escape');
-    await page.until(`document.activeElement?.textContent.includes('Film 005')`);
-    assert.equal(await page.run(`${visible}.querySelector('.tab[aria-selected="true"]').textContent.trim()`), 'Related');
+    await page.until(`document.activeElement === ${film5}`);
     await page.close();
   });
 
@@ -1025,15 +1018,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(500);
     const after = Object.entries(served).filter(([k]) => k.startsWith('/api/detail/')).reduce((n, [, v]) => n + v, 0);
     assert.equal(after - before, 2, 'a sweep of five reads its first step and the card it ends on');
-    assert.equal(await page.run(`document.querySelector('.hero-title').textContent`), 'Film 015');
-    assert.equal(await page.run(`document.querySelector('.hero-meta').textContent`), 'Drama  ·  Gripping, mind-bending  ·  2000', 'the tones are said in the line');
+    assert.equal(await page.run(`document.querySelector('.hero h1').textContent.trim()`), 'Film 015');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.hero .facts > span')].map((e) => e.textContent)`), ['2000', 'Drama']);
     await page.press('ArrowDown');
-    await sleep(100);
-    const lane = await page.run<{ hero: number; heroBottom: number; row: number }>(
-      `(() => { const h = document.querySelector('.hero').getBoundingClientRect(); const r = document.activeElement.closest('[data-lane]').getBoundingClientRect(); return { hero: h.top, heroBottom: h.bottom, row: r.top }; })()`,
+    await sleep(900);
+    const [hero, row] = await page.run<number[]>(
+      `[document.querySelector('.hero').getBoundingClientRect().bottom, document.activeElement.closest('[data-lane]').getBoundingClientRect().top]`,
     );
-    assert.ok(Math.abs(lane.hero - 24) < 2, `the room opens at the top of the screen (${lane.hero})`);
-    assert.ok(lane.heroBottom <= lane.row, 'above the reason under the remote');
+    assert.ok(hero <= row, `above the reason under the remote (${hero}, ${row})`);
+    assert.ok(await page.run(`document.activeElement.getBoundingClientRect().bottom <= 1020`), 'its cards clear of the overscan inset');
     await page.close();
   });
 
@@ -1071,17 +1064,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
     await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
     const at = `(() => { const r = document.activeElement.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, y: scrollY }; })()`;
+    const settled = `(async () => { for (let y = -1; y !== scrollY; ) { y = scrollY; await new Promise((r) => setTimeout(r, 60)); } })()`;
     for (let i = 0; i < 4; i++) {
       const before = await page.run<{ y: number }>(`scrollY`);
       await page.press('ArrowDown');
-      await sleep(50);
+      await page.run(settled);
       const card = await page.run<{ top: number; bottom: number; y: number }>(at);
       assert.ok(card.top >= 60 && card.bottom <= 1020, `down ${i + 1}: clear of the overscan inset (${card.top}-${card.bottom})`);
       if (card.y !== before) assert.ok(Math.abs((card.top + card.bottom) / 2 - 540) <= 1, `down ${i + 1}: a scroll centres the card (${card.top}-${card.bottom})`);
     }
     const y = await page.run<number>(`scrollY`);
     await page.press('ArrowUp');
-    await sleep(50);
+    await page.run(settled);
     assert.equal(await page.run(`scrollY`), y, 'a card already clear of the inset does not scroll');
     await page.close();
   });
@@ -1105,21 +1099,25 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('starts the first lane at its head from the bar, the bar scrolled off, and keeps the column between lanes', async () => {
+  it('goes from the bar to Play, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
     await page.run(`document.querySelector('.bar [aria-current="page"]').focus()`);
     await page.press('ArrowDown');
-    await sleep(100);
+    assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:play');
+    await page.press('ArrowDown');
     const column = (n: number) => `[...document.querySelectorAll('[data-lane="${n}"] [data-focus-key]')].indexOf(document.activeElement)`;
     assert.equal(await page.run(column(0)), 0, 'on the head of the first lane');
-    assert.ok(await page.run(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`), 'the bar scrolled off');
-    assert.ok(Math.abs((await page.run<number>(`document.querySelector('.hero').getBoundingClientRect().top`)) - 24) < 2, 'the room 24 under the top');
+    // the bar scrolled off, and the proposal gone from under the hero
+    await page.until(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`);
+    await page.until(`getComputedStyle(document.querySelector('.tonight')).opacity === '0'`);
     for (let i = 0; i < 3; i++) await page.press('ArrowRight');
+    // the card under the remote opens at the head of its rail
+    await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 88`);
     await page.press('ArrowDown');
-    assert.equal(await page.run(column(1)), 3, 'down keeps the column');
+    assert.equal(await page.run(column(1)), 0, 'down lands under it');
     await page.press('ArrowUp');
-    assert.equal(await page.run(column(0)), 3, 'and so does up, the first lane entered from below');
+    assert.equal(await page.run(column(0)), 3, 'and up on the card left');
     await page.close();
   });
 
@@ -1217,19 +1215,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('lights the focused card from above with a rim, and only that card', async () => {
+  it('rings the focused card, and only that card', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
     await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-1"]')`);
     await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
     await page.press('ArrowRight');
-    const light = (key: string) =>
-      `(() => { const s = getComputedStyle(document.querySelector('[data-focus-key="${key}"] .frame'), '::after');
-        return s.content !== 'none' && s.boxShadow.includes('inset') && s.backgroundImage.includes('gradient'); })()`;
+    const ring = (key: string) => page.run(`getComputedStyle(document.querySelector('[data-focus-key="${key}"] .frame')).outlineStyle`);
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'library:movie-1');
-    assert.ok(await page.run(light('library:movie-1')), 'the focused card is lit');
-    assert.equal(await page.run(light('library:movie-0')), false, 'the one left is not');
+    assert.equal(await ring('library:movie-1'), 'solid');
+    assert.equal(await ring('library:movie-0'), 'none');
     await page.close();
   });
 
@@ -1273,12 +1269,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     moody = true;
     const page = await open('app');
     await page.until(`!!document.querySelector('.mood')`);
-    const heads = await page.run<string[]>(`[...document.querySelectorAll('.bands h2')].map((h) => h.textContent.trim())`);
+    const heads = await page.run<string[]>(`[...document.querySelectorAll('.lanes h2')].map((h) => h.textContent.trim())`);
     assert.deepEqual(heads.slice(0, 3), ['New Arrivals', 'Something Else in Mind?', 'New Arrivals']);
     const tiles = await page.run(`[...document.querySelectorAll('.mood')].map((t) => [t.innerText.replace(/\\s+/g, ' ').trim(), t.offsetWidth, t.offsetHeight, t.querySelectorAll('img').length])`);
     assert.deepEqual(tiles, [
-      ['Light Laughs without the effort', 340, 290, 3],
-      ['Chills Lights off', 340, 290, 1],
+      ['Light Laughs without the effort', 352, 294, 3],
+      ['Chills Lights off', 352, 294, 1],
     ]);
     await page.run(`document.querySelector('.mood').click()`);
     await page.until(`!!document.querySelector('main > div:not([hidden]) .row-screen')`);
@@ -1308,7 +1304,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('keeps the remote on the bar when a tab screen reads nothing, with no Back', async () => {
-    const page = await open('app');
+    const page = await open('app&remote');
     await page.until(`!!document.querySelector('.bar .tab')`);
     const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === 'Search' || t.textContent.includes('Search'))`;
     await page.run(`${tab}.focus(); ${tab}.click()`);
@@ -1346,7 +1342,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await full.close();
   });
 
-  it('keeps under the last grid row the band its cards own and the grid run-out', async () => {
+  it('keeps under the last grid row its gap and the grid run-out', async () => {
     const under = (screen: string) =>
       `(() => { const f = [...document.querySelectorAll('${screen} .frame')].at(-1); return Math.round(document.querySelector('${screen}').getBoundingClientRect().bottom - f.getBoundingClientRect().bottom); })()`;
     const library = await open('library');
@@ -1359,10 +1355,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     rowFilms = films.slice(0, 10);
     const row = await open('row');
     await row.until(`document.querySelectorAll('.row-screen .frame').length === 10`);
-    assert.equal(await row.run(under('.row-screen')), 108 + 82, 'a reason card and its caption band, then the run-out');
+    assert.equal(await row.run(under('.row-screen')), 40 + 82, 'a row of a list as well');
     // the second column: the remote lands on the first card, which lifts
     const pitch = `(() => { const f = document.querySelectorAll('.row-screen .frame'); return Math.round(f[9].getBoundingClientRect().top - f[1].getBoundingClientRect().top); })()`;
-    assert.equal(await row.run(pitch), 294 + 108 + 15 + 16, 'rows a band, the lift inset and s16 apart');
+    assert.equal(await row.run(pitch), 296 + 40, 'and the rows as far apart');
     await row.close();
   });
 
@@ -1387,12 +1383,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       ['Evenings the trio was taken up', '1 / 2', '1 / 2', '1 / 2'],
       ['Median time to choose', '-', '1:15', '1:15'],
       ['Passes per evening', '0.5', '0.5', '0.5'],
-      ['BY SURFACE, FINISHED / LAUNCHED', '', '', ''],
+      ['By surface, finished / launched', '', '', ''],
       ['Home row, saga', '0 / 0', '0 / 0', '2 / 3'],
     ]);
     // tvOS's table: under the head's rule, a 56 point head line then 67 point lines, 260 point cells to the gutter
     const box = await page.run<number[]>(`(() => { const l = document.querySelectorAll('.stats-screen .line'); const c = l[1].lastElementChild.getBoundingClientRect(); return [l[0].getBoundingClientRect().top, l[1].getBoundingClientRect().top, l[1].getBoundingClientRect().height, c.right, c.width].map(Math.round); })()`);
-    assert.deepEqual(box, [250, 306, 67, 1824, 260]);
+    assert.deepEqual(box, [197, 253, 67, 1816, 260]);
     assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Launches', 'the remote on the first line');
     await page.press('ArrowDown');
     assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Finished within three days');
@@ -1407,13 +1403,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('draws the screens from the theme tokens, and cuts a long row title with an ellipsis', async () => {
     const page = await open('taste');
     await page.until(`document.querySelectorAll('.facet').length === 2`);
-    const taste = await page.run<string[]>(`[getComputedStyle(document.querySelector('.facet .bar')).backgroundColor, getComputedStyle(document.body).getPropertyValue('--glass-control').trim()]`);
-    assert.equal(taste[0].replace(/ /g, ''), taste[1].replace(/ /g, ''), 'the bar track is the control glass');
+    const taste = await page.run<string[]>(`[getComputedStyle(document.querySelector('.facet .bar')).backgroundColor, (() => { const e = document.body.appendChild(document.createElement('i')); e.style.backgroundColor = 'var(--glass-control)'; return getComputedStyle(e).backgroundColor; })()]`);
+    assert.equal(taste[0], taste[1], 'the bar track is the control glass');
     await page.close();
     const player = await open('player');
     await player.until(`!!document.querySelector('.failure')`);
     const failure = await player.run(`(() => { const s = getComputedStyle(document.querySelector('.failure')); return s.borderRadius + ' ' + s.paddingTop; })()`);
-    assert.equal(failure, '16px 40px', 'the panel radius and the rhythm');
+    assert.equal(failure, '30px 40px', 'the panel radius and the rhythm');
     await player.close();
     const person = await open('person');
     await person.until(`!!document.querySelector('.row-band h2')`);
@@ -1475,7 +1471,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.bar .tab')`);
     await page.run(`document.querySelector('.bar [aria-label="Settings"]').click(); document.querySelector('.bar .tab:not(.round)').click()`);
     await sleep(900);
-    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Home');
+    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Tonight');
     assert.equal(await page.run(`document.querySelector('.cat')`), null);
     await page.close();
   });
@@ -1486,12 +1482,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.row-band .card')`);
     await page.run(`document.querySelector('.row-band .card').click()`);
     const shown = `document.querySelector('main > div:not([hidden]) .detail-screen')`;
-    const size = () => page.run<number>(`parseFloat(getComputedStyle(${shown}.querySelector('.title')).fontSize)`);
-    await page.until(`${shown}?.querySelector('.title').textContent.includes('Winding') && ${shown}.querySelectorAll('.tabs .tab').length === 3`);
-    assert.equal(await size(), 72);
+    const film5 = `[...${shown}.querySelectorAll('.below .card')].find((c) => c.getAttribute('aria-label') === 'Film 005')`;
+    const size = () => page.run<number>(`parseFloat(getComputedStyle(${shown}.querySelector('.logo .title')).fontSize)`);
+    await page.until(`${shown}?.querySelector('.logo .title')?.textContent.includes('Winding') && !!${film5}`);
+    assert.equal(await size(), 60);
     // another title over it, played and left: the first one is read again while hidden
-    await page.run(`${shown}.querySelectorAll('.tabs .tab')[1].click()`);
-    await page.run(`[...${shown}.querySelectorAll('.section .card')].find((c) => c.textContent.includes('Film 005')).click()`);
+    await page.run(`${film5}.click()`);
     const play = `${shown}.querySelector('.actions button')`;
     await page.until(`${shown}?.textContent.includes('Film 005') && !!${play}`);
     const reads = served['/api/detail/151'];
@@ -1505,47 +1501,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     for (let i = 0; i < 60 && served['/api/detail/151'] === reads; i++) await sleep(50);
     assert.equal(served['/api/detail/151'], reads + 1, 'read again under the other');
     await page.press('Escape');
-    await page.until(`${shown}?.querySelector('.title').textContent.includes('Winding')`);
+    await page.until(`${shown}?.querySelector('.logo .title')?.textContent.includes('Winding')`);
     await sleep(100);
-    assert.equal(await size(), 72, 'fitted again once shown');
+    assert.equal(await size(), 60, 'fitted again once shown');
     await page.close();
   });
 
-  it('deals the shuffle from the evening films it can play, and plays one of them', async () => {
-    moody = true;
-    const card = (id: number, file: number | null) => ({
-      item: { ...films[id], first_file_id: file }, role: 'safe_bet', seed: '', runtime_secs: 0, episode: false, closeness: 0,
-      resume_file_id: null, resume_position_secs: 0, resume_season: null, resume_episode: null, plays: 0, last_watched_at: 0,
-    });
-    const evening = { more: [], bedtime_minutes: 0, passes_left: 0, gaps: [], afternoon: false };
-    tonight = { ...evening, cards: [card(30, null), card(31, null)] };
-    let page = await open('app');
-    await page.until(`!!document.querySelector('.mood')`);
-    assert.equal(await page.run(`document.querySelectorAll('.mood.shuffle').length`), 0, 'no tile that would play nothing');
-    await page.close();
-    tonight = { ...evening, cards: [card(30, null), card(31, 31)] };
-    page = await open('app');
-    await page.until(`!!document.querySelector('.mood.shuffle')`);
-    assert.equal(await page.run(`document.querySelectorAll('.mood.shuffle img').length`), 1, 'its posters are the films it plays');
-    await page.run(`document.querySelector('.mood.shuffle').click()`);
-    await page.until(`!!document.querySelector('.scrubber')`);
+  it('proposes the evening its films one at a time, and plays the one shown', async () => {
+    tonight = eveningOf(card(30), card(31));
+    const page = await open('app');
+    const name = `document.querySelector('.tonight h1')?.textContent.trim()`;
+    await page.until(`${name} === 'Film 030'`);
+    await page.run(`document.querySelector('[data-focus-key="home:other"]').click()`);
+    await page.until(`${name} === 'Film 031'`);
+    await page.run(`document.querySelector('[data-focus-key="home:play"]').click()`);
+    await page.until(`!!document.querySelector('main[hidden]')`);
     const sent = (path: string) => posted.filter((p) => p.path === path).at(-1)?.body;
-    assert.deepEqual(sent('/api/stats/launch'), { title_id: 31, surface: { surface: 'surprise' } });
+    assert.deepEqual(sent('/api/stats/launch'), { title_id: 31, surface: { surface: 'tonight_safe' } });
     assert.deepEqual(sent('/api/play'), { item_id: 31, file_id: 31 });
     await page.close();
   });
 
-  it('anchors the hero to its reason, with no band when it has nothing to say', async () => {
+  it('stands the proposal and the questions on one line, clear of the overscan inset', async () => {
     const page = await open('app');
-    await page.until(`!!document.querySelector('.hero-overview')`);
-    await sleep(300);
-    const hero = await page.run(`(() => {
-      const h = document.querySelector('.hero');
-      const box = h.getBoundingClientRect();
-      const overview = h.querySelector('.hero-overview').getBoundingClientRect();
-      return [!!h.querySelector('.hero-band'), box.height, box.bottom - overview.bottom, getComputedStyle(h.querySelector('.hero-meta')).whiteSpace];
+    await page.until(`!!document.querySelector('.tonight .actions')`);
+    const [actions, aside, left, right] = await page.run<number[]>(`(() => {
+      const at = (s) => document.querySelector(s).getBoundingClientRect();
+      return [at('.tonight .actions').bottom, at('.tonight aside').bottom, at('.tonight h1').left, at('.tonight aside').right];
     })()`);
-    assert.deepEqual(hero, [false, 364, 0, 'pre']);
+    assert.equal(actions, aside);
+    assert.deepEqual([left, 1920 - right], [88, 88]);
     await page.close();
   });
 
@@ -1559,9 +1544,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('reads the home again under a taste the viewer mutes', async () => {
     door = true;
+    tonight = eveningOf(card(30));
     const page = await open('app');
-    await page.until(`!!document.querySelector('.taste-door')`);
-    await page.run(`document.querySelector('.taste-door').click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="home:taste"]')`);
+    await page.run(`document.querySelector('[data-focus-key="home:taste"]').click()`);
     await page.until(`document.querySelectorAll('.facet').length === 2`);
     const before = served['/api/home'];
     const waits = reads.changes;
@@ -1597,61 +1583,43 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       };
     })()`);
     assert.deepEqual(got, {
-      head: 'uppercase',
-      rule: 210,
-      first: [48, 274, 1080],
+      head: 'none',
+      rule: 157,
+      first: [88, 221, 1032],
       facets: [
-        ['led by Film 003', '+12 this month', 1080, ['Mystery, Drama  ·  the 2010s  ·  mind-bending', 'by Ann Example  ·  about harbours'], 'Less of This'],
-        ['led by Film 004', 'muted for now', 270, [], 'Unmute'],
+        ['led by Film 003', '+12 this month', 1032, ['Mystery, Drama  ·  the 2010s  ·  mind-bending', 'by Ann Example  ·  about harbours'], 'Less of This'],
+        ['led by Film 004', 'muted for now', 258, [], 'Unmute'],
       ],
-      spaced: 'pre',
+      spaced: 'pre-wrap',
       avoid: 'You tend to pass on Horror',
-      ledger: [1232, 274, 640],
-      entry: ['1 MINUTE AGO', 'Film 003, finished'],
-      note: 1040,
+      ledger: [1224, 221, 608],
+      entry: ['1 minute ago', 'Film 003, finished'],
+      note: 1020,
       focused: 'Less of This',
     });
     await page.close();
   });
 
-  it('draws the glass and the lit fills as light as tvOS does over the canvas, every ink on them readable', async () => {
-    const page = await open('taste');
-    await page.until(`document.querySelectorAll('.facet .btn').length === 2 && document.activeElement.tagName === 'BUTTON'`);
-    await sleep(300);
-    const colours = await page.run<Record<string, string>>(`(() => {
+  it('keeps white words readable on glass over a white picture, and every ink over the canvas', async () => {
+    const page = await open('bar');
+    await page.until(`!!document.querySelector('.glass-panel')`);
+    const [tint, filter, ...inks] = await page.run<string[]>(`(() => {
+      const s = getComputedStyle(document.querySelector('.glass-panel'));
       const root = getComputedStyle(document.documentElement);
-      const vars = Object.fromEntries(['bg-0', 'glass-panel', 'glass-raised', 'lit-accent', 'text', 'text-secondary', 'text-muted', 'on-white', 'on-accent'].map((v) => [v, root.getPropertyValue('--' + v).trim()]));
-      const [lit, rest] = document.querySelectorAll('.facet .btn');
-      return { ...vars, rest: getComputedStyle(rest).backgroundColor, lit: getComputedStyle(lit).backgroundColor };
+      return [s.backgroundColor, s.backdropFilter, ...['text', 'text-secondary', 'text-muted'].map((v) => root.getPropertyValue('--' + v).trim())];
     })()`);
-    const rgba = (c: string) => {
-      const hex = /^#(..)(..)(..)$/.exec(c);
-      if (hex) return [...hex.slice(1).map((h) => parseInt(h, 16)), 1];
-      return [...(/rgba?\(([^)]+)\)/.exec(c)?.[1].split(',').map(Number) ?? []), 1].slice(0, 4);
-    };
-    const canvas = rgba(colours['bg-0']);
-    const over = (c: string) => {
-      const [r, g, b, a] = rgba(c);
-      return [r, g, b].map((v, i) => Math.round(v * a + canvas[i] * (1 - a)));
-    };
-    // the simulator's pixels over the canvas: a pill at rest, a settings panel, the bar, a focused and a selected pill
-    const tvos = { rest: '#303034', 'glass-panel': '#2b2b2f', 'glass-raised': '#403f45', lit: '#d9d6de', 'lit-accent': '#a38de3' };
-    for (const [k, want] of Object.entries(tvos)) {
-      const got = over(colours[k]);
-      assert.ok(got.every((v, i) => Math.abs(v - rgba(want)[i]) <= 3), `${k}: ${got} vs ${want}`);
-    }
+    const [r, g, b, a] = /\(([^)]+)\)/.exec(tint)![1].split(/[ ,/]+/).map(Number);
+    const behind = 255 * Number(/brightness\(([\d.]+)\)/.exec(filter)![1]);
+    // the brightest of the sheen, at its top edge
+    const glass = [r, g, b].map((v) => v * a + behind * (1 - a)).map((v) => v + (255 - v) * 0.13);
     const lum = (c: number[]) => {
-      const [r, g, b] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const [x, y, z] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
     };
-    const contrast = (ink: string, on: string) => {
-      const [x, y] = [lum(over(colours[ink])), lum(over(colours[on]))];
-      return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-    };
-    for (const [ink, on] of [
-      ['text', 'rest'], ['text-secondary', 'rest'], ['text', 'glass-raised'], ['text-secondary', 'glass-raised'],
-      ['text-muted', 'glass-panel'], ['on-white', 'lit'], ['on-accent', 'lit-accent'],
-    ]) assert.ok(contrast(ink, on) >= 4.5, `${ink} on ${on}: ${contrast(ink, on).toFixed(2)}`);
+    const contrast = (ink: string, on: number[]) => (lum(ink.slice(1).match(/../g)!.map((h) => parseInt(h, 16))) + 0.05) / (lum(on) + 0.05);
+    assert.ok(contrast(inks[0], glass) >= 4.5, `text on glass: ${contrast(inks[0], glass).toFixed(2)}`);
+    assert.ok(contrast(inks[1], glass) >= 3, `secondary on glass: ${contrast(inks[1], glass).toFixed(2)}`);
+    for (const ink of inks) assert.ok(contrast(ink, [r, g, b]) >= 4.5, `${ink} on the canvas`);
     await page.close();
   });
 });

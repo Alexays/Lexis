@@ -195,16 +195,9 @@ export interface TonightTrio {
 }
 
 export interface EveningState {
-  together: boolean;
   window_minutes: number | null;
   passes_left: number;
   mood: string | null;
-  guest_id: number | null;
-}
-
-export interface Duel {
-  left: TonightCard;
-  right: TonightCard;
 }
 
 export interface HomeResponse {
@@ -225,16 +218,6 @@ export interface TonightResponse {
   trio: TonightTrio | null;
   evening: EveningState | null;
   passes_budget: number;
-}
-
-export interface Guest {
-  id: number;
-  name: string;
-}
-
-export interface DuoResponse {
-  guests: Guest[];
-  deck: TitleItem[];
 }
 
 export interface LibraryLetter {
@@ -308,6 +291,7 @@ export interface TitleDetail {
   composers: CastCredit[];
   critics: TitleScore | null;
   audience: TitleScore | null;
+  scores: (TitleScore & { kind: 'critic' | 'audience' })[];
   media: TitleMedia | null;
   verdict: ApiVerdict | null;
   tones: string[];
@@ -559,8 +543,6 @@ export type LaunchSurface =
   | { surface: 'search' }
   | { surface: 'person' }
   | { surface: 'library' }
-  | { surface: 'duo' }
-  | { surface: 'this_or_that' }
   | { surface: 'surprise' }
   | { surface: 'ask' }
   | { surface: 'review' }

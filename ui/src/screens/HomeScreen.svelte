@@ -6,19 +6,25 @@
 </script>
 
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { api, onIndexed } from '../lib/api.ts';
-  import { fitDisplay, formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
+  import { formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
     DetailResponse,
+    EveningState,
     HomeReason,
     Lang,
     LaunchSurface,
     SagaPlace,
     TitleItem,
+    TonightCard,
   } from '../lib/types.ts';
+  import type { Light } from '../lib/light.ts';
+  import Backdrop from '../components/Backdrop.svelte';
+  import Hero from '../components/Hero.svelte';
+  import Menu from '../components/Menu.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
@@ -31,7 +37,7 @@
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
     onOpenTaste: () => void;
-    onPlay: (titleId: number, fileId: number) => void;
+    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
   }
 
   let {
@@ -53,10 +59,10 @@
   let heroItem = $state<TitleItem | null>(null);
   let backdropId = $state<number | null>(null);
   let heroDetail = $state<DetailResponse | null>(null);
-  let backdropFailed = $state(false);
-  // The reason the hero's room is open over: it follows the remote down the screen.
-  let lane = $state(0);
-  let room = $state<HTMLElement>();
+  let light = $state<Light | null>(null);
+  // The lane the remote is in, -1 on the evening's proposal and under a pointer, which scrolls by itself.
+  let lane = $state(-1);
+  let root = $state<HTMLElement>();
 
   let opened = false;
   async function loadHome() {
@@ -82,14 +88,11 @@
         }
       }
       home = data;
+      if (data.evening) evening = data.evening;
       kept = data.rows.length || data.queue.length ? data : null;
       if (!opened) {
         opened = true;
         void api.recordHomeOpen().catch(() => {});
-      }
-      if (!heroItem) {
-        const first = firstItem(data);
-        if (first) land(first);
       }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -97,9 +100,6 @@
       loading = false;
     }
   }
-
-  const firstItem = (data: HomeResponse) =>
-    data.queue[0]?.item ?? data.tonight?.cards[0]?.item ?? data.rows.find((r) => r.items.length > 0)?.items[0] ?? null;
 
   // A step lands its title at once; a sweep (steps closer than REST) lands once, on the card it ends
   // on, and only then are the backdrop decoded and the detail read.
@@ -110,7 +110,6 @@
   function land(item: TitleItem) {
     heroItem = item;
     backdropId = item.id;
-    backdropFailed = false;
     void api
       .detail(item.id)
       .then((d) => {
@@ -120,41 +119,18 @@
   }
 
   function selectHero(item: TitleItem) {
-    const at = document.activeElement?.closest<HTMLElement>('[data-lane]');
-    const next = at ? Number(at.dataset.lane) : lane;
-    if (next === lane && heroItem?.id === item.id) return;
+    if (heroItem?.id === item.id) return;
     clearTimeout(settling);
     const sweeping = performance.now() - moved < REST;
     moved = performance.now();
-    if (next !== lane) {
-      // the title before the room: the room opening shows it, the backdrop waits for the rest
-      heroItem = item;
-      lane = next;
-    } else if (!sweeping) {
-      return land(item);
-    }
+    if (!sweeping) return land(item);
     settling = window.setTimeout(() => land(item), REST);
   }
 
-  // Back at the bar, the screen is its first one again, with the first title. Into another lane, or into
-  // the lanes from the bar or a return, the open room scrolls 24 under the top of the screen, the bar off it.
-  let browsing = $state(false);
-  async function onFocusIn(e: FocusEvent) {
-    if (!(e.target instanceof Element) || !home) return;
-    browsing = !e.target.closest('.bar');
-    if (!browsing) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      if (lane === 0) return;
-      clearTimeout(settling);
-      const first = firstItem(home);
-      if (first) land(first);
-      lane = 0;
-      return;
-    }
-    const at = e.target.closest('[data-lane]');
-    if (!at || (e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-lane]') === at)) return;
-    await tick();
-    if (room) window.scrollTo({ top: room.getBoundingClientRect().top + window.scrollY - 24, behavior: 'instant' });
+  function onFocusIn(e: FocusEvent) {
+    if (!(e.target instanceof Element) || !root?.offsetParent || !e.target.matches(':focus-visible')) return;
+    const at = e.target.closest<HTMLElement>('[data-lane]');
+    lane = at ? Number(at.dataset.lane) : -1;
   }
 
   $effect(() => () => clearTimeout(settling));
@@ -176,10 +152,101 @@
 
   $effect(() => {
     if (!home || changes > home.changes) untrack(() => void loadHome());
-    else if (!heroItem) untrack(() => {
-      const first = home && firstItem(home);
-      if (first) land(first);
-    });
+  });
+
+  // What the evening proposes, one title at a time: what answers the questions asked outside the
+  // core's hours, else the core's own picks, then the head of each reason it dealt.
+  interface Pick {
+    item: TitleItem;
+    card?: TonightCard;
+    why?: string;
+    surface: LaunchSurface;
+  }
+  const ROLE_SURFACE = { safe_bet: 'tonight_safe', gamble: 'tonight_gamble', familiar: 'tonight_familiar' } as const;
+  let asked = $state<TitleItem[] | null>(null);
+  let evening = $state<Omit<EveningState, 'passes_left'>>({ window_minutes: null, mood: null });
+  let picks = $derived.by((): Pick[] => {
+    if (!home) return [];
+    if (asked) return asked.map((item) => ({ item, surface: { surface: 'ask' } }));
+    const trio = home.tonight;
+    const dealt: Pick[] = [
+      ...(trio?.cards ?? []).map((card): Pick => ({ item: card.item, card, surface: { surface: ROLE_SURFACE[card.role] } })),
+      ...(trio?.more ?? []).map((item): Pick => ({ item, surface: { surface: 'tonight_more' } })),
+    ];
+    const seen = new Set([...home.queue.map((q) => q.item.id), ...dealt.map((p) => p.item.id)]);
+    for (const row of home.rows) {
+      const item = row.reason.type === 'watchlist' ? undefined : row.items.find((i) => !seen.has(i.id));
+      if (!item) continue;
+      seen.add(item.id);
+      dealt.push({ item, why: formatHomeReason(row.reason, lang).title, surface: { surface: 'home_row', reason: row.reason } });
+    }
+    return dealt;
+  });
+  let turn = $state(0);
+  let pick = $derived(picks.length > 0 ? picks[turn % picks.length] : null);
+  $effect(() => {
+    const item = lane < 0 ? pick?.item : null;
+    if (item) untrack(() => selectHero(item));
+  });
+
+  // The next proposal at once; the core learns the refusal and deals another title in its place, met on a later turn.
+  function passOn() {
+    const refused = pick?.card?.item.id;
+    turn++;
+    if (refused === undefined || !home?.tonight?.passes_left) return;
+    void api
+      .deferTonight(refused)
+      .then(({ trio }) => {
+        if (home && trio?.cards.length) home = { ...home, tonight: trio };
+      })
+      .catch(() => {});
+  }
+
+  async function answer(change: Partial<typeof evening>) {
+    evening = { ...evening, ...change };
+    turn = 0;
+    const { window_minutes, mood } = evening;
+    try {
+      const res = home?.tonight ? await api.setEvening({ window_minutes, mood }) : null;
+      if (home && res?.trio?.cards.length) {
+        home = { ...home, tonight: res.trio };
+        asked = null;
+      } else if (window_minutes || mood) {
+        const filters = { max_minutes: window_minutes, kind: null, unseen: false, rewatch: false, decade: null, people: [], mood, tonight: false, text: '' };
+        asked = (await api.askWith(filters)).items;
+      } else {
+        asked = null;
+      }
+    } catch {
+      asked = [];
+    }
+  }
+
+  const TIMES = [90, 120, 150, 180];
+  let answers = $derived.by(() => {
+    if (!home) return [];
+    const mood = (key: string) => translate(lang, `mood.${key}`);
+    const time = (m: number | null) => (m ? formatDuration(m * 60, lang) : translate(lang, 'evening.free'));
+    return [
+      {
+        label: 'evening.mood',
+        value: evening.mood ? mood(evening.mood) : translate(lang, 'evening.any'),
+        items: [null, ...home.moods.map((m) => m.key)].map((key) => ({
+          label: key ? mood(key) : translate(lang, 'evening.any'),
+          checked: evening.mood === key,
+          run: () => void answer({ mood: key }),
+        })),
+      },
+      {
+        label: 'evening.time',
+        value: time(evening.window_minutes),
+        items: [null, ...TIMES].map((m) => ({
+          label: time(m),
+          checked: evening.window_minutes === m,
+          run: () => void answer({ window_minutes: m }),
+        })),
+      },
+    ];
   });
 
   // An empty home while the first scan runs is read again once the scan indexes titles or ends.
@@ -188,22 +255,29 @@
     return onIndexed(home.scan_changes, loadHome);
   });
 
-  let heroBackdropUrl = $derived(backdropId !== null ? api.artworkUrl('backdrop', backdropId) : '');
   // only the detail of the title shown: a late answer for another title is never drawn under it
   let shown = $derived(heroDetail && heroDetail.item.id === heroItem?.id ? heroDetail : null);
-  // Director, genre, year and runtime on one line, as the tvOS hero says them.
-  let heroMeta = $derived(
-    [
-      shown?.detail.directors[0]?.name,
-      shown?.detail.genres[0],
-      // the tones are one fact, said as a list inside the line's own dots
-      shown?.detail.tones.map((t) => translate(lang, `tone.${t}`)).join(', ').replace(/^./, (c) => c.toUpperCase()),
-      heroItem?.year,
-      shown?.detail.runtime_secs ? formatDuration(shown.detail.runtime_secs, lang) : '',
-    ]
-      .filter(Boolean)
-      .join('  ·  '),
-  );
+  // the episode a series carries on with
+  let lead = $derived.by(() => {
+    const next = shown?.up_next;
+    return next?.season && next.episode ? translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode }) : '';
+  });
+  // when the proposal would end, were it started now
+  let ends = $derived.by(() => {
+    if (!shown || shown.item.id !== pick?.item.id) return '';
+    const { up_next, detail } = shown;
+    const secs = pick.card?.runtime_secs || (up_next ? up_next.runtime_secs - up_next.resume_position_secs : detail.runtime_secs - detail.resume_position_secs);
+    if (!(secs > 0)) return '';
+    const end = new Date(Date.now() + secs * 1000);
+    const time = end.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+    // a bedtime past midnight comes after an evening's hour
+    const night = (m: number) => (m < 720 ? m + 1440 : m);
+    const early = home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
+    return translate(lang, early ? 'tonight.endsBefore' : 'tonight.ends', { time });
+  });
+  const ROLE = { safe_bet: 'tonight.safe', gamble: 'tonight.gamble', familiar: 'tonight.familiar' };
+  let role = $derived(pick?.card ? translate(lang, ROLE[pick.card.role]) : '');
+  let why = $derived(pick?.why ?? formatEvidence(shown?.evidence ?? null, lang));
   // A taste vein, or the taste a title belongs to when nothing else says why, opens the taste screen.
   let heroDoor = $derived.by(() => {
     const ev = shown?.evidence;
@@ -221,8 +295,7 @@
     open: (item: TitleItem) => void;
   }
 
-  // What was started first, then the evening, then every reason the core dealt (the list leads them), as
-  // tvOS lays them. A lane is its place: one coming in above keeps the remote where it was, on the screen.
+  // What was started first, then every reason the core dealt (the list leads them). A lane is its place: one coming in above keeps the remote where it was, on the screen.
   let laid = $derived.by((): Lane[] => {
     if (!home) return [];
     const out: Lane[] = [];
@@ -233,22 +306,6 @@
         items: home.queue.map((q) => q.item),
         key: 'home:queue',
         open: (item) => onOpenTitle(item.id, { surface: 'queue' }),
-      });
-    }
-    const trio = home.tonight;
-    if (trio && trio.cards.length > 0) {
-      out.push({
-        title: translate(lang, trio.afternoon ? 'tonight.afternoon' : 'tonight.title'),
-        reason: { type: 'tonight' },
-        items: [...trio.cards.map((c) => c.item), ...trio.more],
-        key: 'home:tonight',
-        open: (item) => {
-          const role = trio.cards.find((c) => c.item.id === item.id)?.role;
-          const surface =
-            role === 'safe_bet' ? 'tonight_safe' : role === 'gamble' ? 'tonight_gamble'
-            : role === 'familiar' ? 'tonight_familiar' : 'tonight_more';
-          onOpenTitle(item.id, { surface });
-        },
       });
     }
     home.rows.forEach((row, idx) => {
@@ -268,21 +325,15 @@
   });
   let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
 
-  // The moods close the head of the screen: under the list when the core deals one, else under the evening.
+  // The moods close the head of the screen: under the list when the core deals one, else under what was started.
   let moodAt = $derived(Math.max(laid.map((l) => l.reason.type === 'watchlist' || !l.key.startsWith('home:row-')).lastIndexOf(true), 0));
-  // the shuffle's tile, drawn with the evening's films it can play, plays one of them: none, no tile
-  let playable = $derived((home?.tonight?.cards ?? []).filter((c) => c.item.first_file_id != null));
-  function playSomething() {
-    const card = playable[Math.floor(Math.random() * playable.length)];
-    onPlay(card.item.id, card.item.first_file_id!);
-  }
-  // each mood's card in its own colour, as a hue; the shuffle's is its own
+  // each mood's card in its own colour, as a hue
   const HUES: Record<string, number> = { light: 42, gripping: 4, moving: 330, chills: 205, escape: 150, mind: 265, cosy: 24 };
 </script>
 
-<svelte:window onfocusin={onFocusIn} />
+<svelte:window onfocusin={onFocusIn} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
 
-<div class="home-screen">
+<div class="home-screen" bind:this={root} style:--ink={light?.ink} style:--light={light?.glow}>
   {#if loading && !home}
     <div class="empty-state">
       <p class="t-label">{translate(lang, 'common.loading')}</p>
@@ -315,132 +366,132 @@
       </button>
     </div>
   {:else if home}
-    <div class="hero-backdrop" aria-hidden="true">
-      {#if !backdropFailed && heroBackdropUrl}
-        <img src={heroBackdropUrl} alt="" onerror={() => (backdropFailed = true)} />
-      {/if}
-      <div class="hero-scrim"></div>
-    </div>
+    <Backdrop titleId={backdropId} bind:light />
 
-    {#snippet hero(n: number)}
-      {#if heroItem && n === lane}
-        <section class="hero" bind:this={room}>
-          <h1 class="t-display hero-title" use:fitDisplay={heroItem.name}>{heroItem.name}</h1>
-          <p class="hero-meta t-tabular">{heroMeta}</p>
-          <p class="hero-overview">{shown?.detail.overview ?? ''}</p>
-          <!-- nothing to say, no band: the words above it come down to the reason, as tvOS lays an empty one out -->
-          {#if (heroDoor && n === 0) || shown?.evidence}
-          <div class="hero-band">
-            {#if heroDoor && n === 0}
-              <button type="button" class="taste-door lit" data-focus-key="home:taste" onclick={onOpenTaste}>
+    {#if pick}
+      <section class="tonight" class:past={lane >= 0}>
+        <div class="pick">
+          <h2 class="t-title">{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.watchAfternoon' : 'tonight.watch') : 'tonight.watchNow')}</h2>
+          <Hero {lang} item={pick.item} data={shown?.item.id === pick.item.id ? shown : null} />
+          <div class="why">
+            {#if role}<strong>{role}</strong>{/if}
+            {#if heroDoor && !pick.why}
+              <button type="button" class="door lit" data-focus-key="home:taste" onclick={onOpenTaste}>
                 {translate(lang, 'evidence.vein', { leader: heroDoor })}
               </button>
-            {:else if shown?.evidence}
-              <span>{formatEvidence(shown.evidence, lang)}</span>
-            {/if}
+            {:else if why}<span>{why}</span>{/if}
+            {#if ends}<span>{ends}</span>{/if}
           </div>
-          {/if}
-        </section>
-      {/if}
-    {/snippet}
+          <div class="actions" data-focus-section="head">
+            <button
+              type="button"
+              class="btn glass answer"
+              data-focus-key="home:play"
+              onclick={() => pick && onPlay(pick.item.id, pick.card?.resume_file_id ?? shown?.up_next?.file_id ?? undefined, pick.surface)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5.2v13.6L19 12z" /></svg>
+              {translate(lang, 'detail.play')}
+            </button>
+            {#if picks.length > 1}
+              <button type="button" class="btn glass" data-focus-key="home:other" onclick={passOn}>{translate(lang, 'tonight.other')}</button>
+            {/if}
+            <button type="button" class="btn glass" data-focus-key="home:details" onclick={() => pick && onOpenTitle(pick.item.id, pick.surface)}>
+              {translate(lang, 'tonight.details')}
+            </button>
+          </div>
+        </div>
+        {@render side()}
+      </section>
+    {:else}
+      <section class="tonight" class:past={lane >= 0}>
+        <div class="pick"><h2 class="t-title">{translate(lang, asked ? 'evening.none' : 'home.emptyTitle')}</h2></div>
+        {@render side()}
+      </section>
+    {/if}
 
-    <!-- a mood as a card in its own colour: its name, what it is for, and three of its posters along the foot -->
-    {#snippet tile(name: string, line: string, ids: number[], shuffle = false)}
-      <span class="mood-name">
-        {#if shuffle}
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l10 10h4M3 17h4l10-10h4M18 4l3 3-3 3M18 14l3 3-3 3" /></svg>
-        {/if}
-        {name}
-      </span>
-      <span class="mood-line">{translate(lang, line)}</span>
-      <span class="mood-posters">
-        {#each ids.slice(0, 3) as id (id)}
-          <span><img src={api.artworkUrl('poster', id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
-        {/each}
-      </span>
-    {/snippet}
+    {#if lane >= 0 && heroItem}
+      <!-- held over the lane the remote is in; the lanes passed leave it the room -->
+      <section class="hero">
+        <Hero {lang} item={heroItem} data={shown} {lead} />
+        <p class="overview">{(lead && shown?.up_next?.summary) || (shown?.detail.overview ?? '')}</p>
+      </section>
+    {/if}
 
-    <div class="bands">
+    <div class="lanes">
       {#each laid as l, i (i)}
-        {@render hero(i)}
-        {#if i === 0}
-          <!-- Evening review prompt (yesterday's finished film) -->
-          {#if home.review.length > 0}
-            {@const rev = home.review[0]}
-            <section class="review-wrap">
-              <div class="review-bar glass-panel">
-                <div class="review-copy">
-                  <span class="t-label">{translate(lang, 'detail.verdict')}</span>
-                  <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
-                </div>
-                <div class="review-actions">
-                  <button type="button" class="btn btn-sm btn-accent" onclick={() => answerReview(rev.id, 'loved')}>
-                    {translate(lang, 'review.loved')}
-                  </button>
-                  <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'up')}>
-                    {translate(lang, 'review.up')}
-                  </button>
-                  <button type="button" class="btn btn-sm" onclick={() => answerReview(rev.id, 'down')}>
-                    {translate(lang, 'review.down')}
-                  </button>
-                  <button type="button" class="chip" onclick={() => answerReview(rev.id, null)}>
-                    {translate(lang, 'review.later')}
-                  </button>
-                </div>
-              </div>
-            </section>
-          {/if}
-        {/if}
-        <!-- down from the bar starts the first lane at its head, the title the hero shows; between lanes
-             the remote keeps its column -->
-        <PosterRow
-          lane={i}
-          entry={i === 0 && !browsing ? 'head' : undefined}
-          title={l.title}
-          subtitle={l.subtitle}
-          items={l.items}
-          places={l.places}
-          {resume}
-          {lang}
-          focusPrefix={l.key}
-          onOpen={l.open}
-          onFocusItem={selectHero}
-          onSeeAll={() => onOpenRow(l.title, l.reason)}
-        />
+        <div class="lane" class:past={i < lane}>
+          <PosterRow
+            lane={i}
+            entry={i === 0 && lane < 0 ? 'head' : undefined}
+            title={l.title}
+            subtitle={l.subtitle}
+            items={l.items}
+            places={l.places}
+            {resume}
+            {shown}
+            {lang}
+            focusPrefix={l.key}
+            onOpen={l.open}
+            onFocusItem={selectHero}
+            onSeeAll={() => onOpenRow(l.title, l.reason)}
+          />
+        </div>
         {#if i === moodAt && home.moods.length > 0}
           <!-- ideas right under the head of the screen, for when none of it calls -->
-          <section class="moods">
+          <section class="moods lane" class:past={i < lane}>
             <h2 class="t-row-title">{translate(lang, 'mood.title')}</h2>
-            <div class="mood-rail" data-focus-section>
+            <div class="mood-rail" data-focus-section data-lane={i}>
               {#each home.moods as mood (mood.key)}
                 {@const name = translate(lang, `mood.${mood.key}`)}
-                <button
-                  type="button"
-                  class="mood"
-                  style:--hue={HUES[mood.key] ?? 256}
-                  onclick={() => onOpenRow(name, { type: 'mood', key: mood.key })}
-                >
-                  {@render tile(name, `moodLine.${mood.key}`, mood.title_ids)}
+                <button type="button" class="mood" style:--hue={HUES[mood.key] ?? 256} onclick={() => onOpenRow(name, { type: 'mood', key: mood.key })}>
+                  <strong>{name}</strong>
+                  <span>{translate(lang, `moodLine.${mood.key}`)}</span>
+                  <span class="mood-posters">
+                    {#each mood.title_ids.slice(0, 3) as id (id)}
+                      <img src={api.artworkUrl('poster', id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />
+                    {/each}
+                  </span>
                 </button>
               {/each}
-              {#if playable.length > 0}
-                <button type="button" class="mood shuffle" onclick={playSomething}>
-                  {@render tile(translate(lang, 'home.random'), 'moodLine.random', playable.map((c) => c.item.id), true)}
-                </button>
-              {/if}
             </div>
           </section>
         {/if}
       {/each}
-      <p class="home-end t-label">{translate(lang, 'home.end')}</p>
     </div>
   {/if}
 </div>
 
+<!-- the evening's questions, under yesterday's one: what did you make of it -->
+{#snippet side()}
+  <aside>
+    {#if home && home.review.length > 0}
+      {@const rev = home.review[0]}
+      <div class="review glass-panel">
+        <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
+        <div class="verdicts" data-focus-section>
+          {#each [['loved', 'review.loved'], ['up', 'review.up'], ['down', 'review.down'], [null, 'review.later']] as const as [verdict, key] (key)}
+            <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
+          {/each}
+        </div>
+      </div>
+    {/if}
+    <div class="questions glass-panel" data-focus-section>
+      {#each answers as q (q.label)}
+        <Menu label={translate(lang, q.label)} trigger="question lit" items={q.items}>
+          <span>{translate(lang, q.label)}</span>
+          <strong>{q.value}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></strong>
+        </Menu>
+      {/each}
+    </div>
+  </aside>
+{/snippet}
+
 <style>
   .home-screen {
+    /* where the lane under the remote stands, its cards one header lower */
+    --lane-top: 58vh;
+    --lane-head: 3.75rem;
     min-height: 100vh;
-    padding-bottom: var(--s64);
   }
 
   .empty-state {
@@ -452,86 +503,187 @@
     text-align: center;
     gap: var(--s24);
     padding: var(--s64) var(--gutter);
-    max-width: 640px;
+    max-width: 60rem;
     margin: 0 auto;
   }
 
   .empty-body {
     margin: 0;
     color: var(--text-secondary);
-    font-size: 16px;
-    line-height: 1.55;
+    font-size: var(--type-body);
+    line-height: 1.5;
   }
 
-  /* The room open over the reason under the remote: fixed bands, so a title change never moves the
-     rails, and in place of the gap between two reasons. */
-  /* the bands' declared heights, the words held at the foot: a missing band lowers what is above it */
+  svg {
+    width: 1.75rem;
+    height: 1.75rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .solid {
+    fill: currentColor;
+  }
+
+  /* the first screen, the head of what was started showing at its foot */
+  .tonight {
+    height: calc(100vh - 7.5rem);
+    min-height: 40rem;
+    padding: 0 var(--gutter) 2.5rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--s64);
+  }
+
+  .tonight :global(button) {
+    scroll-margin-top: 90vh;
+  }
+
+  .pick {
+    flex: 1;
+    min-width: 0;
+    max-width: 62rem;
+  }
+
+  .pick > h2 {
+    margin: 0 0 1.5rem;
+    font-size: 3.25rem;
+    letter-spacing: -0.034em;
+  }
+
+  .why {
+    margin-top: 1.25rem;
+    min-height: 6.825rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    font-size: 1.625rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+  }
+
+  .why strong {
+    font-weight: 600;
+    color: var(--white);
+  }
+
+  .door {
+    margin-left: -1rem;
+    padding: 0 1rem;
+    border-radius: var(--radius-pill);
+    font-size: inherit;
+  }
+
+  .actions {
+    margin-top: 2.25rem;
+    display: flex;
+    gap: 1rem;
+  }
+
+  .actions .btn {
+    min-height: 4.875rem;
+    padding: 0 2.25rem;
+    font-size: 1.6875rem;
+    font-weight: 600;
+  }
+
+  aside {
+    flex: none;
+    width: 31.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .review {
+    padding: 1.625rem 1.75rem;
+  }
+
+  .review strong {
+    display: block;
+    font-size: 1.5625rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .verdicts {
+    margin-top: 1.25rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem;
+  }
+
+  .verdicts .chip {
+    padding: 0.75rem 1.25rem;
+    font-size: 1.375rem;
+  }
+
+  .questions {
+    padding: 0.75rem;
+  }
+
+  .questions :global(.question) {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    height: 4.875rem;
+    padding: 0 1.375rem;
+    border-radius: 1.25rem;
+    font-size: 1.5625rem;
+    color: var(--text-secondary);
+  }
+
+  .questions strong {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-weight: 600;
+    color: var(--white);
+  }
+
+  .questions :global(.question:is(:focus-visible, :hover) strong) {
+    color: inherit;
+  }
+
+  .questions svg {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+
   .hero {
-    width: 1120px;
-    height: calc(180px + 36px + 56px + 44px + 3 * var(--s16));
-    margin: 0 var(--gutter) calc(72px - var(--s24));
+    position: fixed;
+    top: 0;
+    left: var(--gutter);
+    z-index: 1;
+    width: 62rem;
+    height: calc(var(--lane-top) - 2.75rem);
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
-    gap: var(--s16);
+    pointer-events: none;
+    animation: rise 300ms var(--ease-calm);
   }
 
-  .hero:not(:first-child) {
-    margin-top: calc(-1 * var(--s24));
+  @keyframes rise {
+    from {
+      opacity: 0;
+    }
   }
 
-  .hero-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    background: var(--bg-0);
-  }
-
-  .hero-backdrop img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 22%;
-    transition: opacity var(--dur-backdrop) ease-out;
-  }
-
-  .hero-scrim {
-    position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(90deg, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.4) 60%, transparent 100%),
-      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.6) 45%, transparent 100%);
-  }
-
-  .hero-title {
-    margin: 0;
-    max-width: 1120px;
-    height: 180px;
-    padding-bottom: 12px;
-    display: flex;
-    align-items: flex-end;
-    white-space: nowrap;
-  }
-
-  .hero-title:global(.wrapped) {
-    font-size: 72px;
-    white-space: normal;
-  }
-
-  .hero-meta {
-    margin: 0;
-    height: 36px;
-    font-size: var(--type-body);
+  .overview {
+    margin: 1.125rem 0 0;
+    min-height: 2lh;
+    max-width: 54rem;
+    font-size: 1.625rem;
+    line-height: 1.46;
     color: var(--text-secondary);
-    white-space: pre;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .hero-overview {
-    margin: 0;
-    height: calc(2 * 28px);
-    color: var(--text);
+    text-wrap: pretty;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -539,188 +691,159 @@
     overflow: hidden;
   }
 
-  .hero-band {
-    height: 44px;
-    display: flex;
-    align-items: flex-end;
-    color: var(--text);
-  }
-
-  .taste-door {
-    margin-left: calc(-1 * var(--s16));
-    padding: var(--s8) var(--s16);
-    border-radius: var(--radius-pill);
-    font-size: var(--type-caption);
-  }
-
-  .bands {
-    position: relative;
-    z-index: 1;
+  .lanes {
     display: flex;
     flex-direction: column;
-    gap: var(--s24);
-    padding: calc(var(--nav-height) + var(--s24)) 0 var(--s64);
+    gap: var(--s16);
+    /* the last lane reaches the place of the one under the remote */
+    padding-bottom: calc(100vh - var(--lane-top) - var(--lane-head) - var(--poster-h));
   }
 
-  .moods {
-    margin-top: calc(var(--s8) - var(--s24));
+  .tonight,
+  .lane {
+    transition: opacity 200ms ease-out;
+  }
+
+  .past {
+    opacity: 0;
+  }
+
+  /* a card with these margins is as tall as the screen: brought into view, its lane lands on its place */
+  .lanes :global(.rail > *),
+  .mood {
+    scroll-margin: calc(var(--lane-top) + var(--lane-head)) 0 calc(100vh - var(--lane-top) - var(--lane-head) - var(--poster-h));
   }
 
   .moods h2 {
+    height: 2.25rem;
     margin: 0;
     padding: 0 var(--gutter);
   }
 
   .mood-rail {
     display: flex;
-    gap: var(--s24);
+    gap: 1.375rem;
     overflow-x: auto;
-    padding: 32px var(--gutter);
+    padding: 1.5rem var(--gutter);
+    scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }
 
-  /* tvOS's MoodTile: hue, saturation 0.45 and brightness 0.3 (0.42 focused) in HSB, said in HSL */
   .mood {
     flex: none;
     position: relative;
-    width: 340px;
-    height: 290px;
-    padding: var(--s24);
+    width: 22rem;
+    height: var(--poster-h);
+    padding: 1.5rem 1.625rem;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--s8);
-    border: 0;
+    gap: 0.25rem;
     border-radius: var(--radius-card);
-    background: hsl(var(--hue) 29% 23%);
-    color: var(--white);
+    background: linear-gradient(160deg, hsl(var(--hue) 46% 34%), hsl(var(--hue) 50% 16%));
+    box-shadow: var(--shadow-rest), inset 0 1px 0 rgb(255 255 255 / 0.24);
+    font-size: 1.375rem;
+    color: rgb(255 255 255 / 0.78);
     text-align: left;
-    transition:
-      transform var(--dur-focus) ease-out,
-      background-color var(--dur-focus) ease-out;
-  }
-
-  .mood.shuffle {
-    background: hsl(256 29% 20%);
-  }
-
-  .mood:focus-visible,
-  .mood:hover {
-    outline: none;
-    transform: scale(1.1);
-    background: hsl(var(--hue) 29% 33%);
-  }
-
-  .mood.shuffle:focus-visible,
-  .mood.shuffle:hover {
-    background: hsl(256 29% 28%);
-  }
-
-  .mood-name {
-    display: flex;
-    align-items: center;
-    gap: var(--s16);
-    font-family: var(--font-display);
-    font-size: var(--type-headline);
-    font-weight: 700;
     white-space: nowrap;
   }
 
-  .mood-name svg {
-    width: 34px;
-    height: 34px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
+  .mood strong {
+    font-size: 1.875rem;
+    font-weight: 600;
+    letter-spacing: -0.024em;
+    color: var(--white);
   }
 
-  .mood-line {
-    font-size: var(--type-caption);
-    color: rgb(255 255 255 / 0.75);
-    white-space: nowrap;
+  .mood:focus-visible {
+    outline: var(--focus-ring) solid var(--white);
+    outline-offset: 0.3125rem;
   }
 
   .mood-posters {
     position: absolute;
-    left: var(--s24);
-    bottom: var(--s24);
+    left: 1.625rem;
+    bottom: 1.5rem;
     display: flex;
-    gap: 10px;
-  }
-
-  .mood-posters span {
-    width: 88px;
-    height: 132px;
-    border-radius: 4px;
-    overflow: hidden;
-    background: var(--bg-2);
-    box-shadow: 0 6px 10px rgb(0 0 0 / 0.5);
-    transition: transform var(--dur-focus) ease-out;
+    gap: 0.625rem;
   }
 
   .mood-posters img {
-    width: 100%;
-    height: 100%;
+    width: 5.75rem;
+    height: 8.625rem;
+    border-radius: 0.625rem;
     object-fit: cover;
+    box-shadow: 0 0.375rem 0.875rem rgb(0 0 0 / 0.4);
   }
 
-  /* under the remote the posters rise and sway, each on its own beat, twice, then hold: nothing runs at idle */
-  .mood:focus-visible .mood-posters span {
-    transform: translateY(-7px);
-    animation: sway 3.2s ease-in-out 2 alternate both;
-  }
-
-  .mood:focus-visible .mood-posters span:nth-child(2) {
-    --tilt: -2.5deg;
-    animation-duration: 3.9s;
-  }
-
-  .mood:focus-visible .mood-posters span:nth-child(3) {
-    animation-duration: 4.6s;
-  }
-
-  @keyframes sway {
-    from {
-      transform: translateY(-7px) rotate(calc(-1 * var(--tilt, 2.5deg)));
+  /* one column: the proposal, then its questions side by side */
+  @media (max-width: 900px) {
+    .tonight {
+      height: auto;
+      min-height: calc(100vh - 12rem);
+      padding-top: 42vh;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-end;
+      gap: var(--s40);
     }
-    to {
-      transform: translateY(-17px) rotate(var(--tilt, 2.5deg));
+
+    .pick {
+      flex: none;
+      max-width: none;
+    }
+
+    aside {
+      width: auto;
+    }
+
+    .questions {
+      display: flex;
+    }
+
+    .questions :global(.question) {
+      flex: 1;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0.375rem;
+      height: 6.25rem;
+      font-size: 1.375rem;
+    }
+
+    .questions svg {
+      display: none;
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .mood:focus-visible .mood-posters span {
-      animation: none;
+  @media (max-width: 600px) {
+    .pick {
+      text-align: center;
     }
-  }
 
-  .home-end {
-    margin: calc(var(--s64) - var(--s24)) 0 0;
-    padding: 0 var(--gutter);
-  }
+    .pick > h2 {
+      font-size: 2.25rem;
+      margin-bottom: 0.5rem;
+    }
 
-  .review-wrap {
-    padding: 0 var(--gutter);
-  }
+    .why {
+      align-items: center;
+    }
 
-  .review-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--s16);
-    padding: 14px 20px;
-  }
+    .actions {
+      flex-wrap: wrap;
+    }
 
-  .review-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
+    .actions .btn {
+      flex: 1;
+    }
 
-  .review-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    .actions .btn:first-child {
+      flex: 1 0 100%;
+    }
+
+    .lanes {
+      padding-bottom: 10rem;
+    }
   }
 </style>

@@ -18,6 +18,11 @@ function level() {
 
 // the player and Settings load on demand, as the app loads them, so a test can fail their chunk
 const screen = new URLSearchParams(location.search).get('screen');
+// a television: nothing points at the page
+if (new URLSearchParams(location.search).has('remote')) {
+  const real = window.matchMedia.bind(window);
+  window.matchMedia = (q) => real(/hover|pointer/.test(q) ? 'not all' : q);
+}
 if (screen === 'app') {
   mount(App, { target: document.body });
 } else if (screen === 'library') {

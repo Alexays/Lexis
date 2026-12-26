@@ -6,6 +6,7 @@
   import type { AskFilters, AskResult, Lang, LaunchSurface, QueueItem, SearchHit, SearchResults } from '../lib/types.ts';
 
   import PosterCard from '../components/PosterCard.svelte';
+  import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
     lang: Lang;
@@ -14,6 +15,8 @@
 
   let { lang, onOpenTitle }: Props = $props();
 
+  // a mouse or a finger comes with a keyboard of its own; a remote types on the one drawn here
+  const pointer = matchMedia('(hover: hover) or (pointer: coarse)').matches;
   const LETTERS = 'abcdefghijklmnopqrstuvwxyz'.split('');
   const SYMBOLS = "1234567890-'&.,:!?".split('');
   // stored as the tvOS app writes them: joined by newline, percent-encoded
@@ -49,7 +52,7 @@
   let askPending = $state(false);
   let queue = $state<QueueItem[]>([]);
   let recent = $state<string[]>(loadRecent());
-  // a recent query was picked: the focus goes to the first card it finds
+  // a recent query was picked, or Enter pressed: the focus goes to the first card it finds
   let picked = false;
   // the query on screen matched whole and found something: worth offering again
   let keepable = false;
@@ -124,11 +127,16 @@
     keepable = !!found && found.hits.length > 0 && !found.relaxed;
     ran = typed;
     pending = false;
-    if (picked) {
-      picked = false;
-      await tick();
-      document.querySelector<HTMLElement>('.found .card')?.focus();
-    }
+    void land();
+  }
+
+  async function land() {
+    if (!picked) return;
+    await tick();
+    const card = document.querySelector<HTMLElement>('.found .card');
+    if (!card) return;
+    picked = false;
+    card.focus();
   }
 
   async function runAsk(call: () => Promise<AskResult>, typed: string) {
@@ -142,6 +150,7 @@
     if (typed !== query.trim()) return;
     ask = answer;
     askPending = false;
+    void land();
   }
 
   function type(text: string) {
@@ -161,6 +170,14 @@
     // the keyboard edits: back and the focused key's own press stay out of it
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  // Enter in the field goes to the first card found, now or once it lands
+  function go(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || query.trim().length < 2) return;
+    e.preventDefault();
+    picked = true;
+    if (!pending) void land();
   }
 
   function open(id: number, surface: 'search' | 'ask' | 'queue') {
@@ -217,312 +234,285 @@
 
   let asked = $derived(ran !== '');
   let ideas = $derived(ask?.items.slice(0, 16) ?? []);
+  // words that match no title whole read as a wish: its answer comes first, the loose matches wait for it
+  let guessing = $derived(askPending && !!results?.relaxed);
 </script>
 
 <div class="search-screen">
   <div class="entry">
-    <label class="field-row">
+    <label class="field-row glass-panel">
       <svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="M17 17l7 7" /></svg>
-      <!-- out of the arrows' reach: the remote types on the keys below, a keyboard types anywhere here -->
+      <!-- out of the arrows' reach where the remote types on the keys below -->
       <input
         class="query"
         type="text"
-        tabindex="-1"
+        tabindex={pointer ? 0 : -1}
         enterkeyhint="search"
         spellcheck="false"
         autocomplete="off"
         bind:value={query}
+        oninput={() => (picked = false)}
+        onkeydown={go}
         placeholder={translate(lang, 'search.placeholder')}
         aria-label={translate(lang, 'nav.search')}
       />
+      {#if pointer && query}
+        <button type="button" class="clear lit" aria-label={translate(lang, 'search.clearRecent')} onclick={() => (query = '')}>
+          <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 6l14 14M20 6L6 20" /></svg>
+        </button>
+      {/if}
     </label>
-    <div class="keys" role="toolbar" tabindex="-1" aria-label={translate(lang, 'search.keyboard')} onkeydown={onKeysDown}>
-      <button type="button" class="mod" onclick={() => (symbols = !symbols)}>{symbols ? 'abc' : '123'}</button>
-      <button type="button" class="mod" onclick={() => type(' ')}>{translate(lang, 'search.space')}</button>
-      <div class="letters">
-        {#each symbols ? SYMBOLS : LETTERS as k (k)}
-          <button type="button" class="key" onclick={() => type(k)}>{k}</button>
-        {/each}
+    {#if !pointer}
+      <div class="keys" role="toolbar" tabindex="-1" aria-label={translate(lang, 'search.keyboard')} onkeydown={onKeysDown}>
+        <button type="button" class="mod lit" onclick={() => (symbols = !symbols)}>{symbols ? 'abc' : '123'}</button>
+        <button type="button" class="mod lit" onclick={() => type(' ')}>{translate(lang, 'search.space')}</button>
+        <div class="letters">
+          {#each symbols ? SYMBOLS : LETTERS as k (k)}
+            <button type="button" class="key lit" onclick={() => type(k)}>{k}</button>
+          {/each}
+        </div>
+        <button type="button" class="mod lit" aria-label={translate(lang, 'search.erase')} onclick={() => (query = query.slice(0, -1))}>
+          <svg viewBox="0 0 42 32" aria-hidden="true"><path d="M13 2h25a4 4 0 014 4v20a4 4 0 01-4 4H13L0 16zM20 10l12 12M32 10L20 22" /></svg>
+        </button>
       </div>
-      <button type="button" class="key erase" aria-label={translate(lang, 'search.erase')} onclick={() => (query = query.slice(0, -1))}>
-        <svg viewBox="0 0 42 32" aria-hidden="true"
-          ><path d="M13 2h25a4 4 0 014 4v20a4 4 0 01-4 4H13L0 16z" /><path class="x" d="M20 10l12 12M32 10L20 22" /></svg
-        >
-      </button>
-    </div>
+    {/if}
   </div>
 
   <div class="found">
-    {#if pending && !results}
-      <p class="note">{translate(lang, 'search.pending')}</p>
-    {/if}
     {#if error}
       <p class="note error">{error}</p>
       <button type="button" class="btn" onclick={() => void search(query.trim())}>{translate(lang, 'common.retry')}</button>
-    {:else if results?.hits.length || ideas.length}
+    {:else if (results?.hits.length && !guessing) || ideas.length}
       {#if results?.relaxed}
+        {@render wish()}
         <p class="note">{translate(lang, 'search.relaxed', { query: ran })}</p>
       {/if}
       {#each groups as g (g.kind)}
-        <h2 class="t-label group-head">{g.heading}</h2>
+        <h2 class="t-row-title group-head">{g.heading}</h2>
         <div class="grid" data-focus-section>
           {#each g.hits as hit (hit.item.id)}
             <PosterCard item={hit.item} {lang} onOpen={() => open(hit.item.id, 'search')} />
           {/each}
         </div>
       {/each}
-      {#if ideas.length}
-        <h2 class="t-label group-head">{translate(lang, 'search.ideas')}</h2>
-        {#if chips.length}
-          <div class="chip-row" data-focus-section>
-            {#each chips as c (c.label)}
-              <button
-                type="button"
-                class="chip active"
-                aria-label={translate(lang, 'search.askRemove', { filter: c.label })}
-                onclick={() => void runAsk(() => api.askWith(c.without), query.trim())}>{c.label}</button
-              >
-            {/each}
-          </div>
-        {/if}
-        <div class="grid" data-focus-section>
-          {#each ideas as item (item.id)}
-            <PosterCard {item} {lang} onOpen={() => open(item.id, 'ask')} />
-          {/each}
-        </div>
-      {/if}
-    {:else}
-      {#if asked && !askPending}
-        <h2 class="t-title empty">{translate(lang, 'search.empty', { query: ran })}</h2>
-        <p class="hint">{translate(lang, 'search.hint')}</p>
-      {/if}
-      {#if !asked}
-        {#if recent.length}
-          <h2 class="t-label group-head">{translate(lang, 'search.recent')}</h2>
-          <div class="chip-row" data-focus-section>
-            {#each recent as r (r)}
-              <button
-                type="button"
-                class="chip"
-                onclick={() => {
-                  picked = true;
-                  query = r;
-                }}>{r}</button
-              >
-            {/each}
+      {#if !results?.relaxed}{@render wish()}{/if}
+    {:else if !asked}
+      <h2 class="t-title group-head">{translate(lang, 'search.tonight')}</h2>
+      <div class="chip-row" data-focus-section>
+        {#each ASK_CHIPS[lang] as idea (idea)}
+          <button type="button" class="chip" onclick={() => (query = idea)}>{idea}</button>
+        {/each}
+      </div>
+      {#if recent.length}
+        <h2 class="t-row-title group-head">{translate(lang, 'search.recent')}</h2>
+        <div class="chip-row" data-focus-section>
+          {#each recent as r (r)}
             <button
               type="button"
               class="chip"
               onclick={() => {
-                recent = [];
-                saveRecent();
-              }}>{translate(lang, 'search.clearRecent')}</button
+                picked = true;
+                query = r;
+              }}>{r}</button
             >
-          </div>
-        {/if}
-        <h2 class="t-label group-head">{translate(lang, 'search.askIdeas')}</h2>
-        <div class="chip-row" data-focus-section>
-          {#each ASK_CHIPS[lang] as idea (idea)}
-            <button type="button" class="chip" onclick={() => (query = idea)}>{idea}</button>
           {/each}
+          <button
+            type="button"
+            class="chip"
+            onclick={() => {
+              recent = [];
+              saveRecent();
+            }}>{translate(lang, 'search.clearRecent')}</button
+          >
         </div>
-        {#if queue.length}
-          <h2 class="t-row-title group-head">{translate(lang, 'row.upNext')}</h2>
-          <div class="rail" data-focus-section>
-            {#each queue as q (q.item.id)}
-              <PosterCard
-                item={q.item}
-                {lang}
-                landscape={true}
-                progress={q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
-                subtitle={formatEpisodeCode(q.season, q.episode, lang)}
-                onOpen={() => open(q.item.id, 'queue')}
-              />
-            {/each}
-          </div>
-        {/if}
       {/if}
+    {:else if askPending || guessing}
+      <p class="note">{translate(lang, 'search.pending')}</p>
+    {:else}
+      <h2 class="t-title empty">{translate(lang, 'search.empty', { query: ran })}</h2>
+      <p class="note">{translate(lang, 'search.hint')}</p>
     {/if}
   </div>
+  {#if !asked && queue.length}
+    <PosterRow
+      title={translate(lang, 'row.upNext')}
+      items={queue.map((q) => q.item)}
+      resume={new Map(queue.map((q) => [q.item.id, q]))}
+      {lang}
+      onOpen={(it) => open(it.id, 'queue')}
+    />
+  {/if}
 </div>
+
+<!-- what the words ask for, as the host read them, each reading there to take away -->
+{#snippet wish()}
+  {#if ideas.length}
+    <h2 class="t-row-title group-head">{translate(lang, 'search.ideas')}</h2>
+    {#if chips.length}
+      <div class="chip-row" data-focus-section>
+        {#each chips as c (c.label)}
+          <button
+            type="button"
+            class="chip active"
+            aria-label={translate(lang, 'search.askRemove', { filter: c.label })}
+            onclick={() => void runAsk(() => api.askWith(c.without), query.trim())}
+            >{c.label}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button
+          >
+        {/each}
+      </div>
+    {/if}
+    <div class="grid" data-focus-section>
+      {#each ideas as item (item.id)}
+        <PosterCard {item} {lang} onOpen={() => open(item.id, 'ask')} />
+      {/each}
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   .search-screen {
-    padding-top: var(--nav-height);
+    padding: calc(var(--nav-height) + var(--s40)) 0 var(--s64);
   }
 
-  /* the system search band: the field, the keyboard, a hairline under them */
   .entry {
-    padding: var(--s24) var(--gutter) var(--s40);
-    border-bottom: 1px solid var(--hairline);
+    padding: 0 var(--gutter);
   }
 
   .field-row {
     display: flex;
     align-items: center;
-    gap: 38px;
-    height: 70px;
-    padding-left: 22px;
+    gap: 1.25rem;
+    height: 5.75rem;
+    padding: 0 0.6875rem 0 2rem;
+    border-radius: var(--radius-pill);
   }
 
-  .field-row svg {
+  .field-row:focus-within {
+    outline: var(--focus-ring) solid var(--white);
+  }
+
+  svg {
     flex: none;
-    width: 56px;
-    height: 56px;
+    width: 2rem;
+    height: 2rem;
     fill: none;
-    stroke: var(--text-muted);
-    stroke-width: 3.4;
+    stroke: currentColor;
+    stroke-width: 2.4;
     stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .field-row > svg {
+    color: var(--text-muted);
   }
 
   .query {
     flex: 1;
     min-width: 0;
+    height: 100%;
     padding: 0;
     border: none;
     outline: none;
     background: none;
     font-family: var(--font-display);
-    font-size: 58px;
-    font-weight: 700;
-    letter-spacing: -0.5px;
+    font-size: 2.125rem;
+    font-weight: 600;
+    letter-spacing: -0.024em;
     color: var(--white);
     text-overflow: ellipsis;
   }
 
   .query::placeholder {
-    color: #55555c;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .clear {
+    display: grid;
+    place-items: center;
+    width: 4.4rem;
+    height: 4.4rem;
+    border-radius: 50%;
+  }
+
+  .clear svg {
+    width: 1.5rem;
+    height: 1.5rem;
   }
 
   .keys {
     display: flex;
     align-items: center;
-    gap: 30px;
-    margin-top: 28px;
-    padding: 0 8px 0 72px;
+    gap: var(--s16);
+    margin-top: var(--s24);
     outline: none;
+  }
+
+  .mod,
+  .key {
+    display: grid;
+    place-items: center;
+    height: 3.75rem;
+    border-radius: 1rem;
+    font-size: 1.375rem;
+    font-weight: 550;
   }
 
   .mod {
-    height: 38px;
-    padding: 0 13px;
-    border-radius: 6px;
-    background: var(--text-muted);
-    color: var(--on-white);
-    font-size: var(--type-label);
-    text-transform: uppercase;
-    transition: transform var(--dur-focus) ease-out, background-color var(--dur-focus) ease-out;
-  }
-
-  .mod:hover,
-  .mod:focus-visible {
-    outline: none;
-    background: var(--white);
-    transform: scale(1.2);
+    padding: 0 1.25rem;
+    background: var(--glass-control);
   }
 
   .letters {
     flex: 1;
     display: flex;
-    justify-content: space-between;
   }
 
   .key {
-    position: relative;
-    isolation: isolate;
-    width: 54px;
-    height: 76px;
-    font-size: 46px;
+    flex: 1;
+    font-size: 2rem;
     color: var(--text-secondary);
   }
 
-  /* the focused key's tile is wider than its slot, as the system's */
-  .key::before {
-    content: '';
-    position: absolute;
-    inset: 0 -6px;
-    z-index: -1;
-    border-radius: 16px;
-    background: var(--white);
-    opacity: 0;
-    transition: opacity var(--dur-focus) ease-out;
-  }
-
-  .key:hover,
-  .key:focus-visible {
-    outline: none;
-    color: var(--on-white);
-  }
-
-  .key:hover::before,
-  .key:focus-visible::before {
-    opacity: 1;
-  }
-
-  .erase svg {
-    width: 42px;
-    height: 32px;
-    vertical-align: middle;
-    fill: currentColor;
-  }
-
-  .erase .x {
-    fill: none;
-    stroke: var(--bg-0);
-    stroke-width: 4;
-    stroke-linecap: round;
-  }
-
-  .erase:hover .x,
-  .erase:focus-visible .x {
-    stroke: var(--white);
-  }
-
   .found {
-    padding: var(--s40) var(--gutter) 60px;
+    padding: var(--s64) var(--gutter);
   }
 
   .group-head {
     margin: 0 0 var(--s24);
-    color: var(--text);
   }
 
+  .grid + .note,
   .grid + .group-head,
-  .chip-row + .group-head,
-  .hint + .group-head {
-    margin-top: var(--s40);
+  .chip-row + .group-head {
+    margin-top: var(--s64);
   }
 
   .grid {
+    --poster-w: 100%;
     display: grid;
-    grid-template-columns: repeat(8, var(--poster-w));
-    gap: var(--s64) var(--s24);
+    grid-template-columns: repeat(auto-fill, minmax(max(11.75rem, 140px), 1fr));
+    gap: var(--s40) var(--s24);
   }
 
-  .chip-row,
-  .rail {
+  .chip-row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--s16);
+    gap: 0.75rem;
   }
 
   .chip-row + .grid {
     margin-top: var(--s24);
   }
 
-  .rail {
-    flex-wrap: nowrap;
-    gap: var(--s24);
+  .chip svg {
+    width: 1rem;
+    height: 1rem;
+    stroke-width: 2;
   }
 
-  .note,
-  .hint {
-    margin: 0 0 var(--s16);
-    font-size: var(--type-caption);
-    color: var(--text-muted);
-  }
-
-  .hint {
+  .note {
+    margin: 0 0 var(--s24);
     font-size: var(--type-body);
     color: var(--text-secondary);
   }
@@ -533,5 +523,41 @@
 
   .empty {
     margin: 0 0 var(--s8);
+  }
+
+  @media (max-width: 900px) {
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+      gap: var(--s24);
+    }
+
+    .chip {
+      min-height: 4.4rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .search-screen {
+      padding: var(--s64) 0 10rem;
+    }
+
+    .field-row {
+      height: 5.8rem;
+      gap: 1rem;
+      padding-left: 1.75rem;
+    }
+
+    .query {
+      font-size: 1.7rem;
+    }
+
+    .found {
+      padding: var(--s40) var(--gutter);
+    }
+
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+      gap: 1rem;
+    }
   }
 </style>

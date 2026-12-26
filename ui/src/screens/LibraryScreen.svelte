@@ -43,6 +43,9 @@
   let letters = $state<LibraryLetter[]>([]);
   let genres = $state<string[]>([]);
   let grid = $state<HTMLElement>();
+  let width = $state(0);
+  // as many as the style fits at this width
+  let columns = $derived(grid && width ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 8);
 
   const PAGE_SIZE = 64;
   const KEPT_PAGES = 3;
@@ -94,11 +97,31 @@
 
   // a letter scrolls to its row, a fifth down rather than flush, clear of the bar; its page is read on arrival
   function jump(offset: number) {
-    const card = grid?.querySelector<HTMLElement>(':scope > :not(.slot)');
+    const card = grid?.querySelector('.card');
     if (!grid || !card) return;
-    const pitch = card.offsetHeight + parseFloat(getComputedStyle(grid).rowGap);
-    const top = grid.getBoundingClientRect().top + window.scrollY + Math.floor(offset / 8) * pitch;
+    const pitch = card.getBoundingClientRect().height + parseFloat(getComputedStyle(grid).rowGap);
+    const top = grid.getBoundingClientRect().top + window.scrollY + Math.floor(offset / columns) * pitch;
     window.scrollTo({ top: top - window.innerHeight * 0.2, behavior: 'instant' });
+  }
+
+  // a thumb slides along the index: a letter alone is too small to aim at
+  let slidOn = -1;
+  function slide(e: PointerEvent) {
+    if (!e.buttons) return;
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = Math.min(letters.length - 1, Math.max(0, Math.floor(((e.clientY - box.top) / box.height) * letters.length)));
+    if (at === slidOn && e.type === 'pointermove') return;
+    slidOn = at;
+    jump(letters[at].offset);
+  }
+
+  // The cells of a page not read: those ending the row the page before began, its whole rows as one block,
+  // those beginning its last row.
+  function blank(page: number, count: number) {
+    const start = page * PAGE_SIZE;
+    const size = Math.min(PAGE_SIZE, count - start);
+    const head = Math.min((columns - (start % columns)) % columns, size);
+    return { head, rows: Math.floor((size - head) / columns), tail: (size - head) % columns };
   }
 
   $effect(() => {
@@ -116,6 +139,7 @@
 
   $effect(() => {
     void pages;
+    void columns;
     if (!grid) return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -123,10 +147,11 @@
       },
       { rootMargin: '800px 0px' },
     );
-    for (const slot of grid.querySelectorAll('.slot')) observer.observe(slot);
+    for (const slot of grid.querySelectorAll('[data-page]')) observer.observe(slot);
     return () => observer.disconnect();
   });
 
+  let indexed = $derived(sort === 'name' && letters.length > 1);
   let filtered = $derived(genre !== null || unwatched || uhd);
   let genreLabel = $derived(genre ?? translate(lang, 'library.genre'));
   let sortLabel = $derived(
@@ -151,6 +176,7 @@
       type="button"
       class="chip pill"
       class:active={!unwatched && !uhd}
+      aria-pressed={!unwatched && !uhd}
       onclick={() => {
         unwatched = false;
         uhd = false;
@@ -158,10 +184,10 @@
     >
       {translate(lang, 'library.filterAll')}
     </button>
-    <button type="button" class="chip pill" class:active={unwatched} onclick={() => (unwatched = !unwatched)}>
+    <button type="button" class="chip pill" class:active={unwatched} aria-pressed={unwatched} onclick={() => (unwatched = !unwatched)}>
       {translate(lang, 'library.unwatched')}
     </button>
-    <button type="button" class="chip pill" class:active={uhd} onclick={() => (uhd = !uhd)}>
+    <button type="button" class="chip pill" class:active={uhd} aria-pressed={uhd} onclick={() => (uhd = !uhd)}>
       {translate(lang, 'library.uhd')}
     </button>
     {#snippet pill(label: string)}
@@ -199,7 +225,7 @@
       {/if}
     </div>
   {:else}
-    <div class="library-grid" bind:this={grid}>
+    <div class="library-grid" class:indexed bind:this={grid} bind:clientWidth={width} style:--columns={columns}>
       {#each pages as page, p}
         {#if page}
           {#each page as item (`${item.kind}-${item.id}`)}
@@ -207,19 +233,21 @@
               {item}
               {lang}
               focusKey={`library:${item.kind}-${item.id}`}
-              caption={false}
               onOpen={() => onOpenTitle(item.id, { surface: 'library' })}
             />
           {/each}
         {:else}
-          <div class="slot" data-page={p} style:--rows={Math.ceil(Math.min(PAGE_SIZE, total - p * PAGE_SIZE) / 8)}></div>
+          {@const { head, rows, tail } = blank(p, total)}
+          {#each { length: head }}<span class="cell" data-page={p}></span>{/each}
+          {#if rows}<div class="slot" data-page={p} style:--rows={rows}></div>{/if}
+          {#each { length: tail }}<span class="cell" data-page={p}></span>{/each}
         {/if}
       {/each}
     </div>
   {/if}
 
-  {#if sort === 'name' && letters.length > 1}
-    <div class="letters" data-focus-section>
+  {#if indexed}
+    <div class="letters" role="group" data-focus-section onpointerdown={slide} onpointermove={slide}>
       {#each letters as l (l.letter)}
         <button type="button" class="letter lit" onfocus={() => jump(l.offset)} onclick={() => jump(l.offset)}>
           {l.letter}
@@ -235,12 +263,10 @@
     padding: var(--nav-height) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
-  /* the bar band's run-out above, and the taller line box SwiftUI gives the display face below */
   .lib-head {
-    padding: 33px 0 12px;
+    padding-top: var(--s40);
     display: flex;
     align-items: last baseline;
-    justify-content: space-between;
     gap: var(--s24);
   }
 
@@ -250,77 +276,136 @@
 
   .count {
     font-size: var(--type-body);
-    color: var(--text-secondary);
+    color: var(--text-muted);
   }
 
   .pills {
     display: flex;
-    gap: var(--s16);
+    flex-wrap: wrap;
+    gap: 0.75rem;
     padding: var(--s24) 0 var(--s40);
   }
 
-  .pills :global(.pill) {
-    padding: 16px 32px;
-    font-weight: 600;
+  .pills :global(.pill:not(.active)) {
+    color: var(--text-secondary);
   }
 
   .pills svg {
-    width: 16px;
-    height: 16px;
+    width: 1rem;
+    height: 1rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2.4;
+    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
 
-  /* eight columns beside the index's column and the air before it */
   .library-grid {
     --poster-w: 100%;
     display: grid;
-    grid-template-columns: repeat(8, 1fr);
-    gap: var(--s40) var(--s24);
-    margin-right: calc(var(--s40) + var(--s16));
+    /* eight at 1920, beside the index */
+    grid-template-columns: repeat(auto-fill, minmax(max(11.75rem, 140px), 1fr));
+    --row-gap: var(--s40);
+    gap: var(--row-gap) var(--s24);
     container-type: inline-size;
+  }
+
+  .indexed {
+    margin-right: 3.5rem;
   }
 
   /* a page not read holds its rows' exact height, so a letter lands where its cards will be */
   .slot {
     grid-column: 1 / -1;
-    height: calc(var(--rows) * (100cqi - 7 * var(--s24)) / 8 * 1.5 + (var(--rows) - 1) * var(--s40));
+    height: calc(
+      var(--rows) * (100cqi - (var(--columns) - 1) * var(--s24)) / var(--columns) * 1.5 + (var(--rows) - 1) * var(--row-gap)
+    );
+  }
+
+  .cell {
+    aspect-ratio: 2 / 3;
   }
 
   .letters {
     position: fixed;
     right: var(--gutter);
-    bottom: var(--pill-top);
+    bottom: var(--overscan);
     width: var(--s40);
     display: flex;
     flex-direction: column;
     align-items: center;
+    touch-action: none;
   }
 
   .letter {
-    width: 26px;
-    height: 26px;
+    width: 1.625rem;
+    height: 1.625rem;
     border-radius: var(--radius-pill);
     font-size: var(--type-label);
-    font-weight: 600;
-    line-height: 26px;
-    color: var(--text);
+    font-weight: 550;
+    line-height: 1.625rem;
+    color: var(--text-muted);
   }
 
   .empty-box {
-    padding: var(--s40);
+    padding: var(--s64) var(--s40);
     text-align: center;
+    font-size: var(--type-body);
     color: var(--text-secondary);
   }
 
   .empty-box h2 {
-    margin: 0 0 8px;
+    margin: 0;
   }
 
   .empty-box p {
-    margin: 0;
+    margin: var(--s8) 0 0;
+  }
+
+  @media (max-width: 900px) {
+    .library-grid {
+      grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+      --row-gap: var(--s24);
+    }
+
+    .pills :global(.pill) {
+      min-height: 4.4rem;
+    }
+
+    /* a strip as wide as a thumb at the screen's edge */
+    .letters {
+      right: 0;
+      width: 4.4rem;
+    }
+
+    .indexed {
+      margin-right: calc(4.4rem - var(--gutter));
+    }
+  }
+
+  @media (max-width: 600px) {
+    .library-screen {
+      padding-bottom: 10rem;
+    }
+
+    .library-grid {
+      --s24: 1rem;
+      grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    }
+
+    .letters {
+      bottom: 10rem;
+    }
+  }
+
+  /* a phone on its side has no height for the alphabet */
+  @media (max-height: 480px) {
+    .letters {
+      display: none;
+    }
+
+    .indexed {
+      margin-right: 0;
+    }
   }
 </style>

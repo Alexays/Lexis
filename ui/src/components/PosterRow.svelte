@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
+  import type { DetailResponse, Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
   interface Props {
@@ -13,109 +13,81 @@
     resume?: Map<number, QueueItem>;
     lang: Lang;
     focusPrefix?: string;
-    /** Its place among the home's reasons, which the hero's room follows. */
+    /** Its place among the home's reasons, whose cards open under the remote. */
     lane?: number;
+    /** The title under the remote, once read: its episode is named on the card. */
+    shown?: DetailResponse | null;
     /** How the remote enters the rail from outside, as focus.ts reads a section's value: by geometry when unset. */
     entry?: 'head';
-    /** The library's poster, as tvOS's Rail: its name on the placeholder, its caption shown under the remote alone. */
-    poster?: boolean;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
   }
 
-  let {
-    title,
-    subtitle = '',
-    items,
-    places = [],
-    resume,
-    lang,
-    focusPrefix = '',
-    lane,
-    entry,
-    poster = false,
-    onOpen,
-    onFocusItem,
-    onSeeAll,
-  }: Props = $props();
+  let { title, subtitle = '', items, places = [], resume, lang, focusPrefix = '', lane, shown = null, entry, onOpen, onFocusItem, onSeeAll }: Props =
+    $props();
 
-  function subtitleFor(idx: number, item: TitleItem): string {
+  // the one card a title just read renames: the others keep what they say, and nothing of them is worked out again
+  let named = $derived.by(() => {
+    const id = shown?.item.id;
+    return id !== undefined && resume?.has(id) && items.some((i) => i.id === id) ? { id, title: shown?.up_next?.title } : null;
+  });
+
+  function opens(idx: number, item: TitleItem) {
     const place = places[idx];
-    if (place) {
-      return `${place.name} · ${place.position}/${place.size}`;
-    }
     const q = resume?.get(item.id);
-    return (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : '');
+    return {
+      line: place
+        ? `${place.name}, ${place.position}/${place.size}`
+        : (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : ''),
+      still: q && item.kind === 'show' ? q.resume_file_id : null,
+    };
   }
 </script>
 
-<section class="row-band" class:poster data-lane={lane}>
-  <div class="row-header">
-    <div class="row-headings">
-      <h2 class="t-row-title">{title}</h2>
-      {#if subtitle}
-        <p class="row-sub">{subtitle}</p>
-      {/if}
-    </div>
-  </div>
+<section class="row-band" data-lane={lane}>
+  <header>
+    <h2 class="t-row-title">{title}</h2>
+    {#if subtitle}<p class="row-sub">{subtitle}</p>{/if}
+  </header>
 
-  <div class="rail" data-focus-section={entry ?? ''}>
+  <div class="rail" data-rail data-focus-section={entry ?? ''}>
     {#each items as item, idx (item.id)}
       {@const q = resume?.get(item.id)}
       <PosterCard
         {item}
         {lang}
-        subtitle={subtitleFor(idx, item)}
+        opens={lane === undefined ? undefined : opens(idx, item)}
+        episode={named?.id === item.id ? named.title : undefined}
         progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
         left={q && q.duration_secs > q.position_secs
           ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })
           : ''}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
-        reveal={poster}
         {onOpen}
         {onFocusItem}
       />
     {/each}
     {#if onSeeAll}
-      <button
-        type="button"
-        class="see-all"
-        data-focus-key={focusPrefix ? `${focusPrefix}:more` : undefined}
-        onclick={onSeeAll}
-      >
-        <span class="see-all-face">{translate(lang, 'row.more')}</span>
+      <button type="button" class="see-all lit" data-focus-key={focusPrefix ? `${focusPrefix}:more` : undefined} onclick={onSeeAll}>
+        {translate(lang, 'row.more')}
       </button>
     {/if}
   </div>
 </section>
 
 <style>
-  .row-band {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .row-header {
+  header {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
     gap: var(--s16);
+    height: 2.25rem;
     padding: 0 var(--gutter);
   }
 
-  .row-headings {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--s16);
-  }
-
-  .row-headings h2 {
+  h2 {
     margin: 0;
-    max-width: 100%;
-    white-space: pre;
+    white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -124,60 +96,32 @@
     margin: 0;
     font-size: var(--type-caption);
     color: var(--text-muted);
+    white-space: nowrap;
   }
 
   .rail {
     display: flex;
-    gap: var(--s24);
+    gap: 1.375rem;
     overflow-x: auto;
-    overflow-y: visible;
-    padding: 15px var(--gutter);
+    padding: 1.5rem var(--gutter);
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }
 
-  .poster {
-    --poster-w: var(--rail-poster-w);
-    --poster-h: var(--rail-poster-h);
-  }
-
-  .poster .rail {
-    padding-block: var(--focus-inset);
-  }
-
-  .rail::-webkit-scrollbar {
-    display: none;
-  }
-
-  /* a poster's frame, with the caption band the cards hang their names in kept below it */
   .see-all {
-    flex: 0 0 auto;
+    flex: none;
     width: var(--poster-w);
-    padding-bottom: var(--poster-caption-h);
-    outline: none;
-  }
-
-  .see-all-face {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     height: var(--poster-h);
     padding: 0 var(--s16);
     border-radius: var(--radius-poster);
     background: var(--glass-control);
-    box-shadow: var(--shadow-rest);
     font-size: var(--type-caption);
-    color: var(--text);
-    transition:
-      transform var(--dur-focus) ease-out,
-      box-shadow var(--dur-focus) ease-out;
+    font-weight: 600;
   }
 
-  .see-all:hover .see-all-face,
-  .see-all:focus-visible .see-all-face {
-    transform: scale(1.1);
-    background: var(--white);
-    color: var(--on-white);
-    box-shadow: var(--shadow-focus);
+  @media (max-width: 600px) {
+    .row-sub {
+      display: none;
+    }
   }
 </style>

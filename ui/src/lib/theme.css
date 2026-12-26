@@ -1,53 +1,52 @@
-/*
- * Lexis visual system, mirrors tv/Sources/App/Theme.swift.
- * Single source of truth for palette, 3-storey glass ladder, radii,
- * spacing rhythm (8/16/24/40/64/104), typography, and calm motion.
- */
+/* Lexis visual system: the one source of its colours, glass, radii, spacing, type and motion. */
 
 :root {
   color-scheme: dark;
 
-  /* Core palette (Theme.Colors) */
-  --bg-0: #0b0b0f;
-  --bg-1: #101014;
-  --bg-2: #16161c;
-  --hairline: #2e2e38;
-  --white: #f4f1fa;
-  --text: #ededf2;
-  --text-secondary: #b7b7c2;
-  --text-muted: #8f8f9a;
-  --accent: #b69cff;
-  --on-accent: #1a1030;
-  --on-white: #0b0b0f;
-  --error: #ff6b6b;
+  /* The film lights the interface: a screen sets its picture's base and glow (lib/light.ts) */
+  --ink: 12 13 16;
+  --light: 255 255 255;
 
-  /* 3-storey glass ladder: Theme.Glass's tint (panel 0.05, control 0.08, raised 0.16, accent 0.18) over the
-     system glass, which lifts the canvas like white at 0.087 (measured): 1 - 0.913 * (1 - tint) */
-  --glass-panel: rgba(244, 241, 250, 0.13);
-  --glass-control: rgba(244, 241, 250, 0.16);
-  --glass-raised: rgba(244, 241, 250, 0.23);
-  --glass-accented: rgba(201, 181, 255, 0.25);
-  --glass-rule: rgba(244, 241, 250, 0.08);
-  --glass-well: rgba(11, 11, 15, 0.55);
-  /* LitGlass: white or the accent at 0.82 over the control glass, which brightens under the focus (measured) */
-  --lit: rgba(244, 241, 250, 0.88);
-  --lit-accent: rgba(182, 156, 255, 0.89);
+  --bg-0: rgb(var(--ink));
+  --bg-1: #17181c;
+  --bg-2: #1f2025;
+  --hairline: rgb(255 255 255 / 0.12);
+  --white: #fff;
+  --text: #f7f8f8;
+  --text-secondary: #d0d3da;
+  --text-muted: #9a9fab;
+  /* white is the selection, and nothing else on a screen */
+  --accent: #fff;
+  --on-white: #0c0d10;
+  --error: #ff7b7b;
+
+  /* One glass: what is behind it brought down so white words read over any picture, its edge lit from above */
+  --glass: linear-gradient(180deg, rgb(255 255 255 / 0.13), rgb(255 255 255 / 0.05) 46%, rgb(255 255 255 / 0.08));
+  --glass-blur: blur(1.625rem) saturate(185%) brightness(0.7);
+  --glass-edge:
+    0 1px 1px rgb(0 0 0 / 0.2), 0 1.125rem 3rem rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.34),
+    inset 0 -1px 0 rgb(255 255 255 / 0.12), inset 1px 0 0 rgb(255 255 255 / 0.1), inset -1px 0 0 rgb(255 255 255 / 0.1),
+    inset 0 0.625rem 1.375rem -0.75rem rgb(255 255 255 / 0.28), inset 0 -0.875rem 1.5rem -1rem rgb(var(--light) / 0.5);
+  --glass-control: rgb(255 255 255 / 0.1);
+  --glass-rule: rgb(255 255 255 / 0.1);
+  --glass-well: rgb(0 0 0 / 0.28);
+  --lit: linear-gradient(180deg, #fff, #e9ebf0);
 
   /* Radii (Theme.Radius) */
-  --radius-badge: 6px;
-  --radius-poster: 8px;
-  --radius-card: 12px;
-  --radius-row: 14px;
-  --radius-panel: 16px;
-  --radius-pill: 999px;
+  --radius-badge: 0.5625rem;
+  --radius-poster: 1rem;
+  --radius-card: 1.375rem;
+  --radius-row: 1.125rem;
+  --radius-panel: 1.875rem;
+  --radius-pill: 62.4375rem;
 
   /* Spacing rhythm (Theme.Space: 8 / 16 / 24 / 40 / 64 / 104) */
-  --s8: 8px;
-  --s16: 16px;
-  --s24: 24px;
-  --s40: 40px;
-  --s64: 64px;
-  --s104: 104px;
+  --s8: 0.5rem;
+  --s16: 1rem;
+  --s24: 1.5rem;
+  --s40: 2.5rem;
+  --s64: 4rem;
+  --s104: 6.5rem;
 
   /* Typography (SF Pro system stack) */
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
@@ -55,50 +54,67 @@
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 
   /* Type sizes (Theme.Typography), in the 1920x1080 points tvOS lays out in */
-  --type-display: 108px;
-  --type-title: 44px;
-  --type-headline: 38px;
-  --type-body: 29px;
-  --type-caption: 23px;
-  --type-caption-compact: 17px;
-  --type-label: 20px;
+  --type-display: 5rem;
+  --type-title: 2.5rem;
+  --type-headline: 2.125rem;
+  --type-body: 1.625rem;
+  --type-caption: 1.4375rem;
+  --type-caption-compact: 1.0625rem;
+  --type-label: 1.25rem;
 
   /* Layout (Theme.Layout); --nav-height is the bar band less its 24 point run-out */
-  --gutter: 80px;
+  --gutter: 5.5rem;
   /* tvOS's safe area at the top and bottom of a 1080p screen (focus.ts OVERSCAN) */
-  --overscan: 60px;
-  --pill-top: 60px;
-  --pill-height: 76px;
-  --pill-padding: 28px;
-  --nav-height: 136px;
-  --measure: 880px;
-  --poster-w: 196px;
-  --poster-h: 294px;
-  --poster-caption-h: 72px;
-  /* Theme.Reason.caption, the band under a reason grid's card, and Theme.Layout.gridRunOut, the room under a grid */
-  --reason-caption-h: 108px;
-  --grid-run-out: 82px;
-  /* Theme.Reason.inset, how far a focused card's lift pushes its band down: ceil(poster-h x 0.1 / 2) */
-  --reason-inset: 15px;
-  /* Theme.Poster, a rail's card, and Theme.focusInset, the room kept round it for a lift */
-  --rail-poster-w: 300px;
-  --rail-poster-h: 450px;
-  --focus-inset: 27px;
-  --landscape-w: 400px;
+  --overscan: 3.75rem;
+  --pill-top: 3.25rem;
+  --pill-height: 4.5rem;
+  --nav-height: 8.5rem;
+  --measure: 55rem;
+  --poster-w: 12.25rem;
+  --poster-h: 18.375rem;
+  --grid-run-out: 5.125rem;
+  /* a rail's card opened under the remote: its height at 16:9 */
+  --open-w: 32.25rem;
 
   /* Depth & focus (Theme.Focus / Theme.Depth) */
   --focus-lift: 1.08;
   --focus-wide: 1.04;
-  --focus-tab: 1.06;
-  --focus-ring: 3px;
-  --shadow-rest: 0 7px 14px rgba(0, 0, 0, 0.38);
-  --shadow-focus: 0 28px 46px rgba(0, 0, 0, 0.74);
+  --focus-ring: 0.25rem;
+  --shadow-rest: 0 0.4375rem 0.875rem rgba(0, 0, 0, 0.38);
 
   /* Motion durations (Theme.Motion) */
   --dur-focus: 120ms;
   --dur-overlay-out: 250ms;
   --dur-backdrop: 400ms;
+  --dur-open: 320ms;
   --ease-calm: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Every length is a rem: the screen laid out at 1920 points shrinks with the window down to a readable size, and
+   the layouts below 900 and 600 points take over from there. */
+html {
+  font-size: clamp(10px, calc(100vw / 120), 16px);
+}
+
+@media (max-width: 900px) {
+  :root {
+    --gutter: 2.5rem;
+    --pill-top: 1.5rem;
+    --nav-height: 7rem;
+  }
+}
+
+@media (max-width: 600px) {
+  :root {
+    --gutter: 2rem;
+    --nav-height: 3rem;
+    --type-display: 3.75rem;
+    --type-title: 2.25rem;
+    --type-body: 1.6rem;
+    --type-caption: 1.5rem;
+    --type-label: 1.35rem;
+    --type-caption-compact: 1.25rem;
+  }
 }
 
 *,
@@ -113,18 +129,21 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  background: var(--bg-0);
   color: var(--text);
   font-family: var(--font-text);
-  font-size: var(--type-caption);
   line-height: 1.2;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
 }
 
-/* on the root alone: on the body too it would make the body, not the window, the page's scroller */
+body {
+  font-size: var(--type-caption);
+}
+
+/* on the root alone: a scrolling body would replace the window, a painted one would hide the backdrop */
 html {
+  background: var(--bg-0);
   overflow-x: hidden;
   scrollbar-width: none;
 }
@@ -151,14 +170,12 @@ img {
 }
 
 /* Typography utilities */
-/* SF compressed: only system-ui exposes the system face's width axis to the variation settings */
 .t-display {
-  font-family: system-ui, sans-serif;
+  font-family: var(--font-display);
   font-size: var(--type-display);
-  font-weight: 900;
-  font-variation-settings: 'wdth' 50;
-  letter-spacing: -2px;
-  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
   color: var(--white);
 }
 
@@ -166,7 +183,7 @@ img {
   font-family: var(--font-display);
   font-size: var(--type-title);
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.03em;
   line-height: 1.2;
   color: var(--white);
 }
@@ -175,6 +192,7 @@ img {
   font-family: var(--font-display);
   font-size: var(--type-headline);
   font-weight: 700;
+  letter-spacing: -0.024em;
   line-height: 1.2;
   color: var(--white);
 }
@@ -182,16 +200,15 @@ img {
 .t-row-title {
   font-family: var(--font-display);
   font-size: var(--type-body);
-  font-weight: 700;
+  font-weight: 600;
+  letter-spacing: -0.018em;
   line-height: 1.2;
   color: var(--text);
 }
 
 .t-label {
   font-size: var(--type-label);
-  font-weight: 600;
-  letter-spacing: 2.4px;
-  text-transform: uppercase;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
@@ -202,7 +219,7 @@ img {
 /* SectionHead: the display title in the taller line box SwiftUI gives it, a caption on its last baseline at the
    right, the rule under them */
 .section-head {
-  padding: 10px 0 var(--s16);
+  padding: 0.625rem 0 var(--s16);
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: last baseline;
@@ -212,8 +229,7 @@ img {
 
 .section-head h1 {
   margin: 0;
-  padding-bottom: 11px;
-  text-transform: uppercase;
+  padding-bottom: 0.6875rem;
   white-space: nowrap;
 }
 
@@ -223,20 +239,13 @@ img {
 }
 
 /* Glass surfaces */
-.glass-panel {
-  background: var(--glass-panel);
-  border: 1px solid var(--glass-rule);
-  border-radius: var(--radius-panel);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-}
-
+.glass-panel,
 .glass-raised {
-  background: var(--glass-raised);
-  border: 1px solid rgba(244, 241, 250, 0.16);
+  background: var(--glass), rgb(var(--ink) / 0.55);
   border-radius: var(--radius-panel);
-  backdrop-filter: blur(28px) saturate(150%);
-  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge);
 }
 
 /* Primary & glass interactive controls */
@@ -246,33 +255,38 @@ img {
   align-items: center;
   border-radius: var(--radius-pill);
   font-size: var(--type-caption);
-  font-weight: 400;
+  font-weight: 550;
+  letter-spacing: -0.014em;
   background: var(--glass-control);
-  border: 1px solid var(--glass-rule);
+  border: 0;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 0 0 1px rgb(255 255 255 / 0.07);
   color: var(--text);
 }
 
 .btn {
   justify-content: center;
   gap: var(--s16);
-  min-height: calc(34px + 2 * 16px);
-  padding: 16px 32px;
+  min-height: calc(2.125rem + 2 * 1rem);
+  padding: 1rem 2rem;
   line-height: 1.2;
   white-space: nowrap;
 }
 
-/* tvOS's highlight on a focused card, over its picture: light from above fading by mid-height and a bright top
-   rim (measured off the simulator). Made only under the focus: a card at rest carries no extra layer. */
-:is(:focus-visible, :hover) > .highlight::after {
+/* a picture's own edge, lit from above */
+.highlight::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: linear-gradient(rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.15) 8%, rgba(255, 255, 255, 0.08) 28%, transparent 55%);
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.55),
-    inset 0 0 12px rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+
+/* the picture the remote is on */
+:focus-visible > .highlight {
+  outline: var(--focus-ring) solid var(--white);
+  outline-offset: 0.3125rem;
+  box-shadow: 0 1.875rem 4.375rem rgb(0 0 0 / 0.6), 0 0 5.625rem rgb(var(--light) / 0.32);
 }
 
 /* a control that turns white and grows a little under the focus; the id in :not() outweighs
@@ -289,11 +303,21 @@ img {
     box-shadow var(--dur-focus) ease-out;
 }
 
-:is(.lit, .btn, .chip):is(:focus-visible, :hover):not(#_) {
+:is(.lit, .btn, .chip):focus-visible:not(#_) {
   background: var(--lit);
   color: var(--on-white);
-  border-color: var(--lit);
+  box-shadow: 0 1.25rem 3.125rem rgb(0 0 0 / 0.42), 0 0 3.75rem rgb(var(--light) / 0.2);
   transform: scale(var(--focus-wide));
+}
+
+/* a finger leaves its hover behind on what it tapped */
+@media (hover: hover) {
+  :is(.lit, .btn, .chip):hover:not(#_) {
+    background: var(--lit);
+    color: var(--on-white);
+    box-shadow: 0 1.25rem 3.125rem rgb(0 0 0 / 0.42), 0 0 3.75rem rgb(var(--light) / 0.2);
+    transform: scale(var(--focus-wide));
+  }
 }
 
 /* tvOS's interactive panel glass: it keeps its tint under the focus and wears a white ring at its edge, over any
@@ -312,46 +336,29 @@ img {
   transform: scale(var(--focus-wide));
 }
 
+/* the screen's one answer: white for a finger or a pointer; a remote's own focus says it (App.svelte) */
+:root:not(.remote) .answer {
+  background: var(--white);
+  color: var(--on-white);
+}
+
 .btn-primary,
 .chip.active {
-  background: var(--lit-accent);
-  color: var(--on-accent);
-  border-color: transparent;
-}
-
-.btn-primary {
-  box-shadow: 0 0 36px rgba(182, 156, 255, 0.35);
-}
-
-.btn-primary:is(:focus-visible, :hover) {
-  box-shadow: none;
-}
-
-.btn-accent {
-  background: var(--glass-accented);
-  border-color: rgba(182, 156, 255, 0.42);
+  background: rgb(255 255 255 / 0.2);
   color: var(--white);
 }
 
 .btn-danger {
-  background: rgba(255, 107, 107, 0.14);
-  border-color: rgba(255, 107, 107, 0.4);
+  background: rgb(255 107 107 / 0.16);
   color: var(--error);
-}
-
-.btn-accent:is(:focus-visible, :hover):not(#_) {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
 }
 
 .btn-danger:is(:focus-visible, :hover):not(#_) {
   background: var(--error);
-  border-color: var(--error);
 }
 
 .btn-sm {
-  padding: 12px 20px;
+  padding: 0.75rem 1.25rem;
 }
 
 /* sized by its label alone, as a plain SwiftUI Button */
@@ -374,12 +381,12 @@ img {
 
 .chip {
   gap: var(--s8);
-  padding: 12px 28px;
+  padding: 0.75rem 1.75rem;
 }
 
 .field {
   width: 100%;
-  padding: 16px 24px;
+  padding: 1rem 1.5rem;
   border-radius: var(--radius-row);
   background: var(--glass-well);
   border: 1px solid var(--hairline);
@@ -395,7 +402,7 @@ img {
 
 .field:focus {
   border-color: var(--accent);
-  background: rgba(16, 16, 20, 0.85);
+  background: rgb(0 0 0 / 0.4);
 }
 
 /* Focus visibility for generic focusable tiles; a dialog holding the remote is a tvOS scroll view, which draws no ring */
@@ -406,8 +413,8 @@ dialog:focus-visible {
 
 /* Subtle dark scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 0.5rem;
+  height: 0.5rem;
 }
 
 ::-webkit-scrollbar-track {
@@ -415,12 +422,12 @@ dialog:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(244, 241, 250, 0.14);
+  background: rgb(255 255 255 / 0.14);
   border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(244, 241, 250, 0.26);
+  background: rgb(255 255 255 / 0.26);
 }
 
 /* Respect Reduce Motion */

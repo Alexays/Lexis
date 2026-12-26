@@ -57,7 +57,7 @@
 <div class="stats-screen" use:screenRead={!loaded}>
   <header class="section-head">
     <h1 class="t-display">{translate(lang, 'stats.title')}</h1>
-    <span>{translate(lang, 'stats.head')}</span>
+    <span>{translate(lang, 'settings.recoStatsSummary')}</span>
   </header>
 
   {#if windows}
@@ -110,12 +110,11 @@
   /* SwiftUI's line boxes for the body and label faces, the rule drawn over the line's last point */
   .line {
     display: grid;
-    grid-template-columns: 1fr repeat(3, 260px);
+    grid-template-columns: 1fr repeat(3, 16.25rem);
     padding: var(--s16);
     font-size: var(--type-body);
-    line-height: 35px;
+    line-height: 2.1875rem;
     color: var(--text);
-    border-radius: var(--radius-card);
     box-shadow: inset 0 -1px 0 var(--glass-rule);
     outline: none;
     white-space: nowrap;
@@ -125,14 +124,16 @@
     text-align: right;
   }
 
-  .line:is(:focus-visible, :hover) {
-    background: rgba(255, 255, 255, 0.1);
+  .line:focus-visible {
+    border-radius: var(--radius-badge);
+    background: var(--lit);
+    color: var(--on-white);
   }
 
   .head {
     font-size: var(--type-label);
     font-weight: 600;
-    line-height: 24px;
+    line-height: 1.5rem;
     color: var(--text-muted);
   }
 
@@ -150,10 +151,69 @@
   .note {
     margin: var(--s16) 0 0;
     color: var(--text-muted);
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
+    line-height: 1.35;
+  }
+
+  /* the title stands beside the round Back a finger or a pointer is given, on its middle */
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .stats-screen {
+      padding-top: calc(var(--pill-top) + 1.625rem - 0.51 * var(--type-display));
+    }
+
+    .section-head {
+      padding-left: 6rem;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .line {
+      grid-template-columns: minmax(0, 1fr) repeat(3, 11rem);
+    }
+
+    .encoder {
+      min-height: 4.4rem;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .section-head {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
+
+    .section-head span {
+      white-space: normal;
+    }
+
+    .line {
+      grid-template-columns: minmax(0, 1fr) repeat(3, 6.75rem);
+      align-items: center;
+      padding-inline: var(--s8);
+      font-size: var(--type-caption);
+      line-height: 1.3;
+    }
+
+    .line > :first-child {
+      white-space: normal;
+    }
+
+    /* a heading with no figures beside it */
+    .line + .head > :first-child {
+      grid-column: 1 / -1;
+    }
+
+    .line + .head > :not(:first-child) {
+      display: none;
+    }
+
+    .encoder {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--s8);
+      border-radius: var(--radius-card);
+      white-space: normal;
+      text-align: left;
+    }
   }
 </style>

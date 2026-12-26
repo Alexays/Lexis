@@ -2,11 +2,15 @@
   import { untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
-  import { fitDisplay, formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import type { Light } from '../lib/light.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
+  import Backdrop from '../components/Backdrop.svelte';
+  import Hero from '../components/Hero.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
-  import PosterCard from '../components/PosterCard.svelte';
+  import PosterRow from '../components/PosterRow.svelte';
+  import Scores from '../components/Scores.svelte';
 
   interface Props {
     lang: Lang;
@@ -21,8 +25,6 @@
 
   let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
 
-  type Section = 'episodes' | 'cast' | 'saga' | 'similar' | 'info';
-
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
   let saga = $state<TitleItem[]>([]);
@@ -30,14 +32,15 @@
   let alike = $state<TitleItem[]>([]);
   let loading = $state(true);
   let error = $state('');
-  let backdropFailed = $state(false);
+  let light = $state<Light | null>(null);
   let pickedSeason = $state<number | null>(null);
   let chosenFile = $state<number | null>(null);
-  let chosen = $state<Section | null>(null);
+  // the episode the remote is on
+  let heldEpisode = $state<EpisodeRef | null>(null);
   let deferred = $state(false);
   let reader = $state<HTMLDialogElement>();
 
-  // One screen per title: a read again after a change keeps the tab, season and focus the viewer is on.
+  // One screen per title: a read again after a change keeps the season and focus the viewer is on.
   async function loadDetail(id: number) {
     const first = !data;
     error = '';
@@ -146,21 +149,10 @@
         : translate(lang, 'detail.play'),
   );
 
-  // Genre, year, length and who directed it on one line; a show counts its seasons instead of a length.
-  let metaLine = $derived.by(() => {
-    if (!data) return '';
-    const d = data.detail;
-    const realSeasons = seasons.filter((s) => s > 0).length;
-    return [
-      d.genres.slice(0, 2).join(', '),
-      data.item.year,
-      data.item.kind === 'movie' && d.runtime_secs > 0 ? formatDuration(d.runtime_secs, lang) : '',
-      data.item.kind === 'show' && realSeasons > 1 ? translate(lang, 'detail.seasonCount', { n: realSeasons }) : '',
-      d.directors[0]?.name,
-    ]
-      .filter(Boolean)
-      .join('  ·  ');
-  });
+  // An episode seen or started tells its own story; one not reached keeps it to itself.
+  let story = $derived(
+    (heldEpisode && (heldEpisode.watched || heldEpisode.resume_position_secs > 0) && heldEpisode.summary) || (data?.detail.overview ?? ''),
+  );
 
   let shownMedia = $derived.by((): TitleMedia | null => {
     if (!data) return null;
@@ -181,33 +173,14 @@
       .slice(0, 20);
   });
 
-  let sections = $derived.by((): Section[] => {
-    if (!data) return [];
-    const out: Section[] = data.item.kind === 'show' && episodes.length > 0 ? ['episodes'] : [];
-    if (people.length > 0) out.push('cast');
-    if (saga.length > 0) out.push('saga');
-    if (related.length > 0) out.push('similar');
-    out.push('info');
-    return out;
-  });
-  let shown = $derived(chosen && sections.includes(chosen) ? chosen : sections[0]);
-
-  const SECTION_LABEL: Record<Section, string> = {
-    episodes: 'detail.sectionEpisodes',
-    cast: 'detail.sectionCast',
-    saga: 'detail.sectionSaga',
-    similar: 'detail.sectionSimilar',
-    info: 'detail.sectionInfo',
-  };
-
-  // The details section in reading order: the people, the reception, then what the file holds.
+  // The details section in reading order: the people, the tone, then what the file holds.
   let facts = $derived.by(() => {
     if (!data) return [];
     const d = data.detail;
-    const out: { label: string; value: string; source?: string }[] = [];
+    const out: { label: string; value: string }[] = [];
     const names = (list: { name: string }[]) => list.map((p) => p.name).join(', ');
-    const fact = (key: string, value: string, source?: string) => {
-      if (value) out.push({ label: translate(lang, key), value, source });
+    const fact = (key: string, value: string) => {
+      if (value) out.push({ label: translate(lang, key), value });
     };
     fact('detail.directedBy', names(d.directors));
     fact('detail.writing', names(d.writers));
@@ -219,16 +192,6 @@
         .map((w) => w[0].toUpperCase() + w.slice(1))
         .join(', '),
     );
-    for (const [key, score] of [
-      ['detail.critics', d.critics],
-      ['detail.audience', d.audience],
-    ] as const) {
-      if (score?.source === 'imdb' || score?.source === 'themoviedb') {
-        fact(key, `${score.value.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}/10`, score.source === 'imdb' ? 'IMDb' : 'TMDB');
-      } else if (score?.source === 'rottentomatoes') {
-        fact(key, `${Math.round(score.value * 10)}%`, 'Rotten Tomatoes');
-      }
-    }
     if (d.watched && d.plays > 1) fact('detail.seen', translate(lang, 'detail.seenCount', { count: d.plays }));
     const m = shownMedia;
     if (m) {
@@ -299,25 +262,26 @@
 
   let playSurface = $derived<LaunchSurface>(originSurface ?? { surface: 'detail' });
 
-  // A season opens on the episode up next, at the rail's start.
+  // A season opens on the episode up next, at the rail's start, its own name in sight.
+  let seasonBar = $state<HTMLElement>();
   let episodeRail = $state<HTMLElement>();
   $effect(() => {
     void shownSeason;
-    const card = episodeRail?.querySelector<HTMLElement>('[data-up-next]');
+    const current = seasonBar?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (seasonBar && current) seasonBar.scrollLeft = current.offsetLeft - (seasonBar.clientWidth - current.offsetWidth) / 2;
+    const card = episodeRail?.querySelector<HTMLElement>('[aria-current="true"]');
     const first = episodeRail?.firstElementChild as HTMLElement | null | undefined;
     if (episodeRail && first) episodeRail.scrollLeft = card ? card.offsetLeft - first.offsetLeft : 0;
   });
 
-  // The marks of the copy that would play: its definition, its range, its sound.
-  let marks = $derived.by(() => {
-    const m = shownMedia;
-    if (!m) return [];
-    const res = m.video_resolution.toLowerCase();
-    return [
-      res === '' ? '' : res === '4k' || res === '2160' ? '4K' : res === 'sd' ? 'SD' : 'HD',
-      m.dynamic_range === 'dolby_vision' ? 'Dolby Vision' : m.dynamic_range ? 'HDR' : '',
-      m.atmos ? 'Atmos' : m.audio_channels > 2 ? `${m.audio_channels - 1}.1` : '',
-    ].filter(Boolean);
+  // The picture steps back once the sections, brought up by the remote or the scroll, are read over it.
+  let below = $state<HTMLElement>();
+  let dim = $state(false);
+  $effect(() => {
+    if (!below) return;
+    const seen = new IntersectionObserver(([e]) => (dim = e.isIntersecting), { rootMargin: '0px 0px -25% 0px' });
+    seen.observe(below);
+    return () => seen.disconnect();
   });
 </script>
 
@@ -333,179 +297,170 @@
   </svg>
 {/snippet}
 
-<div class="detail-screen" use:screenRead={loading}>
-  <div class="column">
-    <h1 class="t-display title" use:fitDisplay={data?.item.name ?? ''}>{data?.item.name ?? ''}</h1>
-    {#if loading}
-      <div class="placeholder" aria-label={translate(lang, 'common.loading')}>
-        <span style:width="520px"></span><span style:width="880px"></span><span style:width="640px"></span>
-      </div>
-    {:else if error || !data}
-      <p class="error">{error || translate(lang, 'common.empty')}</p>
-      <div class="actions">
-        <button type="button" class="play" onclick={() => loadDetail(titleId)}>{translate(lang, 'common.retry')}</button>
-      </div>
-    {:else}
-      {#if metaLine}<p class="meta t-tabular">{metaLine}</p>{/if}
-      {#if marks.length > 0}
-        <p class="badges">
-          {#each marks as badge (badge)}<span>{badge}</span>{/each}
-        </p>
-      {/if}
-      {#if data.detail.overview}
-        <!-- three lines and a press for the rest -->
-        <button type="button" class="overview" onclick={() => reader?.showModal()}>{data.detail.overview}</button>
-        <!-- read whole as tvOS's reader: back closes it, select has nothing to press; a click closes it too -->
-        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-        <dialog class="reader" bind:this={reader} aria-label={data.item.name} onclick={() => reader?.close()}>
-          <h2 class="t-title">{data.item.name}</h2>
-          <p>{data.detail.overview}</p>
-        </dialog>
-      {/if}
+<div class="detail-screen" style:--ink={light?.ink} style:--light={light?.glow} use:screenRead={loading}>
+  <Backdrop {titleId} bind:light {dim} />
 
-      <div class="actions" data-focus-section>
-        {#if startFile !== null}
-          {@const file = startFile}
-          <!-- svelte-ignore a11y_autofocus -->
-          <button
-            type="button"
-            class="play"
-            autofocus
-            data-focus-key="detail:play"
-            aria-label={resuming ? `${playLabel}, ${formatTimecode(resumeAt)}` : playLabel}
-            onclick={() => data && onPlay(data.item.id, file, playSurface)}
-          >
-            {@render glyph('play')}
-            <span class="play-label">{playLabel}</span>
-            {#if resuming && resumeOf > 0}
-              <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
-              <span class="left">{translate(lang, 'detail.remaining', { time: formatDuration(resumeOf - resumeAt, lang) })}</span>
-            {/if}
-          </button>
+  {#if !data}
+    <section class="head">
+      <div class="words">
+        {#if loading}
+          <p class="sr" role="status">{translate(lang, 'common.loading')}</p>
+        {:else}
+          <p class="error">{error || translate(lang, 'common.empty')}</p>
+          <div class="actions">
+            <button type="button" class="play lit answer" onclick={() => loadDetail(titleId)}>{translate(lang, 'common.retry')}</button>
+          </div>
         {/if}
-        {#if trailerKey}
-          {@const key = trailerKey}
+      </div>
+    </section>
+  {:else}
+    {@const film = data.item.kind === 'movie'}
+    <section class="head" class:film>
+      <div class="words">
+        <Hero {lang} item={data.item} {data} media={shownMedia} scored={!film} />
+        <div class="story">
+          {#if story}
+            <!-- a few lines and a press for the rest -->
+            <button type="button" class="overview" onclick={() => reader?.showModal()}><span>{story}</span></button>
+          {/if}
+          <!-- read whole as tvOS's reader: back closes it, select has nothing to press; a click closes it too -->
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+          <dialog class="reader" bind:this={reader} aria-label={data.item.name} onclick={() => reader?.close()}>
+            <h2 class="t-title">{data.item.name}</h2>
+            <p>{data.detail.overview}</p>
+          </dialog>
+        </div>
+        {#if film && data.detail.cast.length > 0}
+          <p class="starring">{data.detail.cast.slice(0, 3).map((p) => p.name).join(', ')}</p>
+        {/if}
+
+        <div class="actions" data-focus-section="head">
+          {#if startFile !== null}
+            {@const file = startFile}
+            <!-- svelte-ignore a11y_autofocus -->
+            <button
+              type="button"
+              class="play lit answer"
+              autofocus
+              data-focus-key="detail:play"
+              aria-label={resuming ? `${playLabel}, ${formatTimecode(resumeAt)}` : playLabel}
+              onclick={() => data && onPlay(data.item.id, file, playSurface)}
+            >
+              {@render glyph('play')}
+              <span class="play-label">{playLabel}</span>
+              {#if resuming && resumeOf > 0}
+                <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
+                <span class="left">{translate(lang, 'detail.remaining', { time: formatDuration(resumeOf - resumeAt, lang) })}</span>
+              {/if}
+            </button>
+          {/if}
+          {#if trailerKey}
+            {@const key = trailerKey}
+            <button
+              type="button"
+              class="round lit"
+              data-focus-key="detail:trailer"
+              aria-label={translate(lang, 'detail.trailer')}
+              onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
+            >
+              {@render glyph('trailer')}
+              <span class="name">{translate(lang, 'detail.trailer')}</span>
+            </button>
+          {/if}
           <button
             type="button"
             class="round lit"
-            data-focus-key="detail:trailer"
-            aria-label={translate(lang, 'detail.trailer')}
-            onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
+            class:on={data.detail.in_watchlist}
+            data-focus-key="detail:list"
+            aria-label={translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}
+            onclick={() => {
+              if (!data) return;
+              const next = !data.detail.in_watchlist;
+              const id = data.item.id;
+              void write({ in_watchlist: next }, () => api.setWatchlist(id, next));
+            }}
           >
-            {@render glyph('trailer')}
-            <span class="name">{translate(lang, 'detail.trailer')}</span>
+            {@render glyph(data.detail.in_watchlist ? 'check' : 'plus')}
+            <span class="name">{translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}</span>
           </button>
-        {/if}
-        <button
-          type="button"
-          class="round lit"
-          class:on={data.detail.in_watchlist}
-          data-focus-key="detail:list"
-          aria-label={translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}
-          onclick={() => {
-            if (!data) return;
-            const next = !data.detail.in_watchlist;
-            const id = data.item.id;
-            void write({ in_watchlist: next }, () => api.setWatchlist(id, next));
-          }}
-        >
-          {@render glyph(data.detail.in_watchlist ? 'check' : 'plus')}
-          <span class="name">{translate(lang, data.detail.in_watchlist ? 'detail.inList' : 'detail.addToList')}</span>
-        </button>
-        <button
-          type="button"
-          class="round lit"
-          class:on={data.detail.watched}
-          data-focus-key="detail:watched"
-          aria-label={translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}
-          onclick={() => {
-            if (!data) return;
-            const next = !data.detail.watched;
-            const id = data.item.id;
-            void write({ watched: next }, () => api.markWatched(id, next));
-          }}
-        >
-          {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
-          <span class="name">{translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}</span>
-        </button>
-        <Menu label={translate(lang, 'detail.more')} trigger="round lit" focusKey="detail:more" items={moreItems}>
-          {@render glyph('more')}
-          <span class="name">{translate(lang, 'detail.more')}</span>
-        </Menu>
-      </div>
-    {/if}
-  </div>
-
-  {#if data && !loading}
-    <!-- one section at a time under a row of tabs; the remote on a tab shows its section -->
-    <div class="below">
-      <div class="tabs" role="tablist" data-focus-section="current">
-        {#each sections as section (section)}
           <button
             type="button"
-            role="tab"
-            class="tab lit"
-            aria-selected={section === shown}
-            onfocus={() => (chosen = section)}
-            onclick={() => (chosen = section)}
+            class="round lit"
+            class:on={data.detail.watched}
+            data-focus-key="detail:watched"
+            aria-label={translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}
+            onclick={() => {
+              if (!data) return;
+              const next = !data.detail.watched;
+              const id = data.item.id;
+              void write({ watched: next }, () => api.markWatched(id, next));
+            }}
           >
-            {translate(lang, SECTION_LABEL[section])}
+            {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
+            <span class="name">{translate(lang, data.detail.watched ? 'detail.seen' : 'detail.markWatched')}</span>
           </button>
-        {/each}
+          <Menu label={translate(lang, 'detail.more')} trigger="round lit" focusKey="detail:more" items={moreItems}>
+            {@render glyph('more')}
+            <span class="name">{translate(lang, 'detail.more')}</span>
+          </Menu>
+        </div>
       </div>
+      {#if film}<Scores {lang} detail={data.detail} panel />{/if}
 
-      <div class="section" role="tabpanel">
-        {#if shown === 'episodes'}
-          {#if seasons.length > 1}
-            <div class="seasons" data-focus-section="current">
-              {#each seasons as s (s)}
-                <button
-                  type="button"
-                  class="chip"
-                  class:active={s === shownSeason}
-                  aria-current={s === shownSeason}
-                  onfocus={() => (pickedSeason = s)}
-                  onclick={() => (pickedSeason = s)}
-                >
-                  {s === 0 ? translate(lang, 'detail.specials') : translate(lang, 'detail.season', { number: s })}
-                </button>
-              {/each}
-            </div>
-          {/if}
-          <div class="rail episodes" data-focus-section bind:this={episodeRail}>
-            {#each seasonEpisodes as ep (ep.file_id)}
-              {@const veiled = !ep.watched && ep.resume_position_secs <= 0}
-              <button
-                type="button"
-                class="episode"
-                data-up-next={ep.file_id === upNext?.file_id ? '' : undefined}
-                onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
-              >
-                <span class="still highlight">
-                  <span class="plate">{ep.episode ?? ''}</span>
-                  <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
-                  {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
-                    <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
-                  {/if}
-                </span>
-                <span class="words">
-                  <span class="kicker">
-                    {#if ep.file_id === upNext?.file_id}<b>{translate(lang, 'detail.upNext')}</b>
-                    {:else if ep.watched}{translate(lang, 'detail.seen')}{/if}
-                    {#if ep.runtime_secs > 0}<span>{formatDuration(ep.runtime_secs, lang)}</span>{/if}
-                  </span>
-                  <span class="heading">{ep.episode ? `${ep.episode}. ` : ''}{ep.title || ep.name}</span>
-                  {#if ep.summary}<span class="summary" class:veiled>{ep.summary}</span>{/if}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {:else if shown === 'cast'}
-          <div class="rail faces" data-focus-section>
+      {#if seasons.length > 1}
+        <div class="seasons glass-panel" data-focus-section="current" bind:this={seasonBar}>
+          {#each seasons as s (s)}
+            <button
+              type="button"
+              class="season lit"
+              aria-current={s === shownSeason}
+              onfocus={() => (pickedSeason = s)}
+              onclick={() => (pickedSeason = s)}
+            >
+              {s === 0 ? translate(lang, 'detail.specials') : translate(lang, 'detail.season', { number: s })}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if episodes.length > 0}
+        <div class="rail episodes" role="group" aria-label={translate(lang, 'detail.sectionEpisodes')} data-rail data-focus-section="current" bind:this={episodeRail}>
+          {#each seasonEpisodes as ep (ep.file_id)}
+            <button
+              type="button"
+              class="episode"
+              class:watched={ep.watched}
+              aria-current={ep.file_id === upNext?.file_id}
+              onfocus={() => (heldEpisode = ep)}
+              onblur={() => (heldEpisode = null)}
+              onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
+            >
+              <span class="still highlight">
+                <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
+                <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                {#if ep.watched}
+                  <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}>{@render glyph('check')}</span>
+                {/if}
+                {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
+                  <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
+                {/if}
+              </span>
+              <span class="heading">{ep.episode ? `${ep.episode}. ` : ''}{ep.title || ep.name}</span>
+              <span class="length t-tabular">{formatDuration(ep.runtime_secs, lang)}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    <div class="below" bind:this={below}>
+      {#if people.length > 0}
+        <section>
+          <h2 class="t-row-title">{translate(lang, 'detail.sectionCast')}</h2>
+          <div class="rail faces" data-rail data-focus-section>
             {#each people as person, i (i)}
               <button type="button" class="face" onclick={() => onOpenPerson(person.person_id, person.name)}>
-                <span class="disc">
-                  <span class="initials">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
+                <span class="disc highlight">
+                  <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
                   {#if person.person_id}
                     <img src={api.artworkUrl('face', person.person_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
                   {/if}
@@ -515,145 +470,136 @@
               </button>
             {/each}
           </div>
-        {:else if shown === 'saga' || shown === 'similar'}
-          <div class="rail" data-focus-section>
-            {#each shown === 'saga' ? saga : related as item (item.id)}
-              <PosterCard
-                {item}
-                {lang}
-                focusKey={`detail:${shown}:${item.id}`}
-                onOpen={() => onOpenTitle(item.id, { surface: 'detail' })}
-              />
-            {/each}
-          </div>
-        {:else}
-          <dl class="facts">
+        </section>
+      {/if}
+      {#each [['saga', 'detail.sectionSaga', saga], ['similar', 'detail.sectionSimilar', related]] as const as [key, title, items] (key)}
+        {#if items.length > 0}
+          <PosterRow
+            title={translate(lang, title)}
+            {items}
+            {lang}
+            focusPrefix={`detail:${key}`}
+            onOpen={(item) => onOpenTitle(item.id, { surface: 'detail' })}
+          />
+        {/if}
+      {/each}
+      {#if facts.length > 0}
+        <section>
+          <h2 class="t-row-title">{translate(lang, 'detail.sectionInfo')}</h2>
+          <!-- nothing to press, but the remote has to reach it to bring it into sight -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <dl class="facts glass-panel" tabindex="0">
             {#each facts as f (f.label)}
               <div>
                 <dt class="t-label">{f.label}</dt>
-                <dd>{f.value}{#if f.source}<span class="source"> {f.source}</span>{/if}</dd>
+                <dd>{f.value}</dd>
               </div>
             {/each}
           </dl>
-        {/if}
-      </div>
+        </section>
+      {/if}
     </div>
   {/if}
-
-  <!-- after the page, so the sections focused can step it back -->
-  <div class="backdrop" aria-hidden="true">
-    {#if data && !backdropFailed}
-      <img src={api.artworkUrl('backdrop', data.item.id)} alt="" onerror={() => (backdropFailed = true)} />
-    {/if}
-  </div>
 </div>
 
 <style>
   .detail-screen {
-    position: relative;
     min-height: 100vh;
-    padding: var(--s104) 0 var(--s64);
+    padding-bottom: var(--s64);
   }
 
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    background: var(--bg-0);
-  }
-
-  .backdrop img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 22%;
-  }
-
-  /* the hero's ramps: across under the column, and up from the foot */
-  .backdrop::after {
-    content: '';
+  .sr {
     position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(90deg, rgba(11, 11, 15, 0.9) 0%, rgba(11, 11, 15, 0.4) 60%, transparent 100%),
-      linear-gradient(to top, var(--bg-0) 0%, rgba(11, 11, 15, 0.6) 45%, transparent 100%);
-    transition: background-color var(--dur-backdrop) ease-out;
+    clip-path: inset(50%);
   }
 
-  /* past the actions the picture steps back behind the sections */
-  .below:focus-within ~ .backdrop::after {
-    background-color: rgba(11, 11, 15, 0.6);
-  }
-
-  .column {
-    padding: 0 var(--gutter);
-    max-width: 1200px;
+  /* the first screen, its words at the foot */
+  .head {
+    min-height: 100vh;
+    padding: var(--overscan) 0;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    justify-content: flex-end;
   }
 
-  /* the lettering's box is fixed whatever fills it, so the facts under it never move */
-  .title {
-    margin: 0;
-    width: var(--measure);
-    height: 180px;
-    padding-bottom: 12px;
-    display: flex;
+  /* back on it from the sections, the remote brings it whole */
+  .head :global(button:not(dialog *)) {
+    scroll-margin-top: 90vh;
+  }
+
+  .film {
+    flex-direction: row;
     align-items: flex-end;
-    white-space: nowrap;
+    justify-content: space-between;
+    gap: var(--s64);
+    padding: var(--overscan) var(--gutter) 6.5rem;
   }
 
-  .title:global(.wrapped) {
-    font-size: 72px;
-    white-space: normal;
+  .film :global(.scores) {
+    flex: none;
   }
 
-  .meta {
-    margin: var(--s24) 0 0;
-    max-width: var(--measure);
-    font-size: var(--type-body);
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .words {
+    min-width: 0;
+    max-width: 62rem;
   }
 
-  .badges {
-    margin: var(--s16) 0 0;
-    display: flex;
-    gap: var(--s8);
+  .head:not(.film) .words {
+    padding: 0 var(--gutter);
+    max-width: calc(62rem + 2 * var(--gutter));
   }
 
-  .badges span {
-    padding: 2px var(--s8);
-    border: 1.5px solid var(--text-secondary);
-    border-radius: var(--radius-badge);
-    font-size: var(--type-label);
-    font-weight: 600;
-    text-transform: uppercase;
+  .story {
+    margin-top: 1.125rem;
+    font-size: 1.625rem;
+    line-height: 1.46;
+  }
+
+  /* an episode's words take the room of the show's */
+  .head:not(.film) .story {
+    height: 2lh;
   }
 
   .overview {
-    margin: var(--s16) 0 0 -16px;
-    padding: 12px 16px;
-    max-width: calc(var(--measure) + 32px);
-    border-radius: var(--radius-card);
-    font-size: var(--type-body);
-    line-height: 40px;
+    margin: -0.5rem -1rem;
+    padding: 0.5rem 1rem;
+    max-width: 56rem;
+    border-radius: var(--radius-poster);
+    font-size: inherit;
+    line-height: inherit;
     text-align: left;
-    color: var(--text);
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    color: var(--text-secondary);
     outline: none;
     transition: background-color var(--dur-focus) ease-out;
   }
 
+  .overview span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-wrap: pretty;
+  }
+
+  .film .overview span {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .overview:hover {
+    background: var(--glass-control);
+  }
+
   .overview:focus-visible {
-    background: var(--glass-raised);
+    background: var(--lit);
+    color: var(--on-white);
+  }
+
+  .starring {
+    margin: 1.25rem 0 0;
+    font-size: 1.5rem;
+    color: var(--text-secondary);
   }
 
   .reader {
@@ -662,12 +608,12 @@
     height: 100vh;
     max-height: none;
     margin: 0;
-    padding: calc(var(--overscan) + var(--s64)) calc((100vw - 1200px) / 2);
+    padding: calc(var(--overscan) + var(--s64)) max(var(--gutter), calc((100vw - 75rem) / 2));
     border: none;
-    background: rgba(11, 11, 15, 0.94);
+    background: rgb(var(--ink) / 0.94);
     color: var(--text);
     font-size: var(--type-body);
-    line-height: 40px;
+    line-height: 2.5rem;
   }
 
   .reader h2 {
@@ -676,226 +622,203 @@
 
   /* tvOS spaces the 34 point lines 6 apart under each line, so the first one has no leading above it */
   .reader p {
-    margin: calc((34px - 40px) / 2) 0 0;
+    margin: calc((2.125rem - 2.5rem) / 2) 0 0;
   }
 
   .error {
-    margin: var(--s24) 0 0;
-    font-size: var(--type-caption);
+    margin: 0;
+    font-size: var(--type-body);
     color: var(--error);
   }
 
-  .placeholder {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s16);
-    padding-top: var(--s24);
-  }
-
-  .placeholder span {
-    height: 24px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-2);
-  }
-
-  /* the name a round button shows under itself is kept below the row, so no name moves it */
   .actions {
+    margin-top: 2.25rem;
     display: flex;
-    align-items: center;
-    gap: var(--s24);
-    padding: var(--s40) 0 calc(var(--s16) + 28px);
+    gap: 1rem;
+  }
+
+  .play,
+  .actions :global(.round) {
+    height: 4.875rem;
+    border-radius: var(--radius-pill);
+    background: var(--glass);
+    box-shadow: var(--glass-edge);
+    color: var(--text);
   }
 
   .play {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--s16);
-    /* never narrower than three of the round buttons, inside its own inset */
-    min-width: calc(3 * 76px + 2 * var(--s40));
-    height: 76px;
-    padding: 0 var(--s40);
-    border-radius: var(--radius-pill);
-    background: var(--white);
-    color: var(--on-white);
-    font-size: var(--type-headline);
+    gap: 1rem;
+    padding: 0 2.25rem;
+    font-size: 1.6875rem;
     font-weight: 600;
+    letter-spacing: -0.018em;
     white-space: nowrap;
-    box-shadow: var(--shadow-rest);
-    outline: none;
-    transition:
-      transform var(--dur-focus) ease-out,
-      box-shadow var(--dur-focus) ease-out;
   }
-
-  .play:focus-visible,
-  .play:hover {
-    transform: scale(var(--focus-wide));
-    box-shadow: var(--shadow-focus);
-  }
-
 
   .played {
-    width: 96px;
-    height: 6px;
-    border-radius: 3px;
-    background: rgba(11, 11, 15, 0.25);
+    position: relative;
+    width: 6rem;
+    height: 0.375rem;
+    border-radius: 0.1875rem;
     overflow: hidden;
   }
 
+  .played::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    opacity: 0.26;
+  }
+
   .played span {
+    position: relative;
     display: block;
     height: 100%;
+    border-radius: inherit;
     background: currentColor;
   }
 
   .left {
-    font-size: var(--type-caption);
-    font-weight: 400;
+    font-size: 1.4375rem;
+    font-weight: 500;
+    opacity: 0.7;
   }
 
   .actions :global(.round) {
     position: relative;
     flex: none;
-    width: 76px;
-    height: 76px;
+    width: 4.875rem;
     display: grid;
     place-items: center;
-    border-radius: 50%;
-    background: var(--glass-control);
-    color: var(--text);
   }
 
   .actions :global(.round.on) {
-    background: var(--glass-accented);
-    color: var(--accent);
+    background: rgb(255 255 255 / 0.26);
   }
 
-  .actions svg {
-    width: 28px;
-    height: 28px;
+  svg {
+    width: 1.75rem;
+    height: 1.75rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2.6;
+    stroke-width: 2.4;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
 
-  .actions .g-play,
-  .actions .g-more,
-  .actions .g-eye-fill path {
+  .g-play,
+  .g-more,
+  .g-eye-fill path {
     fill: currentColor;
     stroke: none;
   }
 
-  .actions .g-eye-fill circle {
-    fill: var(--bg-0);
+  .g-eye-fill circle {
+    fill: rgb(var(--ink));
     stroke: none;
   }
 
-  :global(.round:focus-visible) .g-eye-fill circle {
+  :global(.round:is(:focus-visible, :hover)) .g-eye-fill circle {
     fill: var(--white);
   }
 
+  /* under its button, out of the row: no name moves it */
   .name {
     position: absolute;
-    top: calc(76px + var(--s16));
+    top: calc(100% + 0.5rem);
     left: 50%;
     translate: -50% 0;
-    font-size: var(--type-caption);
+    font-size: 1.375rem;
+    font-weight: 500;
     color: var(--white);
     white-space: nowrap;
     opacity: 0;
     transition: opacity var(--dur-focus) ease-out;
   }
 
-  :global(.round:focus-visible) .name {
+  :global(.round:is(:focus-visible, :hover)) .name {
     opacity: 1;
   }
 
-  .below {
-    padding-top: var(--pill-top);
-  }
-
-  /* the tabs' fill taken back, so the first word lines up with the column */
-  .tabs {
+  .seasons {
+    align-self: flex-start;
+    flex: none;
+    position: relative;
+    margin: 2.75rem var(--gutter) 0;
+    max-width: calc(100% - 2 * var(--gutter));
+    padding: 0.375rem;
     display: flex;
-    gap: var(--s8);
-    padding-left: calc(var(--gutter) - var(--s24));
-  }
-
-  .tab {
-    padding: var(--s8) var(--s24);
     border-radius: var(--radius-pill);
-    font-size: var(--type-body);
-    font-weight: 600;
-    color: var(--text-muted);
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
-  .tab[aria-selected='true'] {
+  .season {
+    flex: none;
+    height: 3rem;
+    padding: 0 1.5rem;
+    border-radius: var(--radius-pill);
+    font-size: 1.4375rem;
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .season[aria-current='true'] {
+    background: rgb(255 255 255 / 0.18);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
     color: var(--white);
   }
 
-  /* no glass under a tab: its lit fill lets the page through, as a glassless tvOS filled control */
-  .tab:is(:focus-visible, :hover):not(#_) {
-    background: rgba(244, 241, 250, 0.82);
-    box-shadow: var(--shadow-focus);
-  }
-
-  .section {
-    padding-top: var(--s24);
-  }
-
-  .seasons {
-    display: flex;
-    gap: var(--s16);
-    padding: var(--s8) var(--gutter);
+  /* one segment of a control: it fills, and does not grow over its neighbours */
+  .season:not(#_):not(#_) {
+    transform: none;
   }
 
   .rail {
+    position: relative;
     display: flex;
-    gap: var(--s24);
+    gap: 1.375rem;
     overflow-x: auto;
-    padding: 15px var(--gutter);
+    padding: 1.5rem var(--gutter);
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }
 
   .episodes {
-    position: relative;
-    gap: var(--s40);
-    padding-block: 12px;
+    flex: none;
+    margin-top: 0.875rem;
+    padding-bottom: 0;
+  }
+
+  .words + .episodes {
+    margin-top: 1.5rem;
   }
 
   .episode {
-    flex: 0 0 var(--landscape-w);
-    display: flex;
-    flex-direction: column;
+    flex: none;
+    width: 24.875rem;
     text-align: left;
     outline: none;
   }
 
   .still {
     position: relative;
-    height: 225px;
+    height: 14rem;
     display: grid;
     place-items: center;
     border-radius: var(--radius-card);
     overflow: hidden;
     background: var(--bg-2);
     box-shadow: var(--shadow-rest);
-    transition:
-      transform var(--dur-focus) ease-out,
-      box-shadow var(--dur-focus) ease-out;
   }
 
-  .episode:focus-visible .still,
-  .episode:hover .still {
-    transform: scale(var(--focus-lift));
-    box-shadow: var(--shadow-focus);
-  }
-
-  .still img {
+  .still img,
+  .disc img {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -903,21 +826,43 @@
     object-fit: cover;
   }
 
+  .watched .still img {
+    filter: brightness(0.5);
+  }
+
+  .seen {
+    position: absolute;
+    top: 0.875rem;
+    right: 0.875rem;
+    width: 2.25rem;
+    height: 2.25rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--white);
+    color: var(--on-white);
+  }
+
+  .seen svg {
+    width: 1.125rem;
+    height: 1.125rem;
+    stroke-width: 3.4;
+  }
+
   .plate {
-    font-size: 64px;
-    font-weight: 800;
-    letter-spacing: -1px;
+    font-size: 4rem;
+    font-weight: 700;
     color: var(--text-muted);
   }
 
   .progress {
     position: absolute;
-    left: 16px;
-    right: 16px;
-    bottom: 16px;
-    height: 6px;
-    border-radius: 3px;
-    background: rgba(244, 241, 250, 0.3);
+    left: 1rem;
+    right: 1rem;
+    bottom: 1rem;
+    height: 0.375rem;
+    border-radius: 0.1875rem;
+    background: rgb(255 255 255 / 0.3);
     overflow: hidden;
   }
 
@@ -927,34 +872,81 @@
     background: var(--white);
   }
 
-  .words {
-    display: flex;
-    flex-direction: column;
-    gap: var(--s8);
-    padding-top: var(--s16);
-    transition: translate var(--dur-focus) ease-out;
-  }
-
-  .episode:focus-visible .words {
-    translate: 0 9px;
-  }
-
-  .kicker {
-    display: flex;
-    gap: var(--s16);
-    font-size: var(--type-caption-compact);
-    text-transform: uppercase;
-    color: var(--text-muted);
-  }
-
-  .kicker b {
-    color: var(--accent);
+  .heading,
+  .length {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .heading {
-    font-size: var(--type-caption);
+    margin-top: 1.125rem;
+    font-size: 1.5625rem;
     font-weight: 600;
+    letter-spacing: -0.018em;
     color: var(--text);
+  }
+
+  .length {
+    margin-top: 0.25rem;
+    min-height: 1lh;
+    font-size: 1.375rem;
+    color: var(--text-muted);
+  }
+
+  .below {
+    /* where a section's cards stand once the remote is on them */
+    --cards-top: 12rem;
+    padding-top: var(--s40);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s24);
+  }
+
+  /* a card with these margins is as tall as the screen: brought into view, its section lands on its place */
+  .below :global(.rail > *) {
+    scroll-margin: var(--cards-top) 0 calc(100vh - var(--cards-top) - var(--poster-h));
+  }
+
+  .below h2 {
+    height: 2.25rem;
+    margin: 0;
+    padding: 0 var(--gutter);
+  }
+
+  .face {
+    flex: none;
+    width: 11.25rem;
+    height: var(--poster-h);
+    display: flex;
+    flex-direction: column;
+    text-align: center;
+    font-size: 1.375rem;
+    outline: none;
+  }
+
+  .disc {
+    position: relative;
+    flex: none;
+    height: 11.25rem;
+    margin-bottom: 1rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--bg-2);
+    box-shadow: var(--shadow-rest);
+  }
+
+  .initials {
+    font-size: 2.75rem;
+    font-weight: 700;
+    color: var(--text-muted);
+  }
+
+  .who,
+  .role {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -962,98 +954,114 @@
     overflow: hidden;
   }
 
-  .summary {
-    font-size: var(--type-caption-compact);
-    color: var(--text-secondary);
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  /* bars in place of the words of an episode not reached: nothing to read */
-  .summary.veiled {
-    color: transparent;
-    background: repeating-linear-gradient(transparent 0 4px, var(--bg-2) 4px 18px, transparent 18px 22px);
-  }
-
-  .faces {
-    padding-block: 14px;
-  }
-
-  .face {
-    flex: 0 0 160px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--s8);
-    text-align: center;
-    outline: none;
-  }
-
-  .disc {
-    position: relative;
-    width: 160px;
-    height: 160px;
-    margin-bottom: var(--s8);
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    overflow: hidden;
-    background: var(--bg-2);
-    box-shadow: var(--shadow-rest);
-    transition:
-      transform var(--dur-focus) ease-out,
-      box-shadow var(--dur-focus) ease-out;
-  }
-
-  .face:focus-visible .disc,
-  .face:hover .disc {
-    transform: scale(var(--focus-lift));
-    box-shadow: var(--shadow-focus);
-  }
-
-  .disc img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .initials {
-    font-size: 44px;
-    font-weight: 700;
-    color: var(--text-muted);
-  }
-
-  .who,
-  .role {
-    font-size: var(--type-caption-compact);
+  .who {
+    font-weight: 600;
     color: var(--text);
   }
 
   .role {
+    margin-top: 0.25rem;
+    font-size: 1.25rem;
     color: var(--text-muted);
   }
 
   .facts {
-    margin: 0;
-    padding: var(--s16) var(--gutter) 0;
+    margin: 1.5rem var(--gutter) 0;
+    padding: 2.25rem 2.5rem;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: var(--s40);
+    gap: 2.25rem var(--s40);
+  }
+
+  .facts:focus-visible {
+    outline: var(--focus-ring) solid var(--white);
+    outline-offset: 0.3125rem;
   }
 
   .facts dd {
-    margin: var(--s8) 0 0;
+    margin: 0.375rem 0 0;
     font-size: var(--type-caption);
-    color: var(--text);
+    line-height: 1.35;
     white-space: pre-line;
   }
 
-  .source {
-    color: var(--text-muted);
+  /* one column under the picture, at the thumb's size */
+  @media (max-width: 900px) {
+    .film {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-end;
+    }
+
+    .season {
+      height: 4.5rem;
+    }
+
+    .facts {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+
+  @media (max-width: 600px) {
+    .detail-screen {
+      padding-bottom: 10rem;
+    }
+
+    .head {
+      padding-top: 34vh;
+      padding-bottom: 3rem;
+    }
+
+    .film {
+      gap: 2rem;
+    }
+
+    .head:not(.film) .story {
+      height: 3lh;
+    }
+
+    .overview,
+    .starring,
+    .name {
+      text-align: center;
+    }
+
+    .overview span,
+    .film .overview span {
+      -webkit-line-clamp: 3;
+      line-clamp: 3;
+    }
+
+    .actions {
+      flex-wrap: wrap;
+      justify-content: space-around;
+      gap: 1.5rem 0;
+      /* two lines of name */
+      padding-bottom: 3.5rem;
+    }
+
+    .play {
+      flex: 1 0 100%;
+      height: 5.25rem;
+    }
+
+    .name {
+      width: 8.5rem;
+      font-size: 1.25rem;
+      line-height: 1.2;
+      color: var(--text-secondary);
+      white-space: normal;
+      opacity: 1;
+    }
+
+    .seasons {
+      margin-top: 1.5rem;
+    }
+
+    .facts {
+      grid-template-columns: 1fr;
+      gap: 1.5rem;
+      padding: 1.75rem;
+    }
   }
 </style>
