@@ -21,7 +21,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -168,7 +167,7 @@ version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
 dependencies = [
- "aws-lc-sys",
+ "aws-lc-sys 0.47.0",
  "zeroize",
 ]
 
@@ -182,6 +181,19 @@ dependencies = [
  "cmake",
  "dunce",
  "fs_extra",
+ "pkg-config",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.48.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+dependencies = [
+ "bindgen 0.73.2",
+ "cc",
+ "cmake",
+ "dunce",
  "pkg-config",
 ]
 
@@ -224,6 +236,25 @@ dependencies = [
  "rustc-hash 2.1.5",
  "shlex 1.3.0",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "bindgen"
+version = "0.73.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
+dependencies = [
+ "bitflags",
+ "cexpr",
+ "clang-sys",
+ "log",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "regex",
+ "rustc-hash 2.1.5",
+ "shlex 2.0.1",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -567,6 +598,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "compact_str"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -674,27 +711,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
-]
-
-[[package]]
-name = "cssparser"
-version = "0.38.0"
-dependencies = [
- "cssparser-macros",
- "dtoa-short",
- "itoa",
- "phf",
- "smallvec",
-]
-
-[[package]]
-name = "cssparser-macros"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
-dependencies = [
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1313,6 +1329,7 @@ version = "0.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
 dependencies = [
+ "color_quant",
  "weezl",
 ]
 
@@ -1444,15 +1461,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "html5ever"
-version = "0.40.1"
-dependencies = [
- "log",
- "markup5ever",
- "memchr",
 ]
 
 [[package]]
@@ -1948,17 +1956,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
-name = "markup5ever"
-version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842"
-dependencies = [
- "log",
- "tendril",
- "web_atoms",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2085,12 +2082,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "new_debug_unreachable"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
 name = "no_std_io2"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2196,6 +2187,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2"
 dependencies = [
+ "block2",
  "dispatch2",
  "objc2",
  "objc2-core-audio-types",
@@ -2235,6 +2227,16 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-core-location"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2328,8 +2330,21 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2427,9 +2442,9 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pdf-writer"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753"
+checksum = "4ebae694e2aa3805ba367e04697e9b41ebe8954ef86ae32b69534f4829899f3d"
 dependencies = [
  "bitflags",
  "itoa",
@@ -2442,49 +2457,6 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
-
-[[package]]
-name = "phf"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
-dependencies = [
- "phf_macros",
- "phf_shared",
- "serde",
-]
-
-[[package]]
-name = "phf_generator"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
-dependencies = [
- "fastrand",
- "phf_shared",
-]
-
-[[package]]
-name = "phf_macros"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
-dependencies = [
- "phf_generator",
- "phf_shared",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
-dependencies = [
- "siphasher 1.0.5",
-]
 
 [[package]]
 name = "pin-project-lite"
@@ -2572,12 +2544,6 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
-
-[[package]]
-name = "precomputed-hash"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "presser"
@@ -3243,12 +3209,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38b58827f4464d87d377d175e90bf58eb00fd8716ff0a62f80356b5e61555d0d"
 
 [[package]]
-name = "siphasher"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
-
-[[package]]
 name = "skrifa"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3321,11 +3281,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-awake"
+version = "1.0.0"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "libc",
+ "objc2",
+ "objc2-foundation",
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-bindings"
 version = "1.0.0"
 dependencies = [
  "encoding_rs",
- "markup5ever",
  "rayon",
  "rustc-hash 2.1.5",
  "sha1",
@@ -3341,6 +3312,7 @@ dependencies = [
  "stitch-json",
  "stitch-loader",
  "stitch-render",
+ "stitch-sys",
  "stitch-webapi",
  "stitch-webgl",
  "url",
@@ -3352,7 +3324,6 @@ version = "1.0.0"
 dependencies = [
  "memmap2",
  "stitch-hack",
- "tendril",
 ]
 
 [[package]]
@@ -3367,12 +3338,11 @@ dependencies = [
 name = "stitch-dom"
 version = "1.0.0"
 dependencies = [
- "markup5ever",
  "rustc-hash 2.1.5",
  "smallvec",
+ "stitch-bytes",
  "stitch-hack",
- "string_cache",
- "tendril",
+ "stitch-names",
 ]
 
 [[package]]
@@ -3389,7 +3359,6 @@ dependencies = [
  "app_units",
  "aws-lc-rs",
  "block2",
- "cssparser",
  "dispatch2",
  "euclid",
  "indexmap",
@@ -3399,17 +3368,21 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
+ "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-location",
  "objc2-core-media",
  "objc2-core-text",
  "objc2-core-video",
  "objc2-foundation",
  "objc2-quartz-core",
+ "objc2-user-notifications",
  "rayon",
  "security-framework",
  "security-framework-sys",
+ "stitch-awake",
  "stitch-bindings",
  "stitch-bytes",
  "stitch-dom",
@@ -3430,6 +3403,7 @@ dependencies = [
  "stitch-paint",
  "stitch-player",
  "stitch-raster",
+ "stitch-surface",
  "stitch-sys",
  "stitch-webapi",
  "xxhash-rust",
@@ -3440,7 +3414,6 @@ name = "stitch-engine"
 version = "1.0.0"
 dependencies = [
  "app_units",
- "cssparser",
  "encoding_rs",
  "euclid",
  "flate2",
@@ -3449,7 +3422,6 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "image-webp",
- "markup5ever",
  "memchr",
  "oxideav-av1",
  "oxideav-avif",
@@ -3459,6 +3431,7 @@ dependencies = [
  "rayon-core",
  "rustc-hash 2.1.5",
  "sha2",
+ "smallvec",
  "stitch-cpu",
  "stitch-dom",
  "stitch-filter",
@@ -3483,6 +3456,7 @@ version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "flate2",
+ "stitch-bytes",
  "stitch-filter",
  "stitch-hack",
  "stitch-json",
@@ -3530,7 +3504,7 @@ version = "0.1.0"
 dependencies = [
  "arrayvec",
  "aws-lc-rs",
- "aws-lc-sys",
+ "aws-lc-sys 0.48.0",
  "bitflags",
  "block2",
  "brotli-decompressor",
@@ -3538,11 +3512,13 @@ dependencies = [
  "bytes",
  "cc",
  "crc32fast",
+ "dispatch2",
  "either",
  "flate2",
  "foldhash",
  "form_urlencoded",
  "getrandom 0.4.4",
+ "gif",
  "hashbrown 0.17.2",
  "icu_collections",
  "icu_locale_core",
@@ -3603,7 +3579,6 @@ dependencies = [
  "stitch-dom",
  "stitch-engine",
  "stitch-extensions",
- "stitch-filter",
  "stitch-gpu",
  "stitch-hack",
  "stitch-html",
@@ -3631,16 +3606,20 @@ dependencies = [
  "percent-encoding",
  "rustls",
  "smallvec",
+ "stitch-bytes",
  "stitch-engine",
  "stitch-filter",
  "stitch-hack",
  "stitch-inspect",
  "stitch-ipc",
+ "stitch-json",
  "stitch-link",
  "stitch-loader",
  "stitch-media",
  "stitch-net",
  "stitch-paint",
+ "stitch-render",
+ "stitch-surface",
  "stitch-sys",
  "xxhash-rust",
 ]
@@ -3650,13 +3629,11 @@ name = "stitch-html"
 version = "1.0.0"
 dependencies = [
  "encoding_rs",
- "html5ever",
  "memchr",
+ "rustc-hash 2.1.5",
  "stitch-bytes",
  "stitch-dom",
  "stitch-hack",
- "tendril",
- "xml5ever",
 ]
 
 [[package]]
@@ -3664,7 +3641,6 @@ name = "stitch-inspect"
 version = "1.0.0"
 dependencies = [
  "euclid",
- "markup5ever",
  "png",
  "sha1",
  "stitch-bytes",
@@ -3709,9 +3685,6 @@ dependencies = [
 [[package]]
 name = "stitch-json"
 version = "1.0.0"
-dependencies = [
- "stitch-hack",
-]
 
 [[package]]
 name = "stitch-layout"
@@ -3729,7 +3702,6 @@ dependencies = [
  "icu_segmenter",
  "kurbo",
  "linebender_resource_handle",
- "markup5ever",
  "memmap2",
  "miniz_oxide 0.9.1",
  "rayon",
@@ -3778,6 +3750,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-names"
+version = "1.0.0"
+dependencies = [
+ "stitch-bytes",
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-net"
 version = "1.0.0"
 dependencies = [
@@ -3811,7 +3791,6 @@ dependencies = [
  "app_units",
  "euclid",
  "kurbo",
- "markup5ever",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-dom",
@@ -3855,6 +3834,7 @@ dependencies = [
  "app_units",
  "euclid",
  "fearless_simd",
+ "image-webp",
  "kurbo",
  "miniz_oxide 0.9.1",
  "pdf-writer",
@@ -3862,6 +3842,7 @@ dependencies = [
  "rayon",
  "rustc-hash 2.1.5",
  "skrifa",
+ "smallvec",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
@@ -3877,10 +3858,12 @@ dependencies = [
 name = "stitch-sdk"
 version = "1.0.0"
 dependencies = [
+ "gif",
  "stitch-embed",
  "stitch-hack",
  "stitch-json",
  "stitch-sys",
+ "stitch-translate",
 ]
 
 [[package]]
@@ -3888,13 +3871,11 @@ name = "stitch-style"
 version = "1.0.0"
 dependencies = [
  "app_units",
- "cssparser",
  "dtoa-short",
  "euclid",
  "hashbrown 0.17.2",
  "icu_properties",
  "icu_segmenter",
- "markup5ever",
  "rayon",
  "rustc-hash 2.1.5",
  "smallvec",
@@ -3906,12 +3887,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-surface"
+version = "1.0.0"
+dependencies = [
+ "kurbo",
+ "libc",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "stitch-hack",
+ "stitch-ipc",
+ "stitch-link",
+ "stitch-paint",
+ "stitch-render",
+ "stitch-style",
+ "stitch-sys",
+]
+
+[[package]]
 name = "stitch-svg"
 version = "1.0.0"
 dependencies = [
- "cssparser",
  "kurbo",
- "markup5ever",
  "stitch-dom",
  "stitch-hack",
  "stitch-html",
@@ -3932,11 +3931,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-translate"
+version = "1.0.0"
+dependencies = [
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-webapi"
 version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
- "aws-lc-sys",
+ "aws-lc-sys 0.48.0",
  "encoding_rs",
  "euclid",
  "fearless_simd",
@@ -3945,7 +3951,6 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_segmenter",
  "indexmap",
- "markup5ever",
  "mime",
  "percent-encoding",
  "rustc-hash 2.1.5",
@@ -3978,31 +3983,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42316e70da376f3d113a68d138a60d8a9883c604fe97942721ec2068dab13a9f"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "string_cache"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
-dependencies = [
- "new_debug_unreachable",
- "parking_lot",
- "phf_shared",
- "precomputed-hash",
- "serde",
-]
-
-[[package]]
-name = "string_cache_codegen"
-version = "0.11.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc"
-dependencies = [
- "phf_generator",
- "phf_shared",
- "proc-macro2",
- "quote",
 ]
 
 [[package]]
@@ -4071,7 +4051,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -4109,15 +4089,6 @@ dependencies = [
  "timezone_provider",
  "tinystr",
  "writeable",
-]
-
-[[package]]
-name = "tendril"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
-dependencies = [
- "new_debug_unreachable",
 ]
 
 [[package]]
@@ -4435,7 +4406,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "beadc1f460eb2e209263c49c4f5b19e9a02e00a3b2b393f78ad10d766346ecff"
 dependencies = [
  "anyhow",
- "siphasher 0.3.11",
+ "siphasher",
  "uniffi_internal_macros",
  "uniffi_pipeline",
 ]
@@ -4521,7 +4492,7 @@ version = "152.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a10fe1a92da5c32c7c7f838ce36c0ccfcfd5edf0865b58bdde820aa64cea9888"
 dependencies = [
- "bindgen",
+ "bindgen 0.72.1",
  "bitflags",
  "fslock",
  "gzip-header",
@@ -4642,16 +4613,6 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "web_atoms"
-version = "0.3.0"
-dependencies = [
- "phf_generator",
- "phf_shared",
- "string_cache",
- "string_cache_codegen",
 ]
 
 [[package]]
@@ -5135,14 +5096,6 @@ dependencies = [
  "brotli-decompressor",
  "bytes",
  "flate2",
-]
-
-[[package]]
-name = "xml5ever"
-version = "0.40.0"
-dependencies = [
- "log",
- "markup5ever",
 ]
 
 [[package]]
