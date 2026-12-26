@@ -254,7 +254,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex 2.0.1",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1817,6 +1817,7 @@ name = "lexis-app"
 version = "0.1.0"
 dependencies = [
  "lexis-core",
+ "objc2-foundation",
  "parking_lot",
  "serde",
  "serde_json",
@@ -2333,6 +2334,19 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",
+]
+
+[[package]]
+name = "objc2-ui-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
 ]
 
 [[package]]
@@ -3378,6 +3392,7 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-quartz-core",
+ "objc2-ui-kit",
  "objc2-user-notifications",
  "rayon",
  "security-framework",
@@ -3601,8 +3616,6 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_properties",
  "libc",
- "objc2-core-audio-types",
- "objc2-core-media",
  "percent-encoding",
  "rustls",
  "smallvec",
@@ -3615,7 +3628,6 @@ dependencies = [
  "stitch-json",
  "stitch-link",
  "stitch-loader",
- "stitch-media",
  "stitch-net",
  "stitch-paint",
  "stitch-render",
@@ -3893,13 +3905,16 @@ dependencies = [
  "kurbo",
  "libc",
  "objc2",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-graphics",
+ "objc2-core-media",
  "objc2-foundation",
  "objc2-quartz-core",
  "stitch-hack",
  "stitch-ipc",
  "stitch-link",
+ "stitch-media",
  "stitch-paint",
  "stitch-render",
  "stitch-style",

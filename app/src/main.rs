@@ -19,6 +19,7 @@ struct CliArgs {
     jitless: bool,
     headless_api: bool,
     devtools: bool,
+    in_process: bool,
 }
 
 fn parse_args() -> Result<CliArgs, String> {
@@ -64,6 +65,7 @@ fn parse_args() -> Result<CliArgs, String> {
             "--jitless" => cli.jitless = true,
             "--headless-api" => cli.headless_api = true,
             "--devtools" => cli.devtools = true,
+            "--in-process" => cli.in_process = true,
             "--help" | "-h" => {
                 println!(
                     "Usage: lexis [OPTIONS]\n\
@@ -77,7 +79,8 @@ fn parse_args() -> Result<CliArgs, String> {
                        --dev-origin <origin>   Extra allowed CORS origin for UI dev server\n\
                        --jitless               Run Stitch V8 in interpreter-only mode\n\
                        --headless-api          Run loopback API only without opening a window\n\
-                       --devtools              Serve the page to a DevTools client (URL on stdout), window taken as key\n"
+                       --devtools              Serve the page to a DevTools client (URL on stdout), window taken as key\n\
+                       --in-process            Run the page in this process, as on tvOS\n"
                 );
                 std::process::exit(0);
             }
@@ -88,10 +91,14 @@ fn parse_args() -> Result<CliArgs, String> {
     }
 
     if cli.ui_dir.is_none() {
-        // the app bundle's Contents/Resources/ui, then a source tree's build
-        let bundled = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/ui")));
+        // the app bundle's Contents/Resources/ui, or its ui on tvOS, then a source tree's build
+        let bundled = std::env::current_exe().ok().and_then(|exe| {
+            Some(if cfg!(target_os = "tvos") {
+                exe.parent()?.join("ui")
+            } else {
+                exe.parent()?.parent()?.join("Resources/ui")
+            })
+        });
         cli.ui_dir = bundled
             .into_iter()
             .chain([PathBuf::from("ui/dist")])
@@ -125,7 +132,7 @@ static ALLOCATOR: stitch_sys::allocator::Allocator = stitch_sys::allocator::Allo
 
 fn main() -> std::process::ExitCode {
     // This executable is also its engine's page helper, started under that name.
-    #[cfg(feature = "stitch")]
+    #[cfg(all(feature = "stitch", not(target_os = "tvos")))]
     if let Some(code) = stitch_helper::main() {
         return code;
     }
@@ -197,7 +204,13 @@ fn run_main() -> Result<(), String> {
         }
     }
 
+    // tvOS starts no process.
     #[cfg(feature = "stitch")]
+    if cli.in_process || cfg!(target_os = "tvos") {
+        return lexis_app::page_host::run(ctx, cli.ui_dir, cli.devtools);
+    }
+
+    #[cfg(all(feature = "stitch", not(target_os = "tvos")))]
     {
         lexis_app::stitch_host::run(lexis_app::stitch_host::StitchLaunchConfig {
             ctx,
@@ -209,7 +222,7 @@ fn run_main() -> Result<(), String> {
         })
     }
 
-    #[cfg(not(feature = "stitch"))]
+    #[cfg(not(all(feature = "stitch", not(target_os = "tvos"))))]
     {
         Err(
             "built without `stitch` feature; pass --headless-api or rebuild with default features"

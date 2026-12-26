@@ -1,8 +1,12 @@
 use lexis_core::api::HostStore;
+#[cfg(not(target_os = "tvos"))]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "tvos"))]
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+#[cfg(not(target_os = "tvos"))]
+use std::fs;
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -37,11 +41,13 @@ impl Default for HostPrefs {
 
 /// Durable JSON-backed `HostStore` for the native Rust host. Replaces the file
 /// atomically on writes so a crash never leaves a truncated store.
+#[cfg(not(target_os = "tvos"))]
 pub struct FileHostStore {
     path: PathBuf,
     entries: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
+#[cfg(not(target_os = "tvos"))]
 impl FileHostStore {
     pub fn open(data_dir: &Path) -> std::io::Result<Self> {
         fs::create_dir_all(data_dir)?;
@@ -63,18 +69,6 @@ impl FileHostStore {
         })
     }
 
-    pub fn load_prefs(&self) -> HostPrefs {
-        self.get(PREFS_KEY.to_string())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save_prefs(&self, prefs: &HostPrefs) {
-        if let Ok(bytes) = serde_json::to_vec(prefs) {
-            self.set(PREFS_KEY.to_string(), bytes);
-        }
-    }
-
     fn persist_locked(&self, map: &BTreeMap<String, Vec<u8>>) {
         let encoded: BTreeMap<&str, String> = map
             .iter()
@@ -90,6 +84,7 @@ impl FileHostStore {
     }
 }
 
+#[cfg(not(target_os = "tvos"))]
 impl HostStore for FileHostStore {
     fn get(&self, key: String) -> Option<Vec<u8>> {
         self.entries
@@ -107,6 +102,51 @@ impl HostStore for FileHostStore {
             map.insert(key, value);
         }
         self.persist_locked(&map);
+    }
+}
+
+/// The store on tvOS, where the system may delete any file of an app: a user default for each key,
+/// those the Swift app keeps.
+#[cfg(target_os = "tvos")]
+pub struct FileHostStore;
+
+#[cfg(target_os = "tvos")]
+impl FileHostStore {
+    pub fn open(_data_dir: &Path) -> std::io::Result<Self> {
+        Ok(Self)
+    }
+}
+
+#[cfg(target_os = "tvos")]
+impl HostStore for FileHostStore {
+    fn get(&self, key: String) -> Option<Vec<u8>> {
+        let defaults = objc2_foundation::NSUserDefaults::standardUserDefaults();
+        let data = defaults.dataForKey(&objc2_foundation::NSString::from_str(&key))?;
+        Some(data.to_vec()).filter(|data| !data.is_empty())
+    }
+
+    fn set(&self, key: String, value: Vec<u8>) {
+        let data = objc2_foundation::NSData::with_bytes(&value);
+        let key = objc2_foundation::NSString::from_str(&key);
+        // SAFETY: data is a property list value.
+        unsafe {
+            objc2_foundation::NSUserDefaults::standardUserDefaults()
+                .setObject_forKey(Some(&data), &key);
+        }
+    }
+}
+
+impl FileHostStore {
+    pub fn load_prefs(&self) -> HostPrefs {
+        self.get(PREFS_KEY.to_string())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_prefs(&self, prefs: &HostPrefs) {
+        if let Ok(bytes) = serde_json::to_vec(prefs) {
+            self.set(PREFS_KEY.to_string(), bytes);
+        }
     }
 }
 
@@ -173,13 +213,16 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Default application data directory (`~/Library/Application Support/Lexis` on macOS).
+/// Default application data directory (`~/Library/Application Support/Lexis` on macOS, the caches
+/// on tvOS, the one place an app may write).
 pub fn default_data_dir() -> PathBuf {
     if let Some(home) = std::env::var_os("HOME") {
         let base = PathBuf::from(home);
         #[cfg(target_os = "macos")]
         return base.join("Library/Application Support/Lexis");
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "tvos")]
+        return base.join("Library/Caches/Lexis");
+        #[cfg(not(any(target_os = "macos", target_os = "tvos")))]
         return base.join(".local/share/lexis");
     }
     std::env::temp_dir().join("lexis-data")

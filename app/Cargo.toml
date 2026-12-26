@@ -6,7 +6,7 @@ license = "MIT"
 
 # the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
 [package.metadata.engine]
-rev = "7fdc9fbd77abbca0a6b8cb8c617c7c918d6b0ab9"
+rev = "abe5714e92e57abe202edf1a0d99c99b2450551b"
 
 [[bin]]
 name = "lexis"
@@ -22,10 +22,19 @@ parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
+
+[target.'cfg(not(target_os = "tvos"))'.dependencies]
 stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", optional = true }
 stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
 stitch-helper = { path = "../../stitch-engine-ref/crates/stitch-helper", optional = true }
 stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
+
+# tvOS starts no process: the page runs in the app's.
+[target.'cfg(target_os = "tvos")'.dependencies]
+stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", default-features = false, features = ["app", "window"], optional = true }
+stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["media"], optional = true }
+stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSObject", "NSString", "NSUserDefaults"] }
 
 [dev-dependencies]
 tempfile = "3"

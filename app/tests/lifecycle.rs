@@ -1,5 +1,5 @@
 use lexis_app::api::AppContext;
-use lexis_app::media_bridge::{MediaRegistry, MediaSession};
+use lexis_app::media_bridge::{Host, MediaRegistry, MediaSession};
 use lexis_app::server::{LoopbackServer, ServerConfig};
 use lexis_app::store::FileHostStore;
 use lexis_core::api::{HostStore, LexisCore};
@@ -802,7 +802,10 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     .expect("create Stitch ProfileHandle");
 
     let reg = MediaRegistry::new();
-    reg.attach_stitch_profile(profile.handle().raw(), "http://127.0.0.1:41234".into());
+    reg.attach(Host::Profile(
+        profile.handle().raw(),
+        "http://127.0.0.1:41234".into(),
+    ));
 
     let data: Vec<u8> = (0..2048u32).map(|i| (i % 251) as u8).collect();
     let opened1 = reg
@@ -838,7 +841,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     assert!(reg.stop(Some(&opened2.session_id), None));
     assert!(!reg.has_active());
 
-    reg.detach_stitch_profile();
+    reg.detach();
     drop(profile);
     drop(engine);
 }

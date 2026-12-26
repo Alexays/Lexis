@@ -618,8 +618,10 @@ mod tests {
             b"movie".to_vec(),
         )));
         let opened = ctx.media.open(1, 1, stream, vec![]).unwrap();
-        ctx.media
-            .attach_stitch_profile(1, "https://app.stitch.invalid".into());
+        ctx.media.attach(crate::media_bridge::Host::Profile(
+            1,
+            "https://app.stitch.invalid".into(),
+        ));
         let id = opened.session_id;
         assert_eq!(
             send("GET", &format!("/api/play/{id}/stats"), vec![]).status,

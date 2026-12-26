@@ -1,5 +1,5 @@
 //! Bridges `LexisCore`'s `LexisStream` (local files or authenticated Plex range
-//! streams) into Stitch's opaque `AppSource` (`stitch_profile_add_media_source`),
+//! streams) into Stitch's media sources, a profile's or an in-process page's,
 //! keeping credentials and filesystem paths strictly inside Rust.
 
 use crate::store::random_token_128;
@@ -54,9 +54,13 @@ pub enum SubtitleLoadError {
 use std::collections::VecDeque;
 #[cfg(feature = "stitch")]
 use std::ffi::c_void;
+#[cfg(feature = "stitch")]
+use stitch_embed::{StitchMediaSource, StitchStatus, StitchText};
+#[cfg(feature = "stitch")]
+use stitch_sdk::window::WindowApp;
 
 /// Size of the one buffer each media I/O thread reuses for every read and
-/// `stitch_profile_media_write`; cancellation is checked between chunks.
+/// write to Stitch; cancellation is checked between chunks.
 #[cfg(feature = "stitch")]
 const WRITE_CHUNK_BYTES: usize = 512 * 1024;
 
@@ -225,9 +229,129 @@ struct ActivePlayback {
 
 struct StitchRegistration {
     #[cfg(feature = "stitch")]
-    profile_raw: u64,
+    host: Host,
     #[cfg(feature = "stitch")]
     source_url: String,
+}
+
+/// Who plays the media: a Stitch profile and the exact origin of its UI, or a page of this process.
+#[derive(Clone)]
+pub enum Host {
+    Profile(u64, String),
+    Page(u64),
+}
+
+// A page is called on the main thread alone, but for what it reads.
+#[cfg(feature = "stitch")]
+impl Host {
+    fn origin(&self) -> &str {
+        match self {
+            #[cfg(not(target_os = "tvos"))]
+            Self::Profile(_, origin) => origin,
+            _ => "",
+        }
+    }
+
+    fn add(&self, session: Arc<MediaSession>) -> Result<String, String> {
+        let add = {
+            let host = self.clone();
+            move || {
+                let origin = host.origin();
+                let source = StitchMediaSource {
+                    origin: StitchText {
+                        text: origin.as_ptr(),
+                        length: origin.len(),
+                    },
+                    open: Some(on_stitch_open),
+                    close: Some(on_stitch_close),
+                    release: Some(on_stitch_release),
+                    context: Arc::into_raw(session) as *mut c_void,
+                };
+                let mut url = [0u8; stitch_embed::STITCH_MEDIA_SOURCE_URL];
+                // SAFETY: `source`, `origin` and `url` outlive the call, which releases the
+                // session when it fails.
+                let status = unsafe {
+                    match host {
+                        #[cfg(not(target_os = "tvos"))]
+                        Self::Profile(raw, _) => stitch_embed::stitch_profile_add_media_source(
+                            stitch_embed::StitchProfile { raw },
+                            &source,
+                            url.as_mut_ptr(),
+                        ),
+                        #[cfg(target_os = "tvos")]
+                        Self::Profile(..) => StitchStatus::Unsupported,
+                        Self::Page(page) => stitch_embed::stitch_page_add_media_source(
+                            page,
+                            &source,
+                            url.as_mut_ptr(),
+                        ),
+                    }
+                };
+                match status {
+                    StitchStatus::Ok => Ok(String::from_utf8_lossy(&url).into_owned()),
+                    status => Err(format!("Stitch refused the media source: {status:?}")),
+                }
+            }
+        };
+        match self {
+            Self::Profile(..) => add(),
+            Self::Page(_) => {
+                let (tell, told) = std::sync::mpsc::sync_channel(1);
+                WindowApp::post(move || {
+                    let _ = tell.send(add());
+                });
+                told.recv().map_err(|e| e.to_string())?
+            }
+        }
+    }
+
+    fn remove(self, url: String) {
+        // SAFETY: `url` is readable for its length.
+        match self {
+            #[cfg(not(target_os = "tvos"))]
+            Self::Profile(raw, _) => unsafe {
+                let profile = stitch_embed::StitchProfile { raw };
+                stitch_embed::stitch_profile_remove_media_source(profile, url.as_ptr(), url.len());
+            },
+            #[cfg(target_os = "tvos")]
+            Self::Profile(..) => {}
+            Self::Page(page) => WindowApp::post(move || unsafe {
+                stitch_embed::stitch_page_remove_media_source(page, url.as_ptr(), url.len());
+            }),
+        }
+    }
+
+    fn write(&self, stream: u64, size: u64, bytes: &[u8]) -> StitchStatus {
+        let (at, length) = (bytes.as_ptr(), bytes.len());
+        // SAFETY: `bytes` is readable for its length.
+        match *self {
+            #[cfg(not(target_os = "tvos"))]
+            Self::Profile(raw, _) => unsafe {
+                let profile = stitch_embed::StitchProfile { raw };
+                stitch_embed::stitch_profile_media_write(profile, stream, size, at, length)
+            },
+            #[cfg(target_os = "tvos")]
+            Self::Profile(..) => StitchStatus::Unsupported,
+            Self::Page(page) => unsafe {
+                stitch_embed::stitch_page_media_write(page, stream, size, at, length)
+            },
+        }
+    }
+
+    fn end(&self, stream: u64) {
+        match *self {
+            #[cfg(not(target_os = "tvos"))]
+            Self::Profile(raw, _) => {
+                let profile = stitch_embed::StitchProfile { raw };
+                stitch_embed::stitch_profile_media_end(profile, stream);
+            }
+            #[cfg(target_os = "tvos")]
+            Self::Profile(..) => {}
+            Self::Page(page) => {
+                stitch_embed::stitch_page_media_end(page, stream);
+            }
+        }
+    }
 }
 
 impl ActivePlayback {
@@ -235,18 +359,7 @@ impl ActivePlayback {
         self.session.close();
         #[cfg(feature = "stitch")]
         if let Some(reg) = self.stitch_registration {
-            let profile = stitch_embed::StitchProfile {
-                raw: reg.profile_raw,
-            };
-            let bytes = reg.source_url.as_bytes();
-            // SAFETY: `bytes` is valid for `bytes.len()` bytes for the duration of this call.
-            let _ = unsafe {
-                stitch_embed::stitch_profile_remove_media_source(
-                    profile,
-                    bytes.as_ptr(),
-                    bytes.len(),
-                )
-            };
+            reg.host.remove(reg.source_url);
         }
         #[cfg(not(feature = "stitch"))]
         let _ = self.stitch_registration;
@@ -256,7 +369,7 @@ impl ActivePlayback {
 #[derive(Default)]
 struct RegistryState {
     active: Option<ActivePlayback>,
-    stitch: Option<(u64, String)>,
+    host: Option<Host>,
 }
 
 impl RegistryState {
@@ -281,17 +394,16 @@ impl MediaRegistry {
         Self::default()
     }
 
-    /// Binds this registry to a live Stitch profile and the exact origin of its UI.
-    pub fn attach_stitch_profile(&self, profile_raw: u64, origin: String) {
-        let mut state = self.state.lock();
-        state.stitch = Some((profile_raw, origin));
+    /// Has `host` play what opens from now on.
+    pub fn attach(&self, host: Host) {
+        self.state.lock().host = Some(host);
     }
 
-    /// Detaches from the Stitch profile and tears down any active playback session.
-    pub fn detach_stitch_profile(&self) {
+    /// Lets the host go and tears down any active playback session.
+    pub fn detach(&self) {
         let old = {
             let mut state = self.state.lock();
-            state.stitch = None;
+            state.host = None;
             state.active.take()
         };
         if let Some(old) = old {
@@ -329,16 +441,15 @@ impl MediaRegistry {
             previous.teardown();
         }
 
-        let (url, is_stitch_source, stitch_registration) = match &state.stitch {
+        let (url, is_stitch_source, stitch_registration) = match &state.host {
             #[cfg(feature = "stitch")]
-            Some((profile_raw, origin)) => {
-                let source_url =
-                    register_stitch_media_source(*profile_raw, origin, Arc::clone(&session))?;
+            Some(host) => {
+                let source_url = register_stitch_media_source(host, Arc::clone(&session))?;
                 (
                     format!("{source_url}/{session_id}"),
                     true,
                     Some(StitchRegistration {
-                        profile_raw: *profile_raw,
+                        host: host.clone(),
                         source_url,
                     }),
                 )
@@ -381,7 +492,7 @@ impl MediaRegistry {
 
     pub(crate) fn headless_session(&self, session_id: &str) -> Option<Arc<MediaSession>> {
         let state = self.state.lock();
-        if state.stitch.is_some() {
+        if state.host.is_some() {
             return None;
         }
         state.session(session_id)
@@ -394,7 +505,7 @@ impl MediaRegistry {
 
 impl Drop for MediaRegistry {
     fn drop(&mut self) {
-        self.detach_stitch_profile();
+        self.detach();
     }
 }
 
@@ -465,16 +576,12 @@ extern "C" fn on_stitch_release(ctx: *mut c_void) {
 }
 
 #[cfg(feature = "stitch")]
-fn register_stitch_media_source(
-    profile_raw: u64,
-    origin: &str,
-    session: Arc<MediaSession>,
-) -> Result<String, String> {
+fn register_stitch_media_source(host: &Host, session: Arc<MediaSession>) -> Result<String, String> {
     let worker_session = Arc::clone(&session);
+    let reader = host.clone();
     std::thread::Builder::new()
         .name("lexis.media.io".into())
         .spawn(move || {
-            let profile = stitch_embed::StitchProfile { raw: profile_raw };
             let file_size = worker_session.size();
             let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
             while let Some(job) = worker_session.next_read() {
@@ -491,16 +598,8 @@ fn register_stitch_media_source(
                     let want = ((end - offset) as usize).min(io_buf.len());
                     match worker_session.read_into(offset, &mut io_buf[..want]) {
                         Ok(n) if n > 0 && current() => {
-                            let status = unsafe {
-                                stitch_embed::stitch_profile_media_write(
-                                    profile,
-                                    job.stream,
-                                    file_size,
-                                    io_buf.as_ptr(),
-                                    n,
-                                )
-                            };
-                            if status != stitch_embed::StitchStatus::Ok {
+                            let status = reader.write(job.stream, file_size, &io_buf[..n]);
+                            if status != StitchStatus::Ok {
                                 break;
                             }
                             offset += n as u64;
@@ -509,40 +608,13 @@ fn register_stitch_media_source(
                     }
                 }
                 if worker_session.finish_read(job.stream) {
-                    let _ = stitch_embed::stitch_profile_media_end(profile, job.stream);
+                    reader.end(job.stream);
                 }
             }
         })
         .map_err(|e| format!("failed to spawn media I/O thread: {e}"))?;
 
-    let ctx_ptr = Arc::into_raw(session) as *mut c_void;
-    let source = stitch_embed::StitchMediaSource {
-        origin: stitch_embed::StitchText {
-            text: origin.as_ptr(),
-            length: origin.len(),
-        },
-        open: Some(on_stitch_open),
-        close: Some(on_stitch_close),
-        release: Some(on_stitch_release),
-        context: ctx_ptr,
-    };
-
-    let mut url_buf = [0u8; stitch_embed::STITCH_MEDIA_SOURCE_URL];
-    let profile = stitch_embed::StitchProfile { raw: profile_raw };
-    // SAFETY: `source` and `origin` remain valid for the duration of the call, and
-    // `url_buf` is writable for `STITCH_MEDIA_SOURCE_URL` bytes. On failure Stitch calls
-    // `on_stitch_release`, so `ctx_ptr` is never leaked or double-freed.
-    let status = unsafe {
-        stitch_embed::stitch_profile_add_media_source(profile, &source, url_buf.as_mut_ptr())
-    };
-    if status != stitch_embed::StitchStatus::Ok {
-        return Err(format!(
-            "stitch_profile_add_media_source failed with status {status:?}"
-        ));
-    }
-    let url = String::from_utf8(url_buf.to_vec())
-        .map_err(|e| format!("invalid UTF-8 media source URL from Stitch: {e}"))?;
-    Ok(url)
+    host.add(session)
 }
 
 /// Discovers sibling `.srt`, `.vtt`, `.ass`, and `.ssa` subtitle files matching

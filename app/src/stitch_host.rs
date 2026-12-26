@@ -140,9 +140,10 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     }]);
 
     // Wire `POST /api/play` -> `stitch_profile_add_media_source` on this live profile.
-    cfg.ctx
-        .media
-        .attach_stitch_profile(profile.handle().raw(), origin.clone());
+    cfg.ctx.media.attach(crate::media_bridge::Host::Profile(
+        profile.handle().raw(),
+        origin.clone(),
+    ));
 
     let (cw, ch) = window.content_size();
     let initial_state = ViewState {
@@ -157,27 +158,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     .map_err(|e| format!("failed to create Stitch view: {e}"))?;
 
     if cfg.devtools {
-        // A driven window is never made key (that would take the user's keyboard): Stitch takes
-        // it as key, so the page gets focus once its view has the window's keys.
-        stitch_embed::key_windows_for_tests(true);
-        let mut url = stitch_embed::StitchText {
-            text: std::ptr::null(),
-            length: 0,
-        };
-        // SAFETY: no origin (only a client without a web origin is let in), a writable text
-        // Stitch lends for the view's lifetime.
-        let status = unsafe {
-            stitch_embed::stitch_devtools_serve(view.handle().raw(), std::ptr::null(), 0, &mut url)
-        };
-        if status != stitch_embed::StitchStatus::Ok {
-            return Err(format!("failed to serve DevTools: {status:?}"));
-        }
-        // SAFETY: Stitch filled `url` with a readable UTF-8 text.
-        let url = unsafe { std::slice::from_raw_parts(url.text, url.length) };
-        println!(
-            "{}",
-            serde_json::json!({ "devtools": String::from_utf8_lossy(url) })
-        );
+        serve_devtools(view.handle().raw())?;
     }
 
     let child = window
@@ -234,12 +215,37 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     app.run();
 
     // Clean teardown order: detach media streams, drop view, profile, engine, window.
-    cfg.ctx.media.detach_stitch_profile();
+    cfg.ctx.media.detach();
     let _ = window.unmount(child);
     drop(view);
     drop(profile);
     drop(engine);
     window.close();
+    Ok(())
+}
+
+/// Serves the page or view to a DevTools client, whose URL goes to stdout.
+pub(crate) fn serve_devtools(page: u64) -> Result<(), String> {
+    // A driven window is never made key (that would take the user's keyboard): Stitch takes
+    // it as key, so the page gets focus once its view has the window's keys.
+    stitch_embed::key_windows_for_tests(true);
+    let mut url = stitch_embed::StitchText {
+        text: std::ptr::null(),
+        length: 0,
+    };
+    // SAFETY: no origin (only a client without a web origin is let in), a writable text
+    // Stitch lends for the view's lifetime.
+    let status =
+        unsafe { stitch_embed::stitch_devtools_serve(page, std::ptr::null(), 0, &mut url) };
+    if status != stitch_embed::StitchStatus::Ok {
+        return Err(format!("failed to serve DevTools: {status:?}"));
+    }
+    // SAFETY: Stitch filled `url` with a readable UTF-8 text.
+    let url = unsafe { std::slice::from_raw_parts(url.text, url.length) };
+    println!(
+        "{}",
+        serde_json::json!({ "devtools": String::from_utf8_lossy(url) })
+    );
     Ok(())
 }
 
