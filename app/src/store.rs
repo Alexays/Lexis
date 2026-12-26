@@ -214,8 +214,11 @@ fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 /// Default application data directory (`~/Library/Application Support/Lexis` on macOS, the caches
-/// on tvOS, the one place an app may write).
+/// on tvOS, the one place an app may write, the app's own files on Android).
 pub fn default_data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return stitch_sdk::window::resources().with_file_name("lexis");
+    #[cfg(not(target_os = "android"))]
     if let Some(home) = std::env::var_os("HOME") {
         let base = PathBuf::from(home);
         #[cfg(target_os = "macos")]
@@ -225,5 +228,6 @@ pub fn default_data_dir() -> PathBuf {
         #[cfg(not(any(target_os = "macos", target_os = "tvos")))]
         return base.join(".local/share/lexis");
     }
+    #[cfg(not(target_os = "android"))]
     std::env::temp_dir().join("lexis-data")
 }

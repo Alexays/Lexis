@@ -1,7 +1,9 @@
-use lexis_app::api::AppContext;
-use lexis_app::media_bridge::MediaRegistry;
-use lexis_app::server::{LoopbackServer, ServerConfig};
-use lexis_app::store::{FileHostStore, default_data_dir};
+//! The command line, and what it starts.
+
+use crate::api::AppContext;
+use crate::media_bridge::MediaRegistry;
+use crate::server::{LoopbackServer, ServerConfig};
+use crate::store::{FileHostStore, default_data_dir};
 use lexis_core::api::LexisCore;
 use serde_json::json;
 use std::collections::HashMap;
@@ -22,6 +24,24 @@ struct CliArgs {
     in_process: bool,
 }
 
+#[cfg(not(target_os = "android"))]
+fn arguments() -> Vec<String> {
+    std::env::args().skip(1).collect()
+}
+
+/// An Android application has no arguments: `adb shell setprop debug.lexis.args` gives some.
+#[cfg(target_os = "android")]
+fn arguments() -> Vec<String> {
+    let mut value = [0_u8; 92];
+    // SAFETY: a name that ends and the room the system asks for.
+    unsafe {
+        libc::__system_property_get(c"debug.lexis.args".as_ptr(), value.as_mut_ptr().cast())
+    };
+    let text = String::from_utf8_lossy(&value);
+    let text = text.split('\0').next().unwrap_or_default();
+    text.split_whitespace().map(str::to_owned).collect()
+}
+
 fn parse_args() -> Result<CliArgs, String> {
     let mut cli = CliArgs {
         data_dir: default_data_dir(),
@@ -32,7 +52,7 @@ fn parse_args() -> Result<CliArgs, String> {
         ..Default::default()
     };
 
-    let mut args = std::env::args().skip(1);
+    let mut args = arguments().into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--data-dir" => {
@@ -91,7 +111,10 @@ fn parse_args() -> Result<CliArgs, String> {
     }
 
     if cli.ui_dir.is_none() {
-        // the app bundle's Contents/Resources/ui, or its ui on tvOS, then a source tree's build
+        // the app bundle's Contents/Resources/ui, its ui on tvOS and Android, then a source tree's build
+        #[cfg(target_os = "android")]
+        let bundled = Some(stitch_sdk::window::resources().join("ui"));
+        #[cfg(not(target_os = "android"))]
         let bundled = std::env::current_exe().ok().and_then(|exe| {
             Some(if cfg!(target_os = "tvos") {
                 exe.parent()?.join("ui")
@@ -126,24 +149,8 @@ fn ensure_media_dir_source(core: &LexisCore, media_dir: &PathBuf) -> Result<(), 
     Ok(())
 }
 
-#[cfg(feature = "stitch")]
-#[global_allocator]
-static ALLOCATOR: stitch_sys::allocator::Allocator = stitch_sys::allocator::Allocator;
-
-fn main() -> std::process::ExitCode {
-    // This executable is also its engine's page helper, started under that name.
-    #[cfg(all(feature = "stitch", not(target_os = "tvos")))]
-    if let Some(code) = stitch_helper::main() {
-        return code;
-    }
-    if let Err(err) = run_main() {
-        eprintln!("lexis: {err}");
-        return std::process::ExitCode::FAILURE;
-    }
-    std::process::ExitCode::SUCCESS
-}
-
-fn run_main() -> Result<(), String> {
+/// Runs the application its arguments ask for.
+pub fn run() -> Result<(), String> {
     let mut cli = parse_args()?;
     std::fs::create_dir_all(&cli.data_dir)
         .map_err(|e| format!("failed to create data dir: {e}"))?;
@@ -204,15 +211,15 @@ fn run_main() -> Result<(), String> {
         }
     }
 
-    // tvOS starts no process.
+    // tvOS and Android start no process.
     #[cfg(feature = "stitch")]
-    if cli.in_process || cfg!(target_os = "tvos") {
-        return lexis_app::page_host::run(ctx, cli.ui_dir, cli.devtools);
+    if cli.in_process || cfg!(one_process) {
+        return crate::page_host::run(ctx, cli.ui_dir, cli.devtools);
     }
 
-    #[cfg(all(feature = "stitch", not(target_os = "tvos")))]
+    #[cfg(all(feature = "stitch", not(one_process)))]
     {
-        lexis_app::stitch_host::run(lexis_app::stitch_host::StitchLaunchConfig {
+        crate::stitch_host::run(crate::stitch_host::StitchLaunchConfig {
             ctx,
             server,
             ui_dir: cli.ui_dir,
@@ -222,7 +229,7 @@ fn run_main() -> Result<(), String> {
         })
     }
 
-    #[cfg(not(all(feature = "stitch", not(target_os = "tvos"))))]
+    #[cfg(not(all(feature = "stitch", not(one_process))))]
     {
         Err(
             "built without `stitch` feature; pass --headless-api or rebuild with default features"

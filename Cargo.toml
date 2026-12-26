@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["core", "app"]
+members = ["core", "app", "android"]
+default-members = ["core", "app"]
 
 [profile.dev]
 opt-level = 1
@@ -19,7 +20,6 @@ lto = "thin"
 
 [patch.crates-io]
 harfrust = { path = "../stitch-engine-ref/third_party/harfrust/crate" }
-rayon-core = { path = "../stitch-engine-ref/third_party/rayon-core/crate" }
 rustls = { path = "../stitch-engine-ref/third_party/rustls/crate" }
 ruzstd = { path = "../stitch-engine-ref/third_party/ruzstd/crate" }
 url = { path = "../stitch-engine-ref/third_party/url/crate" }

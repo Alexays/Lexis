@@ -1813,10 +1813,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lexis-android"
+version = "0.1.0"
+dependencies = [
+ "lexis-app",
+ "stitch-sdk",
+ "stitch-sys",
+]
+
+[[package]]
 name = "lexis-app"
 version = "0.1.0"
 dependencies = [
  "lexis-core",
+ "libc",
  "objc2-foundation",
  "parking_lot",
  "serde",
@@ -2785,6 +2795,8 @@ dependencies = [
 [[package]]
 name = "rayon-core"
 version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
@@ -3287,6 +3299,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "stitch-ac3"
+version = "1.0.0"
+
+[[package]]
 name = "stitch-angle"
 version = "1.0.0"
 dependencies = [
@@ -3311,7 +3327,6 @@ name = "stitch-bindings"
 version = "1.0.0"
 dependencies = [
  "encoding_rs",
- "rayon",
  "rustc-hash 2.1.5",
  "sha1",
  "sha2",
@@ -3376,6 +3391,7 @@ dependencies = [
  "dispatch2",
  "euclid",
  "indexmap",
+ "jni-sys",
  "kurbo",
  "libc",
  "mio",
@@ -3394,7 +3410,6 @@ dependencies = [
  "objc2-quartz-core",
  "objc2-ui-kit",
  "objc2-user-notifications",
- "rayon",
  "security-framework",
  "security-framework-sys",
  "stitch-awake",
@@ -3417,6 +3432,7 @@ dependencies = [
  "stitch-net",
  "stitch-paint",
  "stitch-player",
+ "stitch-pool",
  "stitch-raster",
  "stitch-surface",
  "stitch-sys",
@@ -3442,8 +3458,6 @@ dependencies = [
  "oxideav-avif",
  "percent-encoding",
  "png",
- "rayon",
- "rayon-core",
  "rustc-hash 2.1.5",
  "sha2",
  "smallvec",
@@ -3455,6 +3469,7 @@ dependencies = [
  "stitch-layout",
  "stitch-loader",
  "stitch-paint",
+ "stitch-pool",
  "stitch-render",
  "stitch-style",
  "stitch-svg",
@@ -3528,7 +3543,6 @@ dependencies = [
  "cc",
  "crc32fast",
  "dispatch2",
- "either",
  "flate2",
  "foldhash",
  "form_urlencoded",
@@ -3588,7 +3602,6 @@ version = "1.0.0"
 dependencies = [
  "libc",
  "percent-encoding",
- "rayon",
  "stitch-bindings",
  "stitch-cpu",
  "stitch-dom",
@@ -3604,6 +3617,7 @@ dependencies = [
  "stitch-link",
  "stitch-loader",
  "stitch-paint",
+ "stitch-pool",
  "stitch-sys",
  "stitch-webapi",
 ]
@@ -3716,7 +3730,6 @@ dependencies = [
  "linebender_resource_handle",
  "memmap2",
  "miniz_oxide 0.9.1",
- "rayon",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-bytes",
@@ -3755,6 +3768,7 @@ name = "stitch-media"
 version = "1.0.0"
 dependencies = [
  "libc",
+ "stitch-ac3",
  "stitch-dts",
  "stitch-link",
  "stitch-sys",
@@ -3821,6 +3835,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-pool"
+version = "1.0.0"
+dependencies = [
+ "stitch-cpu",
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-raster"
 version = "1.0.0"
 dependencies = [
@@ -3851,7 +3873,6 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "pdf-writer",
  "png",
- "rayon",
  "rustc-hash 2.1.5",
  "skrifa",
  "smallvec",
@@ -3861,6 +3882,7 @@ dependencies = [
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
+ "stitch-pool",
  "stitch-raster",
  "stitch-svg",
  "stitch-sys",
@@ -3888,10 +3910,8 @@ dependencies = [
  "hashbrown 0.17.2",
  "icu_properties",
  "icu_segmenter",
- "rayon",
  "rustc-hash 2.1.5",
  "smallvec",
- "stitch-cpu",
  "stitch-dom",
  "stitch-hack",
  "stitch-loader",
@@ -3940,7 +3960,6 @@ dependencies = [
  "libc",
  "objc2-core-foundation",
  "objc2-core-text",
- "rayon",
  "stitch-hack",
  "yeslogic-fontconfig-sys",
 ]

@@ -6,7 +6,7 @@ license = "MIT"
 
 # the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
 [package.metadata.engine]
-rev = "5b1f888495605e2c64ddd9471a97def4be1f7c66"
+rev = "e599667e3609a5804fb72a35aa543754d1edfde5"
 
 [[bin]]
 name = "lexis"
@@ -23,17 +23,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
 
-[target.'cfg(not(target_os = "tvos"))'.dependencies]
+[target.'cfg(not(any(target_os = "tvos", target_os = "android")))'.dependencies]
 stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", optional = true }
 stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
 stitch-helper = { path = "../../stitch-engine-ref/crates/stitch-helper", optional = true }
 stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
 
-# tvOS starts no process: the page runs in the app's.
-[target.'cfg(target_os = "tvos")'.dependencies]
+# tvOS and Android start no process: the page runs in the app's.
+[target.'cfg(any(target_os = "tvos", target_os = "android"))'.dependencies]
 stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", default-features = false, features = ["app", "window"], optional = true }
 stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["media"], optional = true }
 stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "tvos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSObject", "NSString", "NSUserDefaults"] }
 
 [dev-dependencies]

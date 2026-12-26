@@ -1,0 +1,14 @@
+[package]
+name = "lexis-android"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "lexis"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+lexis-app = { path = "../app" }
+stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", default-features = false, features = ["app", "window"] }
+stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys" }

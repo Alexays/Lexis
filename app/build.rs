@@ -24,6 +24,11 @@ fn main() {
         panic!("expected Stitch {rev} at {checkout}, found {head:?}");
     }
     let git_dir = lines.next().expect("Git directory");
+    // These start no other process: the page runs in the app's.
+    println!("cargo:rustc-check-cfg=cfg(one_process)");
+    if matches!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("tvos" | "android")) {
+        println!("cargo:rustc-cfg=one_process");
+    }
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed={git_dir}/HEAD");
 }

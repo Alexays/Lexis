@@ -246,7 +246,7 @@ pub enum Host {
 impl Host {
     fn origin(&self) -> &str {
         match self {
-            #[cfg(not(target_os = "tvos"))]
+            #[cfg(not(one_process))]
             Self::Profile(_, origin) => origin,
             _ => "",
         }
@@ -272,13 +272,13 @@ impl Host {
                 // session when it fails.
                 let status = unsafe {
                     match host {
-                        #[cfg(not(target_os = "tvos"))]
+                        #[cfg(not(one_process))]
                         Self::Profile(raw, _) => stitch_embed::stitch_profile_add_media_source(
                             stitch_embed::StitchProfile { raw },
                             &source,
                             url.as_mut_ptr(),
                         ),
-                        #[cfg(target_os = "tvos")]
+                        #[cfg(one_process)]
                         Self::Profile(..) => StitchStatus::Unsupported,
                         Self::Page(page) => stitch_embed::stitch_page_add_media_source(
                             page,
@@ -308,12 +308,12 @@ impl Host {
     fn remove(self, url: String) {
         // SAFETY: `url` is readable for its length.
         match self {
-            #[cfg(not(target_os = "tvos"))]
+            #[cfg(not(one_process))]
             Self::Profile(raw, _) => unsafe {
                 let profile = stitch_embed::StitchProfile { raw };
                 stitch_embed::stitch_profile_remove_media_source(profile, url.as_ptr(), url.len());
             },
-            #[cfg(target_os = "tvos")]
+            #[cfg(one_process)]
             Self::Profile(..) => {}
             Self::Page(page) => WindowApp::post(move || unsafe {
                 stitch_embed::stitch_page_remove_media_source(page, url.as_ptr(), url.len());
@@ -325,12 +325,12 @@ impl Host {
         let (at, length) = (bytes.as_ptr(), bytes.len());
         // SAFETY: `bytes` is readable for its length.
         match *self {
-            #[cfg(not(target_os = "tvos"))]
+            #[cfg(not(one_process))]
             Self::Profile(raw, _) => unsafe {
                 let profile = stitch_embed::StitchProfile { raw };
                 stitch_embed::stitch_profile_media_write(profile, stream, size, at, length)
             },
-            #[cfg(target_os = "tvos")]
+            #[cfg(one_process)]
             Self::Profile(..) => StitchStatus::Unsupported,
             Self::Page(page) => unsafe {
                 stitch_embed::stitch_page_media_write(page, stream, size, at, length)
@@ -340,12 +340,12 @@ impl Host {
 
     fn end(&self, stream: u64) {
         match *self {
-            #[cfg(not(target_os = "tvos"))]
+            #[cfg(not(one_process))]
             Self::Profile(raw, _) => {
                 let profile = stitch_embed::StitchProfile { raw };
                 stitch_embed::stitch_profile_media_end(profile, stream);
             }
-            #[cfg(target_os = "tvos")]
+            #[cfg(one_process)]
             Self::Profile(..) => {}
             Self::Page(page) => {
                 stitch_embed::stitch_page_media_end(page, stream);
