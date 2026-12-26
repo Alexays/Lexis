@@ -56,7 +56,6 @@ macro_rules! stage_show {
 
 pub mod ask;
 pub mod db;
-pub mod duo;
 pub mod evidence;
 pub mod profile;
 pub mod queries;

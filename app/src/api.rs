@@ -124,12 +124,7 @@ pub fn dispatch(
         ("POST", ["api", "tonight", "evening"]) => handle_tonight_evening(ctx, body),
         ("POST", ["api", "tonight", "defer"]) => handle_tonight_defer(ctx, body),
         ("POST", ["api", "tonight", "queue"]) => handle_tonight_queue(ctx, body),
-        ("POST", ["api", "tonight", "duel"]) => handle_tonight_duel(ctx, body),
-        ("POST", ["api", "tonight", "choose"]) => handle_tonight_choose(ctx, body),
         ("POST", ["api", "tonight", "ambient"]) => handle_tonight_ambient(ctx, body),
-
-        ("GET", ["api", "duo"]) => handle_duo_get(ctx, query),
-        ("POST", ["api", "duo"]) => handle_duo_post(ctx, body),
 
         ("GET", ["api", "queue"]) => ApiResponse::ok(&json!({
             "queue": ctx.core.queue(20).unwrap_or_default(),
@@ -367,13 +362,9 @@ fn handle_tonight_get(ctx: &Arc<AppContext>, query: &HashMap<String, String>) ->
 #[derive(Deserialize)]
 struct SetEveningRequest {
     #[serde(default)]
-    together: bool,
-    #[serde(default)]
     window_minutes: Option<u32>,
     #[serde(default)]
     mood: Option<String>,
-    #[serde(default)]
-    guest_id: Option<i64>,
     #[serde(default)]
     tz_offset_secs: i32,
 }
@@ -383,13 +374,10 @@ fn handle_tonight_evening(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    match ctx.core.set_evening(
-        req.together,
-        req.window_minutes,
-        req.mood,
-        req.guest_id,
-        req.tz_offset_secs,
-    ) {
+    match ctx
+        .core
+        .set_evening(req.window_minutes, req.mood, req.tz_offset_secs)
+    {
         Ok(trio) => {
             let evening = ctx.core.evening(req.tz_offset_secs).ok();
             ApiResponse::ok(&json!({ "trio": trio, "evening": evening }))
@@ -433,44 +421,6 @@ fn handle_tonight_queue(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 }
 
 #[derive(Deserialize)]
-struct DuelRequest {
-    #[serde(default)]
-    exclude: Vec<i64>,
-    #[serde(default)]
-    tz_offset_secs: i32,
-}
-
-fn handle_tonight_duel(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: DuelRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    match ctx.core.this_or_that(req.tz_offset_secs, req.exclude) {
-        Ok(duel) => ApiResponse::ok(&json!({ "duel": duel })),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-#[derive(Deserialize)]
-struct ChooseRequest {
-    winner: i64,
-    loser: i64,
-    #[serde(default)]
-    tz_offset_secs: i32,
-}
-
-fn handle_tonight_choose(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: ChooseRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    match ctx.core.choose(req.winner, req.loser, req.tz_offset_secs) {
-        Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
-        Err(e) => ApiResponse::core_err(e),
-    }
-}
-
-#[derive(Deserialize)]
 struct AmbientRequest {
     ambient: Option<Ambient>,
 }
@@ -482,97 +432,6 @@ fn handle_tonight_ambient(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     ctx.core.set_ambient(req.ambient);
     ApiResponse::ok(&json!({ "ok": true }))
-}
-
-fn handle_duo_get(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
-    let tz = query_i32(query, "tz", 0);
-    let guest_id = query_i64(query, "guest_id");
-    let guests = match ctx.core.guests() {
-        Ok(g) => g,
-        Err(e) => return ApiResponse::core_err(e),
-    };
-    let deck = match ctx.core.duo_deck(tz, guest_id) {
-        Ok(d) => d,
-        Err(e) => return ApiResponse::core_err(e),
-    };
-    ApiResponse::ok(&json!({
-        "guests": guests,
-        "deck": deck,
-    }))
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-enum DuoRequest {
-    AddGuest {
-        name: String,
-    },
-    RemoveGuest {
-        id: i64,
-    },
-    Deck {
-        #[serde(default)]
-        guest_id: Option<i64>,
-        #[serde(default)]
-        tz_offset_secs: i32,
-    },
-    Vote {
-        #[serde(default)]
-        guest_id: Option<i64>,
-        title_id: i64,
-        liked: bool,
-    },
-    Rank {
-        #[serde(default)]
-        guest_id: Option<i64>,
-        #[serde(default)]
-        liked: Vec<i64>,
-        #[serde(default)]
-        disliked: Vec<i64>,
-        #[serde(default)]
-        tz_offset_secs: i32,
-    },
-}
-
-fn handle_duo_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
-    let req: DuoRequest = match parse_body(body) {
-        Ok(r) => r,
-        Err(resp) => return resp,
-    };
-    match req {
-        DuoRequest::AddGuest { name } => match ctx.core.add_guest(name) {
-            Ok(guest) => ApiResponse::ok(&guest),
-            Err(e) => ApiResponse::core_err(e),
-        },
-        DuoRequest::RemoveGuest { id } => match ctx.core.remove_guest(id) {
-            Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
-            Err(e) => ApiResponse::core_err(e),
-        },
-        DuoRequest::Deck {
-            guest_id,
-            tz_offset_secs,
-        } => match ctx.core.duo_deck(tz_offset_secs, guest_id) {
-            Ok(deck) => ApiResponse::ok(&json!({ "deck": deck })),
-            Err(e) => ApiResponse::core_err(e),
-        },
-        DuoRequest::Vote {
-            guest_id,
-            title_id,
-            liked,
-        } => match ctx.core.duo_vote(guest_id, title_id, liked) {
-            Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
-            Err(e) => ApiResponse::core_err(e),
-        },
-        DuoRequest::Rank {
-            guest_id,
-            liked,
-            disliked,
-            tz_offset_secs,
-        } => match ctx.core.duo_rank(guest_id, liked, disliked, tz_offset_secs) {
-            Ok(items) => ApiResponse::ok(&json!({ "items": items })),
-            Err(e) => ApiResponse::core_err(e),
-        },
-    }
 }
 
 fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
@@ -660,6 +519,7 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     // read before what it covers, so a change landing between the two wakes the wait
     let changes = ctx.core.changes();
     let trailer = ctx.core.trailer_now(title_id).ok();
+    ctx.core.learn_scores(title_id);
 
     ApiResponse::ok(&json!({
         "changes": changes,

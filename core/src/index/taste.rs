@@ -1717,10 +1717,10 @@ mod tests {
         assert!(db.seasonal_titles("seen:oct").unwrap().is_empty());
     }
 
-    /// Picked over another title in a duel: the fingerprint weighs the
+    /// Chosen by the viewer: the fingerprint weighs the
     /// winner as a choice at the next refresh, and the title stays on offer.
     #[test]
-    fn a_title_chosen_in_a_duel_weighs_as_a_choice_at_the_next_refresh() {
+    fn a_title_chosen_weighs_as_a_choice_at_the_next_refresh() {
         let db = Db::open_in_memory().unwrap();
         for name in ["Horror One", "Horror Two"] {
             let id = vectorised(&db, name, &[100, 0, 0, 0]);
@@ -1729,7 +1729,7 @@ mod tests {
         let bear = vectorised(&db, "Small Bear", &[0, 100, 0, 0]);
         play(&db, bear, NOW - DAY, true, 0.0);
         let chosen = vectorised(&db, "Small Fox", &[0, 100, 40, 0]);
-        let lost = vectorised(&db, "Horror Unseen", &[100, 4, 0, 0]);
+        vectorised(&db, "Horror Unseen", &[100, 4, 0, 0]);
         vectorised(&db, "Small Kin", &[0, 100, 30, 0]);
         vectorised(&db, "Elsewhere", &[0, 0, 0, 100]);
         refresh(&db, NOW).unwrap();
@@ -1741,7 +1741,8 @@ mod tests {
         };
         let before = facet(&db).expect("a facet led by the bear");
 
-        crate::index::tonight::choose(&db, chosen, lost, NOW - DAY, 0).unwrap();
+        db.record_interest(chosen, crate::index::db::TASTE_CHOSEN, NOW - DAY)
+            .unwrap();
         refresh(&db, NOW).unwrap();
         let after = facet(&db).expect("still led by the bear");
         assert!(

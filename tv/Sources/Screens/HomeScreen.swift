@@ -863,7 +863,7 @@ final class HomeModel {
     fileprivate private(set) var episodes: [Int64: String] = [:]
     fileprivate var lanes: [HomeLane] = []
     private(set) var evening = EveningState(
-        together: false, windowMinutes: nil, passesLeft: 0, mood: nil, guestId: nil)
+        windowMinutes: nil, passesLeft: 0, mood: nil)
     /// The people the viewer watches with, for the evening's company menu.
     /// Each mood worth a press and the films its tile is drawn with.
     fileprivate private(set) var moods: [MoodShelf] = []

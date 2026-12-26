@@ -5,6 +5,8 @@ use crate::index::db::{FileMedia, Score};
 use crate::index::rows::{
     credited_to, same_cast, same_genre, same_saga, similar_titles, PERSON_LIMIT, ROW_LIMIT,
 };
+use crate::source::{KindScore, ScoreKind, Source};
+use std::sync::Arc;
 
 /// Everything the detail screen shows beyond what a listing already carries. A
 /// title nothing has described yet answers with an empty one: an unmatched file
@@ -54,6 +56,9 @@ pub struct TitleDetail {
     /// the one above: they count different people, and a screen that cannot
     /// say which it is drawing should draw neither.
     pub audience: Option<TitleScore>,
+    /// Every rating known, one per source and kind: the two above until
+    /// `learn_scores` has read the rest.
+    pub scores: Vec<KindScore>,
     /// The picture and the sound of the copy that would play, None when no
     /// source has described any file of this title.
     pub media: Option<TitleMedia>,
@@ -224,6 +229,49 @@ pub enum CrewRole {
     Writer,
 }
 
+impl LexisCore {
+    /// The source that catalogued a title, and the key it knows a file of it by.
+    fn catalogued(&self, title_id: i64) -> Option<(Arc<dyn Source>, String)> {
+        let files = self.read_db.lock().title_file_refs(title_id).ok()?;
+        let (source_id, rating_key) = files
+            .into_iter()
+            .find_map(|f| Some((f.source_id, f.rating_key?)))?;
+        Some((self.built_source(&source_id)?, rating_key))
+    }
+
+    /// Reads every rating a title's catalogue holds, the first time its page
+    /// is opened, on a thread of its own: the page never waits for it, and the
+    /// write that stores them is the change that has it read again.
+    pub fn learn_scores(&self, title_id: i64) {
+        // the player owns the network while a film is up
+        if !matches!(self.read_db.lock().scores(title_id), Ok(Some(None)))
+            || self.artwork.work.lock().paused
+        {
+            return;
+        }
+        let Some((source, rating_key)) = self.catalogued(title_id) else {
+            return;
+        };
+        let Some(this) = self.self_ref.upgrade() else {
+            return;
+        };
+        if !self.scores_asked.lock().insert(title_id) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let Some(Ok(scores)) = source.catalogue().map(|c| c.scores(&rating_key)) else {
+                return;
+            };
+            let Ok(json) = serde_json::to_string(&scores) else {
+                return;
+            };
+            if this.db.lock().set_scores(title_id, &json).is_ok() {
+                this.scores_asked.lock().remove(&title_id);
+            }
+        });
+    }
+}
+
 #[uniffi::export]
 impl LexisCore {
     /// Files the photographs a title's Plex server holds of its credits, for
@@ -235,7 +283,7 @@ impl LexisCore {
         if !self.faces_asked.lock().insert(title_id) {
             return false;
         }
-        let files = {
+        {
             let db = self.read_db.lock();
             let Ok(Some(row)) = db.metadata(title_id) else {
                 return false;
@@ -247,15 +295,8 @@ impl LexisCore {
             if matches!(db.person(&lead), Ok(Some((_, face))) if !face.is_empty()) {
                 return false;
             }
-            db.title_file_refs(title_id).unwrap_or_default()
-        };
-        let Some((source_id, rating_key)) = files
-            .into_iter()
-            .find_map(|f| Some((f.source_id, f.rating_key?)))
-        else {
-            return false;
-        };
-        let Some(source) = self.built_source(&source_id) else {
+        }
+        let Some((source, rating_key)) = self.catalogued(title_id) else {
             return false;
         };
         let Some(Ok(faces)) = source.catalogue().map(|c| c.cast_faces(&rating_key)) else {
@@ -277,7 +318,7 @@ impl LexisCore {
     }
 
     pub fn title_detail(&self, title_id: i64) -> Result<TitleDetail, CoreError> {
-        let (watch, row, media, verdict, in_watchlist, tones, versions) = {
+        let (watch, row, media, verdict, in_watchlist, tones, versions, scores) = {
             let db = self.read_db.lock();
             (
                 db.title_watch(title_id)?,
@@ -287,6 +328,7 @@ impl LexisCore {
                 db.is_watchlisted(title_id)?,
                 db.title_tones(title_id)?,
                 db.title_versions(title_id)?,
+                db.scores(title_id)?.flatten(),
             )
         };
         let (
@@ -380,6 +422,22 @@ impl LexisCore {
                 credit(composer_names, ""),
             )
         };
+        let mut scores: Vec<KindScore> = scores
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        if scores.is_empty() {
+            let known = [
+                (&critics, ScoreKind::Critic),
+                (&audience, ScoreKind::Audience),
+            ];
+            scores.extend(known.into_iter().filter_map(|(score, kind)| {
+                score.as_ref().map(|s| KindScore {
+                    value: s.value,
+                    source: s.source.clone(),
+                    kind,
+                })
+            }));
+        }
         Ok(TitleDetail {
             overview,
             genres,
@@ -392,6 +450,7 @@ impl LexisCore {
             composers,
             critics,
             audience,
+            scores,
             media: media.map(TitleMedia::from),
             verdict: verdict.map(ApiVerdict::from),
             watched: watch.files > 0 && watch.watched_files == watch.files,
@@ -823,6 +882,115 @@ mod tests {
         let asked = server.requests().len();
         assert!(!core.learn_faces(show.id));
         assert_eq!(server.requests().len(), asked);
+    }
+
+    #[test]
+    fn a_title_learns_every_rating_its_server_holds_on_its_first_open_only() {
+        use crate::plex::fake::{library_reply, FakeServer, Reply};
+        use std::time::Duration;
+
+        let server = FakeServer::start(|req| match req.url.as_str() {
+            "/library/metadata/101" => Reply::json(
+                r#"{"MediaContainer":{"Metadata":[{"type":"movie","Rating":[
+                    {"image":"imdb://image.rating","value":7.9,"type":"audience"},
+                    {"image":"imdb://image.rating","value":7.8,"type":"audience"},
+                    {"image":"rottentomatoes://image.rating.ripe","value":9.3,"type":"critic"},
+                    {"image":"rottentomatoes://image.rating.upright","value":88,"type":"audience"},
+                    {"image":"metacritic://image.rating","value":7.4,"type":"critic"},
+                    {"image":"themoviedb://image.rating","value":0,"type":"audience"},
+                    {"value":6.0,"type":"audience"}]}]}}"#,
+            ),
+            // an episode's ratings are its own: the show is one hop up
+            "/library/metadata/201" => Reply::json(
+                r#"{"MediaContainer":{"Metadata":[{"type":"episode","grandparentRatingKey":"200",
+                    "Rating":[{"image":"imdb://image.rating","value":5.1,"type":"audience"}]}]}}"#,
+            ),
+            "/library/metadata/200" => {
+                Reply::json(r#"{"MediaContainer":{"Metadata":[{"type":"show"}]}}"#)
+            }
+            _ => library_reply(req, false),
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let core = LexisCore::new(
+            cache.path().to_string_lossy().into_owned(),
+            Arc::new(MemStore::default()),
+        )
+        .unwrap();
+        core.add_or_replace(
+            PlexModule.id(),
+            "plex1".into(),
+            std::collections::BTreeMap::from([
+                ("base_url".to_string(), server.base_url.clone()),
+                ("token".to_string(), "tok".into()),
+            ]),
+        )
+        .unwrap();
+        core.scan_all(false).unwrap();
+        let scores = |id: i64| -> Vec<(String, f32, ScoreKind)> {
+            core.title_detail(id)
+                .unwrap()
+                .scores
+                .into_iter()
+                .map(|s| (s.source, s.value, s.kind))
+                .collect()
+        };
+        let learn = |id: i64| {
+            core.learn_scores(id);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while core.scores_asked.lock().contains(&id) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        let movie = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].id;
+        let listed = [
+            ("imdb".to_string(), 8.0, ScoreKind::Critic),
+            ("themoviedb".to_string(), 9.1, ScoreKind::Audience),
+        ];
+        assert_eq!(scores(movie), listed);
+        let before = core.changes();
+        learn(movie);
+        assert_eq!(
+            scores(movie),
+            [
+                ("imdb".to_string(), 7.9, ScoreKind::Audience),
+                ("rottentomatoes".to_string(), 9.3, ScoreKind::Critic),
+                ("rottentomatoes".to_string(), 8.8, ScoreKind::Audience),
+                ("metacritic".to_string(), 7.4, ScoreKind::Critic),
+            ]
+        );
+        // the two the listing carries keep their meaning
+        assert_eq!(
+            core.title_detail(movie).unwrap().critics.unwrap().value,
+            8.0
+        );
+        assert!(
+            core.changes() > before,
+            "an open page is told to read again"
+        );
+
+        // a show answering none is an answer too, and neither is asked twice,
+        // a sync that finds nothing new included
+        let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        learn(show);
+        assert!(scores(show).is_empty());
+        core.scan_all(true).unwrap();
+        let asked = server.requests().len();
+        learn(movie);
+        learn(show);
+        assert_eq!(server.requests().len(), asked);
+
+        // a row the sync rewrote is one whose ratings may have moved
+        {
+            let db = core.db.lock();
+            let mut row = db.metadata(movie).unwrap().unwrap();
+            row.critics.as_mut().unwrap().value = 8.2;
+            db.upsert_metadata(&row).unwrap();
+        }
+        assert_eq!(scores(movie)[0].1, 8.2);
+        learn(movie);
+        assert_eq!(scores(movie).len(), 4);
     }
 
     #[test]

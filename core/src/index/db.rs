@@ -407,13 +407,11 @@ fn day_of(column: &str) -> String {
 
 /// What the viewer said about one session of the trio. `window_min` is
 /// minutes from when it was said, None leaving the estimator to answer,
-/// `mood` a key of `taste::MOODS`, and `guest_id` who the viewer watches with.
+/// `mood` a key of `taste::MOODS`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EveningAnswers {
-    pub together: bool,
     pub window_min: Option<u32>,
     pub mood: Option<String>,
-    pub guest_id: Option<i64>,
 }
 
 /// A measured score and who measured it.
@@ -1846,7 +1844,11 @@ ALTER TABLE files ADD COLUMN quality INTEGER GENERATED ALWAYS AS (
 CREATE INDEX idx_files_title_quality ON files(title_id, quality DESC, id);
 ";
 
-const SCHEMA_VERSION: i64 = 53;
+// v54 keeps every rating a catalogue holds of a title, as the JSON the detail
+// screen reads: NULL until its page is first opened, "[]" for none.
+const MIGRATE_V54: &str = "ALTER TABLE metadata ADD COLUMN scores TEXT;";
+
+const SCHEMA_VERSION: i64 = 54;
 
 /// Puts one title back in `stage_show` if it is one, after anything the test
 /// reads moved; `STAGE_CLEAR` runs first.
@@ -1882,6 +1884,9 @@ const WATCHED_FRACTION: f64 = 0.9;
 /// usually gets there first; this is what catches a short file.
 const RESUME_TAIL_SECS: f64 = 30.0;
 
+/// Below this a file was opened and left, not started: it plays from its beginning.
+const RESUME_HEAD_SECS: f64 = 60.0;
+
 /// Whether this row is somewhere a viewer can carry on from. The position
 /// alone answers it: `watched` says the file has been finished at least once,
 /// which a rewatch does not undo, and Plex hands back a live `viewOffset` on an
@@ -1891,7 +1896,7 @@ const RESUME_TAIL_SECS: f64 = 30.0;
 /// The SQL form below is the same rule for the queries that cannot call this,
 /// and `the two forms of in progress agree` is what keeps them one rule.
 pub fn in_progress(position_secs: f64, duration_secs: f64) -> bool {
-    position_secs > 0.0
+    position_secs >= RESUME_HEAD_SECS
         && (duration_secs <= 0.0
             || (position_secs / duration_secs <= WATCHED_FRACTION
                 && position_secs < duration_secs - RESUME_TAIL_SECS))
@@ -1899,7 +1904,7 @@ pub fn in_progress(position_secs: f64, duration_secs: f64) -> bool {
 
 /// `in_progress` over a `watch_state` joined as `w`. Written for a LEFT JOIN,
 /// where a file nothing ever played has no row at all.
-pub const IN_PROGRESS: &str = "COALESCE(w.position_secs, 0) > 0
+pub const IN_PROGRESS: &str = "COALESCE(w.position_secs, 0) >= 60.0
      AND (COALESCE(w.duration_secs, 0) <= 0
           OR (w.position_secs / w.duration_secs <= 0.9
               AND w.position_secs < w.duration_secs - 30.0))";
@@ -2270,6 +2275,9 @@ impl Db {
             if version < 53 {
                 conn.execute_batch(MIGRATE_V53)?;
             }
+            if version < 54 {
+                conn.execute_batch(MIGRATE_V54)?;
+            }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         }
@@ -2637,6 +2645,8 @@ impl Db {
                audience_votes = CASE WHEN excluded.audience_source = ''
                    THEN metadata.audience_votes ELSE excluded.audience_votes END,
                release_date = COALESCE(excluded.release_date, metadata.release_date),
+               -- read again on the next open: a row that moved may have new ones
+               scores = NULL,
                source = excluded.source, fetched_at = excluded.fetched_at
              -- a Plex walk restating what the row already says changes nothing,
              -- fetched_at included: the embedding queue reads that as news
@@ -2777,6 +2787,24 @@ impl Db {
             Some(r) => r.get(0)?,
             None => String::new(),
         })
+    }
+
+    /// Every rating `set_scores` stored. The outer None is a title with no
+    /// metadata row, the inner one a title whose ratings nobody has read.
+    pub fn scores(&self, title_id: i64) -> Result<Option<Option<String>>, IndexError> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT scores FROM metadata WHERE title_id = ?1")?
+            .query_row(params![title_id], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn set_scores(&self, title_id: i64, scores: &str) -> Result<(), IndexError> {
+        self.conn.execute(
+            "UPDATE metadata SET scores = ?2 WHERE title_id = ?1",
+            params![title_id, scores],
+        )?;
+        Ok(())
     }
 
     pub fn metadata(&self, title_id: i64) -> Result<Option<MetadataRecord>, IndexError> {
@@ -4363,25 +4391,6 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// The titles of the discovery band a guest's taste does not veto, or None
-    /// when nothing measured that guest's taste yet.
-    pub fn guest_discoveries(&self, guest_id: i64) -> Result<Option<HashSet<i64>>, IndexError> {
-        let measured: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM guest_taste WHERE guest_id = ?1)",
-            params![guest_id],
-            |r| r.get(0),
-        )?;
-        if !measured {
-            return Ok(None);
-        }
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT g.title_id FROM discovery_pick d
-             CROSS JOIN guest_taste g ON g.guest_id = ?1 AND g.title_id = d.title_id",
-        )?;
-        let rows = stmt.query_map(params![guest_id], |r| r.get(0))?;
-        Ok(Some(rows.collect::<Result<_, _>>()?))
-    }
-
     /// The moods a title stands out towards, the most marked first. Empty
     /// until a taste pass has run over its vector, and for a title that is
     /// no more one mood than the rest of the library is.
@@ -4849,16 +4858,14 @@ impl Db {
     /// What the viewer said about one session, or the defaults when they said
     /// nothing.
     pub fn evening_state(&self, session: i64) -> Result<EveningAnswers, IndexError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT together, window_min, mood, guest_id FROM evening_state WHERE evening = ?1",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT window_min, mood FROM evening_state WHERE evening = ?1")?;
         let mut rows = stmt.query(params![session])?;
         match rows.next()? {
             Some(r) => Ok(EveningAnswers {
-                together: r.get(0)?,
-                window_min: r.get(1)?,
-                mood: r.get(2)?,
-                guest_id: r.get(3)?,
+                window_min: r.get(0)?,
+                mood: r.get(1)?,
             }),
             None => Ok(EveningAnswers::default()),
         }
@@ -4875,111 +4882,13 @@ impl Db {
             params![session],
         )?;
         self.conn.execute(
-            "INSERT INTO evening_state (evening, together, window_min, mood, guest_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO evening_state (evening, window_min, mood)
+             VALUES (?1, ?2, ?3)
              ON CONFLICT (evening) DO UPDATE SET
-               together = excluded.together,
                window_min = excluded.window_min,
-               mood = excluded.mood,
-               guest_id = excluded.guest_id",
-            params![
-                session,
-                answers.together,
-                answers.window_min,
-                answers.mood,
-                answers.guest_id
-            ],
+               mood = excluded.mood",
+            params![session, answers.window_min, answers.mood],
         )?;
-        Ok(())
-    }
-
-    /// Every guest, by name.
-    pub fn guests(&self) -> Result<Vec<(i64, String)>, IndexError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT id, name FROM guest ORDER BY name COLLATE NOCASE, id")?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
-    }
-
-    /// The guest of that name, added when there is none: a name is a person,
-    /// so adding it twice finds the same guest.
-    pub fn add_guest(&self, name: &str, now: i64) -> Result<i64, IndexError> {
-        self.conn.execute(
-            "INSERT INTO guest (name, created_at) VALUES (?1, ?2) ON CONFLICT (name) DO NOTHING",
-            params![name, now],
-        )?;
-        Ok(self
-            .conn
-            .query_row("SELECT id FROM guest WHERE name = ?1", params![name], |r| {
-                r.get(0)
-            })?)
-    }
-
-    /// The guest, their verdicts and their taste; a session that had them
-    /// chosen is left with nobody.
-    pub fn remove_guest(&self, guest_id: i64) -> Result<(), IndexError> {
-        let tx = self.conn.unchecked_transaction()?;
-        self.conn.execute(
-            "UPDATE evening_state SET guest_id = NULL WHERE guest_id = ?1",
-            params![guest_id],
-        )?;
-        self.conn
-            .execute("DELETE FROM guest WHERE id = ?1", params![guest_id])?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// What one guest said about the titles they were shown: true for liked.
-    pub fn guest_verdicts(&self, guest_id: i64) -> Result<Vec<(i64, bool)>, IndexError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT title_id, verdict FROM guest_verdict WHERE guest_id = ?1 ORDER BY stated_at, title_id",
-        )?;
-        let rows = stmt.query_map(params![guest_id], |r| {
-            Ok((r.get(0)?, r.get::<_, i64>(1)? > 0))
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
-    }
-
-    pub fn set_guest_verdict(
-        &self,
-        guest_id: i64,
-        title_id: i64,
-        liked: bool,
-        now: i64,
-    ) -> Result<(), IndexError> {
-        self.conn.execute(
-            "INSERT INTO guest_verdict (guest_id, title_id, verdict, stated_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (guest_id, title_id) DO UPDATE SET
-               verdict = excluded.verdict,
-               stated_at = excluded.stated_at",
-            params![guest_id, title_id, if liked { 1 } else { -1 }, now],
-        )?;
-        Ok(())
-    }
-
-    /// Replaces what one guest's taste says of the unseen titles: each one's
-    /// centred cosine to it, for those the guest does not veto.
-    pub fn replace_guest_taste(
-        &self,
-        guest_id: i64,
-        cosines: &[(i64, f32)],
-    ) -> Result<(), IndexError> {
-        let tx = self.conn.unchecked_transaction()?;
-        self.conn.execute(
-            "DELETE FROM guest_taste WHERE guest_id = ?1",
-            params![guest_id],
-        )?;
-        {
-            let mut ins = self.conn.prepare_cached(
-                "INSERT INTO guest_taste (guest_id, title_id, cos) VALUES (?1, ?2, ?3)",
-            )?;
-            for (title_id, cos) in cosines {
-                ins.execute(params![guest_id, title_id, cos])?;
-            }
-        }
-        tx.commit()?;
         Ok(())
     }
 
@@ -5086,29 +4995,6 @@ impl Db {
             }
         }
         tx.commit()?;
-        Ok(())
-    }
-
-    /// One showing more against a title, as if it had been a card this
-    /// session and been passed over: what losing a duel costs it, once per
-    /// session however many duels it loses. The count weighs from the next
-    /// session on, like a card's, and the title counts as on screen this
-    /// session, which it was.
-    pub fn tire_tonight(&self, title_id: i64, session: i64, window: i64) -> Result<(), IndexError> {
-        let day = crate::index::tonight::session_day(session);
-        self.conn
-            .prepare_cached(&format!(
-                "INSERT INTO tonight_exposure (title_id, cards, last_card, last_lane)
-                 VALUES (?1, 1, ?2, ?2)
-                 ON CONFLICT (title_id) DO UPDATE SET
-                   cards = CASE WHEN last_card = ?2 THEN cards
-                                WHEN ?4 - {} > ?3 THEN 1
-                                ELSE cards + 1 END,
-                   last_card = ?2,
-                   last_lane = ?2",
-                day_of("last_card")
-            ))?
-            .execute(params![title_id, session, window, day])?;
         Ok(())
     }
 
@@ -5786,11 +5672,12 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let (_, ids) = show(&db);
         let sql = format!("SELECT {IN_PROGRESS} FROM watch_state w WHERE w.file_id = ?1");
-        // never played, just started, halfway, either side of the 90% mark,
+        // never played, either side of a real start, halfway, either side of the 90% mark,
         // either side of the tail of a short file, and a runtime nobody knows
         for (pos, dur) in [
             (0.0, 3000.0),
-            (1.0, 3000.0),
+            (59.0, 3000.0),
+            (60.0, 3000.0),
             (1500.0, 3000.0),
             (2700.0, 3000.0),
             (2701.0, 3000.0),
@@ -5988,10 +5875,11 @@ mod tests {
                      ALTER TABLE metadata ADD COLUMN rating REAL NOT NULL DEFAULT 0;",
                 )
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 21).unwrap();
@@ -6282,10 +6170,11 @@ mod tests {
                      ALTER TABLE watch_state DROP COLUMN plays;"
                 ))
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 30).unwrap();
@@ -6338,13 +6227,14 @@ mod tests {
                                            audience_source)
                      VALUES ({id}, 'tmdb', 0, 8.3, 'themoviedb');
                      INSERT INTO evening_state (evening, together, window_min)
-                     VALUES (20685, 1, NULL);"
+                     VALUES (20685, 1, 90);"
                 ))
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 37).unwrap();
@@ -6355,8 +6245,7 @@ mod tests {
         let audience = db.metadata(title_id).unwrap().unwrap().audience.unwrap();
         assert_eq!((audience.value, audience.votes), (8.3, None));
         let said = db.evening_state(20_685).unwrap();
-        assert!(said.together);
-        assert_eq!(said.mood, None);
+        assert_eq!((said.window_min, said.mood), (Some(90), None));
     }
 
     #[test]
@@ -6442,10 +6331,11 @@ mod tests {
                     [],
                 )
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 22).unwrap();
@@ -7429,10 +7319,11 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
         {
             let db = Db::open(&path).unwrap();
             db.upsert_similar(63639, MediaKind::Show, &[1668]).unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 47).unwrap();
@@ -7549,10 +7440,11 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                        VALUES (1, 438631, '', 'plex', 5);",
                 )
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 28).unwrap();
@@ -7636,10 +7528,11 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                      ALTER TABLE discovery_pick DROP COLUMN closeness;",
                 )
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 24).unwrap();
@@ -10332,10 +10225,11 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
             db.conn()
                 .execute("INSERT INTO embeddings VALUES (?1, 2, 7, x'0102', 1)", [id])
                 .unwrap();
-            // v51's column, which none of these older shapes had
+            // v51's and v54's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
-                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;",
+                    "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
+                     ALTER TABLE metadata DROP COLUMN scores;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 39).unwrap();

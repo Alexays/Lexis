@@ -457,7 +457,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(ask["filters"]["unseen"].as_bool().unwrap());
     assert!(ask["items"].is_array());
 
-    // 5. Watch position, watchlist, verdict, stats, taste, duo
+    // 5. Watch position, watchlist, verdict, stats, taste
     h.post_json(
         "/api/watch",
         json!({
@@ -512,15 +512,6 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
 
     let stats = h.get_json("/api/stats?days=30&tz=0");
     assert!(stats["launches"].is_number());
-
-    let guest = h.post_json("/api/duo", json!({ "action": "add_guest", "name": "Sam" }));
-    let guest_id = guest["id"].as_i64().unwrap();
-    let duo = h.get_json(&format!("/api/duo?guest_id={guest_id}"));
-    assert_eq!(duo["guests"].as_array().unwrap().len(), 1);
-    h.post_json(
-        "/api/duo",
-        json!({ "action": "remove_guest", "id": guest_id }),
-    );
 
     // 6. Playback via /api/play -> byte range read -> /api/stop
     let old = h.post_json("/api/play", json!({ "item_id": movie_id }));

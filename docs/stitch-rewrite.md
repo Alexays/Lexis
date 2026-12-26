@@ -4,7 +4,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 
 ## Architecture
 
-- **`core/` (`lexis-core`)**: Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Duo/Ask recommendations, watch history, and `LexisStream`.
+- **`core/` (`lexis-core`)**: Rust core owning SQLite indexing, local, Plex and Jellyfin/Emby sources, TMDB metadata, on-device embeddings, Tonight/Ask recommendations, watch history, and `LexisStream`.
 - **`app/` (`lexis-app`)**: Pure-Rust Stitch host binary (`lexis`) hosting:
   - The native window loads its assets and API from a private HTTPS origin on the Stitch profile. It needs no HTTP listener, session token, launch redirect or login cookie.
   - The native origin stays stable for the same absolute profile path and cookie key. Moving the profile or rotating its key gives the UI a new local storage area. Memory profiles get a fresh origin each time.
@@ -17,7 +17,7 @@ This branch adds a cross-cutting native macOS host (`app/`) and Svelte 5 + TypeS
 ## Screens
 
 - **Home**: Ambient hero banner, evening review prompt, Continue Watching landscape rail with progress & dismiss, My List, and personalized recommendation rows (plus row expansion).
-- **Tonight**: Tonight Trio with Solo/Together/time-window/mood controls, This-or-That duel picker, and Duo watch-together voting with guest profiles.
+- **Tonight**: Tonight Trio with time-window and mood controls.
 - **Library**: Filter by All / Movies / Series, sort by Title / Year / Recently Added, filter by Genre / Unwatched / 4K, and A-Z letter jump.
 - **Search & Ask**: Live search (`/api/search`) and natural-language Ask (`/api/ask`) with quick ideas and interactive removable filter chips.
 - **Title Detail & Person**: Backdrop scrim, compressed display title, metadata & codec badges, recommendation evidence, Loved/Liked/Neutral/Not for Me verdicts, file versions, Cast & Crew (navigating to Person credits), Seasons & Episodes, and Related titles.

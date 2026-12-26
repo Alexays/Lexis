@@ -39,15 +39,6 @@ pub const WINDOW_SECS: i64 = 26 * 7 * 86_400;
 /// A film may run this many minutes past the estimate and still be honest.
 pub const TOLERANCE_MIN: u32 = 15;
 
-/// The same margin for an evening of two. Wider because two people talk,
-/// pause, and go and fetch a drink: the same film runs longer in a room with
-/// somebody else in it.
-pub const TOLERANCE_TOGETHER_MIN: u32 = 30;
-
-/// How near the taste the gamble must stay when the evening is not only the
-/// viewer's own. Betting a stranger's evening on a stranger's film is a bet
-/// they did not agree to.
-pub const GAMBLE_TOGETHER_FLOOR: f32 = 0.5;
 /// "Not tonight" keeps a title out of the trio this long.
 pub const DEFER_SECS: i64 = 14 * 86_400;
 
@@ -486,38 +477,6 @@ static MOOD_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// The safe bet with a guest: what both would watch, the lesser of the two
-/// tastes first (see `duo`), under the same refusals. The seed is the leader
-/// of the owner's taste the title sits in.
-static GUEST_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
-    format!(
-        "SELECT t.id, t.kind, t.name, t.year,
-    (SELECT COUNT(*) FROM files c WHERE c.title_id = t.id) AS file_count,
-    (SELECT c.id FROM files c WHERE c.title_id = t.id ORDER BY c.quality DESC, c.id LIMIT 1) AS first_file_id,
-    l.name, 0.0, {RUNTIME} AS durations, tt.facet, {RATING}
-  FROM guest_taste g
-  CROSS JOIN titles t ON t.id = g.title_id
-  CROSS JOIN title_taste tt ON tt.title_id = t.id
-  LEFT JOIN taste_facet tf ON tf.facet = tt.facet
-  LEFT JOIN titles l ON l.id = tf.leader
-  LEFT JOIN metadata m ON m.title_id = t.id
-  WHERE g.guest_id = ?2 AND tt.affinity >= {veto}
-    AND NOT EXISTS (SELECT 1 FROM watch_state w JOIN files f ON f.id = w.file_id
-                    WHERE f.title_id = t.id)
-    AND NOT EXISTS (SELECT 1 FROM watchlist wl WHERE wl.title_id = t.id)
-    AND NOT EXISTS (SELECT 1 FROM title_verdict v WHERE v.title_id = t.id)
-    AND NOT EXISTS (SELECT 1 FROM guest_verdict gv
-                    WHERE gv.guest_id = g.guest_id AND gv.title_id = t.id)
-    AND NOT EXISTS (SELECT 1 FROM tonight_deferred td
-                    WHERE td.title_id = t.id AND td.deferred_at > ?1)
-    AND EXISTS (SELECT 1 FROM files c WHERE c.title_id = t.id)
-  ORDER BY MIN(g.cos, tt.affinity) DESC, t.id
-  LIMIT {limit}",
-        veto = super::duo::VETO,
-        limit = super::taste::PICKS,
-    )
-});
-
 static DISCOVERY_CANDIDATES: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT t.id, t.kind, t.name, t.year,
@@ -814,70 +773,6 @@ pub fn record_tonight(db: &Db, r: &TonightRecord) -> Result<(), IndexError> {
     Ok(())
 }
 
-/// Two titles to choose between, off the safe bet's and the gamble's pools:
-/// both fit what is left of the session, neither is one of its cards nor in
-/// `exclude`, and they come from two tastes when the pools hold two. None
-/// when the session is over or the pools hold fewer than two. Reads only: the
-/// trio it steps around is the one `tonight` shows or would.
-pub fn this_or_that(
-    db: &Db,
-    now: i64,
-    tz_offset_secs: i32,
-    ambient: Option<Ambient>,
-    exclude: &[i64],
-) -> Result<Option<(TonightRow, TonightRow)>, IndexError> {
-    let Some(c) = compose(db, now, tz_offset_secs, ambient)? else {
-        return Ok(None);
-    };
-    let mut taken: HashSet<i64> = c.cards.iter().map(|c| c.title.id).collect();
-    taken.extend(exclude);
-    let [safe, gamble, _] = c.leftovers;
-    let mut safe = safe.into_iter().map(|c| (ROLE_SAFE, c));
-    let mut gamble = gamble.into_iter().map(|c| (ROLE_GAMBLE, c));
-    // alternated like the lane, so the first duel sets the taste against
-    // the stranger when both have something
-    let mut offer: Vec<(u32, Candidate)> = Vec::new();
-    loop {
-        let (a, b) = (safe.next(), gamble.next());
-        if a.is_none() && b.is_none() {
-            break;
-        }
-        for (role, candidate) in a.into_iter().chain(b) {
-            if taken.insert(candidate.title.id) {
-                offer.push((role, candidate));
-            }
-        }
-    }
-    if offer.len() < 2 {
-        return Ok(None);
-    }
-    let facet = offer[0].1.facet;
-    let other = offer[1..]
-        .iter()
-        .position(|(_, c)| c.facet != facet)
-        .map_or(1, |at| at + 1);
-    let (right_role, right) = offer.swap_remove(other);
-    let (left_role, left) = offer.swap_remove(0);
-    Ok(Some((left.card(left_role), right.card(right_role))))
-}
-
-/// The answer to one duel: the winner is a title the viewer leaned towards,
-/// which the fingerprint weighs at the next refresh, and the loser tires like
-/// a card passed over.
-pub fn choose(
-    db: &Db,
-    winner: i64,
-    loser: i64,
-    now: i64,
-    tz_offset_secs: i32,
-) -> Result<(), IndexError> {
-    db.record_interest(winner, super::db::TASTE_CHOSEN, now)?;
-    if let Some(session) = session_of(now, tz_offset_secs) {
-        db.tire_tonight(loser, session, FATIGUE_EVENINGS)?;
-    }
-    Ok(())
-}
-
 fn compose(
     db: &Db,
     now: i64,
@@ -895,7 +790,6 @@ fn compose(
     } = window;
     let day = session_day(session);
     let facets = db.taste_facets()?;
-    let together = window.answers.together;
     let deferred_after = now - DEFER_SECS;
     // the pass's measure, or a live one until a pass has stored it; empty
     // when the library scores nothing
@@ -934,17 +828,12 @@ fn compose(
         }
     };
 
-    // With a guest the safe bet is what both would watch; under a mood it is
-    // the mood's own list, which already leans to the taste; either with
-    // nothing left falls back to the next, and the taste answers last.
-    let guest = window.answers.guest_id;
-    let mut safe: Vec<Candidate> = match guest {
-        Some(guest) => pool(db, &GUEST_CANDIDATES, params![deferred_after, guest], mean)?,
+    // Under a mood the safe bet is the mood's own list, which already leans to
+    // the taste; with nothing left there the taste answers.
+    let mut safe: Vec<Candidate> = match mood {
+        Some(key) => pool(db, &MOOD_CANDIDATES, params![deferred_after, key], mean)?,
         None => Vec::new(),
     };
-    if let (true, Some(key)) = (safe.is_empty(), mood) {
-        safe = pool(db, &MOOD_CANDIDATES, params![deferred_after, key], mean)?;
-    }
     if safe.is_empty() {
         if let Some(safe_facet) = safe_facet {
             safe = pool(
@@ -978,17 +867,6 @@ fn compose(
         }
     }
     let mut discovery = pool(db, &DISCOVERY_CANDIDATES, params![deferred_after], mean)?;
-    if together {
-        discovery.retain(|c| c.closeness >= GAMBLE_TOGETHER_FLOOR);
-    }
-    // a stranger both could take a chance on: the guest's veto holds here too
-    if let Some(accepted) = guest
-        .map(|g| db.guest_discoveries(g))
-        .transpose()?
-        .flatten()
-    {
-        discovery.retain(|c| accepted.contains(&c.title.id));
-    }
     discovery.retain(|c| c.quality >= GAMBLE_QUALITY_FLOOR);
     // The gamble turns: the head of the band in a new order each session,
     // the same one all session long.
@@ -1198,7 +1076,6 @@ pub(crate) struct Window {
     /// Minutes since the session started, and when it ends, on the same scale.
     pub now_min: u32,
     pub bedtime_min: u32,
-    pub tolerance: u32,
     pub answers: super::db::EveningAnswers,
 }
 
@@ -1224,16 +1101,10 @@ impl Window {
             (None, None) if session < 0 => DEFAULT_AFTERNOON_END_MIN,
             (None, None) => bedtime(&db.watch_ends()?, tz_offset_secs, now, weekend(session)),
         };
-        let tolerance = if answers.together {
-            TOLERANCE_TOGETHER_MIN
-        } else {
-            TOLERANCE_MIN
-        };
         Ok(Some(Window {
             session,
             now_min,
             bedtime_min,
-            tolerance,
             answers,
         }))
     }
@@ -1242,7 +1113,7 @@ impl Window {
     /// nobody measured never fits: the promise is that it ends before bed.
     pub(crate) fn fits(&self, runtime_secs: f64) -> bool {
         runtime_secs > 0.0
-            && self.now_min + minutes_of(runtime_secs) <= self.bedtime_min + self.tolerance
+            && self.now_min + minutes_of(runtime_secs) <= self.bedtime_min + TOLERANCE_MIN
     }
 }
 
@@ -1759,78 +1630,6 @@ mod tests {
         }
     }
 
-    fn set_together(db: &Db, together: bool) {
-        db.set_evening_state(
-            evening_of(NOW, 0).unwrap(),
-            &EveningAnswers {
-                together,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn two_people_get_a_wider_margin_before_bedtime_than_one() {
-        let db = Db::open_in_memory().unwrap();
-        let leader = film(&db, "Leader A", 6000.0);
-        // 21:00 is 180 minutes into the evening and bedtime 23:15 is 315, so
-        // one margin leaves 150 minutes and the other 165: 160 needs the wider
-        let snug = film(&db, "Snug", 160.0 * 60.0);
-        db.replace_taste(&pass(
-            [pick(snug, 0, leader)],
-            [crate::index::db::TasteFacetMeta {
-                facet: 0,
-                weight: 3.0,
-                leader,
-                cos_to_top: 1.0,
-            }],
-            &[],
-        ))
-        .unwrap();
-
-        assert!(tonight(&db, NOW, 0, None).unwrap().is_none());
-
-        set_together(&db, true);
-        db.replace_tonight_picks(evening_of(NOW, 0).unwrap(), &[], 0)
-            .unwrap();
-        let together = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        assert!(together.cards.iter().any(|c| c.title.name == "Snug"));
-    }
-
-    #[test]
-    fn the_gamble_stays_near_the_taste_when_the_evening_is_not_only_yours() {
-        let db = Db::open_in_memory().unwrap();
-        let leader = film(&db, "Leader A", 6000.0);
-        let safe = film(&db, "Safe One", 6000.0);
-        let far = film(&db, "Far", 6000.0);
-        db.replace_taste(&pass(
-            [pick(safe, 0, leader)],
-            [crate::index::db::TasteFacetMeta {
-                facet: 0,
-                weight: 3.0,
-                leader,
-                cos_to_top: 1.0,
-            }],
-            &[far],
-        ))
-        .unwrap();
-        // the fixture places a discovery at closeness 0.5; push this one out
-        db.conn()
-            .execute("UPDATE discovery_pick SET closeness = 0.1", [])
-            .unwrap();
-
-        let alone = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        assert!(alone.cards.iter().any(|c| c.role == ROLE_GAMBLE));
-
-        set_together(&db, true);
-        db.replace_tonight_picks(evening_of(NOW, 0).unwrap(), &[], 0)
-            .unwrap();
-        let together = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        assert!(!together.cards.iter().any(|c| c.role == ROLE_GAMBLE));
-        assert!(together.gaps.iter().any(|(r, _)| *r == ROLE_GAMBLE));
-    }
-
     #[test]
     fn a_corrected_window_beats_the_estimator_in_both_directions() {
         let db = Db::open_in_memory().unwrap();
@@ -1868,10 +1667,8 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let evening = evening_of(NOW, 0).unwrap();
         let said = EveningAnswers {
-            together: true,
             window_min: Some(90),
             mood: Some("light".into()),
-            guest_id: None,
         };
         db.set_evening_state(evening, &said).unwrap();
         assert_eq!(db.evening_state(evening).unwrap(), said);
@@ -3014,106 +2811,6 @@ mod tests {
         assert_eq!(db.tonight_picks(-saturday - 1).unwrap(), []);
     }
 
-    #[test]
-    fn a_duel_never_offers_a_card_an_excluded_title_or_one_title_twice() {
-        let db = Db::open_in_memory().unwrap();
-        library(&db);
-        let extra: Vec<i64> = (0..3)
-            .map(|i| film(&db, &format!("Disco Extra {i}"), 6000.0))
-            .collect();
-        let disco_one = title_by_name(&db, "Disco One");
-        let disco_two = title_by_name(&db, "Disco Two");
-        let mut out = pass(
-            db.conn()
-                .prepare("SELECT title_id, facet, leader FROM taste_pick ORDER BY rank")
-                .unwrap()
-                .query_map([], |r| Ok(pick(r.get(0)?, r.get(1)?, r.get(2)?)))
-                .unwrap()
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap(),
-            db.taste_facets().unwrap(),
-            &[&[disco_one, disco_two][..], &extra].concat(),
-        );
-        // every stranger sits in the leading taste beside Safe Two, but one
-        let safe_two = title_by_name(&db, "Safe Two");
-        out.title_taste = [safe_two, disco_one, disco_two, extra[0], extra[1], extra[2]]
-            .into_iter()
-            .map(|title_id| crate::index::db::TitleTasteRow {
-                title_id,
-                facet: if title_id == extra[2] { 1 } else { 0 },
-                affinity: 0.5,
-                rejected: String::new(),
-            })
-            .collect();
-        db.replace_taste(&out).unwrap();
-        let trio = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        let cards: Vec<i64> = trio.cards.iter().map(|c| c.title.id).collect();
-
-        let mut exclude = Vec::new();
-        let mut rounds = 0;
-        while let Some((left, right)) = this_or_that(&db, NOW, 0, None, &exclude).unwrap() {
-            assert_ne!(left.title.id, right.title.id);
-            for card in [&left, &right] {
-                assert!(!cards.contains(&card.title.id), "{}", card.title.name);
-                assert!(!exclude.contains(&card.title.id), "{}", card.title.name);
-            }
-            if rounds == 0 {
-                // the taste's runner-up against the one stranger of
-                // another taste
-                assert_eq!(left.title.name, "Safe Two");
-                assert_eq!(left.role, ROLE_SAFE);
-                assert_eq!(right.title.id, extra[2], "{}", right.title.name);
-                assert_eq!(right.role, ROLE_GAMBLE);
-            }
-            exclude.extend([left.title.id, right.title.id]);
-            rounds += 1;
-        }
-        assert!(rounds >= 2, "{rounds}");
-        // asking changed nothing of the trio
-        let again = tonight(&db, NOW + 60, 0, None).unwrap().unwrap();
-        assert_eq!(
-            again.cards.iter().map(|c| c.title.id).collect::<Vec<_>>(),
-            cards
-        );
-    }
-
-    #[test]
-    fn the_loser_of_a_duel_tires_from_the_next_session() {
-        let db = Db::open_in_memory().unwrap();
-        let (safe_one, safe_two) = library(&db);
-        // the taste's first title loses, twice in one session: one showing
-        choose(&db, safe_two, safe_one, NOW - DAY, 0).unwrap();
-        choose(&db, safe_two, safe_one, NOW - DAY + 60, 0).unwrap();
-        assert_eq!(db.interests(0).unwrap(), [(safe_two, true)]);
-        assert_eq!(db.tonight_exposure().unwrap()[&safe_one].cards, 1);
-        // the next session it has sunk a band, and the winner leads
-        let trio = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        assert_eq!(trio.cards[0].title.id, safe_two, "{:?}", names(&trio));
-        assert!(trio.more.iter().any(|t| t.id == safe_one));
-    }
-
-    #[test]
-    fn a_duel_loser_that_becomes_a_card_the_same_session_is_counted_as_shown() {
-        let db = Db::open_in_memory().unwrap();
-        let (safe_one, safe_two) = library(&db);
-        tonight(&db, NOW, 0, None).unwrap().unwrap();
-        choose(&db, safe_one, safe_two, NOW + 60, 0).unwrap();
-        // the loss is not tonight's to weigh: the card in front goes, and
-        // the loser steps in as the next of its role
-        defer(&db, safe_one, NOW + 120, 0).unwrap();
-        let trio = tonight(&db, NOW + 180, 0, None).unwrap().unwrap();
-        assert_eq!(trio.cards[0].title.id, safe_two, "{:?}", names(&trio));
-        let shown: Vec<i64> = db
-            .conn()
-            .prepare("SELECT title_id FROM tonight_shown WHERE evening = ?1")
-            .unwrap()
-            .query_map([EVENING], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert!(shown.contains(&safe_two), "{shown:?}");
-    }
-
     /// A card frozen by the variety stays when the hour moves the order of
     /// the tastes under it: the freeze outranks every reordering.
     #[test]
@@ -3248,74 +2945,5 @@ mod tests {
         tonight(&fresh, NOW, 0, None).unwrap().unwrap();
         let later = tonight(&fresh, NOW + 600, 0, Some(rain)).unwrap().unwrap();
         assert_eq!(later.cards[0].title.id, safe_one);
-    }
-
-    #[test]
-    fn a_chosen_guest_hands_the_safe_bet_to_what_both_would_watch_and_narrows_the_gamble() {
-        let db = Db::open_in_memory().unwrap();
-        library(&db);
-        let safe_two = title_by_name(&db, "Safe Two");
-        let other_two = title_by_name(&db, "Other Two");
-        let disco_two = title_by_name(&db, "Disco Two");
-        let guest = db.add_guest("Sam", NOW).unwrap();
-        db.set_evening_state(
-            EVENING,
-            &EveningAnswers {
-                together: true,
-                guest_id: Some(guest),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        // a guest nothing measured yet leaves the evening as it was
-        let unmeasured = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        assert_eq!(
-            unmeasured.cards[0].title.name,
-            "Safe One",
-            "{:?}",
-            names(&unmeasured)
-        );
-        db.replace_tonight_picks(EVENING, &[], 0).unwrap();
-
-        for (id, affinity) in [(safe_two, 0.3), (other_two, 0.8)] {
-            db.conn()
-                .execute(
-                    "INSERT INTO title_taste (title_id, facet, affinity, rejected) VALUES (?1, 0, ?2, '')",
-                    rusqlite::params![id, affinity],
-                )
-                .unwrap();
-        }
-        // the lesser of the two decides: Other Two is the owner's favourite
-        // and only half the guest's, Safe Two is well liked by both
-        db.replace_guest_taste(
-            guest,
-            &[(other_two, 0.2), (safe_two, 0.9), (disco_two, 0.6)],
-        )
-        .unwrap();
-        let trio = tonight(&db, NOW, 0, None).unwrap().unwrap();
-        let card = |role| {
-            trio.cards
-                .iter()
-                .find(|c| c.role == role)
-                .map(|c| c.title.name.clone())
-        };
-        assert_eq!(
-            card(ROLE_SAFE).as_deref(),
-            Some("Safe Two"),
-            "{:?}",
-            names(&trio)
-        );
-        assert_eq!(
-            card(ROLE_GAMBLE).as_deref(),
-            Some("Disco Two"),
-            "{:?}",
-            names(&trio)
-        );
-        // the lane holds only what the guest's taste let through
-        assert!(
-            trio.more.iter().all(|t| t.name != "Disco One"),
-            "{:?}",
-            trio.more
-        );
     }
 }

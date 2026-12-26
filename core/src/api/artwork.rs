@@ -145,7 +145,7 @@ pub(super) struct ArtworkWork {
     /// Queued or in flight, so an ask repeated every tick queues it once.
     holding: HashSet<(i64, ArtKind)>,
     /// Set while a film plays: the player owns the network then.
-    paused: bool,
+    pub(super) paused: bool,
     /// How many threads are alive to drain `wanted`.
     working: usize,
     /// The cache has grown past its budget, or has never been looked at.

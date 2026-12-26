@@ -679,7 +679,7 @@ fn write_plex_metadata(db: &Db, title_id: i64, item: &Metadata, now: i64) -> Res
 /// state a percentage agent's score both ways: a value above 10 is a
 /// percentage and is put back on the mark out of 10 the column holds, rather
 /// than stored as 93 out of 10.
-fn measured(value: Option<f32>, image: Option<&str>) -> Option<Score> {
+pub(crate) fn measured(value: Option<f32>, image: Option<&str>) -> Option<Score> {
     let value = value?;
     let source = image?
         .split("://")

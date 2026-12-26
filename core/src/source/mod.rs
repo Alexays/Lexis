@@ -165,12 +165,33 @@ pub trait Catalogue: Send + Sync {
     fn cast_faces(&self, _rating_key: &str) -> Result<Vec<(String, String)>, SourceError> {
         Ok(Vec::new())
     }
+    /// Every rating the title a file's `rating_key` belongs to carries, one per
+    /// source and kind. Empty where the catalogue keeps none.
+    fn scores(&self, _rating_key: &str) -> Result<Vec<KindScore>, SourceError> {
+        Ok(Vec::new())
+    }
     /// Where the item a file's `rating_key` names has its intro and its
     /// credits, as the catalogue's own analysis found them. Empty where it
     /// keeps none.
     fn markers(&self, _rating_key: &str) -> Result<Vec<Marker>, SourceError> {
         Ok(Vec::new())
     }
+}
+
+/// Whose opinion a rating is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreKind {
+    Critic,
+    Audience,
+}
+
+/// One rating among all of a title's, on the terms of `TitleScore`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+pub struct KindScore {
+    pub value: f32,
+    pub source: String,
+    pub kind: ScoreKind,
 }
 
 /// A stretch of a file a catalogue has marked, in seconds from its start.

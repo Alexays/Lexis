@@ -16,7 +16,6 @@ pub(crate) mod testing;
 pub mod artwork;
 pub mod ask;
 pub mod detail;
-pub mod duo;
 pub mod episodes;
 pub mod library;
 pub mod passes;
@@ -276,9 +275,6 @@ pub struct LexisCore {
     /// When the last question asked in words used the encoder, while a
     /// thread waits to let it go (see `ask_model`).
     ask_used: Mutex<Option<std::time::Instant>>,
-    /// What the guest said on the duo's deck when no guest was chosen: kept
-    /// for the session only, and forgotten when the next deck is dealt.
-    duo_votes: Mutex<HashMap<i64, bool>>,
     /// Where the encoder's two files are fetched from and the digests that
     /// pin them: the upstream defaults, except in the tests, which must reach
     /// a server of their own rather than Hugging Face.
@@ -292,6 +288,9 @@ pub struct LexisCore {
     skip_marks: Mutex<HashMap<i64, Vec<episodes::SkipMark>>>,
     /// The titles whose Plex server was asked for faces this launch.
     faces_asked: Mutex<HashSet<i64>>,
+    /// The titles whose ratings are being read, and those whose read failed:
+    /// neither is asked again this launch.
+    scores_asked: Mutex<HashSet<i64>>,
     /// One link in progress, keyed by an opaque handle. Removed once
     /// `add_from_choice` stores the source, or by `link_cancel` when the
     /// viewer backs out first: either way the account token a session holds
@@ -475,7 +474,6 @@ impl LexisCore {
             model: Mutex::new(None),
             semantic_library: Mutex::new(None),
             ask_used: Mutex::new(None),
-            duo_votes: Mutex::new(HashMap::new()),
             // a test core never reaches Hugging Face, from any thread it leaves
             #[cfg(test)]
             model_source: Mutex::new(encoder.source().offline()),
@@ -485,6 +483,7 @@ impl LexisCore {
             introdb_base: Mutex::new(crate::metadata::introdb::API_BASE.to_string()),
             skip_marks: Mutex::new(HashMap::new()),
             faces_asked: Mutex::new(HashSet::new()),
+            scores_asked: Mutex::new(HashSet::new()),
             link_sessions: Mutex::new(HashMap::new()),
             link_seq: Mutex::new(0),
             scan_paused: crate::source::Pause::new(),

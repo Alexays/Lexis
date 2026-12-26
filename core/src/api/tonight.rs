@@ -91,27 +91,10 @@ impl LexisCore {
         self.tonight_at(now, tz_offset_secs)
     }
 
-    pub(crate) fn this_or_that_at(
-        &self,
-        exclude: &[i64],
-        now: i64,
-        tz_offset_secs: i32,
-    ) -> Result<Option<Duel>, CoreError> {
-        let ambient = self.ambient_at(now);
-        let db = self.read_db.lock();
-        let duel = crate::index::tonight::this_or_that(&db, now, tz_offset_secs, ambient, exclude)?;
-        Ok(duel.map(|(left, right)| Duel {
-            left: to_card(left),
-            right: to_card(right),
-        }))
-    }
-
     pub(crate) fn set_evening_at(
         &self,
-        together: bool,
         window_minutes: Option<u32>,
         mood: Option<String>,
-        guest_id: Option<i64>,
         now: i64,
         tz_offset_secs: i32,
     ) -> Result<Option<TonightTrio>, CoreError> {
@@ -124,28 +107,13 @@ impl LexisCore {
         }
         if let Some(session) = crate::index::tonight::session_of(now, tz_offset_secs) {
             let answers = crate::index::db::EveningAnswers {
-                together: together || guest_id.is_some(),
                 window_min: window_minutes,
                 mood,
-                guest_id,
             };
-            let chosen = {
-                let db = self.db.lock();
-                let before = db.evening_state(session)?.guest_id;
-                db.set_evening_state(session, &answers)?;
-                // the frozen picks answered the old question
-                db.replace_tonight_picks(session, &[], 0)?;
-                guest_id.filter(|g| before != Some(*g))
-            };
-            // a guest newly chosen is measured now, on the press, so the trio
-            // asked every minute reads their taste rather than sweeping for it
-            if let Some(guest) = chosen {
-                let ranked = {
-                    let db = self.heavy_db.lock();
-                    crate::index::duo::rank(&db, now, tz_offset_secs, Some(guest), &[], &[])?
-                };
-                self.db.lock().replace_guest_taste(guest, &ranked.taste)?;
-            }
+            let db = self.db.lock();
+            db.set_evening_state(session, &answers)?;
+            // the frozen picks answered the old question
+            db.replace_tonight_picks(session, &[], 0)?;
         }
         self.tonight_at(now, tz_offset_secs)
     }
@@ -257,14 +225,6 @@ pub struct TonightTrio {
     pub afternoon: bool,
 }
 
-/// Two titles to choose between. Both fit what is left of the session, and
-/// neither is one of its cards.
-#[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
-pub struct Duel {
-    pub left: TonightCard,
-    pub right: TonightCard,
-}
-
 /// The sky, as the app read it off the weather service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -288,15 +248,12 @@ pub struct Ambient {
 /// What the screen assumed about tonight, and what is left of its budget.
 #[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Record)]
 pub struct EveningState {
-    pub together: bool,
     /// Minutes from now, when the viewer corrected the window. None leaves
     /// the bedtime estimator to answer.
     pub window_minutes: Option<u32>,
     pub passes_left: u32,
     /// The mood asked of the session, a key of the moods `moods` lists.
     pub mood: Option<String>,
-    /// Who the viewer watches with, one of `guests`.
-    pub guest_id: Option<i64>,
 }
 
 #[uniffi::export]
@@ -345,33 +302,22 @@ impl LexisCore {
             None => Default::default(),
         };
         Ok(EveningState {
-            together: answers.together,
             window_minutes: answers.window_min,
             passes_left: crate::index::tonight::passes_left(&db, now, tz_offset_secs)?,
             mood: answers.mood,
-            guest_id: answers.guest_id,
         })
     }
 
-    /// Corrects one of the assumptions: company, time, or the mood asked of
+    /// Corrects one of the assumptions: time, or the mood asked of
     /// the session. The trio is recomposed against the new answer, which is
     /// why this hands it back.
     pub fn set_evening(
         &self,
-        together: bool,
         window_minutes: Option<u32>,
         mood: Option<String>,
-        guest_id: Option<i64>,
         tz_offset_secs: i32,
     ) -> Result<Option<TonightTrio>, CoreError> {
-        self.set_evening_at(
-            together,
-            window_minutes,
-            mood,
-            guest_id,
-            unix_now(),
-            tz_offset_secs,
-        )
+        self.set_evening_at(window_minutes, mood, unix_now(), tz_offset_secs)
     }
 
     /// The Tonight trio, or nothing: outside evening hours, on a fingerprint
@@ -391,24 +337,6 @@ impl LexisCore {
         tz_offset_secs: i32,
     ) -> Result<Option<TonightTrio>, CoreError> {
         self.tonight_defer_at(title_id, unix_now(), tz_offset_secs)
-    }
-
-    /// Two titles to choose between tonight, neither a card of the trio nor
-    /// one of `exclude`: what the duel screen asks round after round.
-    pub fn this_or_that(
-        &self,
-        tz_offset_secs: i32,
-        exclude: Vec<i64>,
-    ) -> Result<Option<Duel>, CoreError> {
-        self.this_or_that_at(&exclude, unix_now(), tz_offset_secs)
-    }
-
-    /// One duel's answer: the winner leans the taste its way at the next
-    /// refresh, and the loser tires like a card passed over.
-    pub fn choose(&self, winner: i64, loser: i64, tz_offset_secs: i32) -> Result<(), CoreError> {
-        let db = self.db.lock();
-        crate::index::tonight::choose(&db, winner, loser, unix_now(), tz_offset_secs)?;
-        Ok(())
     }
 
     /// What the sky says, or None when the app could not read it. Held for
@@ -527,16 +455,6 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(deferred.cards[0].item.name, "Safe Two");
-
-        // a duel only reads, so a writer holding the write connection does not
-        // hold it up
-        let held = core.db.lock();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let asker = Arc::clone(&core);
-        std::thread::spawn(move || tx.send(asker.this_or_that_at(&[], NOW, 0).is_ok()).unwrap());
-        let answered = rx.recv_timeout(std::time::Duration::from_secs(2));
-        drop(held);
-        assert_eq!(answered, Ok(true));
     }
 
     /// A mood said over the FFI recomposes the frozen trio at once, an
@@ -622,7 +540,7 @@ mod tests {
             safe_one
         );
         let light = core
-            .set_evening_at(false, None, Some("light".into()), None, NOW, 0)
+            .set_evening_at(None, Some("light".into()), NOW, 0)
             .unwrap()
             .unwrap();
         assert_eq!(light.cards[0].item.id, funny);
@@ -631,10 +549,9 @@ mod tests {
             Some("light")
         );
         assert!(core
-            .set_evening_at(false, None, Some("glum".into()), None, NOW, 0)
+            .set_evening_at(None, Some("glum".into()), NOW, 0)
             .is_err());
-        core.set_evening_at(false, None, None, None, NOW, 0)
-            .unwrap();
+        core.set_evening_at(None, None, NOW, 0).unwrap();
 
         // rain, reported at 21:00, leans the recomposed evening to the cosy
         core.set_ambient_at(
@@ -667,9 +584,5 @@ mod tests {
             core.tonight_at(later, 0).unwrap().unwrap().cards[0].item.id,
             safe_one
         );
-
-        // and a duel steps around the trio
-        let duel = core.this_or_that_at(&[], NOW, 0).unwrap();
-        assert!(duel.is_none(), "{duel:?}");
     }
 }

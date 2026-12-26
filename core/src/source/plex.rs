@@ -1,14 +1,14 @@
 use super::module::{Choice, ChoicesState, LinkStart, LinkState, Setup, SourceModule, Values};
 use super::{
-    ArtKind, ArtUrl, Catalogue, Entry, Pause, PlaybackState, ReadSeek, Source, SourceError,
-    WatchSync,
+    ArtKind, ArtUrl, Catalogue, Entry, KindScore, Pause, PlaybackState, ReadSeek, ScoreKind,
+    Source, SourceError, WatchSync,
 };
 use crate::api::CoreError;
 use crate::index::db::Writer;
 use crate::index::scan::{ScanError, ScanStats};
 use crate::plex::client::{PlayState, PlexClient, PlexError};
 use crate::plex::identify;
-use crate::plex::sync::{sync, SyncError};
+use crate::plex::sync::{measured, sync, SyncError};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -53,6 +53,26 @@ impl PlexSource {
         PlexSource {
             id: id.to_string(),
             client: PlexClient::new(base_url, token, client_id),
+        }
+    }
+
+    /// The full item of the title a file belongs to: its own, or the show's
+    /// for an episode. Null for an episode that names no show.
+    fn title_item(&self, rating_key: &str) -> Result<serde_json::Value, SourceError> {
+        let item = |key: &str| -> Result<serde_json::Value, SourceError> {
+            let mut answer = self
+                .client
+                .get_json_value(&format!("/library/metadata/{key}"), &[])
+                .map_err(convert)?;
+            Ok(answer["MediaContainer"]["Metadata"][0].take())
+        };
+        let found = item(rating_key)?;
+        if found["type"] != "episode" {
+            return Ok(found);
+        }
+        match found["grandparentRatingKey"].as_str() {
+            Some(show) => item(show),
+            None => Ok(serde_json::Value::Null),
         }
     }
 }
@@ -175,20 +195,7 @@ impl Catalogue for PlexSource {
     /// the sync reads carries names alone. An episode's credits are its guest
     /// stars, so a show's are read off the show it belongs to.
     fn cast_faces(&self, rating_key: &str) -> Result<Vec<(String, String)>, SourceError> {
-        let item = |key: &str| -> Result<serde_json::Value, SourceError> {
-            let answer = self
-                .client
-                .get_json_value(&format!("/library/metadata/{key}"), &[])
-                .map_err(convert)?;
-            Ok(answer["MediaContainer"]["Metadata"][0].clone())
-        };
-        let mut found = item(rating_key)?;
-        if found["type"] == "episode" {
-            let Some(show) = found["grandparentRatingKey"].as_str().map(str::to_string) else {
-                return Ok(Vec::new());
-            };
-            found = item(&show)?;
-        }
+        let found = self.title_item(rating_key)?;
         let mut faces = Vec::new();
         for kind in ["Role", "Director", "Writer"] {
             for credit in found[kind].as_array().into_iter().flatten() {
@@ -202,6 +209,34 @@ impl Catalogue for PlexSource {
             }
         }
         Ok(faces)
+    }
+    /// Plex documents the `Rating` array on the item alone, and no parameter
+    /// that adds it to the listing the sync reads.
+    fn scores(&self, rating_key: &str) -> Result<Vec<KindScore>, SourceError> {
+        let found = self.title_item(rating_key)?;
+        let mut scores: Vec<KindScore> = Vec::new();
+        for rating in found["Rating"].as_array().into_iter().flatten() {
+            let kind = match rating["type"].as_str() {
+                Some("critic") => ScoreKind::Critic,
+                Some("audience") => ScoreKind::Audience,
+                _ => continue,
+            };
+            let value = rating["value"].as_f64().map(|v| v as f32);
+            let Some(score) = measured(value, rating["image"].as_str()) else {
+                continue;
+            };
+            if !scores
+                .iter()
+                .any(|s| s.kind == kind && s.source == score.source)
+            {
+                scores.push(KindScore {
+                    value: score.value,
+                    source: score.source,
+                    kind,
+                });
+            }
+        }
+        Ok(scores)
     }
     /// Plex's own intro and credits detection, where the server was set to
     /// run it: offsets in milliseconds, on the item itself.

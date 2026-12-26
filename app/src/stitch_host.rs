@@ -158,7 +158,7 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     .map_err(|e| format!("failed to create Stitch view: {e}"))?;
 
     if cfg.devtools {
-        serve_devtools(view.handle().raw())?;
+        crate::page_host::serve_devtools(view.handle().raw())?;
     }
 
     let child = window
@@ -221,31 +221,6 @@ pub fn run(cfg: StitchLaunchConfig) -> Result<(), String> {
     drop(profile);
     drop(engine);
     window.close();
-    Ok(())
-}
-
-/// Serves the page or view to a DevTools client, whose URL goes to stdout.
-pub(crate) fn serve_devtools(page: u64) -> Result<(), String> {
-    // A driven window is never made key (that would take the user's keyboard): Stitch takes
-    // it as key, so the page gets focus once its view has the window's keys.
-    stitch_embed::key_windows_for_tests(true);
-    let mut url = stitch_embed::StitchText {
-        text: std::ptr::null(),
-        length: 0,
-    };
-    // SAFETY: no origin (only a client without a web origin is let in), a writable text
-    // Stitch lends for the view's lifetime.
-    let status =
-        unsafe { stitch_embed::stitch_devtools_serve(page, std::ptr::null(), 0, &mut url) };
-    if status != stitch_embed::StitchStatus::Ok {
-        return Err(format!("failed to serve DevTools: {status:?}"));
-    }
-    // SAFETY: Stitch filled `url` with a readable UTF-8 text.
-    let url = unsafe { std::slice::from_raw_parts(url.text, url.length) };
-    println!(
-        "{}",
-        serde_json::json!({ "devtools": String::from_utf8_lossy(url) })
-    );
     Ok(())
 }
 
