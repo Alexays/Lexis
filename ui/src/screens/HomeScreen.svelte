@@ -210,6 +210,8 @@
 
   // only the detail of the title shown: a late answer for another title is never drawn under it
   let shown = $derived(heroDetail && heroDetail.item.id === heroItem?.id ? heroDetail : null);
+  // the proposal's own: the title shown is another while the remote is on its way back up
+  let about = $derived(shown && shown.item.id === pick?.item.id ? shown : null);
   // the episode a series carries on with
   let lead = $derived.by(() => {
     const next = shown?.up_next;
@@ -217,9 +219,9 @@
   });
   // when the proposal would end, were it started now
   let ends = $derived.by(() => {
-    if (!shown || shown.item.id !== pick?.item.id) return '';
-    const { up_next, detail } = shown;
-    const secs = pick.card?.runtime_secs || (up_next ? up_next.runtime_secs - up_next.resume_position_secs : detail.runtime_secs - detail.resume_position_secs);
+    if (!about) return '';
+    const { up_next, detail } = about;
+    const secs = pick?.card?.runtime_secs || (up_next ? up_next.runtime_secs - up_next.resume_position_secs : detail.runtime_secs - detail.resume_position_secs);
     if (!(secs > 0)) return '';
     const end = new Date(Date.now() + secs * 1000);
     const time = end.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
@@ -232,8 +234,8 @@
   let role = $derived(pick?.card ? translate(lang, ROLE[pick.card.role]) : '');
   let why = $derived.by(() => {
     if (pick?.why) return pick.why;
-    const leader = !shown?.evidence && shown?.taste?.leader;
-    return leader ? translate(lang, 'evidence.vein', { leader }) : formatEvidence(shown?.evidence ?? null, lang) || role;
+    const leader = !about?.evidence && about?.taste?.leader;
+    return leader ? translate(lang, 'evidence.vein', { leader }) : formatEvidence(about?.evidence ?? null, lang) || role;
   });
   interface Lane {
     title: string;
@@ -322,14 +324,14 @@
       <section class="tonight" class:past={lane >= 0}>
         <div class="pick">
           <h2>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.watchAfternoon' : 'tonight.watch') : 'tonight.watchNow')}</h2>
-          <Hero {lang} item={pick.item} data={shown?.item.id === pick.item.id ? shown : null} />
+          <Hero {lang} item={pick.item} data={about} />
           <p class="why">{[why, ends].filter(Boolean).join('. ')}</p>
           <div class="actions" data-focus-section="head">
             <button
               type="button"
               class="btn glass answer"
               data-focus-key="home:play"
-              onclick={() => pick && onPlay(pick.item.id, pick.card?.resume_file_id ?? shown?.up_next?.file_id ?? undefined, pick.surface)}
+              onclick={() => pick && onPlay(pick.item.id, pick.card?.resume_file_id ?? about?.up_next?.file_id ?? undefined, pick.surface)}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5.2v13.6L19 12z" /></svg>
               {translate(lang, 'detail.play')}

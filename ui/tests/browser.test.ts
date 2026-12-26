@@ -1446,6 +1446,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('plays the proposal, never the episode of the title still under the remote', async () => {
+    tonight = eveningOf({ ...card(30), resume_file_id: null as unknown as number });
+    chunks['/api/detail/30'] = true;
+    Object.assign(detail, { item: films[10], up_next: { title_id: 10, file_id: 99, season: 1, episode: 2, resume_position_secs: 0, runtime_secs: 60, summary: 'Next' } });
+    const page = await open('app');
+    const film = `document.querySelector('[data-lane] [data-focus-key$=":10"]')`;
+    await page.until(`!!${film}`);
+    await page.press('ArrowDown');
+    await page.run(`${film}.focus()`);
+    await page.until(`document.querySelector('.hero .overview')?.textContent === 'Next'`);
+    await page.run(`document.querySelector('[data-focus-key="home:play"]').click()`);
+    await page.until(`!!document.querySelector('main[hidden]')`);
+    Object.assign(detail, { item: films[1], up_next: null });
+    assert.deepEqual(posted.filter((p) => p.path === '/api/play').at(-1)?.body, { item_id: 30 });
+    await page.close();
+  });
+
   it('opens on the proposal and the whole first lane, clear of the overscan inset', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="0"] [data-focus-key]')`);
