@@ -7,6 +7,7 @@ use crate::api::CoreError;
 use crate::index::db::Writer;
 use crate::index::scan::{ScanError, ScanStats};
 use crate::plex::client::{PlayState, PlexClient, PlexError};
+use crate::plex::identify;
 use crate::plex::sync::{sync, SyncError};
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -290,22 +291,21 @@ impl AccountClient {
             id: i64,
             code: String,
         }
-        let pin: Pin = self
-            .agent
-            .post(&format!("{}/api/v2/pins", self.base))
-            .set("Accept", "application/json")
-            .set("X-Plex-Product", "Lexis")
-            .set("X-Plex-Client-Identifier", client_id)
-            // "strong" picks between two unrelated code shapes: true hands
-            // back a long opaque string meant for a browser redirect, false
-            // the short one a viewer reads off a screen and types by hand
-            .send_form(&[("strong", "false")])
-            .map_err(account_error)?
-            .into_json()
-            .map_err(|e| CoreError::SourceUnavailable {
-                source_id: "plex".to_string(),
-                msg: format!("plex.tv sent something unreadable: {e}"),
-            })?;
+        let pin: Pin = identify(
+            self.agent.post(&format!("{}/api/v2/pins", self.base)),
+            client_id,
+        )
+        .set("Accept", "application/json")
+        // "strong" picks between two unrelated code shapes: true hands
+        // back a long opaque string meant for a browser redirect, false
+        // the short one a viewer reads off a screen and types by hand
+        .send_form(&[("strong", "false")])
+        .map_err(account_error)?
+        .into_json()
+        .map_err(|e| CoreError::SourceUnavailable {
+            source_id: "plex".to_string(),
+            msg: format!("plex.tv sent something unreadable: {e}"),
+        })?;
         Ok((pin.id.to_string(), pin.code))
     }
 
@@ -315,11 +315,11 @@ impl AccountClient {
             #[serde(rename = "authToken")]
             auth_token: Option<String>,
         }
-        let pin: Pin = self
+        let request = self
             .agent
-            .get(&format!("{}/api/v2/pins/{pin_id}", self.base))
+            .get(&format!("{}/api/v2/pins/{pin_id}", self.base));
+        let pin: Pin = identify(request, client_id)
             .set("Accept", "application/json")
-            .set("X-Plex-Client-Identifier", client_id)
             .call()
             .map_err(account_error)?
             .into_json()
@@ -641,16 +641,12 @@ fn probe_choices(base: &str, token: &str, client_id: &str) -> Result<Vec<Choice>
         .timeout_read(std::time::Duration::from_secs(10))
         .redirects(0)
         .build();
-    // plex.tv checks this header before it looks at the token: omitting it
-    // answers 400 no matter how good the token is. X-Plex-Product stays off
-    // this call the same way it is off poll_pin: both are GETs against an
-    // already-identified client, and only the POST that registers a pin
-    // names a product for the device list to show.
-    let resources: Vec<Resource> = agent
-        .get(&format!("{base}/api/v2/resources?includeHttps=1"))
+    // plex.tv checks the client identifier before it looks at the token: omitting
+    // it answers 400 no matter how good the token is.
+    let request = agent.get(&format!("{base}/api/v2/resources?includeHttps=1"));
+    let resources: Vec<Resource> = identify(request, client_id)
         .set("Accept", "application/json")
         .set("X-Plex-Token", token)
-        .set("X-Plex-Client-Identifier", client_id)
         .call()
         .map_err(account_error)?
         .into_json()

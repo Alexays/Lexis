@@ -1,3 +1,4 @@
+use super::identify;
 use super::models::{ItemsResponse, Metadata, Section, SectionsResponse};
 use serde::de::DeserializeOwned;
 use std::io::Read;
@@ -311,12 +312,11 @@ impl PlexClient {
     /// A call whose answer is its status alone. The state endpoints send an
     /// empty body, which `get_json` would report as a decode failure.
     pub(crate) fn get_ok(&self, path: &str, query: &[(&str, String)]) -> Result<(), PlexError> {
-        let mut req = self
-            .agent
-            .get(&format!("{}{}", self.base_url, path))
-            .set("X-Plex-Token", &self.token)
-            .set("X-Plex-Client-Identifier", &self.client_id)
-            .set("X-Plex-Product", "Lexis");
+        let mut req = identify(
+            self.agent.get(&format!("{}{}", self.base_url, path)),
+            &self.client_id,
+        )
+        .set("X-Plex-Token", &self.token);
         for (k, v) in query {
             req = req.query(k, v);
         }
@@ -357,15 +357,14 @@ impl PlexClient {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, PlexError> {
-        let mut req = self
-            .agent
-            .get(&format!("{}{}", self.base_url, path))
-            .set("Accept", "application/json")
-            // a header, not a query param: a token in the URL lands in the
-            // server and proxy logs of every page we read
-            .set("X-Plex-Token", &self.token)
-            .set("X-Plex-Client-Identifier", &self.client_id)
-            .set("X-Plex-Product", "Lexis");
+        let mut req = identify(
+            self.agent.get(&format!("{}{}", self.base_url, path)),
+            &self.client_id,
+        )
+        .set("Accept", "application/json")
+        // a header, not a query param: a token in the URL lands in the
+        // server and proxy logs of every page we read
+        .set("X-Plex-Token", &self.token);
         for (k, v) in query {
             req = req.query(k, v);
         }
@@ -617,6 +616,9 @@ mod tests {
         // history was not reaching Plex.
         assert_eq!(req.header("X-Plex-Client-Identifier"), Some("install"));
         assert_eq!(req.header("X-Plex-Product"), Some("Lexis"));
+        // the account's device list and its "new device" notice show these two
+        assert_eq!(req.header("X-Plex-Device-Name"), Some("Lexis"));
+        assert!(req.header("X-Plex-Platform").is_some());
         assert_eq!(
             param(&req.url, "identifier").as_deref(),
             Some("com.plexapp.plugins.library")
