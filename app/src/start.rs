@@ -34,9 +34,7 @@ fn arguments() -> Vec<String> {
 fn arguments() -> Vec<String> {
     let mut value = [0_u8; 92];
     // SAFETY: a name that ends and the room the system asks for.
-    unsafe {
-        libc::__system_property_get(c"debug.lexis.args".as_ptr(), value.as_mut_ptr().cast())
-    };
+    unsafe { libc::__system_property_get(c"debug.lexis.args".as_ptr(), value.as_mut_ptr().cast()) };
     let text = String::from_utf8_lossy(&value);
     let text = text.split('\0').next().unwrap_or_default();
     text.split_whitespace().map(str::to_owned).collect()
