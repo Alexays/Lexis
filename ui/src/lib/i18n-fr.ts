@@ -233,6 +233,14 @@ export default {
   'detail.versions': 'Versions',
   'detail.subtitles': 'Sous-titres',
 
+  'recap.left': 'Vous avez laissé la saison {season} {when}.',
+  'recap.play': "Lire l'épisode {episode}",
+  'recap.resume': "Reprendre l'épisode {episode}",
+  'recap.all': 'Tous les épisodes',
+  'recap.title': 'Précédemment',
+  'recap.next': 'Prochain épisode',
+  'recap.length': '{length}, fini à {time}.',
+
   'evidence.acclaimed': 'Noté {score}/10',
   'evidence.actor': 'Avec {name}, vu dans {seen} de vos titres',
   'evidence.director': 'De {name}, dont vous avez vu {seen} films',

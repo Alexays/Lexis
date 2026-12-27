@@ -436,10 +436,13 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     } else {
         Vec::new()
     };
-    let up_next = if item.kind == ApiMediaKind::Show {
-        ctx.core.up_next(title_id).ok().flatten()
+    let (up_next, left_at) = if item.kind == ApiMediaKind::Show {
+        (
+            ctx.core.up_next(title_id).ok().flatten(),
+            ctx.core.last_watched(title_id).ok().flatten(),
+        )
     } else {
-        None
+        (None, None)
     };
     let after_this = ctx.core.after_this(title_id).ok().flatten();
     let evidence = ctx.core.title_evidence(title_id).ok().flatten();
@@ -456,6 +459,7 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         "detail": detail,
         "episodes": episodes,
         "up_next": up_next,
+        "left_at": left_at,
         "after_this": after_this,
         "evidence": evidence,
         "similar": similar,

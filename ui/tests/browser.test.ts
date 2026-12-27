@@ -70,6 +70,14 @@ const detail = {
   episodes: [], up_next: null, after_this: null, evidence: null, similar: [films[5]], taste: null,
   trailer: { state: 'ready', youtube_key: 'abc123' },
 };
+// film 60 is a series left at its second season's third episode, a while ago
+let leftDays = 35;
+const episode = (n: number, season: number, episode: number) => ({
+  file_id: 6000 + n, title_id: 60, name: 'Series', title: `Part ${n}`, summary: `What happens in part ${n}.`, season, episode, year: 2000,
+  watched: n < 4, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 3600,
+});
+const parts = [episode(0, 1, 1), episode(1, 1, 2), episode(2, 2, 1), episode(3, 2, 2), episode(4, 2, 3), episode(5, 2, 4)];
+const series = () => ({ ...detail, item: { ...films[60], kind: 'show' }, episodes: parts, up_next: parts[4], left_at: Date.now() / 1000 - leftDays * 86_400 });
 const more: Record<string, unknown[]> = { saga: [films[2], films[3]], genre: [films[3], films[4]], cast: [] };
 
 const shownSources = [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null as string | null }];
@@ -205,7 +213,7 @@ before(async () => {
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'The Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
-              const body = other[2] ? { items: more[rail] ?? [] } : { ...detail, item, detail: about, changes: hostChanges };
+              const body = other[2] ? { items: more[rail] ?? [] } : id === 60 ? series() : { ...detail, item, detail: about, changes: hostChanges };
               return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
             }
             if (url.pathname === '/api/sources') {
@@ -1339,6 +1347,29 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await empty.close();
   });
 
+  it('takes a series left for a while up again on what was seen last, one left lately on its episodes', async () => {
+    const page = await open('detail&title=60');
+    await page.until(`document.activeElement?.dataset.focusKey === 'recap:play'`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Play Episode 3');
+    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left season 2 5 weeks ago.');
+    const scenes = await page.run<string[]>(`[...document.querySelectorAll('.recap li')].map((l) => l.innerText.replace(/\\s+/g, ' ').trim())`);
+    assert.deepEqual(scenes.slice(0, 3), ['2. Part 1 What happens in part 1.', '1. Part 2 What happens in part 2.', '2. Part 3 What happens in part 3.']);
+    assert.match(scenes[3], /^Next Episode 1h, done at /, 'nothing told of the one to come');
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    await page.until(`document.activeElement?.matches('.episode[aria-current="true"]')`);
+    assert.ok(await page.run(`document.activeElement.textContent.includes('3. Part 4')`), 'on the episode to carry on with');
+    await page.close();
+    leftDays = 2;
+    try {
+      const lately = await open('detail&title=60');
+      await lately.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+      await lately.close();
+    } finally {
+      leftDays = 35;
+    }
+  });
+
   it('lands a title on Play, its default focus, over the summary above it', async () => {
     const page = await open('detail&title=4');
     await page.until(`!!document.querySelector('.overview')`);
@@ -1526,8 +1557,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.press('Escape');
       await sleep(300);
     }
-    for (let i = 0; i < 60 && served['/api/detail/151'] === reads; i++) await sleep(50);
-    assert.equal(served['/api/detail/151'], reads + 1, 'read again under the other');
+    for (let i = 0; i < 60 && served['/api/detail/151'] < reads + 2; i++) await sleep(50);
+    assert.equal(served['/api/detail/151'], reads + 2, 'read again under the other, by its page and by the home');
     await page.press('Escape');
     await page.until(`${shown}?.querySelector('.logo .title')?.textContent.includes('Winding')`);
     await sleep(100);

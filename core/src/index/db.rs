@@ -3665,6 +3665,17 @@ impl Db {
         Ok(summary)
     }
 
+    /// When any file of a title was last watched, in unix seconds.
+    pub fn last_watched(&self, title_id: i64) -> Result<Option<i64>, IndexError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT MAX(w.updated_at) FROM files f JOIN watch_state w ON w.file_id = f.id
+                 WHERE f.title_id = ?1 AND (w.watched = 1 OR w.position_secs > 0)",
+            )?
+            .query_row(params![title_id], |r| r.get(0))?)
+    }
+
     /// The same summary for many titles in one pass: a shelf snapshot asks
     /// per tile, and one query over the whole shelf beats a point query per
     /// tile even though every one of them is indexed.

@@ -327,6 +327,8 @@ export interface DetailResponse {
   detail: TitleDetail;
   episodes: EpisodeRef[];
   up_next: EpisodeRef | null;
+  /** When a series was last watched, in unix seconds. */
+  left_at: number | null;
   after_this: TitleItem | null;
   evidence: TitleEvidence | null;
   similar: TitleItem[];

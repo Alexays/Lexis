@@ -231,6 +231,11 @@ pub enum CrewRole {
 }
 
 impl LexisCore {
+    /// When a title was last watched, in unix seconds. None when it never was.
+    pub fn last_watched(&self, title_id: i64) -> Result<Option<i64>, CoreError> {
+        Ok(self.read_db.lock().last_watched(title_id)?)
+    }
+
     /// The source that catalogued a title, and the key it knows a file of it by.
     fn catalogued(&self, title_id: i64) -> Option<(Arc<dyn Source>, String)> {
         let files = self.read_db.lock().title_file_refs(title_id).ok()?;

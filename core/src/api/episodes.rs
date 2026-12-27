@@ -449,10 +449,12 @@ mod tests {
         let (core, show) = scanned_show(&media, &cache);
         let first = core.up_next(show).unwrap().unwrap();
         let second = core.next_episode(first.file_id).unwrap().unwrap();
+        assert_eq!(core.last_watched(show).unwrap(), None);
 
         // the 90 percent rule finishes the first episode
         core.report_playback(first.file_id, 950.0, 1000.0, PlaybackState::Playing)
             .unwrap();
+        assert!(core.last_watched(show).unwrap().is_some());
         assert_eq!(core.up_next(show).unwrap().unwrap().file_id, second.file_id);
         // and the episode list offers no resume into what it finished: the
         // position outlives the report that crossed the mark

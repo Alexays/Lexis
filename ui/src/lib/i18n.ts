@@ -239,6 +239,14 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'detail.versions': 'Versions',
     'detail.subtitles': 'Subtitles',
 
+    'recap.left': 'You left season {season} {when}.',
+    'recap.play': 'Play Episode {episode}',
+    'recap.resume': 'Resume Episode {episode}',
+    'recap.all': 'All Episodes',
+    'recap.title': 'Previously',
+    'recap.next': 'Next Episode',
+    'recap.length': '{length}, done at {time}.',
+
     'evidence.acclaimed': 'Rated {score}/10',
     'evidence.actor': 'With {name}, whom you have watched in {seen} titles',
     'evidence.director': 'By {name}, {seen} of whose films you have watched',

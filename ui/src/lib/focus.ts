@@ -135,7 +135,7 @@ function keepFocus(changes: MutationRecord[]): void {
   if (!held || document.activeElement !== document.body) return;
   if (!held.isConnected) {
     for (const el of trail) {
-      const next = el.isConnected && firstIn(el);
+      const next = el.isConnected && firstIn(el.querySelector('[autofocus]') ?? el);
       if (next) return next.focus({ preventScroll: true });
     }
   } else if (changes.some((c) => c.attributeName === 'disabled' && c.target === held) && held.matches(FOCUSABLE_SELECTOR)) held.focus({ preventScroll: true });

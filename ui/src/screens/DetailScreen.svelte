@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
@@ -10,6 +10,7 @@
   import Hero from '../components/Hero.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import PosterRow from '../components/PosterRow.svelte';
+  import Recap from '../components/Recap.svelte';
   import Scores from '../components/Scores.svelte';
 
   interface Props {
@@ -133,6 +134,23 @@
   let resumeOf = $derived(upNext ? upNext.resume_duration_secs : (data?.detail.resume_duration_secs ?? 0));
   let resuming = $derived(resumeAt > 0 && (upNext !== null || chosenFile === null || chosenFile === data?.detail.resume_file_id));
   let code = $derived(upNext ? formatEpisodeCode(upNext.season, upNext.episode, lang) : '');
+
+  // A series left for a while is taken up again on what was seen last, until its episodes are asked for.
+  const LEFT_FOR = 14 * 86_400;
+  let allEpisodes = $state(false);
+  let recap = $derived.by(() => {
+    const leftAt = data?.left_at;
+    if (allEpisodes || !leftAt || !upNext?.episode || Date.now() / 1000 - leftAt < LEFT_FOR) return null;
+    const at = episodes.findIndex((e) => e.file_id === upNext.file_id);
+    const seen = episodes.slice(0, Math.max(0, at)).filter((e) => e.watched && e.season && e.title && e.summary).slice(-3);
+    return seen.length > 0 ? { leftAt, seen, next: upNext } : null;
+  });
+  async function openEpisodes() {
+    allEpisodes = true;
+    await tick();
+    episodeRail?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+  }
+
   let playLabel = $derived(
     resuming
       ? code
@@ -276,6 +294,13 @@
 
   // The picture steps back once the sections, brought up by the remote or the scroll, are read over it.
   let below = $state<HTMLElement>();
+  // the sections under the first screen come once it is drawn
+  let settled = $state(false);
+  $effect(() => {
+    if (!data || settled) return;
+    const idle = requestIdleCallback(() => (settled = true), { timeout: 500 });
+    return () => cancelIdleCallback(idle);
+  });
   let dim = $state(false);
   $effect(() => {
     if (!below) return;
@@ -313,6 +338,8 @@
         {/if}
       </div>
     </section>
+  {:else if recap}
+    <Recap {lang} item={data.item} {...recap} onPlay={() => onPlay(titleId, recap.next.file_id, playSurface)} onAll={openEpisodes} />
   {:else}
     {@const film = data.item.kind === 'movie'}
     <section class="head" class:film>
@@ -451,54 +478,56 @@
       {/if}
     </section>
 
-    <div class="below" bind:this={below}>
-      {#if people.length > 0}
-        <section>
-          <h2 class="t-row-title">{translate(lang, 'detail.sectionCast')}</h2>
-          <div class="rail faces" data-rail data-focus-section>
-            {#each people as person, i (i)}
-              <button type="button" class="face" onclick={() => onOpenPerson(person.name)}>
-                <span class="disc highlight">
-                  <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
-                  {#if person.person_id}
-                    <img src={api.artworkUrl('face', person.person_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
-                  {/if}
-                </span>
-                <span class="who">{person.name}</span>
-                {#if person.character}<span class="role">{person.character}</span>{/if}
-              </button>
-            {/each}
-          </div>
-        </section>
-      {/if}
-      {#each [['saga', 'detail.sectionSaga', saga], ['similar', 'detail.sectionSimilar', related]] as const as [key, title, items] (key)}
-        {#if items.length > 0}
-          <PosterRow
-            title={translate(lang, title)}
-            {items}
-            {lang}
-            focusPrefix={`detail:${key}`}
-            onOpen={(item) => onOpenTitle(item.id, { surface: 'detail' })}
-          />
+    {#if settled}
+      <div class="below" bind:this={below}>
+        {#if people.length > 0}
+          <section>
+            <h2 class="t-row-title">{translate(lang, 'detail.sectionCast')}</h2>
+            <div class="rail faces" data-rail data-focus-section>
+              {#each people as person, i (i)}
+                <button type="button" class="face" onclick={() => onOpenPerson(person.name)}>
+                  <span class="disc highlight">
+                    <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
+                    {#if person.person_id}
+                      <img src={api.artworkUrl('face', person.person_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                    {/if}
+                  </span>
+                  <span class="who">{person.name}</span>
+                  {#if person.character}<span class="role">{person.character}</span>{/if}
+                </button>
+              {/each}
+            </div>
+          </section>
         {/if}
-      {/each}
-      {#if facts.length > 0}
-        <section>
-          <h2 class="t-row-title">{translate(lang, 'detail.sectionInfo')}</h2>
-          <Scores {lang} detail={data.detail} panel />
-          <!-- nothing to press, but the remote has to reach it to bring it into sight -->
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <dl class="facts reads glass-panel" tabindex="0">
-            {#each facts as f (f.label)}
-              <div>
-                <dt class="t-label">{f.label}</dt>
-                <dd>{f.value}</dd>
-              </div>
-            {/each}
-          </dl>
-        </section>
-      {/if}
-    </div>
+        {#each [['saga', 'detail.sectionSaga', saga], ['similar', 'detail.sectionSimilar', related]] as const as [key, title, items] (key)}
+          {#if items.length > 0}
+            <PosterRow
+              title={translate(lang, title)}
+              {items}
+              {lang}
+              focusPrefix={`detail:${key}`}
+              onOpen={(item) => onOpenTitle(item.id, { surface: 'detail' })}
+            />
+          {/if}
+        {/each}
+        {#if facts.length > 0}
+          <section>
+            <h2 class="t-row-title">{translate(lang, 'detail.sectionInfo')}</h2>
+            <Scores {lang} detail={data.detail} panel />
+            <!-- nothing to press, but the remote has to reach it to bring it into sight -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <dl class="facts reads glass-panel" tabindex="0">
+              {#each facts as f (f.label)}
+                <div>
+                  <dt class="t-label">{f.label}</dt>
+                  <dd>{f.value}</dd>
+                </div>
+              {/each}
+            </dl>
+          </section>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
