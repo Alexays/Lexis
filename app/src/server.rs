@@ -621,7 +621,7 @@ mod tests {
         let stream = lexis_core::ffi::LexisStream::from_reader(Box::new(std::io::Cursor::new(
             b"movie".to_vec(),
         )));
-        let opened = ctx.media.open(1, 1, stream, vec![], false).unwrap();
+        let opened = ctx.media.open(1, Some(1), stream, vec![], false).unwrap();
         ctx.media.attach(crate::media_bridge::Host::Profile(
             1,
             "https://app.stitch.invalid".into(),

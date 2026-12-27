@@ -76,7 +76,8 @@ const OUTAGE: Duration = Duration::from_mins(1);
 pub struct MediaSession {
     session_id: String,
     title_id: i64,
-    file_id: i64,
+    /// None for a trailer: with no file there is nothing to report a position or a watch on.
+    file_id: Option<i64>,
     file_size: u64,
     // Serialize cursor access without making close wait for network I/O.
     reader: Mutex<()>,
@@ -94,7 +95,7 @@ impl MediaSession {
     pub fn new(
         session_id: String,
         title_id: i64,
-        file_id: i64,
+        file_id: Option<i64>,
         mut stream: LexisStream,
         subtitles: Vec<SidecarSubtitle>,
     ) -> std::io::Result<Arc<Self>> {
@@ -128,7 +129,7 @@ impl MediaSession {
         self.title_id
     }
 
-    pub fn file_id(&self) -> i64 {
+    pub fn file_id(&self) -> Option<i64> {
         self.file_id
     }
 
@@ -428,7 +429,7 @@ impl MediaRegistry {
     pub fn open(
         &self,
         title_id: i64,
-        file_id: i64,
+        file_id: Option<i64>,
         stream: LexisStream,
         subtitles: Vec<SidecarSubtitle>,
         hdr10: bool,
@@ -470,7 +471,9 @@ impl MediaRegistry {
             _ => (format!("/api/media/{session_id}"), false, None),
         };
 
-        state.heard.insert(file_id, session_id.clone());
+        if let Some(file) = file_id {
+            state.heard.insert(file, session_id.clone());
+        }
         state.active = Some(ActivePlayback {
             session,
             stitch_registration,
@@ -490,11 +493,13 @@ impl MediaRegistry {
     /// still heard: what it stopped at is then the file's.
     pub fn stop(&self, session_id: Option<&str>, file_id: Option<i64>) -> bool {
         let mut state = self.state.lock();
-        let named = |session: &str, file: i64| {
-            session_id.is_none_or(|id| session == id) && file_id.is_none_or(|id| file == id)
+        let named = |session: &str, file: Option<i64>| {
+            session_id.is_none_or(|id| session == id) && (file_id.is_none() || file == file_id)
         };
         let before = state.heard.len();
-        state.heard.retain(|&file, session| !named(session, file));
+        state
+            .heard
+            .retain(|&file, session| !named(session, Some(file)));
         let heard = state.heard.len() < before;
         if let Some(active) =
             (state.active).take_if(|a| named(a.session.session_id(), a.session.file_id()))
@@ -1441,7 +1446,7 @@ mod tests {
     #[test]
     fn cancelled_ranges_leave_only_live_reads() {
         let stream = LexisStream::from_reader(Box::new(std::io::Cursor::new(vec![1u8])));
-        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let session = MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap();
         let ctx = Arc::into_raw(session.clone()) as *mut c_void;
         let open = |id| {
             let path = stitch_embed::StitchText {
@@ -1499,7 +1504,7 @@ mod tests {
         let (entered, reading) = channel();
         let (resume, wait) = channel();
         let stream = LexisStream::from_reader(Box::new(Pending(entered, wait)));
-        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let session = MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap();
         std::thread::scope(|scope| {
             let read = scope.spawn(|| session.read_at(0, 1).unwrap());
             reading.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1534,7 +1539,7 @@ mod tests {
         let reads = Arc::new(AtomicU64::new(0));
         let source = Trickle(std::io::Cursor::new((0..9).collect()), reads.clone());
         let stream = LexisStream::from_reader(Box::new(source));
-        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let session = MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap();
         let mut buf = [0; 8];
         assert_eq!(session.read_into(3, &mut buf).unwrap(), 2);
         assert_eq!(buf[..2], [3, 4]);
@@ -1547,7 +1552,7 @@ mod tests {
     fn media_session_reads_into_a_reused_buffer_and_counts_bytes() {
         let data: Vec<u8> = (0..40_000u32).map(|i| (i % 251) as u8).collect();
         let stream = LexisStream::from_reader(Box::new(std::io::Cursor::new(data.clone())));
-        let session = MediaSession::new("s".into(), 1, 2, stream, Vec::new()).unwrap();
+        let session = MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap();
         let mut buf = vec![0u8; 16_384];
         let mut offset = 0;
         loop {

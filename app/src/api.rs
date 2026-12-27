@@ -1,9 +1,11 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
-use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles};
+use crate::media_bridge::{
+    self, MediaRegistry, OpenedPlayback, SidecarSubtitle, SubtitleLoadError,
+    discover_sidecar_subtitles,
+};
 use crate::store::{FileHostStore, HostPrefs};
-use lexis_core::api::artwork::TrailerState;
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark, TitleLanguage};
 use lexis_core::api::library::{ApiMediaKind, Find, LibraryFilter, initial};
@@ -12,6 +14,7 @@ use lexis_core::api::rows::HomeReason;
 use lexis_core::api::stats::{InterestKind, LaunchSurface};
 use lexis_core::api::verdicts::ApiVerdict;
 use lexis_core::api::{CoreError, LexisCore};
+use lexis_core::ffi::LexisStream;
 use lexis_core::source::module::ChoicesState;
 use lexis_core::source::{ArtKind, PlaybackState};
 use serde::{Deserialize, Serialize};
@@ -206,6 +209,7 @@ pub fn dispatch(
         ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id, if_none_match),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
+        ("POST", ["api", "trailer", id]) => handle_trailer(ctx, id),
         ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
@@ -465,7 +469,6 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     let evidence = ctx.core.title_evidence(title_id).ok().flatten();
     let similar = ctx.core.similar_titles(title_id).unwrap_or_default();
     let taste = ctx.core.title_taste(title_id).ok().flatten();
-    let trailer = ctx.core.trailer_now(title_id).ok();
     let learning = ctx.core.learn_title(title_id);
 
     ApiResponse::ok(&json!({
@@ -480,8 +483,8 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         "similar": similar,
         "taste": taste,
         // more is on its way: the page reads the title again once the count moves
-        "pending": learning || matches!(trailer, Some(TrailerState::Fetching)),
-        "trailer": trailer,
+        "pending": learning,
+        "trailer": ctx.core.has_trailer(title_id).unwrap_or(false),
     }))
 }
 
@@ -1226,6 +1229,47 @@ fn to_skip_window(mark: &SkipMark) -> SkipWindow {
     }
 }
 
+/// Has background disk and network work stand aside and opens the session `stream` feeds. One that
+/// fails lets that work go on, unless another session still plays.
+fn start_session(
+    ctx: &Arc<AppContext>,
+    title_id: i64,
+    file_id: Option<i64>,
+    stream: impl FnOnce() -> Result<LexisStream, CoreError>,
+    subtitles: Vec<SidecarSubtitle>,
+    hdr10: bool,
+) -> Result<OpenedPlayback, ApiResponse> {
+    ctx.core.pause_scan(true);
+    ctx.core.pause_pass(true);
+    ctx.core.pause_artwork(true);
+    let opened = stream().map_err(ApiResponse::core_err).and_then(|stream| {
+        (ctx.media)
+            .open(title_id, file_id, stream, subtitles, hdr10)
+            .map_err(|msg| ApiResponse::err(500, "stream_register_failed", msg))
+    });
+    if opened.is_err() && !ctx.media.has_active() {
+        ctx.core.playback_ended();
+    }
+    opened
+}
+
+fn handle_trailer(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
+    let title_id = match parse_i64(id_str, "title_id") {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let _transition = ctx.media.transition.lock();
+    let stream = || ctx.core.open_trailer(title_id);
+    match start_session(ctx, title_id, None, stream, Vec::new(), false) {
+        Ok(opened) => ApiResponse::ok(&json!({
+            "url": opened.url,
+            "session_id": opened.session_id,
+            "is_stitch_source": opened.is_stitch_source,
+        })),
+        Err(resp) => resp,
+    }
+}
+
 fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let req: PlayRequest = match parse_body(body) {
         Ok(r) => r,
@@ -1288,22 +1332,6 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         }
     };
 
-    // Pause background disk/network passes while playback is active.
-    ctx.core.pause_scan(true);
-    ctx.core.pause_pass(true);
-    ctx.core.pause_artwork(true);
-
-    let failed = |response| {
-        if !ctx.media.has_active() {
-            ctx.core.playback_ended();
-        }
-        response
-    };
-    let stream = match ctx.core.open_stream_direct(file_id) {
-        Ok(s) => s,
-        Err(e) => return failed(ApiResponse::core_err(e)),
-    };
-
     let prefs = ctx.store.load_prefs();
     let preferred_subtitle_lang = if prefs.subtitles_enabled {
         prefs.preferred_subtitle_lang
@@ -1317,10 +1345,11 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         None => Vec::new(),
     };
 
+    let stream = || ctx.core.open_stream_direct(file_id);
     let hdr10 = !prefs.dolby_vision;
-    let opened = match (ctx.media).open(title_id, file_id, stream, subtitles, hdr10) {
+    let opened = match start_session(ctx, title_id, Some(file_id), stream, subtitles, hdr10) {
         Ok(o) => o,
-        Err(msg) => return failed(ApiResponse::err(500, "stream_register_failed", msg)),
+        Err(resp) => return resp,
     };
 
     let item = ctx.core.title_item(title_id).ok().flatten();

@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpStream;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 struct TestHarness {
     _data_dir: tempfile::TempDir,
@@ -860,11 +860,127 @@ fn a_title_read_while_an_episode_plays_never_claims_a_count_it_does_not_hold() {
     }
 }
 
+/// A Plex server of one film with a trailer and one without; what it is asked lands in the log.
+fn plex_with_a_trailer() -> (String, Arc<Mutex<Vec<String>>>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let asked = log.clone();
+    std::thread::spawn(move || {
+        for req in server.incoming_requests() {
+            let url = req.url().to_string();
+            asked.lock().unwrap().push(url.clone());
+            let film = |key: i64, name: &str| {
+                json!({
+                    "ratingKey": key.to_string(), "title": name, "year": 2024, "summary": "A film.",
+                    "duration": 6_000_000, "viewOffset": 1_200_000, "lastViewedAt": 1_700_000_000,
+                    "Media": [{ "Part": [{ "id": key, "key": format!("/library/parts/{key}/1/f.mkv"), "size": 9 }] }],
+                })
+            };
+            let mut with = film(1, "Orbit Drift");
+            with["primaryExtraKey"] = json!("/library/metadata/9");
+            let body = match url.split('?').next().unwrap() {
+                "/library/sections" => {
+                    json!({ "Directory": [{ "key": "1", "type": "movie", "title": "Movies" }] })
+                }
+                "/library/sections/1/all" => {
+                    json!({ "totalSize": 2, "Metadata": [with, film(2, "Solar Tide")] })
+                }
+                "/library/metadata/9" => {
+                    json!({ "Metadata": [{ "Media": [{ "Part": [{ "key": "/library/parts/9/1/t.mp4" }] }] }] })
+                }
+                "/library/parts/9/1/t.mp4" => {
+                    let range = tiny_http::Header::from_bytes("Content-Range", "bytes 0-8/9");
+                    let _ = req.respond(
+                        tiny_http::Response::from_data(*b"a trailer")
+                            .with_status_code(206)
+                            .with_header(range.unwrap()),
+                    );
+                    continue;
+                }
+                _ => Value::Null,
+            };
+            let status = if body.is_null() { 404 } else { 200 };
+            let body = json!({ "MediaContainer": body }).to_string();
+            let _ = req.respond(tiny_http::Response::from_string(body).with_status_code(status));
+        }
+    });
+    (base, log)
+}
+
+#[test]
+fn a_trailer_plays_and_writes_nothing() {
+    let (base, log) = plex_with_a_trailer();
+    // a Plex server is only ever linked by a code: this one was, on an earlier launch
+    let h = TestHarness::serving(|store| {
+        let linked = json!([{ "module": "plex", "id": "plex1", "values": { "base_url": base, "token": "tok" } }]);
+        store.set("sources.v1".into(), linked.to_string().into_bytes());
+        store
+    });
+    h.core.scan_all(false).unwrap();
+    let id = |name: &str| {
+        let film = h
+            .core
+            .title_by_shelf_key(ApiMediaKind::Movie, name.into(), 2024);
+        film.unwrap().unwrap().id
+    };
+    let (film, bare) = (id("Orbit Drift"), id("Solar Tide"));
+    assert_eq!(
+        h.get_json(&format!("/api/detail/{bare}"))["trailer"],
+        json!(false)
+    );
+    let none = h
+        .agent
+        .post(&h.url(&format!("/api/trailer/{bare}")))
+        .set("X-Lexis-Token", &h.server.token)
+        .call()
+        .unwrap_err();
+    assert_eq!(none.into_response().unwrap().status(), 404);
+
+    let written = || {
+        let detail = h.get_json(&format!("/api/detail/{film}"));
+        assert_eq!(detail["trailer"], json!(true));
+        let queue = h.get_json("/api/queue");
+        let prefs = h.get_json("/api/prefs");
+        json!([detail["item"], detail["detail"], queue, prefs])
+    };
+    let before = written();
+    assert_eq!(before[1]["resume_position_secs"], json!(1200.0));
+    let file = &before[1]["resume_file_id"];
+
+    let play = h.post_json(&format!("/api/trailer/{film}"), json!({}));
+    let session = &play["session_id"];
+    let bytes = h
+        .agent
+        .get(&h.url(play["url"].as_str().unwrap()))
+        .set("Authorization", &format!("Bearer {}", h.server.token))
+        .set("Range", "bytes=2-8")
+        .call()
+        .unwrap();
+    assert_eq!(bytes.into_string().unwrap(), "trailer");
+
+    // reported as if it were the film, the session refuses; stopped at a position, it keeps none
+    let at = json!({ "session_id": session, "file_id": file, "position_secs": 5900.0, "duration_secs": 6000.0 });
+    let mut report = at.clone();
+    report["action"] = json!("report");
+    assert_eq!(h.post_json("/api/watch", report)["ok"], json!(false));
+    assert_eq!(h.post_json("/api/stop", at)["stopped"], json!(false));
+    let stop = json!({ "session_id": session, "position_secs": 5900.0, "duration_secs": 6000.0 });
+    assert!(h.ctx.media.has_active());
+    assert_eq!(h.post_json("/api/stop", stop)["stopped"], json!(false));
+    assert!(!h.ctx.media.has_active());
+
+    assert_eq!(written(), before);
+    assert_eq!(h.core.queued_writes(), 0);
+    let log = log.lock().unwrap();
+    assert!(!log.iter().any(|url| url.starts_with("/:/")), "{log:?}");
+}
+
 #[test]
 fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
     let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
     let stream = LexisStream::from_reader(Box::new(Cursor::new(payload.clone())));
-    let session = MediaSession::new("sess-1".into(), 1, 1, stream, Vec::new()).unwrap();
+    let session = MediaSession::new("sess-1".into(), 1, Some(1), stream, Vec::new()).unwrap();
 
     assert_eq!(session.size(), 10_000);
     assert!(!session.is_closed());
@@ -889,13 +1005,13 @@ fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
 fn media_registry_replaces_previous_session_so_handles_stay_bounded() {
     let reg = MediaRegistry::new();
     let s1 = LexisStream::from_reader(Box::new(Cursor::new(b"first-stream".to_vec())));
-    let o1 = reg.open(1, 10, s1, Vec::new(), false).unwrap();
+    let o1 = reg.open(1, Some(10), s1, Vec::new(), false).unwrap();
     let sess1 = reg.get_session(&o1.session_id).unwrap();
     assert!(!sess1.is_closed());
 
     // Opening a second stream must close the first immediately.
     let s2 = LexisStream::from_reader(Box::new(Cursor::new(b"second-stream".to_vec())));
-    let o2 = reg.open(2, 20, s2, Vec::new(), false).unwrap();
+    let o2 = reg.open(2, Some(20), s2, Vec::new(), false).unwrap();
     assert!(sess1.is_closed());
     assert!(reg.get_session(&o1.session_id).is_none());
 
@@ -939,7 +1055,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     let opened1 = reg
         .open(
             1,
-            100,
+            Some(100),
             LexisStream::from_reader(Box::new(Cursor::new(data.clone()))),
             Vec::new(),
             false,
@@ -959,7 +1075,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
     let opened2 = reg
         .open(
             2,
-            200,
+            Some(200),
             LexisStream::from_reader(Box::new(Cursor::new(data))),
             Vec::new(),
             false,
