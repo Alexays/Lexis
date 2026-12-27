@@ -387,11 +387,10 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(prefs["prefs"]["language"], json!("fr"));
     assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
     assert_eq!(prefs["tonight_passes"], json!(5));
-    // no pref the player does not read: a page decodes every track and has no upscaler or HDR choice
+    // no pref the player does not read: a page decodes every track and has no upscaler
     for key in [
         "upscaling",
         "neural_upscaling",
-        "dolby_vision",
         "audio_route",
     ] {
         assert!(prefs["prefs"].get(key).is_none(), "{key}");
@@ -783,13 +782,13 @@ fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
 fn media_registry_replaces_previous_session_so_handles_stay_bounded() {
     let reg = MediaRegistry::new();
     let s1 = LexisStream::from_reader(Box::new(Cursor::new(b"first-stream".to_vec())));
-    let o1 = reg.open(1, 10, s1, Vec::new()).unwrap();
+    let o1 = reg.open(1, 10, s1, Vec::new(), false).unwrap();
     let sess1 = reg.get_session(&o1.session_id).unwrap();
     assert!(!sess1.is_closed());
 
     // Opening a second stream must close the first immediately.
     let s2 = LexisStream::from_reader(Box::new(Cursor::new(b"second-stream".to_vec())));
-    let o2 = reg.open(2, 20, s2, Vec::new()).unwrap();
+    let o2 = reg.open(2, 20, s2, Vec::new(), false).unwrap();
     assert!(sess1.is_closed());
     assert!(reg.get_session(&o1.session_id).is_none());
 
@@ -836,6 +835,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
             100,
             LexisStream::from_reader(Box::new(Cursor::new(data.clone()))),
             Vec::new(),
+            false,
         )
         .expect("register first Stitch AppSource");
     assert!(opened1.is_stitch_source);
@@ -855,6 +855,7 @@ fn stitch_app_source_registers_and_unregisters_on_live_profile() {
             200,
             LexisStream::from_reader(Box::new(Cursor::new(data))),
             Vec::new(),
+            false,
         )
         .expect("register second Stitch AppSource");
     assert!(opened2.is_stitch_source);

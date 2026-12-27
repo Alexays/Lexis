@@ -24,6 +24,8 @@ pub struct HostPrefs {
     pub preferred_subtitle_lang: String,
     pub autoplay_next: bool,
     pub skip_intro: bool,
+    /// Off, a Dolby Vision film plays as the HDR10 picture it holds, if any.
+    pub dolby_vision: bool,
 }
 
 impl Default for HostPrefs {
@@ -35,6 +37,7 @@ impl Default for HostPrefs {
             preferred_subtitle_lang: String::new(),
             autoplay_next: true,
             skip_intro: true,
+            dolby_vision: true,
         }
     }
 }

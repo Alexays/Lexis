@@ -259,7 +259,7 @@ impl Host {
         }
     }
 
-    fn add(&self, session: Arc<MediaSession>) -> Result<String, String> {
+    fn add(&self, session: Arc<MediaSession>, hdr10: bool) -> Result<String, String> {
         let add = {
             let host = self.clone();
             move || {
@@ -273,6 +273,7 @@ impl Host {
                     close: Some(on_stitch_close),
                     release: Some(on_stitch_release),
                     context: Arc::into_raw(session) as *mut c_void,
+                    hdr10,
                 };
                 let mut url = [0u8; stitch_embed::STITCH_MEDIA_SOURCE_URL];
                 // SAFETY: `source`, `origin` and `url` outlive the call, which releases the
@@ -426,6 +427,7 @@ impl MediaRegistry {
         file_id: i64,
         stream: LexisStream,
         subtitles: Vec<SidecarSubtitle>,
+        hdr10: bool,
     ) -> Result<OpenedPlayback, String> {
         let session_id = random_token_128();
         let subtitle_infos: Vec<SubtitleTrackInfo> = subtitles
@@ -451,7 +453,7 @@ impl MediaRegistry {
         let (url, is_stitch_source, stitch_registration) = match &state.host {
             #[cfg(feature = "stitch")]
             Some(host) => {
-                let source_url = register_stitch_media_source(host, Arc::clone(&session))?;
+                let source_url = register_stitch_media_source(host, Arc::clone(&session), hdr10)?;
                 (
                     format!("{source_url}/{session_id}"),
                     true,
@@ -583,7 +585,11 @@ extern "C" fn on_stitch_release(ctx: *mut c_void) {
 }
 
 #[cfg(feature = "stitch")]
-fn register_stitch_media_source(host: &Host, session: Arc<MediaSession>) -> Result<String, String> {
+fn register_stitch_media_source(
+    host: &Host,
+    session: Arc<MediaSession>,
+    hdr10: bool,
+) -> Result<String, String> {
     let worker_session = Arc::clone(&session);
     let reader = host.clone();
     std::thread::Builder::new()
@@ -632,7 +638,7 @@ fn register_stitch_media_source(host: &Host, session: Arc<MediaSession>) -> Resu
         })
         .map_err(|e| format!("failed to spawn media I/O thread: {e}"))?;
 
-    host.add(session)
+    host.add(session, hdr10)
 }
 
 /// Discovers sibling `.srt`, `.vtt`, `.ass`, and `.ssa` subtitle files matching

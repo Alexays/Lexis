@@ -984,6 +984,8 @@ struct PrefsPatch {
     #[serde(default)]
     skip_intro: Option<bool>,
     #[serde(default)]
+    dolby_vision: Option<bool>,
+    #[serde(default)]
     step_aside_reach: Option<String>,
     #[serde(default)]
     tonight_passes: Option<u32>,
@@ -1019,6 +1021,9 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     }
     if let Some(v) = patch.skip_intro {
         prefs.skip_intro = v;
+    }
+    if let Some(v) = patch.dolby_vision {
+        prefs.dolby_vision = v;
     }
     if let Some(reach) = patch.step_aside_reach
         && let Err(e) = ctx.core.set_step_aside_reach(reach)
@@ -1283,7 +1288,8 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         None => Vec::new(),
     };
 
-    let opened = match ctx.media.open(title_id, file_id, stream, subtitles) {
+    let hdr10 = !prefs.dolby_vision;
+    let opened = match (ctx.media).open(title_id, file_id, stream, subtitles, hdr10) {
         Ok(o) => o,
         Err(msg) => return failed(ApiResponse::err(500, "stream_register_failed", msg)),
     };
