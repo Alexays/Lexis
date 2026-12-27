@@ -258,6 +258,8 @@ pub struct QueueItem {
     pub episode: Option<u16>,
     /// The episode's own name, empty on a film or where it has none.
     pub episode_name: String,
+    /// The resume file was seen before: it is being watched again.
+    pub watched: bool,
 }
 
 /// A mood worth a press, and the first titles behind it.
@@ -394,17 +396,19 @@ impl LexisCore {
         let mut parts = db
             .conn()
             .prepare_cached(
-                "SELECT f.season, f.episode, COALESCE(e.title, '') FROM files f
-                 LEFT JOIN episode_meta e ON e.file_id = f.id WHERE f.id = ?1",
+                "SELECT f.season, f.episode, COALESCE(e.title, ''), COALESCE(w.watched, 0)
+                 FROM files f
+                 LEFT JOIN episode_meta e ON e.file_id = f.id
+                 LEFT JOIN watch_state w ON w.file_id = f.id WHERE f.id = ?1",
             )
             .map_err(crate::index::db::IndexError::from)?;
         crate::index::queries::up_next(&db, limit, unix_now())?
             .into_iter()
             .map(|q| {
-                let (season, episode, episode_name) = match q.resume_file_id {
+                let (season, episode, episode_name, watched) = match q.resume_file_id {
                     Some(id) => parts
                         .query_row([id], |r| {
-                            Ok((r.get(0)?, r.get(1)?, episode_name(r.get(2)?)))
+                            Ok((r.get(0)?, r.get(1)?, episode_name(r.get(2)?), r.get(3)?))
                         })
                         .optional()
                         .map_err(crate::index::db::IndexError::from)?
@@ -419,6 +423,7 @@ impl LexisCore {
                     season,
                     episode,
                     episode_name,
+                    watched,
                 })
             })
             .collect()
@@ -446,6 +451,23 @@ mod tests {
     use crate::source::plex::PlexModule;
     use std::fs;
     use std::sync::Arc;
+
+    #[test]
+    fn the_queue_says_which_episode_is_being_seen_again() {
+        use crate::source::PlaybackState;
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, show) = scanned_show(&media, &cache);
+        let file = core.up_next(show).unwrap().unwrap().file_id;
+        let report = |at| core.report_playback(file, at, 1000.0, PlaybackState::Playing);
+        let queued = || core.queue(1).unwrap()[0].watched;
+
+        report(300.0).unwrap();
+        assert!(!queued());
+        report(950.0).unwrap();
+        report(300.0).unwrap();
+        assert!(queued());
+    }
 
     #[test]
     fn the_watchlist_keeps_what_was_put_aside_newest_first() {

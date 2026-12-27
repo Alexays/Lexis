@@ -162,6 +162,8 @@ export interface QueueItem {
   season: number | null;
   episode: number | null;
   episode_name: string;
+  /** The episode was seen before: it is being watched again. */
+  watched: boolean;
 }
 
 export type TonightRole = 'familiar' | 'safe_bet' | 'gamble';

@@ -1618,6 +1618,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
+  it('shows on the home an episode being seen again in clear, one not seen blurred', async () => {
+    for (const watched of [true, false]) {
+      queuedEpisode = { watched };
+      const page = await open('app');
+      const card = `document.querySelector('[data-lane="0"] .card')`;
+      await page.until(`!!${card}`);
+      await page.run(`${card}.focus()`);
+      await page.until(`${card}.querySelector('.scene img')?.naturalWidth > 0`);
+      assert.equal(await page.run(clear(`${card}.querySelector('.scene img')`)), watched);
+      assert.equal(await page.run(`${card}.querySelector('.scene strong').textContent`), watched ? 'Part 4' : 'Film 060');
+      await page.close();
+    }
+  });
+
   it('lands a title on Play, its default focus, over the summary above it', async () => {
     const page = await open('detail&title=4');
     await page.until(`!!document.querySelector('.overview')`);

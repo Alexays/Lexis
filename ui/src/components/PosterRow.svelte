@@ -40,7 +40,7 @@
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
     const q = resume?.get(item.id);
-    const masked = spoilers.hide && !!q && item.kind === 'show';
+    const masked = spoilers.hide && !!q && !q.watched && item.kind === 'show';
     return {
       name: masked ? item.name : q?.episode_name || item.name,
       line: place
