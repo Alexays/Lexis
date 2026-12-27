@@ -3,7 +3,7 @@ import type { ChapterInfo, Lang } from './types.ts';
 export const SUBTITLE_SIZES = ['small', 'medium', 'large'] as const;
 export const SUBTITLE_STYLES = ['outline', 'scrim', 'glass'] as const;
 export const ZOOM_MODES = ['fit', 'fill', 'stretch'] as const;
-export const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+export const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
 export const SUBTITLE_OFFSET_STEP = 0.1;
 const SUBTITLE_OFFSET_LIMIT = 10;
 

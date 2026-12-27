@@ -659,56 +659,57 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens the player tab under the focus and closes it on the way back to the bar', async () => {
+  it('reaches the buttons over the bar, and has the chapters to itself until back', async () => {
     const page = await open('player&chapters');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const focused = `document.activeElement.textContent.trim()`;
-    await page.press('ArrowDown');
-    assert.equal(await page.run(focused), 'Language');
-    assert.equal(await page.run(`document.querySelector('.band, .sheet')`), null, 'the languages wait for a press');
-    await page.press('ArrowRight');
-    assert.equal(await page.run(focused), 'Chapters');
-    await page.press('ArrowRight');
-    assert.equal(await page.run(focused), 'More');
-    await page.press('ArrowLeft');
-    await page.press('ArrowDown');
-    assert.ok(await page.run(`document.activeElement.classList.contains('chapter')`), 'down enters the chapters');
     await page.press('ArrowUp');
-    assert.equal(await page.run(focused), 'Chapters', 'up from the band is the open tab');
-    await page.press('ArrowUp');
-    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
-    assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
+    assert.equal(await page.run(focused), 'Audio and Subtitles');
+    for (const name of ['Speed', 'Stop After', 'Chapters']) {
+      await page.press('ArrowLeft');
+      assert.equal(await page.run(focused), name);
+    }
+    assert.equal(await page.run(`document.querySelector('.band, dialog[open]')`), null, 'they wait for a press');
+    for (const back of ['ArrowUp', 'Escape']) {
+      await page.press('Enter');
+      await page.until(`document.activeElement.classList.contains('chapter')`);
+      await page.press('ArrowRight');
+      assert.ok(await page.run(`document.activeElement.classList.contains('chapter')`));
+      await page.press(back);
+      await page.until(`!document.querySelector('.band')`);
+      assert.equal(await page.run(focused), 'Chapters', `${back} is back on what opened them`);
+    }
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`));
     await page.close();
   });
 
-  it('sets the playback from one list, a value turned by the arrows', async () => {
+  const lines = `[...document.querySelectorAll('dialog[open] > *')].map((l) => (l.getAttribute('aria-checked') === 'true' ? '*' : '') + l.innerText.trim())`;
+
+  it('sets the speed and the stop from a bubble over their button', async () => {
     const page = await open('player&chapters');
     await page.until(`document.activeElement?.classList.contains('scrubber') && document.querySelector('video').readyState >= 2`);
-    await page.press('ArrowDown');
-    for (let i = 0; i < 2; i++) await page.press('ArrowRight');
-    await page.press('ArrowDown');
-    const row = `document.activeElement.innerText.replace(/\\s+/g, ' ').trim()`;
-    await page.until(`!!document.querySelector('.sheet .row')`);
-    assert.equal(await page.run(row), 'Speed 1x');
-    await page.press('ArrowRight');
-    assert.deepEqual([await page.run(row), await page.run(`document.querySelector('video').playbackRate`)], ['Speed 1.25x', 1.25]);
-    for (let i = 0; i < 4; i++) await page.press('ArrowRight');
-    assert.equal(await page.run(row), 'Speed 2x', 'an arrow stops at the end');
-    await page.press('ArrowDown');
-    assert.equal(await page.run(row), 'Stop After Never');
-    await page.press('Enter');
-    assert.equal(await page.run(row), 'Stop After 30 min');
+    await page.press('ArrowUp');
     await page.press('ArrowLeft');
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    assert.deepEqual(await page.run(lines), ['0.75x', '*1x', '1.25x', '1.5x', '2x']);
     await page.press('ArrowDown');
-    assert.equal(await page.run(row), 'Picture Fit');
-    assert.equal(await page.run(`!!document.querySelector('.stats')`), false);
+    await page.press('Enter');
+    await page.until(`!document.querySelector('dialog[open]')`);
+    assert.equal(await page.run(`document.querySelector('video').playbackRate`), 1.25);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Speed', 'the remote is back on what opened it');
+    await page.press('ArrowLeft');
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    assert.deepEqual(await page.run(lines), ['*Never', '30 min', '60 min', '90 min', 'At the End']);
     await page.press('Escape');
-    await page.until(`!document.querySelector('.sheet')`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'More', 'the remote is back on what opened it');
+    await page.until(`!document.querySelector('dialog[open]')`);
+    assert.ok(await page.run(`!!document.querySelector('video')`), 'back closes the bubble, not the film');
     await page.close();
   });
 
-  it('turns what is heard and read, keeps the choice for the title, and subtitles the foreign passages of a film without', async () => {
+  it('chooses what is heard and read, keeps the choice for the title, and subtitles the foreign passages of a film without', async () => {
     const page = await open('player&episode');
     await page.until(`document.activeElement?.classList.contains('scrubber') && document.querySelector('video').readyState >= 2`);
     await page.run(`subtitled()`);
@@ -716,27 +717,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('video').textTracks[1]?.mode === 'showing'`);
     assert.deepEqual(await page.run(modes), ['disabled', 'showing'], 'the full subtitles, not the forced ones');
     assert.deepEqual(await page.run(`document.querySelector('video').audioTracks.map((t) => t.enabled)`), [false, true, false], 'the language remembered plays');
-    await page.press('ArrowDown');
-    await page.press('ArrowDown');
-    await page.until(`!!document.querySelector('.sheet .row')`);
-    const rows = `[...document.querySelectorAll('.sheet .row')].map((r) => r.innerText.replace(/\\s+/g, ' ').trim())`;
-    assert.deepEqual(await page.run(rows), ['Spoken Language English, original version', 'Subtitles French', 'Subtitle Size Medium', 'Subtitle Style Outline', 'Subtitle Timing 0.0 s']);
-    await page.press('ArrowDown');
-    await page.press('ArrowLeft');
+    const choose = async (...names: string[]) => {
+      await page.run(`document.querySelector('[data-opens=language]').click()`);
+      await page.until(`!!document.querySelector('dialog[open]')`);
+      for (const name of names) await page.run(`[...document.querySelectorAll('dialog[open] .option')].findLast((o) => o.innerText.trim() === ${JSON.stringify(name)}).click()`);
+    };
+    await choose();
+    assert.deepEqual(await page.run(lines), ['Spoken Language', '*English, original version', 'English, commentary', 'French', 'Subtitles', 'None', '*French', 'Display']);
+    await page.press('Escape');
+    await choose('None');
     assert.deepEqual(posted.at(-1), { path: '/api/language', body: { title_id: 1, subtitle: 'off' } });
     assert.deepEqual(await page.run(modes), ['disabled', 'disabled'], 'no foreign passages in the language heard');
-    assert.equal(await page.run(`${rows}[1]`), 'Subtitles None');
-    await page.press('ArrowUp');
-    for (let i = 0; i < 2; i++) await page.press('ArrowRight');
+    await page.run(`document.querySelector('[data-opens=language]').click()`);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.innerText.trim() === 'French').click()`);
     assert.deepEqual(await page.run(modes), ['showing', 'disabled'], 'the foreign passages of a dub');
-    assert.deepEqual(await page.run(`${rows}.slice(0, 2)`), ['Spoken Language French', 'Subtitles Foreign parts only']);
-    for (let i = 0; i < 4; i++) await page.press('ArrowDown');
-    await page.press('ArrowRight');
-    assert.equal(await page.run(`${rows}[4]`), 'Subtitle Timing +0.1 s');
-    await page.press('Enter');
-    assert.equal(await page.run(`${rows}[4]`), 'Subtitle Timing 0.0 s', 'a press puts the timing back');
+    await choose('Display');
+    await page.until(`document.querySelector('dialog[open]')?.innerText.includes('Subtitle Size')`);
+    assert.deepEqual(await page.run(`${lines}.filter((l) => l.startsWith('*'))`), ['*Medium', '*Outline', '*0.0 s', '*Fit']);
     await page.press('Escape');
-    await page.until(`!document.querySelector('.sheet')`);
+    await page.until(`!document.querySelector('dialog[open]')`);
     assert.ok(await page.run(`document.activeElement.matches('[data-opens=language]')`), 'the remote is back on what opened it');
     await page.close();
   });
@@ -791,8 +791,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const frames = `document.querySelectorAll('.chapter img').length`;
     assert.equal(await page.run(frames), 0, 'nothing is decoded before the list opens');
-    await page.press('ArrowDown');
-    await page.press('ArrowRight');
+    await page.run(`document.querySelector('[data-opens=chapters]').click()`);
     // the clip is shorter than the walk through its cards, and its end closes the list
     await page.until(`document.querySelector('video').currentTime > 0`);
     await page.run(`document.querySelector('video').pause()`);
@@ -807,7 +806,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`);
     assert.deepEqual(colors, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], 'each card shows its own start');
     assert.equal(await page.run(`document.querySelector('[data-chapter="40"] img')`), null, 'a card out of view is not decoded');
-    await page.press('ArrowDown');
     // each card waits for its frame on the way, so far more than the kept few are decoded
     for (let i = 0; i < 60; i++) {
       await page.press('ArrowRight');
@@ -817,7 +815,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const kept = await page.run<number>(frames);
     assert.ok(kept > 4 && kept <= 24, `frames out of view are dropped past a few (${kept})`);
     const freed = await page.run<string>(`document.querySelector('[data-chapter="59"] img').src`);
-    await page.press('ArrowUp');
     await page.press('ArrowUp');
     await page.until(`!document.querySelector('.chapters')`);
     assert.equal(await page.run(`fetch('${freed}').then(() => 'kept', () => 'freed')`), 'freed', 'closing the list frees the frames');

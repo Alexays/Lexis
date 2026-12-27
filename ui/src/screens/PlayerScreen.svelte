@@ -2,7 +2,7 @@
   import { api } from '../lib/api.ts';
   import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatDuration, formatTimecode, languageName, mediaMarks, trackNames } from '../lib/format.ts';
+  import { formatDuration, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -30,7 +30,7 @@
   import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import PlayerSettings, { stepped, type PlayerSetting } from '../components/PlayerSettings.svelte';
+  import Menu, { type MenuItem } from '../components/Menu.svelte';
   import Logo from '../components/Logo.svelte';
   import ScrubPreview from '../components/ScrubPreview.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
@@ -107,14 +107,23 @@
   let holdTimer: number | null = null;
   const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
   const STYLE_NAMES = { outline: 'player.styleOutline', scrim: 'player.styleScrim', glass: 'player.styleGlass' } as const;
-  // what is open: the chapters under the bar, or a sheet that has the remote to itself
-  let layer = $state<'none' | 'chapters' | 'more' | 'language'>('none');
-  let sheetEl = $state<HTMLDivElement>();
+  // the pictures of the chapters stand under the bar, and have the remote to themselves
+  let band = $state(false);
+  let bandEl = $state<HTMLDivElement>();
+  // the bubble over a button: which list it holds, and whether it is open
+  const MENU_NAMES = { language: 'player.audio', display: 'player.display', speed: 'player.speed', sleep: 'player.sleep' } as const;
+  type MenuName = keyof typeof MENU_NAMES;
+  let menu = $state<Menu>();
+  let menuName = $state<MenuName>('speed');
+  let menuShown = $state(false);
+  let menuFrom: HTMLElement;
   // a phone held upright: the film at the top, everything else under it and always there
   const upright = new MediaQuery('max-width: 600px');
   let barEl = $state<HTMLInputElement | null>(null);
   // minutes until the film pauses; 0 off, -1 at the end of this film
   const SLEEP_CHOICES = [0, 30, 60, 90, -1];
+  // seconds the subtitles come later; the keys go by tenths
+  const OFFSET_CHOICES = [-2, -1, -0.5, 0, 0.5, 1, 2];
   let sleep = $state(0);
   let sleepTimer: number | null = null;
   let playError = $state('');
@@ -157,23 +166,13 @@
   let chapters = $derived(session.chapters ?? []);
   let chapterFrameUrls = $state<(string | null)[]>([]);
   let chaptersEl = $state<HTMLElement>();
-  // an episode reads "S02E05 - Its name" from the host: its name heads the panel, its place under it
+  // an episode reads "S02E05 - Its name" from the host: its name heads the bar, its place under it
   let heading = $derived.by(() => {
     const [, season, episode, name] = /^S(\d+)E(\d+)(?: - (.+))?$/.exec(session.subtitle ?? '') ?? [];
     if (!season) return { title: session.subtitle || session.title, place: '', season: null };
     const place = translate(lang, 'home.episodeLong', { season: Number(season), episode: Number(episode) });
     return { ...(name ? { title: name, place } : { title: place, place: '' }), season: Number(season) };
   });
-  // the bar's pieces as shares of the film; one under a hundredth of it joins the one before
-  let pieces = $derived.by(() => {
-    const cuts = [0];
-    for (const ch of duration > 0 ? chapters : []) {
-      const at = ch.start_ms / 1000 / duration;
-      if (at - cuts[cuts.length - 1] >= 0.01 && at <= 0.99) cuts.push(at);
-    }
-    return cuts.map((from, i) => ({ from, share: (cuts[i + 1] ?? 1) - from }));
-  });
-
   let currentChapterIndex = $derived(findCurrentChapterIndex(chapters, currentTime));
   let currentChapter = $derived(
     currentChapterIndex >= 0 ? (chapters[currentChapterIndex] ?? null) : null,
@@ -244,7 +243,7 @@
 
   function bumpHud() {
     resetHud();
-    if (playing && layer === 'none' && !asking) {
+    if (playing && !band && !menuShown && !asking) {
       hideHudTimer = window.setTimeout(() => {
         hudVisible = false;
         hideHudTimer = null;
@@ -270,7 +269,7 @@
 
   function clickPicture(e: MouseEvent) {
     if (asking === 'next') return seeCredits();
-    if (sheetEl) return closeLayer();
+    if (band) return closeBand();
     if (!touch) return togglePlay();
     if (playError) return;
     const third = Math.floor((e.clientX / window.innerWidth) * 3) - 1;
@@ -286,7 +285,6 @@
 
   function toggleHud() {
     tapTimer = null;
-    if (layer !== 'none') return closeLayer();
     if (hudVisible && !barOnly) return resetHud(false);
     barOnly = false;
     bumpHud();
@@ -334,7 +332,7 @@
   function slide(e: WheelEvent) {
     const active = document.activeElement;
     const onBar = active === barEl || !containerEl?.contains(active);
-    if (!onBar || layer !== 'none' || asking || playError || duration <= 0) return;
+    if (!onBar || band || asking || playError || duration <= 0) return;
     if (!sliding && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const since = e.timeStamp - slidAt;
@@ -538,7 +536,6 @@
   function setSubtitleOffset(seconds: number) {
     subtitleOffset = clampSubtitleOffset(seconds);
     applyOffsetToTextTracks();
-    if (layer !== 'none') return;
     showStatus(translate(lang, 'player.subtitleSyncToast', { offset: formatSubtitleOffset(subtitleOffset, lang) }));
     bumpHud();
   }
@@ -558,7 +555,7 @@
 
   function setZoomMode(mode: ZoomMode) {
     zoomMode = mode;
-    if (layer === 'none') showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
+    showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
     persistPrefs();
   }
 
@@ -607,7 +604,7 @@
     if (audioTracks.length === 0) return;
     const next = (audioTracks.findIndex((t) => t.enabled) + 1) % audioTracks.length;
     selectAudio(audioTracks[next].index);
-    showStatus(`${translate(lang, 'player.audio')}: ${trackNames(audioTracks, lang)[next]}`);
+    showStatus(`${translate(lang, 'player.spoken')}: ${trackNames(audioTracks, lang)[next]}`);
     bumpHud();
   }
 
@@ -649,20 +646,29 @@
     void api.setLanguage(session.title_id, choice).catch(() => {});
   }
 
-  /** Back to the bar, or to what opened the sheet. */
-  function closeLayer() {
-    const from = containerEl?.querySelector<HTMLElement>(`[data-opens="${layer}"]`) ?? barEl;
-    layer = 'none';
-    from?.focus({ preventScroll: true });
+  /** Closes the chapters, back on the button that opened them. */
+  function closeBand() {
+    band = false;
+    containerEl?.querySelector<HTMLElement>('[data-opens="chapters"]')?.focus({ preventScroll: true });
     bumpHud();
   }
 
-  // the chapters follow the focus: their pill opens them, the bar closes them
-  function followFocus(e: FocusEvent) {
-    const el = e.target as HTMLElement;
-    if (el.dataset.tab) layer = 'chapters';
-    else if (!el.closest('.band, .sheet')) layer = 'none';
+  function openBand() {
+    band = true;
+    void tick().then(() => (bandEl?.querySelector<HTMLElement>('[aria-current]') ?? bandEl?.querySelector('button'))?.focus({ preventScroll: true }));
   }
+
+  function openMenu(name: MenuName, from: HTMLElement) {
+    menuName = name;
+    menuFrom = from;
+    void tick().then(() => menu?.open(from));
+  }
+
+  // an open bubble holds the controls
+  $effect(() => {
+    void menuShown;
+    untrack(bumpHud);
+  });
 
   function setSleep(minutes: number) {
     sleep = minutes;
@@ -676,34 +682,29 @@
     }, minutes * 60_000);
   }
 
-  let settings = $derived.by((): PlayerSetting[] => [
-    {
-      icon: 'speed',
-      label: translate(lang, 'player.speed'),
-      value: `${playbackSpeed.toLocaleString(lang)}x`,
-      step: (by, wraps) => setPlaybackSpeed(stepped(PLAYBACK_SPEEDS, playbackSpeed, by, wraps)),
-    },
-    {
-      icon: 'moon',
-      label: translate(lang, 'player.sleep'),
-      value: sleep === 0 ? translate(lang, 'player.sleepNever') : sleep < 0 ? translate(lang, 'player.sleepAtEnd') : translate(lang, 'fmt.minutes', { m: sleep }),
-      step: (by, wraps) => setSleep(stepped(SLEEP_CHOICES, sleep, by, wraps)),
-    },
-    {
-      icon: 'screen',
-      label: translate(lang, 'player.zoom'),
-      value: zoomLabel(zoomMode),
-      step: (by, wraps) => setZoomMode(stepped(ZOOM_MODES, zoomMode, by, wraps)),
-    },
-    {
-      icon: 'again',
-      label: translate(lang, 'player.fromBeginning'),
-      run: () => {
-        closeLayer();
-        seekTo(0);
-      },
-    },
+  interface Action {
+    icon: IconName;
+    label: string;
+    value?: string;
+    menu?: MenuName;
+    act: (from: HTMLElement) => void;
+  }
+  const opens = (name: MenuName) => ({ menu: name, act: (from: HTMLElement) => openMenu(name, from) });
+  let actions = $derived.by((): Action[] => [
+    ...(chapters.length > 0 ? [{ icon: 'chapters', label: translate(lang, 'player.tabChapters'), act: openBand } as const] : []),
+    { icon: 'moon', label: translate(lang, MENU_NAMES.sleep), value: sleepLabel(sleep), ...opens('sleep') },
+    { icon: 'speed', label: translate(lang, MENU_NAMES.speed), value: speedLabel(playbackSpeed), ...opens('speed') },
+    { icon: 'bubble', label: translate(lang, MENU_NAMES.language), value: languageLabel, ...opens('language') },
   ]);
+
+  function speedLabel(speed: number): string {
+    return `${speed.toLocaleString(lang)}x`;
+  }
+
+  function sleepLabel(minutes: number): string {
+    if (minutes > 0) return translate(lang, 'fmt.minutes', { m: minutes });
+    return translate(lang, minutes === 0 ? 'player.sleepNever' : 'player.sleepAtEnd');
+  }
 
   /** `tracks` in everyday words, the viewer's own language first. */
   function listed<T extends { label: string; language: string }>(tracks: T[]) {
@@ -712,56 +713,44 @@
     return tracks.map((track, i) => ({ track, name: names[i] })).sort((a, b) => own(b.track) - own(a.track));
   }
 
-  let languageSettings = $derived.by((): PlayerSetting[] => {
+  /** One group of a bubble: every value there is, the one in use ticked. */
+  function choices<T>(all: readonly T[], now: T, name: (value: T) => string, set: (value: T) => void): MenuItem[] {
+    return all.map((value) => ({ label: name(value), checked: value === now, run: () => set(value) }));
+  }
+
+  let menuItems = $derived.by((): MenuItem[] => {
+    if (menuName === 'speed') return choices(PLAYBACK_SPEEDS, playbackSpeed, speedLabel, setPlaybackSpeed);
+    if (menuName === 'sleep') return choices(SLEEP_CHOICES, sleep, sleepLabel, setSleep);
+    if (menuName === 'display') {
+      const subtitles = [
+        { label: translate(lang, 'player.subtitleSize') },
+        ...choices(SUBTITLE_SIZES, subtitleSize, (size) => translate(lang, SIZE_NAMES[size]), (size) => {
+          subtitleSize = size;
+          persistPrefs();
+        }),
+        { label: translate(lang, 'player.subtitleStyle') },
+        ...choices(SUBTITLE_STYLES, subtitleStyle, (style) => translate(lang, STYLE_NAMES[style]), (style) => {
+          subtitleStyle = style;
+          persistPrefs();
+        }),
+        { label: translate(lang, 'player.subtitleOffset') },
+        ...choices(OFFSET_CHOICES, subtitleOffset, (seconds) => formatSubtitleOffset(seconds, lang), setSubtitleOffset),
+      ];
+      return [...(textTracks.length > 0 ? subtitles : []), { label: translate(lang, 'player.zoom') }, ...choices(ZOOM_MODES, zoomMode, zoomLabel, setZoomMode)];
+    }
     const voices = listed(audioTracks);
     const texts = [
       { track: null, name: translate(lang, forced ? 'player.foreignOnly' : 'player.subtitlesOff') },
       ...listed(textTracks.filter((t) => !isForced(t))),
     ];
-    const voice = voices.find((v) => v.track.enabled);
-    const text = texts.find((t) => t.track?.showing) ?? texts[0];
-    const rows: PlayerSetting[] = [
-      {
-        icon: 'speech',
-        label: translate(lang, 'player.spoken'),
-        value: voice?.name ?? translate(lang, 'player.noTracks'),
-        step: (by, wraps) => voice && selectAudio(stepped(voices, voice, by, wraps).track.index),
-      },
-      {
-        icon: 'captions',
-        label: translate(lang, 'player.subtitles'),
-        value: text.name,
-        step: (by, wraps) => selectSubtitle(stepped(texts, text, by, wraps).track?.index ?? null),
-      },
-    ];
-    if (textTracks.length === 0) return rows;
     return [
-      ...rows,
-      {
-        icon: 'letters',
-        label: translate(lang, 'player.subtitleSize'),
-        value: translate(lang, SIZE_NAMES[subtitleSize]),
-        step: (by, wraps) => {
-          subtitleSize = stepped(SUBTITLE_SIZES, subtitleSize, by, wraps);
-          persistPrefs();
-        },
-      },
-      {
-        icon: 'pen',
-        label: translate(lang, 'player.subtitleStyle'),
-        value: translate(lang, STYLE_NAMES[subtitleStyle]),
-        step: (by, wraps) => {
-          subtitleStyle = stepped(SUBTITLE_STYLES, subtitleStyle, by, wraps);
-          persistPrefs();
-        },
-      },
-      {
-        icon: 'clock',
-        label: translate(lang, 'player.subtitleOffset'),
-        value: formatSubtitleOffset(subtitleOffset, lang),
-        // a press puts it back
-        step: (by, wraps) => setSubtitleOffset(wraps ? 0 : subtitleOffset + by * SUBTITLE_OFFSET_STEP),
-      },
+      { label: translate(lang, 'player.spoken') },
+      ...(voices.length > 0
+        ? choices(voices, voices.find((v) => v.track.enabled) ?? voices[0], (v) => v.name, (v) => selectAudio(v.track.index))
+        : [{ label: translate(lang, 'player.noTracks'), checked: true, run: () => {} }]),
+      { label: translate(lang, 'player.subtitles') },
+      ...choices(texts, texts.find((t) => t.track?.showing) ?? texts[0], (t) => t.name, (t) => selectSubtitle(t.track?.index ?? null)),
+      { label: translate(lang, 'player.display'), run: () => openMenu('display', menuFrom) },
     ];
   });
 
@@ -817,7 +806,7 @@
     if (Number.isFinite(v.duration) && v.duration > 0) {
       duration = v.duration;
     }
-    if (layer === 'more' && figures) {
+    if (figures && hudVisible) {
       sampleQuality();
     }
     if (!v.paused && !v.ended) {
@@ -874,7 +863,7 @@
     const startsAt = Date.now() / 1000 + (duration - currentTime) / playbackSpeed;
     nextWaits = end !== null && startsAt >= end;
     if (ended && !nextWaits) return playEpisode(session.next_episode!);
-    layer = 'none';
+    band = false;
     await setAsking('next');
   }
 
@@ -972,13 +961,13 @@
 
   // over a film with no controls up, the button offered has the remote
   $effect(() => {
-    if (!activeSkip || hudVisible || layer !== 'none' || asking) return;
+    if (!activeSkip || hudVisible || band || asking) return;
     containerEl?.querySelector<HTMLElement>('.skip-pill')?.focus();
   });
 
   // Samples the bytes served once a second, only while the figures are shown.
   $effect(() => {
-    if (layer !== 'more' || !figures || playError) return;
+    if (!figures || !hudVisible || playError) return;
     const sid = session.session_id;
     let cancelled = false;
     let last: { bytes: number; at: number } | null = null;
@@ -1037,16 +1026,21 @@
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // what covers the film is modal: the arrows and Tab move between its buttons, Enter and space are the focused
       // button's own, and every other key goes nowhere
-      const modal = failEl ?? sheetEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
+      const bubble = containerEl?.querySelector<HTMLDialogElement>('dialog[open]');
+      const modal = bubble ?? failEl ?? bandEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
       if (modal) {
         const move = e.key === 'Tab' ? (e.shiftKey ? 'left' : 'right') : e.key.startsWith('Arrow') ? e.key.slice(5).toLowerCase() : null;
         if (move) {
           e.preventDefault();
-          if (!moveSpatialFocus(move as Direction, modal) && move === 'up' && modal.matches('.next')) seeCredits();
+          if (!moveSpatialFocus(move as Direction, modal) && move === 'up') {
+            if (modal === bandEl) closeBand();
+            else if (modal.matches('.next')) seeCredits();
+          }
         } else if (e.key === 'Escape' || e.key === 'Backspace') {
           e.preventDefault();
-          if (failEl) exitPlayer();
-          else if (sheetEl) closeLayer();
+          if (bubble) bubble.close();
+          else if (failEl) exitPlayer();
+          else if (bandEl) closeBand();
           else if (ended) exitPlayer();
           else seeCredits();
         }
@@ -1065,8 +1059,6 @@
           } else if (asking && !ended) {
             // the question over the credits goes and the credits go on; at the end it stays
             void setAsking(null);
-          } else if (layer !== 'none') {
-            closeLayer();
           } else if (hudVisible) {
             // as the remote's menu: the controls go first, the film on the next press
             resetHud(false);
@@ -1113,23 +1105,11 @@
           bumpHud();
           if (!shown || !containerEl?.contains(active)) {
             barEl?.focus();
-          } else if (e.key === 'ArrowUp' && active?.closest('.pills')) {
-            closeLayer();
-          } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.closest('.pills [data-opens]')) {
-            active.click();
-          } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.closest('.pills')) {
-            // down from a pill enters its tab on the choice in use, wherever the sliding rows are
-            const band = containerEl?.querySelector('.band');
-            (band?.querySelector<HTMLElement>('[aria-current]') ?? band?.querySelector<HTMLElement>('button'))?.focus();
-          } else if (containerEl) {
-            // the pills slide while a tab opens: a move out of its band goes by role, not by place
-            const band = active?.closest('.band');
-            // the tabs are one row: the wide bar over them is not beside them
-            const row = e.key === 'ArrowLeft' || e.key === 'ArrowRight' ? active?.closest('.controls') : null;
-            const moved = moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, band ?? row ?? containerEl);
-            if (!moved && band && e.key === 'ArrowUp') {
-              containerEl.querySelector<HTMLElement>(`[data-tab="${layer}"]`)?.focus();
-            }
+          } else if (e.key === 'ArrowUp' && active === barEl && !activeSkip) {
+            // the last button is the one asked for most
+            containerEl.querySelector<HTMLElement>('.icons button:last-child')?.focus();
+          } else {
+            moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, containerEl);
           }
           break;
         }
@@ -1209,9 +1189,8 @@
         case 'i':
         case 'I':
           e.preventDefault();
-          figures = true;
-          layer = 'more';
-          bumpHud();
+          figures = !figures;
+          persistPrefs();
           break;
       }
     }
@@ -1299,12 +1278,12 @@
 {/snippet}
 
 {#snippet stats()}
-  <dl class="stats t-tabular">
+  <dl class="stats glass-panel t-tabular">
     <div><dt>{translate(lang, 'player.resolution')}</dt><dd>{videoWidth} x {videoHeight}</dd></div>
     <div><dt>{translate(lang, 'player.frames')}</dt><dd>{totalFrames} ({translate(lang, 'player.dropped')} {droppedFrames})</dd></div>
     <div><dt>{translate(lang, 'player.buffer')}</dt><dd>{bufferAheadSecs.toFixed(1)}s</dd></div>
     <div><dt>{translate(lang, 'player.throughput')}</dt><dd>{streamMBps === null ? '-' : `${streamMBps.toFixed(1)} MB/s`} · {(streamBytes / 1e6).toFixed(0)} MB</dd></div>
-    <div><dt>{translate(lang, 'player.audio')}</dt><dd>{audioTracks.find((t) => t.enabled)?.label ?? '-'}</dd></div>
+    <div><dt>{translate(lang, 'player.spoken')}</dt><dd>{audioTracks.find((t) => t.enabled)?.label ?? '-'}</dd></div>
     <div><dt>{translate(lang, 'player.subtitles')}</dt><dd>{textTracks.find((t) => t.showing)?.label ?? '-'}</dd></div>
     <div><dt>{translate(lang, 'player.playback')}</dt><dd>{formatSpeed(playbackSpeed)}x · {zoomLabel(zoomMode)}</dd></div>
     <div><dt>{translate(lang, 'player.subtitleOffset')}</dt><dd>{formatSubtitleOffset(subtitleOffset, lang)}</dd></div>
@@ -1320,12 +1299,12 @@
 <div
   class="player-root"
   data-level
+  style:--menu-w={menuName === 'speed' || menuName === 'sleep' ? '20.5rem' : '31rem'}
   class:asking={!!asking && asking !== 'next'}
   class:offering={asking === 'next'}
   bind:this={containerEl}
   onpointermove={onPointer}
   onpointerdown={onPointer}
-  onfocusin={followFocus}
   onwheel={slide}
 >
   <!-- svelte-ignore a11y_media_has_caption -->
@@ -1380,18 +1359,19 @@
   {/if}
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
-  <div class="scrim" class:hidden={(!hudVisible && layer === 'none' && !asking) || asking === 'next' || !!playError}></div>
+  <div class="scrim" class:hidden={(!hudVisible && !band && !asking) || asking === 'next' || !!playError}></div>
   <div
     class="hud"
-    class:hidden={(!hudVisible && layer === 'none') || asking === 'next' || !!playError}
-    class:open={layer === 'chapters'}
-    class:speaking={layer === 'language' || layer === 'more'}
+    class:hidden={(!hudVisible && !band) || asking === 'next' || !!playError}
+    class:open={band}
     class:bar-only={barOnly || previewing}
+    class:choosing={menuShown}
+    class:pointed
   >
-    <div class="top" class:pointed>
+    <div class="top">
       {@render pointerButton('exit', 'player.back', upright.current ? 'open' : 'back', exitPlayer)}
       {#if document.fullscreenEnabled || upright.current}{@render pointerButton('expand', 'player.fullscreen', 'expand', toggleFullscreen)}{/if}
-      <Logo titleId={session.title_id} name={session.title} />
+      {#if upright.current}<Logo titleId={session.title_id} name={session.title} />{/if}
       <div class="clock t-tabular">
         <span class="hour">{clock(nowMinute)}</span>
         {#if endMinute !== null}<span class="end">{translate(lang, 'player.endsAt', { time: clock(endMinute) })}</span>{/if}
@@ -1416,22 +1396,46 @@
         </button>
       {/if}
 
-      <div class="panel glass-panel">
-        <!-- a film's name is its logo at the top -->
-        {#if session.subtitle !== null || upright.current}
-          <div class="heading">
-            <strong class="t-headline">{heading.title}</strong>
+      <div class="panel">
+        <div class="heading">
+          <!-- a film's name is its logo -->
+          {#if session.subtitle === null && !upright.current}
+            <Logo titleId={session.title_id} name={session.title} />
+          {:else}
+            <strong>{heading.title}</strong>
             {#if heading.place}<span>{heading.place}</span>{/if}
-          </div>
-        {/if}
-        <div class="tags">
-          {#each mediaMarks(session.media) as mark (mark)}<span class="tag">{mark}</span>{/each}
+          {/if}
         </div>
 
+        <div class="transport">
+          {@render pointerButton('', 'player.skipBack', 'rewind', () => tap(true), true)}
+          {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'pause' : 'play', togglePlay)}
+          {@render pointerButton('', 'player.skipForward', 'forward', () => tap(false), false)}
+        </div>
+
+        {#if !asking && !upright.current}
+          <div class="icons">
+            {#each actions as a (a.icon)}
+              <button
+                type="button"
+                class="round lit"
+                data-opens={a.menu ?? a.icon}
+                aria-haspopup={a.menu && 'dialog'}
+                aria-expanded={a.menu && menuShown && (menuName === a.menu || (menuName === 'display' && a.menu === 'language'))}
+                onclick={(e) => a.act(e.currentTarget)}
+              >
+                <Icon name={a.icon} />
+                <span class="name">{a.label}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
         <div class="scrubber-wrap" style:--played={played}>
-          {#each pieces as p (p.from)}<span class="piece" style:--from={p.from} style:--share={p.share}></span>{/each}
           <!-- a drag shows where it would land and seeks once, on the release -->
+          <!-- svelte-ignore a11y_autofocus -->
           <input
+            autofocus
             bind:this={barEl}
             class="scrubber"
             type="range"
@@ -1450,46 +1454,17 @@
           {#if previewing}<ScrubPreview src={mediaSrc} at={shownTime} />{/if}
         </div>
 
-        <div class="controls">
-          <span class="time-now t-tabular" class:leads={mark?.back}
-            >{#if mark?.back}{@render stateMark(mark)}{/if}{formatTimecode(shownTime)}{#if mark && !mark.back}{@render
-                stateMark(mark)}{:else if paused && !mark}<svg class="mark" data-mark="paused" viewBox="0 0 24 24" aria-hidden="true"
-                ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
-              >{/if}</span
-          >
-
-          <div class="transport">
-            {@render pointerButton('', 'player.skipBack', 'rewind', () => tap(true), true)}
-            {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'pause' : 'play', togglePlay)}
-            {@render pointerButton('', 'player.skipForward', 'forward', () => tap(false), false)}
-          </div>
-
-          {#if !asking && !upright.current}
-            <div class="pills" role="tablist" data-focus-section="current">
-              <button type="button" class="pill-tab lit" data-opens="language" aria-haspopup="dialog" aria-expanded={layer === 'language'} onclick={() => (layer = 'language')}>
-                {translate(lang, 'player.audio')}
-              </button>
-              {#if chapters.length > 0}
-                <button type="button" role="tab" class="pill-tab lit" data-tab="chapters" aria-selected={layer === 'chapters'} onclick={(e) => e.currentTarget.focus()}>
-                  {translate(lang, 'player.tabChapters')}
-                </button>
-              {/if}
-              <button type="button" class="pill-tab lit" data-opens="more" aria-haspopup="dialog" aria-expanded={layer === 'more'} onclick={() => (layer = 'more')}>
-                {translate(lang, 'detail.more')}
-              </button>
-            </div>
-          {/if}
-          <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
-        </div>
+        <span class="time-now t-tabular" class:leads={mark?.back}
+          >{#if mark?.back}{@render stateMark(mark)}{/if}{formatTimecode(shownTime)}{#if mark && !mark.back}{@render
+              stateMark(mark)}{:else if paused && !mark}<svg class="mark" data-mark="paused" viewBox="0 0 24 24" aria-hidden="true"
+              ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
+            >{/if}</span
+        >
+        <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
       </div>
 
       {#if upright.current}
         <div class="rows">
-          <button type="button" class="line glass-panel" data-opens="language" aria-haspopup="dialog" onclick={() => (layer = 'language')}>
-            {translate(lang, 'player.audio')}
-            <span>{languageLabel}</span>
-            <Icon name="next" />
-          </button>
           {#if following.length > 0}
             <section>
               <h2>{translate(lang, 'player.upNext')}</h2>
@@ -1504,40 +1479,35 @@
               {/each}
             </section>
           {/if}
-          {#if chapters.length > 0}
-            <button type="button" class="line glass-panel" onclick={() => (layer = 'chapters')}>
-              {translate(lang, 'player.tabChapters')}
-              <span></span>
+          {#each [...actions].reverse() as a (a.icon)}
+            <button type="button" class="line glass-panel" data-opens={a.menu ?? a.icon} onclick={(e) => a.act(e.currentTarget)}>
+              <Icon name={a.icon} />
+              {a.label}
+              <span>{a.value}</span>
               <Icon name="next" />
             </button>
-          {/if}
-          <button type="button" class="line glass-panel" data-opens="more" aria-haspopup="dialog" onclick={() => (layer = 'more')}>
-            {translate(lang, 'detail.more')}
-            <span></span>
-            <Icon name="next" />
-          </button>
+          {/each}
         </div>
       {/if}
     </div>
 
-    {#if upright.current && layer !== 'none'}
-      <button type="button" class="shade" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={closeLayer}></button>
+    {#if upright.current && band}
+      <button type="button" class="shade" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={closeBand}></button>
     {/if}
 
-    {#if layer === 'chapters'}
-      <div class="band glass-panel">
-        <div
-          class="chapters"
-          data-focus-section="current"
-          bind:this={chaptersEl}
-        >
+    {#if band}
+      <div class="band" class:glass-panel={upright.current} bind:this={bandEl}>
+        <div class="chapters" bind:this={chaptersEl}>
           {#each chapters as ch, idx (idx)}
             <button
               type="button"
               class="chapter"
               data-chapter={idx}
               aria-current={idx === currentChapterIndex || undefined}
-              onclick={() => seekTo(ch.start_ms / 1000)}
+              onclick={() => {
+                closeBand();
+                seekTo(ch.start_ms / 1000);
+              }}
             >
               {#if chapterFrameUrls[idx]}<img src={chapterFrameUrls[idx]} alt="" />{/if}
               {#if idx === currentChapterIndex}<span class="now">{translate(lang, 'player.chapterNow')}</span>{/if}
@@ -1550,15 +1520,9 @@
     {/if}
   </div>
 
-  {#if layer === 'more'}
-    <div class="sheet" bind:this={sheetEl}>
-      <PlayerSettings label={translate(lang, 'detail.more')} {settings} figures={figures ? stats : undefined} />
-    </div>
-  {:else if layer === 'language'}
-    <div class="sheet" bind:this={sheetEl}>
-      <PlayerSettings label={translate(lang, 'player.audio')} settings={languageSettings} />
-    </div>
-  {/if}
+  {#if figures && (hudVisible || band) && !playError}{@render stats()}{/if}
+
+  <Menu bind:this={menu} bind:shown={menuShown} label={translate(lang, MENU_NAMES[menuName])} items={menuItems} />
 
   {#if asking === 'next' && session.next_episode}
     {@const next = session.next_episode}
@@ -1683,11 +1647,10 @@
 
   .scrim {
     background:
-      linear-gradient(to top, rgb(var(--ink) / 0.6), transparent 46%),
+      linear-gradient(to top, rgb(0 0 0 / 0.78), transparent 70%),
       linear-gradient(to bottom, rgb(var(--ink) / 0.55), transparent 22%);
   }
 
-  /* each glass fades itself: one under a parent that fades has nothing behind it to blur */
   .scrim,
   .top,
   .panel {
@@ -1695,7 +1658,7 @@
   }
 
   .hud :is(.panel, .band, .skip-pill),
-  .top.pointed .exit {
+  .pointed :is(.exit, .expand) {
     pointer-events: auto;
   }
 
@@ -1706,13 +1669,12 @@
   @media (min-width: 601px) {
     .player-root:not(.offering) .hud.hidden .top,
     .hud.hidden :is(.panel, .band),
-    .hud.bar-only .top,
-    .hud.speaking .panel {
+    /* a long bubble reaches the clock */
+    .hud:is(.bar-only, .choosing) .top {
       opacity: 0;
     }
 
-    .hud.hidden :is(.panel, .band, .exit),
-    .hud.speaking .panel {
+    .hud.hidden :is(.panel, .band, .exit, .expand) {
       pointer-events: none;
     }
 
@@ -1729,7 +1691,6 @@
     }
   }
 
-  .hud.speaking .skip-pill,
   .offering :is(.skip-pill, .end) {
     display: none;
   }
@@ -1744,43 +1705,32 @@
     gap: var(--s24);
   }
 
+  .heading :global(.logo),
   .top :global(.logo) {
-    width: 22rem;
-    height: 4.5rem;
+    width: 26rem;
+    height: 6rem;
     margin: 0;
-    align-items: center;
+    align-items: flex-end;
     justify-content: flex-start;
     text-align: left;
   }
 
-  .top :global(.logo img) {
-    object-position: left center;
+  :is(.heading, .top) :global(.logo img) {
+    object-position: left bottom;
   }
 
-  .top :global(.title) {
-    flex: none;
-    width: max-content;
-    max-width: 50vw;
-    font-size: 3.5rem;
-  }
-
-  .top :global(.title.wrapped) {
-    font-size: 2rem;
-  }
-
-  .top .exit {
-    order: 1;
-    margin-left: auto;
+  .top :is(.exit, .expand) {
     opacity: 0;
     transition: opacity 400ms var(--ease-calm);
   }
 
-  .top.pointed .exit {
+  .pointed :is(.exit, .expand) {
     opacity: 1;
   }
 
   .clock {
     order: 2;
+    margin-left: auto;
     font-size: 1.625rem;
     font-weight: 500;
     text-align: right;
@@ -1821,22 +1771,19 @@
     width: 100%;
     display: grid;
     grid-template:
-      'head head tags' auto
+      'head play icons' auto
       'bar bar bar' auto
-      'left play right' auto / minmax(0, 1fr) auto minmax(0, 1fr);
-    align-items: center;
-    padding: 2.125rem 2.5rem 1.875rem;
-    border-radius: 2.75rem;
+      'now . left' auto / minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
   }
 
   .heading {
     grid-area: head;
     display: flex;
     flex-direction: column;
-    justify-content: flex-end;
-    gap: 0.25rem;
-    font-size: var(--type-caption);
-    color: var(--text-secondary);
+    min-width: 0;
+    font-size: 2.125rem;
+    color: rgb(255 255 255 / 0.74);
   }
 
   .heading > * {
@@ -1845,25 +1792,60 @@
     white-space: nowrap;
   }
 
-  .tags {
-    grid-area: tags;
-    align-self: end;
-    justify-self: end;
-    display: flex;
-    gap: 0.625rem;
+  .heading strong {
+    font-size: 3.625rem;
+    font-weight: 680;
+    line-height: 1.15;
+    color: var(--white);
   }
 
-  .tag {
-    display: grid;
-    place-items: center;
-    height: 2.125rem;
-    padding: 0 0.6875rem;
-    border-radius: var(--radius-badge);
-    box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.28);
-    font-size: 1.25rem;
-    font-weight: 650;
+  .icons {
+    grid-area: icons;
+    justify-self: end;
+    display: flex;
+    gap: 1.5rem;
+    margin-bottom: 2.25rem;
+  }
+
+  .icons .round {
+    --icon: 3.25rem;
+    /* its name under it stays the size it is */
+    --focus-wide: 1;
+    position: relative;
+    width: 6.25rem;
+    height: 6.25rem;
+    background: rgb(255 255 255 / 0.16);
+    color: var(--white);
+  }
+
+  .icons .round[aria-expanded='true'] {
+    background: var(--lit);
+    color: var(--on-white);
+  }
+
+  .icons :global(svg) {
+    stroke-width: 1.9;
+  }
+
+  .icons .name {
+    position: absolute;
+    top: calc(100% + 0.625rem);
+    font-size: 1.75rem;
+    font-weight: 500;
+    line-height: 1;
     white-space: nowrap;
-    color: var(--text-secondary);
+    color: var(--white);
+    opacity: 0;
+    transition: opacity var(--dur-focus) ease-out;
+  }
+
+  /* the last one's ends where the bar does */
+  .icons .round:last-child .name {
+    right: 0;
+  }
+
+  .icons .round:is(:focus-visible, :hover, [aria-expanded='true']) .name {
+    opacity: 1;
   }
 
   .scrubber-wrap {
@@ -1871,19 +1853,12 @@
     position: relative;
     container-type: inline-size;
     height: 0.75rem;
-    margin: 1.75rem 0 1.5rem;
-  }
-
-  .piece {
-    --end: calc((var(--played) - var(--from)) / var(--share) * 100%);
-    position: absolute;
-    inset: 0 auto 0 calc(var(--from) * (100% + 0.4375rem));
-    width: calc(var(--share) * (100% + 0.4375rem) - 0.4375rem);
+    margin: 2.375rem 0 1.625rem;
     border-radius: 0.375rem;
-    background: linear-gradient(to right, var(--white) var(--end), rgb(255 255 255 / 0.26) var(--end));
+    background: linear-gradient(to right, var(--white) calc(var(--played) * 100%), rgb(255 255 255 / 0.3) calc(var(--played) * 100%));
   }
 
-  /* the pieces are the bar's picture; the range over them is its needle and its reach */
+  /* the range over the bar's picture is its needle and its reach */
   .scrubber {
     appearance: none;
     position: absolute;
@@ -1899,37 +1874,32 @@
 
   .scrubber::-webkit-slider-thumb {
     appearance: none;
-    width: 0.375rem;
-    height: 0.75rem;
-    border-radius: 0.1875rem;
+    width: 0.5rem;
+    height: 1.25rem;
+    border-radius: 0.25rem;
     background: var(--white);
   }
 
   .scrubber:focus-visible::-webkit-slider-thumb {
-    height: 2.125rem;
+    height: 2.375rem;
     box-shadow: 0 0.125rem 0.75rem rgb(0 0 0 / 0.5);
-  }
-
-  /* a row for the remote alone: each layout places what it holds */
-  .controls {
-    display: contents;
   }
 
   .time-now,
   .time-end {
-    font-size: 1.5rem;
+    font-size: 1.75rem;
     font-weight: 500;
     white-space: nowrap;
     color: var(--white);
   }
 
   .time-now {
-    grid-area: left;
+    grid-area: now;
     justify-self: start;
   }
 
   .time-end {
-    grid-area: right;
+    grid-area: left;
     justify-self: end;
   }
 
@@ -1965,40 +1935,10 @@
 
   /* a skip or a scan from a hidden overlay draws the bar alone */
   @media (min-width: 601px) {
-    .hud.bar-only .panel {
-      background: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      box-shadow: none;
-    }
-
-    .hud.bar-only :is(.heading, .tags, .pills, .transport) {
+    .hud.bar-only :is(.heading, .icons, .transport) {
       visibility: hidden;
     }
   }
-
-  .pills {
-    grid-area: right;
-    justify-self: end;
-    margin-right: 7.5rem;
-    display: flex;
-  }
-
-  .pill-tab,
-  .opt {
-    border-radius: var(--radius-pill);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .pill-tab {
-    height: 3.5rem;
-    padding: 0 1.125rem;
-    font-size: 1.375rem;
-    color: var(--text-secondary);
-  }
-
-  .pill-tab[aria-selected='true'],
 
   .round {
     flex: none;
@@ -2009,8 +1949,7 @@
     border-radius: 50%;
   }
 
-  .exit,
-  .opt {
+  .exit {
     background: var(--glass-control);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 0 0 1px rgb(255 255 255 / 0.07);
   }
@@ -2026,11 +1965,18 @@
     stroke-linejoin: round;
   }
 
+  /* for a pointer or a finger: the remote plays from the bar */
   .transport {
     grid-area: play;
+    visibility: hidden;
     display: flex;
     align-items: center;
     gap: 1.25rem;
+    margin-bottom: 2.25rem;
+  }
+
+  .pointed .transport {
+    visibility: visible;
   }
 
   .transport .round {
@@ -2059,9 +2005,10 @@
     animation: band-in 350ms var(--ease-calm);
   }
 
+  /* the row runs to the edge of the screen */
   .band {
+    right: 0;
     height: var(--under);
-    overflow: hidden;
   }
 
   @keyframes band-in {
@@ -2074,7 +2021,8 @@
   .chapters {
     display: flex;
     gap: var(--s24);
-    padding: 1.25rem;
+    padding: 0.625rem var(--gutter) 0.625rem 0.625rem;
+    margin-left: -0.625rem;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -2125,30 +2073,16 @@
     font-weight: 600;
   }
 
-  .opts {
-    display: flex;
-    gap: var(--s8);
-    overflow-x: auto;
-    scrollbar-width: none;
-    /* the room a choice grows into under the focus */
-    margin: -0.375rem -0.75rem;
-    padding: 0.375rem 0.75rem;
-  }
-
-  .opt {
-    flex: none;
-    height: 3.75rem;
-    padding: 0 1.375rem;
-    font-size: 1.375rem;
-    color: var(--text);
-  }
-
   .stats {
+    position: absolute;
+    top: var(--overscan);
+    left: var(--gutter);
     display: grid;
     gap: 0.75rem;
-    margin: 0.75rem 0 0;
-    padding: 1.25rem 1.5rem 0.75rem;
-    border-top: 1px solid rgb(255 255 255 / 0.14);
+    margin: 0;
+    padding: 1.5rem 2rem;
+    border-radius: 2rem;
+    pointer-events: none;
   }
 
   .stats div {
@@ -2268,7 +2202,7 @@
     pointer-events: none;
   }
 
-  /* tablets and phones on their side: the tabs over the bar, the tags beside the time */
+  /* tablets and phones on their side: everything within a finger's reach */
   @media (max-width: 1199px) {
     .player-root {
       --foot: max(2.5rem, env(safe-area-inset-bottom));
@@ -2279,9 +2213,7 @@
       top: 2.5rem;
     }
 
-    .top .exit {
-      order: 0;
-      margin: 0;
+    .top :is(.exit, .expand) {
       opacity: 1;
       pointer-events: auto;
     }
@@ -2290,50 +2222,31 @@
       margin-left: auto;
     }
 
-    .panel {
-      grid-template:
-        'head head tabs' auto
-        'bar bar bar' auto
-        'left play right' auto / minmax(0, 1fr) auto minmax(0, 1fr);
-      padding: 1.75rem 2.25rem 1.5rem;
+    .transport {
+      visibility: visible;
     }
 
-    .heading {
-      grid-column: 1 / 3;
-      min-height: 4.4rem;
-      justify-content: center;
+    .heading strong {
+      font-size: 2.75rem;
     }
 
-    .pills {
-      grid-area: tabs;
-      justify-self: end;
-      margin: 0 -1rem 0 0;
+    .icons {
+      gap: 1rem;
     }
 
-    .tags {
-      grid-area: left;
-      align-self: center;
-      justify-self: start;
-      gap: 0.375rem;
-      margin-left: 9.5rem;
-    }
-
-    .round,
-    .pill-tab,
-    .opt {
-      height: 4.4rem;
+    .icons .round {
+      --icon: 2.75rem;
+      width: 5.25rem;
+      height: 5.25rem;
     }
 
     .round {
       width: 4.4rem;
+      height: 4.4rem;
     }
 
     .player-root .btn {
       min-height: 4.4rem;
-    }
-
-    .scrubber-wrap {
-      margin: 2rem 0;
     }
 
     .scrubber {
@@ -2389,7 +2302,6 @@
     }
 
     .scrim,
-    .tags,
     .hour,
     .offering .hud {
       display: none;
@@ -2460,18 +2372,12 @@
       grid-template:
         'head head' auto
         'bar bar' auto
-        'left right' auto
+        'now left' auto
         'play play' auto / minmax(0, 1fr) auto;
       padding: 1rem 0 0;
-      background: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      box-shadow: none;
     }
 
     .heading {
-      grid-column: 1 / -1;
-      min-height: 0;
       gap: 0.3rem;
       font-size: 1.5rem;
     }
@@ -2502,7 +2408,7 @@
       grid-area: play;
       justify-self: center;
       gap: 4.4rem;
-      margin-top: 0.4rem;
+      margin: 0.4rem 0 0;
     }
 
     .transport .round {
@@ -2546,10 +2452,12 @@
     }
 
     .line {
+      --icon: 1.8rem;
       display: flex;
       align-items: center;
+      gap: 1.2rem;
       height: 5.6rem;
-      padding: 0 1.4rem 0 1.8rem;
+      padding: 0 1.4rem;
       border-radius: 1.8rem;
       font-size: 1.6rem;
       font-weight: 600;
@@ -2559,16 +2467,11 @@
     .line span {
       flex: 1;
       overflow: hidden;
-      margin: 0 0.6rem 0 1.6rem;
       text-overflow: ellipsis;
       text-align: right;
       font-size: 1.5rem;
       font-weight: 500;
       color: var(--text-secondary);
-    }
-
-    .line {
-      --icon: 1.8rem;
     }
 
     section {
@@ -2628,6 +2531,11 @@
       background: rgb(0 0 0 / 0.5);
     }
 
+    .stats {
+      position: fixed;
+      z-index: 2;
+    }
+
     .band {
       position: fixed;
       z-index: 4;
@@ -2642,6 +2550,8 @@
       flex: 1;
       flex-wrap: wrap;
       gap: var(--s16);
+      margin: 0;
+      padding: 1.25rem;
       overflow: hidden auto;
     }
 

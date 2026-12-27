@@ -17,14 +17,15 @@
     /** The class of its button, which holds `children`. Without one it opens from what `open` is given. */
     trigger?: string;
     focusKey?: string;
+    shown?: boolean;
     children?: Snippet;
   }
 
-  let { label, trigger, items, focusKey, children }: Props = $props();
+  let { label, trigger, items, focusKey, shown = $bindable(false), children }: Props = $props();
+  let ticks = $derived(items.some((i) => i.checked !== undefined));
 
   let from: HTMLElement;
   let dialog: HTMLDialogElement;
-  let shown = $state(false);
 
   // A modal dialog: the page under it is inert, and spatial navigation stays inside it.
   // It hangs from what opened it on the side with the more room, and scrolls past that room.
@@ -73,6 +74,8 @@
   aria-label={label}
   onclick={(e) => e.target === dialog && dialog.close()}
   onclose={() => {
+    // a line that opens another list opened it here
+    if (dialog.open) return;
     shown = false;
     from.focus({ preventScroll: true });
   }}
@@ -86,8 +89,8 @@
         aria-checked={item.checked ?? false}
         onclick={() => pick(item)}
       >
+        {#if ticks}<span class="tick"><Icon name="check" /></span>{/if}
         {item.label}
-        <span class="tick"><Icon name="check" /></span>
       </button>
     {:else}
       <p class="heading t-label">{item.label}</p>
@@ -100,9 +103,9 @@
     --edge: var(--overscan);
     --from: calc(var(--y) + 1rem);
     position: fixed;
-    inset: var(--from) auto auto clamp(var(--edge), var(--x), calc(100vw - 26.25rem - var(--edge)));
+    inset: var(--from) auto auto clamp(var(--gutter), var(--x), calc(100vw - var(--menu-w, 26.25rem) - var(--gutter)));
     margin: 0;
-    width: 26.25rem;
+    width: var(--menu-w, 26.25rem);
     max-width: none;
     max-height: min(44rem, calc(100vh - var(--from) - var(--edge)));
     overflow-y: auto;
@@ -139,7 +142,6 @@
   .option {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--s16);
     width: 100%;
     min-height: 4.375rem;
@@ -169,10 +171,6 @@
   }
 
   @media (max-width: 900px) {
-    dialog {
-      --edge: var(--gutter);
-    }
-
     .option {
       min-height: 4.4rem;
     }
