@@ -250,15 +250,18 @@ pub(crate) fn app_handler(
             serve_static(root.as_deref(), path, &request.method)
         };
         if response.content_type.starts_with("text/html") {
-            // Chapter previews use blob URLs, progress bars use inline styles,
-            // and sidecar tracks come from the API beside the opaque video.
+            // Progress bars use inline styles, and sidecar tracks come from the API beside the opaque video.
             response.headers.extend([
-                ("Content-Security-Policy", concat!(
-                    "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
-                    "connect-src 'self'; img-src 'self' blob:; media-src 'self' stitch-source:; ",
-                    "font-src 'self'; worker-src 'none'; base-uri 'none'; ",
-                    "form-action 'none'; frame-ancestors 'none'",
-                ).into()),
+                (
+                    "Content-Security-Policy",
+                    concat!(
+                        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
+                        "connect-src 'self'; img-src 'self'; media-src 'self' stitch-source:; ",
+                        "font-src 'self'; worker-src 'none'; base-uri 'none'; ",
+                        "form-action 'none'; frame-ancestors 'none'",
+                    )
+                    .into(),
+                ),
                 ("Referrer-Policy", "no-referrer".into()),
             ]);
         }
@@ -587,7 +590,7 @@ mod tests {
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "connect-src 'self'",
-                "img-src 'self' blob:",
+                "img-src 'self'",
                 "media-src 'self' stitch-source:",
                 "worker-src 'none'",
                 "base-uri 'none'",

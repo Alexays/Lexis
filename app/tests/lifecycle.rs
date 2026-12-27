@@ -539,7 +539,6 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     // Sidecar subtitles (.srt + .vtt + .ass) must be discovered, authenticated, and served as WebVTT.
     let subs = play["subtitles"].as_array().expect("subtitles array");
     assert_eq!(subs.len(), 3);
-    assert!(play["chapters"].is_array());
     let en_sub = subs
         .iter()
         .find(|s| s["lang"] == json!("en"))

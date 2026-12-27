@@ -177,7 +177,7 @@ before(async () => {
             if (url.pathname === '/api/play') {
               // a session of its own per play, its stream named by it, as the host does
               const id = `s${served[url.pathname]}`;
-              const session = { url: `${stream || (queued ? '/tests/browser/chapters.webm' : '/media/none.mkv')}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
+              const session = { url: `${stream || (queued ? '/tests/browser/clip.webm' : '/media/none.mkv')}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
               let body = '';
               req.on('data', (c) => (body += c));
@@ -545,7 +545,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // the panel is modal: the player's keys, Tab and a click on the picture go nowhere
     for (const key of ['i', 'm']) {
       await page.press(key);
-      assert.equal(await page.run(`document.activeElement.textContent.trim() + '/' + !!document.querySelector('.band')`), 'Try Again/false', `${key} stays in the panel`);
+      assert.equal(await page.run(`document.activeElement.textContent.trim() + '/' + !!document.querySelector('dialog[open]')`), 'Try Again/false', `${key} stays in the panel`);
     }
     await page.press('Tab');
     await page.press('Tab');
@@ -574,7 +574,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`(() => { const v = document.querySelector('video'); v.currentTime = 2; v.dispatchEvent(new Event('error')); })()`);
     await page.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
     const retry = Promise.withResolvers<void>();
-    chunks['/tests/browser/chapters.webm'] = retry.promise;
+    chunks['/tests/browser/clip.webm'] = retry.promise;
     await page.press(' ');
     await page.press(' ');
     await page.until(`document.querySelector('video')?.src.includes('session=s${plays + 2}') && document.querySelector('video').readyState === 0`);
@@ -633,7 +633,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('does not save track labels as preferred languages', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     await page.run(`import('/src/lib/api.ts').then(({ api }) => {
       window.saved = [];
@@ -659,26 +659,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('reaches the buttons over the bar, and has the chapters to itself until back', async () => {
-    const page = await open('player&chapters');
+  it('reaches the buttons over the bar and comes back to it', async () => {
+    const page = await open('player&clip');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const focused = `document.activeElement.textContent.trim()`;
     await page.press('ArrowUp');
     assert.equal(await page.run(focused), 'Audio and Subtitles');
-    for (const name of ['Speed', 'Stop After', 'Chapters']) {
+    for (const name of ['Speed', 'Stop After']) {
       await page.press('ArrowLeft');
       assert.equal(await page.run(focused), name);
     }
-    assert.equal(await page.run(`document.querySelector('.band, dialog[open]')`), null, 'they wait for a press');
-    for (const back of ['ArrowUp', 'Escape']) {
-      await page.press('Enter');
-      await page.until(`document.activeElement.classList.contains('chapter')`);
-      await page.press('ArrowRight');
-      assert.ok(await page.run(`document.activeElement.classList.contains('chapter')`));
-      await page.press(back);
-      await page.until(`!document.querySelector('.band')`);
-      assert.equal(await page.run(focused), 'Chapters', `${back} is back on what opened them`);
-    }
+    assert.equal(await page.run(`document.querySelector('dialog[open]')`), null, 'they wait for a press');
     await page.press('ArrowDown');
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`));
     await page.close();
@@ -687,7 +678,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   const lines = `[...document.querySelectorAll('dialog[open] > *')].map((l) => (l.getAttribute('aria-checked') === 'true' ? '*' : '') + l.innerText.trim())`;
 
   it('sets the speed and the stop from a bubble over their button', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.activeElement?.classList.contains('scrubber') && document.querySelector('video').readyState >= 2`);
     await page.press('ArrowUp');
     await page.press('ArrowLeft');
@@ -786,43 +777,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('draws the chapter cards in view their first frame, keeps a bounded few and frees them on close', async () => {
-    const page = await open('player&chapters');
-    await page.until(`document.activeElement?.classList.contains('scrubber')`);
-    const frames = `document.querySelectorAll('.chapter img').length`;
-    assert.equal(await page.run(frames), 0, 'nothing is decoded before the list opens');
-    await page.run(`document.querySelector('[data-opens=chapters]').click()`);
-    // the clip is shorter than the walk through its cards, and its end closes the list
-    await page.until(`document.querySelector('video').currentTime > 0`);
-    await page.run(`document.querySelector('video').pause()`);
-    await page.until(`[0, 1, 2, 3].every((i) => document.querySelector('[data-chapter="' + i + '"] img')?.complete)`);
-    const colors = await page.run<number[][]>(`(() => {
-      const c = document.createElement('canvas').getContext('2d');
-      return [0, 1, 2, 3].map((i) => {
-        const img = document.querySelector('[data-chapter="' + i + '"] img');
-        c.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1);
-        return [...c.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => Math.round(v / 255));
-      });
-    })()`);
-    assert.deepEqual(colors, [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], 'each card shows its own start');
-    assert.equal(await page.run(`document.querySelector('[data-chapter="40"] img')`), null, 'a card out of view is not decoded');
-    // each card waits for its frame on the way, so far more than the kept few are decoded
-    for (let i = 0; i < 60; i++) {
-      await page.press('ArrowRight');
-      await page.until(`!!document.activeElement.querySelector('img')`);
-    }
-    assert.ok(await page.run(`!!document.querySelector('[data-chapter="59"] img')`), 'the last card gets its frame');
-    const kept = await page.run<number>(frames);
-    assert.ok(kept > 4 && kept <= 24, `frames out of view are dropped past a few (${kept})`);
-    const freed = await page.run<string>(`document.querySelector('[data-chapter="59"] img').src`);
-    await page.press('ArrowUp');
-    await page.until(`!document.querySelector('.chapters')`);
-    assert.equal(await page.run(`fetch('${freed}').then(() => 'kept', () => 'freed')`), 'freed', 'closing the list frees the frames');
-    await page.close();
-  });
-
   it('gives the remote to the skip button once the controls are hidden, then back to the bar', async () => {
-    const page = await open('player&chapters&intro');
+    const page = await open('player&clip&intro');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     await page.run(`Object.assign(document.querySelector('video'), { muted: true }).play()`);
     await page.until(`document.querySelector('video').currentTime > 0`);
@@ -1112,7 +1068,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!${play}`);
     queued = true;
     const media = Promise.withResolvers<void>();
-    chunks['/tests/browser/chapters.webm'] = media.promise;
+    chunks['/tests/browser/clip.webm'] = media.promise;
     const y = await page.run<number>(`${play}.focus(); window.scrollTo(0, 120); window.scrollY`);
     assert.ok(y > 0);
     await page.press('Enter');
@@ -1347,7 +1303,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('samples playback only for visible stats and stops polling on pause', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.readyState >= 2`);
     await page.run(`import('/src/lib/api.ts').then(({ api }) => {
       const v = document.querySelector('video');
@@ -1376,7 +1332,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('marks a pause beside the time played', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     assert.equal(await page.run(`!!document.querySelector('.time-now .mark')`), false, 'no mark while playing');
     await page.run(`document.querySelector('video').pause()`);
@@ -1387,7 +1343,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('skips with the bar alone and a mark, scans on a hold, and lands each run as one seek', async () => {
     // a clip that loads, held paused: a film that fails to load would take the first back as its own
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     await page.run(`(async () => { const v = document.querySelector('video'); v.pause(); await new Promise((r) => v.addEventListener('pause', r, { once: true })); Object.defineProperty(v, 'duration', { value: 120 });
       window.seeks = []; Object.defineProperty(v, 'currentTime', { get: () => 0, set: (t) => window.seeks.push(t) });
@@ -1428,7 +1384,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('follows a slide with the picture where it is, and lands it on a press alone', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     const video = `document.querySelector('video')`;
     await page.until(`${video}?.currentTime > 0 && document.activeElement?.classList.contains('scrubber')`);
     await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
@@ -1472,7 +1428,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('asks at the end what the viewer made of the film, then proposes what to watch after it', async () => {
-    const page = await open('player&chapters');
+    const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.dispatchEvent(new Event('ended')); })()`);
     await page.until(`!!document.querySelector('.ask button')`);

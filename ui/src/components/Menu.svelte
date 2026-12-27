@@ -40,6 +40,8 @@
     dialog.classList.toggle('up', up);
     dialog.style.setProperty('--x', `${r.left}px`);
     dialog.style.setProperty('--y', `${up ? window.innerHeight - r.top : r.bottom}px`);
+    // where a modal dialog gives the focus back as it closes
+    from.focus({ preventScroll: true });
     dialog.showModal();
     shown = true;
     // on the choice in use: the next one is a step away, whatever the length of the list
@@ -73,12 +75,7 @@
   bind:this={dialog}
   aria-label={label}
   onclick={(e) => e.target === dialog && dialog.close()}
-  onclose={() => {
-    // a line that opens another list opened it here
-    if (dialog.open) return;
-    shown = false;
-    from.focus({ preventScroll: true });
-  }}
+  onclose={() => (shown = dialog.open)}
 >
   {#each items as item, i (i)}
     {#if item.run}

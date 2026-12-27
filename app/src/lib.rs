@@ -1,5 +1,4 @@
 pub mod api;
-pub mod chapters;
 pub mod media_bridge;
 #[cfg(feature = "stitch")]
 pub mod page_host;

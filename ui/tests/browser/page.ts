@@ -77,11 +77,10 @@ if (screen === 'app') {
     skip_marks: [],
     next_episode: null,
     media: null,
-    // a red, green, blue then white second, and many short chapters in the last one
-    ...(new URLSearchParams(location.search).has('chapters') && {
-      url: '/tests/browser/chapters.webm',
+    // a red, green, blue then white second
+    ...(new URLSearchParams(location.search).has('clip') && {
+      url: '/tests/browser/clip.webm',
       intro: new URLSearchParams(location.search).has('intro') ? { start_secs: 0, end_secs: 2 } : null,
-      chapters: Array.from({ length: 60 }, (_, i) => ({ title: `Part ${i}`, start_ms: i < 4 ? i * 1000 : 3000 + (i - 3) * 10 })),
     }),
   };
   const query = new URLSearchParams(location.search);

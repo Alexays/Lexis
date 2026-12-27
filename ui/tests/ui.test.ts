@@ -30,8 +30,6 @@ import {
   applyCueTimingOffset,
   clampSubtitleOffset,
   computeBufferedAhead,
-  findAdjacentChapter,
-  findCurrentChapterIndex,
   forcedTrack,
   formatSubtitleOffset,
   loadPlayerPrefs,
@@ -254,7 +252,7 @@ describe('format helpers', () => {
   });
 });
 
-describe('player preferences, subtitle sync, chapters, and buffer helpers', () => {
+describe('player preferences, subtitle sync, and buffer helpers', () => {
   it('shifts subtitle cues cleanly without cumulative drift and resets exactly', () => {
     const cues: CueLike[] = [
       { startTime: 1.0, endTime: 3.5 },
@@ -307,26 +305,6 @@ describe('player preferences, subtitle sync, chapters, and buffer helpers', () =
     const french = ['FR Forced', 'FR SDH', 'FR Full'].map((label) => ({ language: 'fre', label }));
     assert.equal(matchPreferredTrack(french, 'fr'), 2, 'the plain one first');
     assert.equal(matchPreferredTrack(french.slice(0, 2), 'fr'), 0);
-  });
-
-  it('resolves current chapter and previous/next chapter jumps cleanly', () => {
-    const chapters = [
-      { title: 'Prologue', start_ms: 0 },
-      { title: 'Launch', start_ms: 60_000 },
-      { title: 'Orbit', start_ms: 180_000 },
-    ];
-
-    assert.equal(findCurrentChapterIndex([{ title: 'Late', start_ms: 5_000 }], 1), -1);
-    assert.equal(findCurrentChapterIndex(chapters, 0), 0);
-    assert.equal(findCurrentChapterIndex(chapters, 61), 1);
-    assert.equal(findCurrentChapterIndex(chapters, 200), 2);
-
-    assert.equal(findAdjacentChapter(chapters, 61, 'next')?.title, 'Orbit');
-    assert.equal(findAdjacentChapter(chapters, 200, 'next'), null);
-    // <= 3s into chapter 1 -> jump to chapter 0
-    assert.equal(findAdjacentChapter(chapters, 62, 'prev')?.title, 'Prologue');
-    // > 3s into chapter 1 -> restart chapter 1
-    assert.equal(findAdjacentChapter(chapters, 70, 'prev')?.title, 'Launch');
   });
 
   it('persists sanitized player prefs and computes buffered ahead', () => {

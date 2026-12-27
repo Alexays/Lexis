@@ -1,4 +1,4 @@
-import type { ChapterInfo, Lang } from './types.ts';
+import type { Lang } from './types.ts';
 
 export const SUBTITLE_SIZES = ['small', 'medium', 'large'] as const;
 export const SUBTITLE_STYLES = ['outline', 'scrim', 'glass'] as const;
@@ -148,29 +148,6 @@ export function applyCueTimingOffset(
     cue.endTime = Math.max(start + 0.05, Math.round((orig.endTime + offset) * 1000) / 1000);
     cue.startTime = start;
   }
-}
-
-/** Index of the chapter playing at `seconds`, or -1 before the first one. */
-export function findCurrentChapterIndex(chapters: ReadonlyArray<ChapterInfo>, seconds: number): number {
-  const ms = seconds * 1000 + 250;
-  let current = -1;
-  for (let i = 0; i < chapters.length && chapters[i].start_ms <= ms; i++) current = i;
-  return current;
-}
-
-/** Next chapter, or for 'prev' the current chapter's start unless within its first 3 s. */
-export function findAdjacentChapter(
-  chapters: ReadonlyArray<ChapterInfo>,
-  seconds: number,
-  direction: 'prev' | 'next',
-): ChapterInfo | null {
-  if (direction === 'next') {
-    return chapters.find((ch) => ch.start_ms > seconds * 1000 + 500) ?? null;
-  }
-  const idx = findCurrentChapterIndex(chapters, seconds);
-  if (idx < 0) return chapters[0] ?? null;
-  if (seconds - chapters[idx].start_ms / 1000 > 3) return chapters[idx];
-  return chapters[Math.max(0, idx - 1)];
 }
 
 export interface TimeRangesLike {

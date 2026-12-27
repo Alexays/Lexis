@@ -1,6 +1,5 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
-  import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -11,8 +10,6 @@
     applyCueTimingOffset,
     clampSubtitleOffset,
     computeBufferedAhead,
-    findAdjacentChapter,
-    findCurrentChapterIndex,
     forcedTrack,
     formatSubtitleOffset,
     isForced,
@@ -107,9 +104,6 @@
   let holdTimer: number | null = null;
   const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
   const STYLE_NAMES = { outline: 'player.styleOutline', scrim: 'player.styleScrim', glass: 'player.styleGlass' } as const;
-  // the pictures of the chapters stand under the bar, and have the remote to themselves
-  let band = $state(false);
-  let bandEl = $state<HTMLDivElement>();
   // the bubble over a button: which list it holds, and whether it is open
   const MENU_NAMES = { language: 'player.audio', display: 'player.display', speed: 'player.speed', sleep: 'player.sleep' } as const;
   type MenuName = keyof typeof MENU_NAMES;
@@ -163,9 +157,6 @@
 
   let mediaSrc = $derived(api.mediaUrl(session));
   let sidecarSubtitles = $derived(session.subtitles ?? []);
-  let chapters = $derived(session.chapters ?? []);
-  let chapterFrameUrls = $state<(string | null)[]>([]);
-  let chaptersEl = $state<HTMLElement>();
   // an episode reads "S02E05 - Its name" from the host: its name heads the bar, its place under it
   let heading = $derived.by(() => {
     const [, season, episode, name] = /^S(\d+)E(\d+)(?: - (.+))?$/.exec(session.subtitle ?? '') ?? [];
@@ -173,11 +164,6 @@
     const place = translate(lang, 'home.episodeLong', { season: Number(season), episode: Number(episode) });
     return { ...(name ? { title: name, place } : { title: place, place: '' }), season: Number(season) };
   });
-  let currentChapterIndex = $derived(findCurrentChapterIndex(chapters, currentTime));
-  let currentChapter = $derived(
-    currentChapterIndex >= 0 ? (chapters[currentChapterIndex] ?? null) : null,
-  );
-
   let hears = $derived(audioTracks.find((t) => t.enabled)?.language ?? '');
   // foreign passages, in the language heard: on whenever no other subtitles are
   let forced = $derived(textTracks[forcedTrack(textTracks, hears)]);
@@ -243,7 +229,7 @@
 
   function bumpHud() {
     resetHud();
-    if (playing && !band && !menuShown && !asking) {
+    if (playing && !menuShown && !asking) {
       hideHudTimer = window.setTimeout(() => {
         hudVisible = false;
         hideHudTimer = null;
@@ -269,7 +255,6 @@
 
   function clickPicture(e: MouseEvent) {
     if (asking === 'next') return seeCredits();
-    if (band) return closeBand();
     if (!touch) return togglePlay();
     if (playError) return;
     const third = Math.floor((e.clientX / window.innerWidth) * 3) - 1;
@@ -332,7 +317,7 @@
   function slide(e: WheelEvent) {
     const active = document.activeElement;
     const onBar = active === barEl || !containerEl?.contains(active);
-    if (!onBar || band || asking || playError || duration <= 0) return;
+    if (!onBar || asking || playError || duration <= 0) return;
     if (!sliding && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const since = e.timeStamp - slidAt;
@@ -525,14 +510,6 @@
     bumpHud();
   }
 
-  function jumpChapter(direction: 'prev' | 'next') {
-    if (chapters.length === 0) return;
-    const target = findAdjacentChapter(chapters, currentTime, direction);
-    if (!target) return;
-    seekTo(target.start_ms / 1000);
-    showStatus(`${translate(lang, 'player.chapterLabel')}: ${target.title}`);
-  }
-
   function setSubtitleOffset(seconds: number) {
     subtitleOffset = clampSubtitleOffset(seconds);
     applyOffsetToTextTracks();
@@ -646,18 +623,6 @@
     void api.setLanguage(session.title_id, choice).catch(() => {});
   }
 
-  /** Closes the chapters, back on the button that opened them. */
-  function closeBand() {
-    band = false;
-    containerEl?.querySelector<HTMLElement>('[data-opens="chapters"]')?.focus({ preventScroll: true });
-    bumpHud();
-  }
-
-  function openBand() {
-    band = true;
-    void tick().then(() => (bandEl?.querySelector<HTMLElement>('[aria-current]') ?? bandEl?.querySelector('button'))?.focus({ preventScroll: true }));
-  }
-
   function openMenu(name: MenuName, from: HTMLElement) {
     menuName = name;
     menuFrom = from;
@@ -691,7 +656,6 @@
   }
   const opens = (name: MenuName) => ({ menu: name, act: (from: HTMLElement) => openMenu(name, from) });
   let actions = $derived.by((): Action[] => [
-    ...(chapters.length > 0 ? [{ icon: 'chapters', label: translate(lang, 'player.tabChapters'), act: openBand } as const] : []),
     { icon: 'moon', label: translate(lang, MENU_NAMES.sleep), value: sleepLabel(sleep), ...opens('sleep') },
     { icon: 'speed', label: translate(lang, MENU_NAMES.speed), value: speedLabel(playbackSpeed), ...opens('speed') },
     { icon: 'bubble', label: translate(lang, MENU_NAMES.language), value: languageLabel, ...opens('language') },
@@ -863,7 +827,6 @@
     const startsAt = Date.now() / 1000 + (duration - currentTime) / playbackSpeed;
     nextWaits = end !== null && startsAt >= end;
     if (ended && !nextWaits) return playEpisode(session.next_episode!);
-    band = false;
     await setAsking('next');
   }
 
@@ -949,19 +912,12 @@
     queueMicrotask(() => barEl?.focus());
   });
 
-  // chapter frames are decoded only while the list is open
-  $effect(() => {
-    if (!chaptersEl) return;
-    const starts = chapters.map((ch) => ch.start_ms / 1000);
-    return chapterFrames(chaptersEl, mediaSrc, starts, (idx, url) => (chapterFrameUrls[idx] = url));
-  });
-
   // the remote starts on the bar
   $effect(() => barEl?.focus());
 
   // over a film with no controls up, the button offered has the remote
   $effect(() => {
-    if (!activeSkip || hudVisible || band || asking) return;
+    if (!activeSkip || hudVisible || asking) return;
     containerEl?.querySelector<HTMLElement>('.skip-pill')?.focus();
   });
 
@@ -1027,20 +983,16 @@
       // what covers the film is modal: the arrows and Tab move between its buttons, Enter and space are the focused
       // button's own, and every other key goes nowhere
       const bubble = containerEl?.querySelector<HTMLDialogElement>('dialog[open]');
-      const modal = bubble ?? failEl ?? bandEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
+      const modal = bubble ?? failEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
       if (modal) {
         const move = e.key === 'Tab' ? (e.shiftKey ? 'left' : 'right') : e.key.startsWith('Arrow') ? e.key.slice(5).toLowerCase() : null;
         if (move) {
           e.preventDefault();
-          if (!moveSpatialFocus(move as Direction, modal) && move === 'up') {
-            if (modal === bandEl) closeBand();
-            else if (modal.matches('.next')) seeCredits();
-          }
+          if (!moveSpatialFocus(move as Direction, modal) && move === 'up' && modal.matches('.next')) seeCredits();
         } else if (e.key === 'Escape' || e.key === 'Backspace') {
           e.preventDefault();
           if (bubble) bubble.close();
           else if (failEl) exitPlayer();
-          else if (bandEl) closeBand();
           else if (ended) exitPlayer();
           else seeCredits();
         }
@@ -1131,18 +1083,6 @@
         case 'L':
           e.preventDefault();
           seekBy(30);
-          break;
-        case '[':
-          if (chapters.length > 0) {
-            e.preventDefault();
-            jumpChapter('prev');
-          }
-          break;
-        case ']':
-          if (chapters.length > 0) {
-            e.preventDefault();
-            jumpChapter('next');
-          }
           break;
         case 'g':
         case 'G':
@@ -1289,9 +1229,6 @@
     <div><dt>{translate(lang, 'player.subtitleOffset')}</dt><dd>{formatSubtitleOffset(subtitleOffset, lang)}</dd></div>
     <div><dt>{translate(lang, 'player.time')}</dt><dd>{formatTimecode(currentTime)} / {formatTimecode(duration)}</dd></div>
     <div><dt>{translate(lang, 'player.source')}</dt><dd>{session.is_stitch_source ? 'Stitch AppSource' : 'HTTP Range'} · {jitless ? 'JITless' : 'JIT'}</dd></div>
-    {#if currentChapter}
-      <div><dt>{translate(lang, 'player.chapterLabel')}</dt><dd>{currentChapter.title}</dd></div>
-    {/if}
   </dl>
 {/snippet}
 
@@ -1359,11 +1296,10 @@
   {/if}
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
-  <div class="scrim" class:hidden={(!hudVisible && !band && !asking) || asking === 'next' || !!playError}></div>
+  <div class="scrim" class:hidden={(!hudVisible && !asking) || asking === 'next' || !!playError}></div>
   <div
     class="hud"
-    class:hidden={(!hudVisible && !band) || asking === 'next' || !!playError}
-    class:open={band}
+    class:hidden={!hudVisible || asking === 'next' || !!playError}
     class:bar-only={barOnly || previewing}
     class:choosing={menuShown}
     class:pointed
@@ -1490,37 +1426,9 @@
         </div>
       {/if}
     </div>
-
-    {#if upright.current && band}
-      <button type="button" class="shade" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={closeBand}></button>
-    {/if}
-
-    {#if band}
-      <div class="band" class:glass-panel={upright.current} bind:this={bandEl}>
-        <div class="chapters" bind:this={chaptersEl}>
-          {#each chapters as ch, idx (idx)}
-            <button
-              type="button"
-              class="chapter"
-              data-chapter={idx}
-              aria-current={idx === currentChapterIndex || undefined}
-              onclick={() => {
-                closeBand();
-                seekTo(ch.start_ms / 1000);
-              }}
-            >
-              {#if chapterFrameUrls[idx]}<img src={chapterFrameUrls[idx]} alt="" />{/if}
-              {#if idx === currentChapterIndex}<span class="now">{translate(lang, 'player.chapterNow')}</span>{/if}
-              <span>{ch.title}</span>
-              <span class="t-tabular">{formatTimecode(ch.start_ms / 1000)}</span>
-            </button>
-          {/each}
-        </div>
-      </div>
-    {/if}
   </div>
 
-  {#if figures && (hudVisible || band) && !playError}{@render stats()}{/if}
+  {#if figures && hudVisible && !playError}{@render stats()}{/if}
 
   <Menu bind:this={menu} bind:shown={menuShown} label={translate(lang, MENU_NAMES[menuName])} items={menuItems} />
 
@@ -1657,7 +1565,7 @@
     transition: opacity 400ms var(--ease-calm);
   }
 
-  .hud :is(.panel, .band, .skip-pill),
+  .hud :is(.panel, .skip-pill),
   .pointed :is(.exit, .expand) {
     pointer-events: auto;
   }
@@ -1668,13 +1576,13 @@
 
   @media (min-width: 601px) {
     .player-root:not(.offering) .hud.hidden .top,
-    .hud.hidden :is(.panel, .band),
+    .hud.hidden .panel,
     /* a long bubble reaches the clock */
     .hud:is(.bar-only, .choosing) .top {
       opacity: 0;
     }
 
-    .hud.hidden :is(.panel, .band, .exit, .expand) {
+    .hud.hidden :is(.panel, .exit, .expand) {
       pointer-events: none;
     }
 
@@ -1757,7 +1665,6 @@
     transition: translate 350ms var(--ease-calm);
   }
 
-  .hud.open .foot,
   .asking .foot {
     translate: 0 calc(-1 * var(--under) - var(--s16));
   }
@@ -1993,7 +1900,6 @@
     color: var(--on-white);
   }
 
-  .band,
   .ask {
     position: absolute;
     left: var(--gutter);
@@ -2002,75 +1908,14 @@
     min-height: var(--under);
     display: flex;
     border-radius: 2.75rem;
-    animation: band-in 350ms var(--ease-calm);
+    animation: ask-in 350ms var(--ease-calm);
   }
 
-  /* the row runs to the edge of the screen */
-  .band {
-    right: 0;
-    height: var(--under);
-  }
-
-  @keyframes band-in {
+  @keyframes ask-in {
     from {
       opacity: 0;
       translate: 0 1.5rem;
     }
-  }
-
-  .chapters {
-    display: flex;
-    gap: var(--s24);
-    padding: 0.625rem var(--gutter) 0.625rem 0.625rem;
-    margin-left: -0.625rem;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .chapter {
-    position: relative;
-    isolation: isolate;
-    overflow: hidden;
-    flex: none;
-    width: 20rem;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    gap: 2px;
-    padding: 0.875rem 1rem;
-    border-radius: 1.5rem;
-    background: var(--glass-well);
-    font-size: var(--type-caption);
-    text-align: left;
-    color: var(--white);
-  }
-
-  .chapter:focus-visible {
-    outline: var(--focus-ring) solid var(--white);
-    outline-offset: 0.25rem;
-  }
-
-  .chapter img {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .chapter::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: linear-gradient(transparent 40%, rgb(0 0 0 / 0.72));
-  }
-
-  .chapter .now {
-    font-size: 1.25rem;
-    font-weight: 600;
   }
 
   .stats {
@@ -2523,41 +2368,9 @@
       color: var(--text-secondary);
     }
 
-    /* what a line opens comes up as a sheet, a press beside it closes it */
-    .shade {
-      position: fixed;
-      z-index: 3;
-      inset: 0;
-      background: rgb(0 0 0 / 0.5);
-    }
-
     .stats {
       position: fixed;
       z-index: 2;
-    }
-
-    .band {
-      position: fixed;
-      z-index: 4;
-      left: 1.2rem;
-      right: 1.2rem;
-      height: auto;
-      max-height: 70%;
-      border-radius: 2.5rem;
-    }
-
-    .chapters {
-      flex: 1;
-      flex-wrap: wrap;
-      gap: var(--s16);
-      margin: 0;
-      padding: 1.25rem;
-      overflow: hidden auto;
-    }
-
-    .chapter {
-      width: calc(50% - 0.5rem);
-      height: 12rem;
     }
 
     .ask {
@@ -2594,15 +2407,6 @@
 
     .top {
       top: 1.6rem;
-    }
-
-    .hud.open .panel {
-      display: none;
-    }
-
-    .hud.open .foot {
-      top: 1.6rem;
-      translate: none;
     }
   }
 </style>

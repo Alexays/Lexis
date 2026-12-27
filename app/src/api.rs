@@ -1,7 +1,6 @@
 //! Authenticated JSON/REST API surface exposing every `LexisCore` capability
 //! plus the Stitch `AppSource` playback bridge and cached artwork serving.
 
-use crate::chapters;
 use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidecar_subtitles};
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::artwork::TrailerState;
@@ -1295,12 +1294,11 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         }
         response
     };
-    let mut stream = match ctx.core.open_stream_direct(file_id) {
+    let stream = match ctx.core.open_stream_direct(file_id) {
         Ok(s) => s,
         Err(e) => return failed(ApiResponse::core_err(e)),
     };
 
-    let chapters = chapters::extract_chapters(&mut stream);
     let prefs = ctx.store.load_prefs();
     let preferred_subtitle_lang = if prefs.subtitles_enabled {
         prefs.preferred_subtitle_lang
@@ -1401,7 +1399,6 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "skip_marks": skip_marks,
         "next_episode": next_episode,
         "subtitles": opened.subtitles,
-        "chapters": chapters,
         "preferred_audio_lang": series.audio.unwrap_or(prefs.preferred_audio_lang),
         "preferred_subtitle_lang": series.subtitle.unwrap_or(preferred_subtitle_lang),
         "media": detail.and_then(|d| d.media),
