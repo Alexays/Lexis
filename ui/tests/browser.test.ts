@@ -1399,6 +1399,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('follows a slide with the picture where it is, and lands it on a press alone', async () => {
+    const page = await open('player&chapters');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0 && document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
+      window.sought = 0; ${video}.addEventListener('seeking', () => sought++);
+      window.slide = async (dx, dy = 0) => { let left = true;
+        for (let i = 0; i < 10; i++) { left = document.activeElement.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy, bubbles: true, cancelable: true })); await new Promise(requestAnimationFrame); }
+        await new Promise((r) => setTimeout(r, 250)); return left; }`);
+    const hidden = `!!document.querySelector('.hud.hidden')`;
+    const preview = `document.querySelector('.preview')?.innerText.trim() ?? null`;
+    await page.press('Escape');
+    await page.until(hidden);
+    await page.run(`slide(-10)`);
+    assert.deepEqual([await page.run(hidden), await page.run(preview), await page.run(`${video}.paused`)], [false, null, false], 'a first slide only shows the bar');
+    assert.equal(await page.run(`slide(0, 30)`), true, 'a slide down is left to the focus');
+    assert.equal(await page.run(`slide(-10)`), false);
+    assert.ok(await page.run(`${video}.paused`), 'the film holds');
+    assert.match(await page.run<string>(preview), /^0:\d\d$/);
+    await page.until(`!!document.querySelector('.preview canvas.drawn')`);
+    assert.equal(await page.run(`sought`), 0, 'the film itself did not move');
+    await page.press('Escape');
+    await page.until(`!${video}.paused && !document.querySelector('.preview')`);
+    assert.equal(await page.run(`sought`), 0, 'back leaves it where it was');
+    await page.run(`slide(-1)`);
+    await page.press('Enter');
+    await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    await page.close();
+  });
+
   it('rings the focused card, and only that card', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);

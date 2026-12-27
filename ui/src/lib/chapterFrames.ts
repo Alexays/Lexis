@@ -1,3 +1,5 @@
+import { frameReader } from './frameReader.ts';
+
 /** Frames kept at once; a card that comes back into view decodes again. */
 const KEPT = 24;
 
@@ -11,10 +13,7 @@ export function chapterFrames(
   starts: number[],
   onFrame: (index: number, url: string | null) => void,
 ): () => void {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.preload = 'auto';
-  video.src = src;
+  const reader = frameReader(src);
   const canvas = document.createElement('canvas');
   // insertion order is age: the oldest frame out of view goes first
   const urls = new Map<number, string>();
@@ -22,25 +21,8 @@ export function chapterFrames(
   let busy = false;
   let done = false;
 
-  const when = (name: string) =>
-    new Promise<void>((resolve, reject) => {
-      const stop = new AbortController();
-      const settle = (fn: () => void) => () => {
-        stop.abort();
-        fn();
-      };
-      video.addEventListener(name, settle(resolve), { signal: stop.signal });
-      video.addEventListener('error', settle(() => reject(video.error)), { signal: stop.signal });
-    });
-
   async function grab(at: number, width: number): Promise<string> {
-    if (video.readyState < HTMLMediaElement.HAVE_METADATA) await when('loadedmetadata');
-    const seeked = when('seeked');
-    video.currentTime = at;
-    await seeked;
-    canvas.width = width;
-    canvas.height = Math.round((width * video.videoHeight) / video.videoWidth);
-    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    await reader.read(canvas, at, width);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
     if (!blob) throw new Error('no frame');
     return URL.createObjectURL(blob);
@@ -90,8 +72,7 @@ export function chapterFrames(
     if (done) return;
     done = true;
     observer.disconnect();
-    video.removeAttribute('src');
-    video.load();
+    reader.release();
     for (const [index, url] of urls) {
       URL.revokeObjectURL(url);
       onFrame(index, null);

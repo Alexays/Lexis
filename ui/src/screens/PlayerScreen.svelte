@@ -29,6 +29,7 @@
   import { MediaQuery } from 'svelte/reactivity';
   import LanguagePanel from '../components/LanguagePanel.svelte';
   import Logo from '../components/Logo.svelte';
+  import ScrubPreview from '../components/ScrubPreview.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
 
@@ -94,6 +95,11 @@
     ['down', 'detail.dislike'],
   ] as const;
   let ended = $state(false);
+  // a slide along the bar, as tvOS's: the film holds while the needle follows the finger, until a press lands it
+  let sliding = false;
+  let resumes = false;
+  let slidAt = -Infinity;
+  let slideShows = false;
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   type Tab = 'chapters' | 'more';
@@ -293,6 +299,7 @@
   // one press of left or right on a playing film; a paused film moves at once
   function tap(back: boolean) {
     if (holdTimer !== null) return;
+    if (sliding) return moveScrub(back ? -10 : 10);
     if (!playing) return seekBy(back ? -10 : 10);
     if (!hudVisible) barOnly = true;
     bumpHud();
@@ -325,6 +332,31 @@
     }
     settleTimer = holdTimer = null;
     scrub = null;
+    sliding = false;
+  }
+
+  function slide(e: WheelEvent) {
+    const active = document.activeElement;
+    const onBar = active === barEl || !containerEl?.contains(active);
+    if (!onBar || layer !== 'none' || asking || playError || duration <= 0) return;
+    if (!sliding && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const since = e.timeStamp - slidAt;
+    slidAt = e.timeStamp;
+    // from a hidden overlay a whole slide only shows it: a brush of the remote moves nothing
+    if (since > 200) slideShows = !hudVisible;
+    bumpHud();
+    if (slideShows) return;
+    if (!sliding) {
+      cancelScrub();
+      mark = null;
+      sliding = true;
+      resumes = playing;
+      videoEl?.pause();
+    }
+    // a slow finger is precise, a quick one crosses the film
+    const speed = Math.min(1, Math.abs(e.deltaX) / Math.max(8, since) / 4);
+    moveScrub(-e.deltaX * (0.1 + (speed * speed * duration) / 3000));
   }
 
   function moveScrub(delta: number) {
@@ -333,7 +365,10 @@
   }
 
   function commitScrub() {
-    if (scrub !== null) seekTo(scrub);
+    if (scrub === null) return;
+    const plays = sliding;
+    seekTo(scrub);
+    if (plays) void videoEl?.play().catch(() => {});
   }
 
   function applyOffsetToTextTracks() {
@@ -492,6 +527,7 @@
 
   function togglePlay() {
     if (playError) return;
+    if (sliding) return commitScrub();
     const v = videoEl;
     if (!v) return;
     if (v.paused) {
@@ -996,7 +1032,8 @@
           e.preventDefault();
           barOnly = false;
           if (scrub !== null) {
-            // nothing was sought yet: the film stays where it was
+            // nothing was sought yet: the film goes on where it was
+            if (sliding && resumes) void videoEl?.play().catch(() => {});
             cancelScrub();
             mark = null;
           } else if (asking && !ended) {
@@ -1175,6 +1212,8 @@
     };
   });
   let shownTime = $derived(scrub ?? currentTime);
+  // a ten-second skip needs no picture
+  let previewing = $derived(scrub !== null && mark?.speed !== 0);
   let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
   // in minutes, read again as the film moves or the controls come back: the words change once a minute
   let ticked = $state(0);
@@ -1276,6 +1315,7 @@
   onpointermove={onPointer}
   onpointerdown={onPointer}
   onfocusin={followFocus}
+  onwheel={slide}
 >
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
@@ -1335,7 +1375,7 @@
     class:hidden={(!hudVisible && layer === 'none') || asking === 'next' || !!playError}
     class:open={layer !== 'none' && layer !== 'language'}
     class:speaking={layer === 'language'}
-    class:bar-only={barOnly}
+    class:bar-only={barOnly || previewing}
   >
     <div class="top" class:pointed>
       {@render pointerButton('exit', 'player.back', upright.current ? 'open' : 'back', exitPlayer)}
@@ -1393,6 +1433,7 @@
             }}
             onchange={commitScrub}
           />
+          {#if previewing}<ScrubPreview src={mediaSrc} at={shownTime} />{/if}
         </div>
 
         <div class="controls">
@@ -1865,6 +1906,7 @@
   .scrubber-wrap {
     grid-area: bar;
     position: relative;
+    container-type: inline-size;
     height: 0.75rem;
     margin: 1.75rem 0 1.5rem;
   }
