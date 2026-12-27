@@ -247,7 +247,6 @@
             onOpenTitle={openTitle}
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
-            onPlay={startPlayback}
           />
         {:else if route.name === 'movies' || route.name === 'series'}
           <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />

@@ -9,7 +9,7 @@
   import { untrack } from 'svelte';
   import { api, onIndexed } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
-  import { formatEvidence, formatHomeReason } from '../lib/format.ts';
+  import { formatDuration, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
     ApiVerdict,
@@ -19,11 +19,12 @@
     LaunchSurface,
     SagaPlace,
     TitleItem,
-    TonightCard,
+    TonightRole,
   } from '../lib/types.ts';
   import type { Light } from '../lib/light.ts';
   import Backdrop from '../components/Backdrop.svelte';
   import Hero from '../components/Hero.svelte';
+  import Logo from '../components/Logo.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
   interface Props {
@@ -35,7 +36,6 @@
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
-    onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface) => void;
   }
 
   let {
@@ -46,18 +46,16 @@
     onOpenTitle,
     onOpenRow,
     onOpenSettings,
-    onPlay,
   }: Props = $props();
 
   let home = $state<HomeResponse | null>(kept);
   let loading = $state(!kept);
   let error = $state('');
-  // The title under the remote, the one its backdrop shows, and its detail once read.
+  // The title under the remote, whose picture is behind the screen, and what was read of the titles met.
   let heroItem = $state<TitleItem | null>(null);
-  let backdropId = $state<number | null>(null);
-  let heroDetail = $state<DetailResponse | null>(null);
+  let details = $state.raw(new Map<number, DetailResponse>());
   let light = $state<Light | null>(null);
-  // The lane the remote is in, -1 on the evening's proposal and under a pointer, which scrolls by itself.
+  // The lane the remote is in, -1 on the three choices and under a pointer, which scrolls by itself.
   let lane = $state(-1);
   // The remote is on the moods, which have no title to hold over them.
   let onMoods = $state(false);
@@ -88,6 +86,8 @@
       }
       home = data;
       kept = data.rows.length || data.queue.length ? data : null;
+      details = new Map();
+      if (heroItem) read(heroItem.id);
       if (!opened) {
         opened = true;
         void api.recordHomeOpen().catch(() => {});
@@ -105,15 +105,17 @@
   let moved = -REST;
   let settling = 0;
 
+  function read(id: number) {
+    if (details.has(id)) return;
+    void api
+      .detail(id)
+      .then((d) => (details = new Map(details).set(id, d)))
+      .catch(() => {});
+  }
+
   function land(item: TitleItem) {
     heroItem = item;
-    backdropId = item.id;
-    void api
-      .detail(item.id)
-      .then((d) => {
-        if (heroItem?.id === item.id) heroDetail = d;
-      })
-      .catch(() => {});
+    read(item.id);
   }
 
   function selectHero(item: TitleItem) {
@@ -130,6 +132,7 @@
     const at = e.target.closest<HTMLElement>('[data-lane]');
     lane = at ? Number(at.dataset.lane) : -1;
     onMoods = !!at?.matches('.mood-rail');
+    if (!at) now = Date.now();
   }
 
   // A page scrolled by anything but the remote leaves its lane: the title held over it goes too.
@@ -150,6 +153,7 @@
       }
       if (home) {
         home = { ...home, review: home.review.filter((t) => t.id !== titleId) };
+        if (kept) kept = { ...kept, review: home.review };
       }
     } catch {
       // Ignore
@@ -160,48 +164,69 @@
     if (!home || changes > home.changes) untrack(() => void loadHome());
   });
 
-  // What the evening proposes, one title at a time: the core's own picks, then the head of each
-  // reason it dealt, else whatever the home holds.
+  // What the evening proposes, dealt by three: what is started, the core's safe bet and its gamble, then
+  // its other picks and the head of each reason, else whatever the home holds.
   interface Pick {
     item: TitleItem;
-    card?: TonightCard;
-    why?: string;
+    role?: TonightRole;
     surface: LaunchSurface;
   }
-  const ROLE_SURFACE = { safe_bet: 'tonight_safe', gamble: 'tonight_gamble', familiar: 'tonight_familiar' } as const;
-  let picks = $derived.by((): Pick[] => {
+  const ROLE = {
+    safe_bet: { label: 'tonight.safe', surface: 'tonight_safe' },
+    gamble: { label: 'tonight.gamble', surface: 'tonight_gamble' },
+    familiar: { label: 'tonight.familiar', surface: 'tonight_familiar' },
+  } as const;
+  let deck = $derived.by((): Pick[] => {
     if (!home) return [];
-    const trio = home.tonight;
-    const dealt: Pick[] = [
-      ...(trio?.cards ?? []).map((card): Pick => ({ item: card.item, card, surface: { surface: ROLE_SURFACE[card.role] } })),
-      ...(trio?.more ?? []).map((item): Pick => ({ item, surface: { surface: 'tonight_more' } })),
+    const { tonight, queue, rows } = home;
+    const cards = (tonight?.cards ?? []).map(({ item, role }): Pick => ({ item, role, surface: { surface: ROLE[role].surface } }));
+    const as = (role: TonightRole) => cards.filter((c) => c.role === role);
+    const started = queue.map(({ item }): Pick => ({ item, surface: { surface: 'queue' } }));
+    const familiar = as('familiar');
+    const left = started.shift() ?? familiar.shift();
+    const reasons = rows.filter((r) => r.reason.type !== 'watchlist');
+    const of = (row: (typeof rows)[number], items: TitleItem[]) => items.map((item): Pick => ({ item, surface: { surface: 'home_row', reason: row.reason } }));
+    const ideas = [
+      ...as('safe_bet'),
+      ...as('gamble'),
+      ...familiar,
+      ...(tonight?.more ?? []).map((item): Pick => ({ item, surface: { surface: 'tonight_more' } })),
+      ...reasons.flatMap((r) => of(r, r.items.slice(0, 1))),
     ];
-    const seen = new Set([...home.queue.map((q) => q.item.id), ...dealt.map((p) => p.item.id)]);
-    for (const row of home.rows) {
-      const item = row.reason.type === 'watchlist' ? undefined : row.items.find((i) => !seen.has(i.id));
-      if (!item) continue;
-      seen.add(item.id);
-      dealt.push({ item, why: formatHomeReason(row.reason, lang).title, surface: { surface: 'home_row', reason: row.reason } });
-    }
-    if (dealt.length > 0) return dealt;
-    return [...home.queue.map((q) => q.item), ...home.rows.flatMap((r) => r.items)].slice(0, 1).map((item) => ({ item, surface: { surface: 'queue' } }));
+    const queued = new Set(queue.map((q) => q.item.id));
+    const dealt = new Map<number, Pick>();
+    const deal = (picks: Pick[]) => picks.forEach((p) => dealt.has(p.item.id) || dealt.set(p.item.id, p));
+    deal([...(left ? [left] : []), ...ideas.filter((p) => !queued.has(p.item.id))]);
+    if (dealt.size < 3) deal([...started, ...rows.flatMap((r) => of(r, r.items.slice(0, 3)))]);
+    return [...dealt.values()];
   });
   let turn = $state(0);
-  let pick = $derived(picks.length > 0 ? picks[turn % picks.length] : null);
+  let trio = $derived(deck.length > 3 ? [0, 1, 2].map((i) => deck[(turn * 3 + i) % deck.length]) : deck);
+  // the choice the remote is on, the wide one until it moves
+  let at = $state(1);
   $effect(() => {
-    const item = lane < 0 ? pick?.item : null;
+    const item = lane < 0 ? (trio[at] ?? trio[0])?.item : null;
     if (item) untrack(() => selectHero(item));
   });
+  $effect(() => {
+    for (const { item } of trio) untrack(() => read(item.id));
+  });
 
-  // The next proposal at once; the core learns the refusal and deals another title in its place, met on a later turn.
+  // Three others at once. The core learns that its safe bet was passed on, and what it deals in its place is met once
+  // the deck has gone round.
   function passOn() {
-    const refused = pick?.card?.item.id;
+    const refused = home?.tonight?.passes_left ? trio.find((p) => p.role === 'safe_bet')?.item.id : undefined;
     turn++;
-    if (refused === undefined || !home?.tonight?.passes_left) return;
+    at = 1;
+    if (turn * 3 >= deck.length) {
+      turn = 0;
+      home = kept ?? home;
+    }
+    if (refused === undefined) return;
     void api
       .deferTonight(refused)
-      .then(({ trio }) => {
-        if (home && trio?.cards.length) home = { ...home, tonight: trio };
+      .then(({ trio: tonight }) => {
+        if (kept && tonight?.cards.length) kept = { ...kept, tonight };
       })
       .catch(() => {});
   }
@@ -212,35 +237,43 @@
     return onIndexed(home.scan_changes, loadHome);
   });
 
-  // only the detail of the title shown: a late answer for another title is never drawn under it
-  let shown = $derived(heroDetail && heroDetail.item.id === heroItem?.id ? heroDetail : null);
-  // the proposal's own: the title shown is another while the remote is on its way back up
-  let about = $derived(shown && shown.item.id === pick?.item.id ? shown : null);
+  let shown = $derived((heroItem && details.get(heroItem.id)) ?? null);
   // the episode a series carries on with
   let lead = $derived.by(() => {
     const next = shown?.up_next;
     return next?.season && next.episode ? translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode }) : '';
   });
-  // when the proposal would end, were it started now
-  let ends = $derived.by(() => {
-    if (!about) return '';
-    const { up_next, detail } = about;
-    const secs = pick?.card?.runtime_secs || (up_next ? up_next.runtime_secs - up_next.resume_position_secs : detail.runtime_secs - detail.resume_position_secs);
-    if (!(secs > 0)) return '';
-    const end = new Date(Date.now() + secs * 1000);
+  let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
+  // the hour the ends are counted from, as the remote last moved among the choices
+  let now = $state(Date.now());
+  // a bedtime past midnight comes after an evening's hour
+  const night = (m: number) => (m < 720 ? m + 1440 : m);
+
+  /** What tells three choices apart: when each would be over, what it is to the viewer, and what it asks of them. */
+  function facts({ item, role }: Pick, wide: boolean) {
+    const q = resume.get(item.id);
+    const data = details.get(item.id);
+    const next = data?.up_next;
+    const part = next ?? data?.detail;
+    const secs = q?.duration_secs ? q.duration_secs - q.position_secs : part ? part.runtime_secs - part.resume_position_secs : 0;
+    const length = formatDuration(secs, lang);
+    const started = !!q?.position_secs;
+    const end = new Date(now + secs * 1000);
     const time = end.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
-    // a bedtime past midnight comes after an evening's hour
-    const night = (m: number) => (m < 720 ? m + 1440 : m);
-    const early = home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
-    return translate(lang, early ? 'tonight.endsBefore' : 'tonight.ends', { time });
-  });
-  const ROLE = { safe_bet: 'tonight.safe', gamble: 'tonight.gamble', familiar: 'tonight.familiar' };
-  let role = $derived(pick?.card ? translate(lang, ROLE[pick.card.role]) : '');
-  let why = $derived.by(() => {
-    if (pick?.why) return pick.why;
-    const leader = !about?.evidence && about?.taste?.leader;
-    return leader ? translate(lang, 'evidence.vein', { leader }) : formatEvidence(about?.evidence ?? null, lang) || role;
-  });
+    const early =
+      wide && home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
+    const tone = data?.detail.tones[0];
+    const { season, episode } = q ?? next ?? {};
+    return {
+      when: !length ? '' : started ? translate(lang, 'tonight.left', { time: length }) : translate(lang, 'tonight.ends', { time }),
+      tag: translate(lang, started ? 'tonight.finish' : q ? 'row.upNext' : role ? ROLE[role].label : 'tonight.idea'),
+      line:
+        season && episode
+          ? translate(lang, 'home.episodeLong', { season, episode })
+          : [length, length && early ? translate(lang, 'tonight.early') : tone ? translate(lang, `tonight.tone.${tone}`) : ''].filter(Boolean).join(', '),
+    };
+  }
+
   interface Lane {
     title: string;
     subtitle?: string;
@@ -279,7 +312,13 @@
     });
     return out;
   });
-  let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
+  // the lanes in view first, then one each time the screen is idle: opening the home draws little at once
+  let built = $state(2);
+  $effect(() => {
+    if (built >= laid.length) return;
+    const idle = requestIdleCallback(() => built++, { timeout: 500 });
+    return () => cancelIdleCallback(idle);
+  });
 
   // The moods close the head of the screen: under the list when the core deals one, else under what was started.
   let moodAt = $derived(Math.max(laid.map((l) => l.reason.type === 'watchlist' || !l.key.startsWith('home:row-')).lastIndexOf(true), 0));
@@ -323,46 +362,61 @@
       </button>
     </div>
   {:else if home}
-    <Backdrop titleId={backdropId} bind:light />
+    <Backdrop titleId={heroItem?.id ?? null} soft={lane < 0} bind:light />
 
-    {#if pick}
-      <section class="tonight" class:past={lane >= 0}>
-        <div class="pick">
-          <h2>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.watchAfternoon' : 'tonight.watch') : 'tonight.watchNow')}</h2>
-          <Hero {lang} item={pick.item} data={about} />
-          <p class="why">{[why, ends].filter(Boolean).join('. ')}</p>
-          <div class="actions" data-focus-section="head">
-            <button
-              type="button"
-              class="btn glass answer"
-              data-focus-key="home:play"
-              onclick={() => pick && onPlay(pick.item.id, pick.card?.resume_file_id ?? about?.up_next?.file_id ?? undefined, pick.surface)}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M8 5.2v13.6L19 12z" /></svg>
-              {translate(lang, 'detail.play')}
-            </button>
-            {#if picks.length > 1}
-              <button type="button" class="btn glass" data-focus-key="home:other" onclick={passOn}>{translate(lang, 'tonight.other')}</button>
-            {/if}
-            <button type="button" class="btn glass" data-focus-key="home:details" onclick={() => pick && onOpenTitle(pick.item.id, pick.surface)}>
-              {translate(lang, 'tonight.details')}
-            </button>
+    <section class="tonight" class:past={lane >= 0}>
+      <h1>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.askAfternoon' : 'tonight.ask') : 'tonight.askNow')}</h1>
+      <div class="choices" data-focus-section="current">
+        {#each trio as pick, i (pick.item.id)}
+          {@const { when, tag, line } = facts(pick, i === 1)}
+          <button
+            type="button"
+            class="choice"
+            class:wide={i === 1}
+            aria-current={i === 1 || trio.length === 1}
+            aria-label={[pick.item.name, when, tag].filter(Boolean).join(', ')}
+            data-focus-key="home:choice:{pick.item.id}"
+            onfocus={() => (at = i)}
+            onclick={() => onOpenTitle(pick.item.id, pick.surface)}
+          >
+            <span class="scene highlight">
+              <img
+                src={api.artworkUrl('backdrop', pick.item.id)}
+                alt=""
+                decoding="async"
+                onerror={(e) => {
+                  const img = e.currentTarget as HTMLImageElement;
+                  const poster = api.artworkUrl('poster', pick.item.id);
+                  if (img.getAttribute('src') === poster) img.hidden = true;
+                  else img.src = poster;
+                }}
+              />
+              <span class="name"><Logo as="span" titleId={pick.item.id} name={pick.item.name} /></span>
+            </span>
+            <span class="facts">
+              <span class="when"><strong class="t-tabular">{when}</strong><span>{tag}</span></span>
+              <span class="line">{line}</span>
+            </span>
+            {#if i === 1}<span class="about">{details.get(pick.item.id)?.detail.overview ?? ''}</span>{/if}
+          </button>
+        {/each}
+      </div>
+      {#if home.review.length > 0}
+        <!-- last night's film: what did you make of it -->
+        {@const rev = home.review[0]}
+        <aside class="review">
+          <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
+          <div class="verdicts" data-focus-section>
+            {#each [['up', 'detail.like'], ['down', 'detail.dislike'], [null, 'review.later']] as const as [verdict, key] (key)}
+              <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
+            {/each}
           </div>
-        </div>
-        {#if home.review.length > 0}
-          <!-- last night's film: what did you make of it -->
-          {@const rev = home.review[0]}
-          <aside class="review glass-panel">
-            <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
-            <div class="verdicts" data-focus-section>
-              {#each [['up', 'detail.like'], ['down', 'detail.dislike'], [null, 'review.later']] as const as [verdict, key] (key)}
-                <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
-              {/each}
-            </div>
-          </aside>
-        {/if}
-      </section>
-    {/if}
+        </aside>
+      {/if}
+      {#if deck.length > 3}
+        <button type="button" class="btn others" data-focus-key="home:others" onclick={passOn}>{translate(lang, 'tonight.others')}</button>
+      {/if}
+    </section>
 
     {#if lane >= 0 && !onMoods && heroItem}
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
@@ -373,7 +427,7 @@
     {/if}
 
     <div class="lanes">
-      {#each laid as l, i (i)}
+      {#each laid.slice(0, built) as l, i (i)}
         <div class="lane" class:past={i < lane}>
           <PosterRow
             lane={i}
@@ -444,90 +498,166 @@
     line-height: 1.5;
   }
 
-  svg {
-    width: 1.75rem;
-    height: 1.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .solid {
-    fill: currentColor;
-  }
-
-  /* the first lane opens where the remote holds a lane: going down to it moves nothing */
   .tonight {
-    height: var(--lane-top);
-    min-height: 38rem;
-    padding: 0 var(--gutter) 2.25rem;
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: var(--s64);
+    min-height: 58.25rem;
+    padding: 10.75rem var(--gutter) 2rem;
+    display: grid;
+    grid-template: 'title review others' auto 'choices choices choices' 1fr / auto 1fr auto;
+    align-items: start;
+    gap: 2.875rem 2rem;
   }
 
+  /* any of its controls brings the head of the screen back whole */
   .tonight :global(button) {
     scroll-margin-top: 90vh;
   }
 
-  .pick {
-    flex: 1;
-    min-width: 0;
-    max-width: 62rem;
+  h1 {
+    grid-area: title;
+    margin: 0;
+    line-height: 4.25rem;
+    font-size: 4rem;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    color: var(--white);
   }
 
-  .pick > h2 {
-    margin: 0 0 0.75rem;
-    font-size: 1.875rem;
+  .others {
+    grid-area: others;
+    min-height: 4.25rem;
+    padding: 0 1.875rem;
+    font-size: 1.5rem;
     font-weight: 600;
-    letter-spacing: -0.024em;
-    color: var(--text-secondary);
   }
 
-  .why {
-    margin: 1.125rem 0 0;
-    min-height: 1lh;
-    font-size: 1.625rem;
+  .choices {
+    grid-area: choices;
+    display: grid;
+    grid-template-columns: 25.5rem 1fr 25.5rem;
+    gap: 1.75rem;
+  }
+
+  .choice {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    column-gap: 0.5rem;
+    outline: none;
+    text-align: left;
+    font-size: 1.5rem;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .scene {
+    grid-column: 1 / -1;
+    position: relative;
+    height: 28.5rem;
+    border-radius: 1.625rem;
+    overflow: hidden;
+    background: var(--bg-1);
+    --logo-w: 18.75rem;
+    --logo-h: 9.375rem;
+    --logo-type: 2.75rem;
+  }
+
+  .scene img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: rise var(--dur-overlay-out) ease-out;
+  }
+
+  .name {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    padding: 2rem;
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.72), transparent 58%);
+  }
+
+  /* over the shadow of a picture under the remote */
+  .facts,
+  .about {
+    position: relative;
+  }
+
+  .facts {
+    min-width: 0;
+    min-height: 5.25rem;
+    margin-top: 2rem;
+    padding: 0 0.25rem;
+  }
+
+  .when {
+    display: flex;
+    align-items: baseline;
+    gap: 1.125rem;
+    min-height: 2.75rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .when strong {
+    font-size: 2.125rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: var(--text);
+  }
+
+  .line {
+    display: block;
+    margin-top: 0.375rem;
+    line-height: 1.3;
+  }
+
+  .about {
+    align-self: start;
+    margin-top: 2.25rem;
     line-height: 1.4;
+    color: var(--text-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  @media (min-width: 901px) {
+    .wide {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .wide .scene {
+      --logo-w: 25rem;
+      --logo-type: 4rem;
+    }
+  }
+
+  .review {
+    grid-area: review;
+    min-width: 0;
+    min-height: 4.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 1.25rem;
+  }
+
+  .review strong {
+    min-width: 0;
+    font-size: 1.5rem;
+    font-weight: 500;
     color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .actions {
-    margin-top: 1.75rem;
-    display: flex;
-    gap: 1rem;
-  }
-
-  .actions .btn {
-    min-height: 4.875rem;
-    padding: 0 2.25rem;
-    font-size: 1.6875rem;
-    font-weight: 600;
-  }
-
-  .review {
-    flex: none;
-    width: 31.25rem;
-    padding: 1.625rem 1.75rem;
-  }
-
-  .review strong {
-    display: block;
-    font-size: 1.5625rem;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-
   .verdicts {
-    margin-top: 1.25rem;
+    flex: none;
     display: flex;
-    flex-wrap: wrap;
     gap: 0.625rem;
   }
 
@@ -658,47 +788,92 @@
     box-shadow: 0 0.375rem 0.875rem rgb(0 0 0 / 0.4);
   }
 
-  /* one column: the proposal, then last night's film */
+  /* the wide choice first, the two others side by side under it */
   @media (max-width: 900px) {
     .tonight {
-      height: auto;
-      min-height: calc(100vh - 12rem);
-      padding-top: 42vh;
-      flex-direction: column;
-      align-items: stretch;
-      justify-content: flex-end;
-      gap: var(--s40);
+      grid-template: 'title others' auto 'choices choices' auto 'review review' auto / 1fr auto;
+      padding-top: 9rem;
+      gap: 2rem;
     }
 
-    .pick {
-      flex: none;
-      max-width: none;
+    .choices {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      row-gap: 2.5rem;
+    }
+
+    .wide {
+      grid-column: 1 / -1;
+      order: -1;
+    }
+
+    .scene {
+      height: auto;
+      aspect-ratio: 408 / 456;
+    }
+
+    .wide .scene {
+      aspect-ratio: 872 / 456;
+    }
+
+    .about {
+      margin-top: 0.5rem;
+      padding: 0 0.25rem;
     }
 
     .review {
-      width: auto;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+
+    .verdicts .chip {
+      min-height: 4.4rem;
     }
   }
 
   @media (max-width: 600px) {
-    .pick {
-      text-align: center;
+    .tonight {
+      grid-template: 'title' auto 'choices' auto 'others' auto 'review' auto / minmax(0, 1fr);
+      padding-top: 8.5rem;
     }
 
-    .why {
+    h1 {
+      line-height: 1.1;
+      font-size: 3.5rem;
+      text-wrap: balance;
+    }
+
+    .choices {
+      column-gap: 1.25rem;
+    }
+
+    .scene {
+      --logo-w: 12rem;
+      --logo-h: 6rem;
+      --logo-type: 1.75rem;
+    }
+
+    .wide .scene {
+      --logo-w: 20rem;
+      --logo-h: 8rem;
+      --logo-type: 3rem;
+    }
+
+    .name {
+      padding: 1.25rem;
+    }
+
+    .facts {
+      margin-top: 1.25rem;
+    }
+
+    .when {
+      flex-wrap: wrap;
+      gap: 0 1rem;
       white-space: normal;
     }
 
-    .actions {
-      flex-wrap: wrap;
-    }
-
-    .actions .btn {
-      flex: 1;
-    }
-
-    .actions .btn:first-child {
-      flex: 1 0 100%;
+    .others {
+      min-height: 5rem;
     }
 
     .lanes {

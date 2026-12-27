@@ -112,8 +112,8 @@ const started = { item: films[10], resume_file_id: 10, position_secs: 10, durati
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
 // a card of the evening the core deals
-const card = (id: number) => ({
-  item: { ...films[id], first_file_id: id }, role: 'safe_bet', seed: '', runtime_secs: 0, episode: false, closeness: 0,
+const card = (id: number, role = 'safe_bet') => ({
+  item: { ...films[id], first_file_id: id }, role, seed: '', runtime_secs: 0, episode: false, closeness: 0,
   resume_file_id: id, resume_position_secs: 0, resume_season: null, resume_episode: null, plays: 0, last_watched_at: 0,
 });
 const eveningOf = (...cards: ReturnType<typeof card>[]) => ({ more: [], bedtime_minutes: 0, passes_left: 0, gaps: [], afternoon: false, cards });
@@ -158,7 +158,7 @@ before(async () => {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
                 rows: [], queue: [], moods: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
+              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], moods: moody ? moods : [], review: moody ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, library_changed: false, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -946,7 +946,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // the stop's ticket comes back on the long poll, then both read again
     for (let i = 0; i < 20 && reads().home === before.home; i++) await sleep(50);
     await sleep(100);
-    assert.deepEqual(reads(), { detail: before.detail + 1, home: before.home + 1, play: before.play + 1 }, 'the title and the home read again');
+    assert.deepEqual(reads(), { detail: before.detail + 2, home: before.home + 1, play: before.play + 1 }, 'the title and the home, which proposes it, read again');
     assert.ok(await page.run(`document.activeElement.closest('.actions') !== null`), 'back on the button the film started from');
     await page.close();
   });
@@ -1076,7 +1076,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens on Play, and goes down from it to the first lane, however early the first press', async () => {
+  it('opens on the middle choice, and goes down from it to the first lane, however early the first press', async () => {
     const ready = Promise.withResolvers<void>();
     homeRead = ready.promise;
     try {
@@ -1085,7 +1085,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.press('ArrowDown');
       assert.equal(await page.run(`document.activeElement === document.body`), true, 'nothing under the bar yet, and down never climbs to it');
       ready.resolve();
-      await page.until(`document.activeElement?.dataset.focusKey === 'home:play'`);
+      await page.until(`document.activeElement?.matches('.choice.wide')`);
       await page.press('ArrowDown');
       assert.equal(await page.run(`document.activeElement === document.querySelector('[data-lane="0"] .card')`), true);
       await page.close();
@@ -1119,6 +1119,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   for (const screen of ['app', 'library', 'detail', 'detail&title=4', 'person', 'row', 'search&remote', 'settings', 'stats'])
     it(`walks ${screen} with the arrows alone: all reached, in sight, never the other way`, async () => {
       moody = queued = true;
+      tonight = eveningOf(card(30), card(31, 'gamble'));
       rowFilms = films.slice(0, 30);
       try {
         const page = await open(screen);
@@ -1128,21 +1129,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
         await page.close();
       } finally {
         moody = queued = false;
+        tonight = null;
         rowFilms = [];
       }
     });
 
-  it('goes from the bar to Play, then to the head of the first lane, and comes back to the card left', async () => {
+  it('goes from the bar to the middle choice, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
     await page.run(`document.querySelector('.bar [aria-current="page"]').focus()`);
     await page.press('ArrowDown');
-    assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:play');
+    assert.ok(await page.run(`document.activeElement.matches('.choice.wide')`));
+    const stood = `[...document.querySelectorAll('[data-lane="0"] .card')].map((c) => c.offsetLeft).join()`;
+    const before = await page.run(stood);
     await page.press('ArrowDown');
     const column = (n: number) => `[...document.querySelectorAll('[data-lane="${n}"] [data-focus-key]')].indexOf(document.activeElement)`;
     assert.equal(await page.run(column(0)), 0, 'on the head of the first lane');
-    // nothing moved, and the proposal is gone from under the hero
-    assert.equal(await page.run(`window.scrollY`), 0);
+    assert.equal(await page.run(stood), before, 'a card opens without laying its rail out again');
+    await page.until(`document.querySelectorAll('[data-lane="0"] .card')[1].getBoundingClientRect().left === 88 + 516 + 22`);
+    // the lane comes to its place, and the choices are gone from under the hero
+    await page.until(`Math.round(document.querySelector('[data-lane="0"]').getBoundingClientRect().top) === 626`);
     await page.until(`getComputedStyle(document.querySelector('.tonight')).opacity === '0'`);
     for (let i = 0; i < 3; i++) await page.press('ArrowRight');
     // the card under the remote opens at the head of its rail
@@ -1152,6 +1158,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`);
     await page.press('ArrowUp');
     assert.equal(await page.run(column(0)), 3, 'and up on the card left');
+    await page.press('ArrowUp');
+    assert.ok(await page.run(`document.activeElement.matches('.choice.wide')`), 'and up again on the middle choice');
+    await page.until(`window.scrollY === 0`);
     await page.close();
   });
 
@@ -1526,48 +1535,43 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('proposes the evening its films one at a time, and plays the one shown', async () => {
-    tonight = eveningOf(card(30), card(31));
+  it('proposes three titles side by side, then three others, and opens the one pressed on Play', async () => {
+    queued = true;
+    tonight = { ...eveningOf(card(31, 'gamble'), card(30), card(32, 'familiar')), more: films.slice(40, 43), passes_left: 3 };
     const page = await open('app');
-    const name = `document.querySelector('.tonight h1')?.textContent.trim()`;
-    await page.until(`${name} === 'Film 030'`);
-    await page.run(`document.querySelector('[data-focus-key="home:other"]').click()`);
-    await page.until(`${name} === 'Film 031'`);
-    await page.run(`document.querySelector('[data-focus-key="home:play"]').click()`);
+    const names = () => page.run(`[...document.querySelectorAll('.choice')].map((c) => c.getAttribute('aria-label').split(', ').filter((w) => !/^Ends/.test(w)).join(', '))`);
+    await page.until(`document.querySelectorAll('.choice').length === 3`);
+    assert.deepEqual(await names(), ['Film 010, 2 min left, To finish', 'Film 030, A safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
+    const deferred = served['/api/tonight/defer'] ?? 0;
+    await page.run(`document.querySelector('[data-focus-key="home:others"]').focus()`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('.choice').getAttribute('aria-label').startsWith('Film 032')`);
+    assert.deepEqual(await names(), ['Film 032, To see again', 'Film 040, Another idea', 'Film 041, Another idea']);
+    assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:others', 'the remote stays for another turn');
+    await page.press('Enter');
+    await sleep(100);
+    assert.equal(served['/api/tonight/defer'], deferred + 1, 'only the safe bet is passed on, once');
+    // around the deck, back to the first three
+    for (let i = 0; i < 9 && !(await page.run(`!!document.querySelector('[data-focus-key="home:choice:30"]')`)); i++) await page.press('Enter');
+    await page.run(`document.querySelector('[data-focus-key="home:choice:30"]').click()`);
+    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+    await page.press('Enter');
     await page.until(`!!document.querySelector('main[hidden]')`);
-    const sent = (path: string) => posted.filter((p) => p.path === path).at(-1)?.body;
-    assert.deepEqual(sent('/api/stats/launch'), { title_id: 31, surface: { surface: 'tonight_safe' } });
-    assert.deepEqual(sent('/api/play'), { item_id: 31, file_id: 31 });
+    assert.deepEqual(posted.filter((p) => p.path === '/api/stats/launch').at(-1)?.body, { title_id: 30, surface: { surface: 'tonight_safe' } });
     await page.close();
   });
 
-  it('plays the proposal, never the episode of the title still under the remote', async () => {
-    tonight = eveningOf({ ...card(30), resume_file_id: null as unknown as number });
-    chunks['/api/detail/30'] = true;
-    Object.assign(detail, { item: films[10], up_next: { title_id: 10, file_id: 99, season: 1, episode: 2, resume_position_secs: 0, runtime_secs: 60, summary: 'Next' } });
-    const page = await open('app');
-    const film = `document.querySelector('[data-lane] [data-focus-key$=":10"]')`;
-    await page.until(`!!${film}`);
-    await page.press('ArrowDown');
-    await page.run(`${film}.focus()`);
-    await page.until(`document.querySelector('.hero .overview')?.textContent === 'Next'`);
-    await page.run(`document.querySelector('[data-focus-key="home:play"]').click()`);
-    await page.until(`!!document.querySelector('main[hidden]')`);
-    Object.assign(detail, { item: films[1], up_next: null });
-    assert.deepEqual(posted.filter((p) => p.path === '/api/play').at(-1)?.body, { item_id: 30 });
-    await page.close();
-  });
-
-  it('opens on the proposal and the whole first lane, clear of the overscan inset', async () => {
+  it('opens on three whole choices and the head of the first lane, clear of the overscan inset', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="0"] [data-focus-key]')`);
-    const [left, top, bottom] = await page.run<number[]>(`(() => {
+    const [left, top, right, bottom, lane] = await page.run<number[]>(`(() => {
       const at = (s) => document.querySelector(s).getBoundingClientRect();
-      return [at('.tonight h1').left, at('.tonight h2').top - at('.bar').bottom, at('[data-lane="0"] [data-focus-key]').bottom];
+      const [first, , last] = [...document.querySelectorAll('.choice')].map((c) => c.getBoundingClientRect());
+      return [first.left, at('.tonight h1').top - at('.bar').bottom, last.right, last.bottom, at('[data-lane="0"] h2').bottom];
     })()`);
-    assert.equal(left, 88);
-    assert.ok(top >= 0, `the proposal stands under the bar (${top})`);
-    assert.ok(bottom <= 1080, `the first lane is whole (${bottom})`);
+    assert.deepEqual([left, right], [88, 1832]);
+    assert.ok(top >= 0, `the question stands under the bar (${top})`);
+    assert.ok(bottom < lane && lane <= 1020, `the choices, then the first lane's name (${bottom}, ${lane})`);
     await page.close();
   });
 

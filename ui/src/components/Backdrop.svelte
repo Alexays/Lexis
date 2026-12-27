@@ -9,9 +9,11 @@
     light?: Light | null;
     /** Stepped back behind what is read over it. */
     dim?: boolean;
+    /** Out of focus and dark: a mood behind pictures of their own. */
+    soft?: boolean;
   }
 
-  let { titleId, light = $bindable(null), dim = false }: Props = $props();
+  let { titleId, light = $bindable(null), dim = false, soft = false }: Props = $props();
 
   // The picture coming in fades over the one it replaces, which goes once covered.
   let shown = $state.raw<{ src: string }[]>([]);
@@ -28,22 +30,17 @@
   async function show(img: HTMLImageElement, picture: { src: string }) {
     await img.decode().catch(() => {});
     if (!img.isConnected) return;
-    light = lightOf(img);
+    light = lightOf(img, img.nextElementSibling as HTMLCanvasElement);
     ready = picture;
   }
 </script>
 
-<div class="backdrop" class:dim aria-hidden="true">
+<div class="backdrop" class:dim class:soft aria-hidden="true">
   {#each shown as picture (picture)}
-    <img
-      src={picture.src}
-      alt=""
-      crossorigin="anonymous"
-      class:in={ready === picture || picture !== shown.at(-1)}
-      onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)}
-      onerror={() => (shown = [])}
-      ontransitionend={() => (shown = shown.slice(shown.indexOf(picture)))}
-    />
+    <div class="picture" class:in={ready === picture || picture !== shown.at(-1)} ontransitionend={(e) => e.target === e.currentTarget && (shown = shown.slice(shown.indexOf(picture)))}>
+      <img src={picture.src} alt="" crossorigin="anonymous" onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)} onerror={() => (shown = [])} />
+      <canvas width="96" height="54"></canvas>
+    </div>
   {/each}
   <div class="fall"></div>
 </div>
@@ -57,18 +54,28 @@
     background: rgb(var(--ink));
   }
 
-  img {
+  .picture,
+  img,
+  canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+
+  img {
     object-fit: cover;
     object-position: center 22%;
+  }
+
+  .picture,
+  canvas {
     opacity: 0;
     transition: opacity var(--dur-backdrop) ease-out;
   }
 
-  img.in {
+  .picture.in,
+  .soft canvas {
     opacity: 1;
   }
 
@@ -95,14 +102,21 @@
     opacity: 1;
   }
 
+  .soft .fall::after {
+    opacity: 0.55;
+  }
+
   /* upright, the picture is the head of the page, scrolls with it, and the words stand under it */
   @media (max-width: 900px) and (orientation: portrait) {
     .backdrop {
       position: absolute;
     }
 
-    img {
+    .picture {
       height: 62vh;
+    }
+
+    img {
       object-position: center;
     }
 

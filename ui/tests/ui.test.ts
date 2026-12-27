@@ -202,7 +202,8 @@ describe('API client token handling & URL builders', () => {
 describe('format helpers', () => {
   it('formats durations, timecodes, episode codes, badges, and row reasons', () => {
     assert.equal(formatDuration(5400, 'en'), '1h 30m');
-    assert.equal(formatDuration(5400, 'fr'), '1h30');
+    assert.equal(formatDuration(5400, 'fr'), '1\u00a0h\u00a030');
+    assert.equal(formatDuration(7200, 'fr'), '2\u00a0h');
     assert.equal(formatTimecode(3725), '1:02:05');
     assert.equal(formatEpisodeCode(2, 5, 'en'), 'S02E05');
     assert.equal(formatEpisodeCode(2, 5, 'fr'), 'S02É05');

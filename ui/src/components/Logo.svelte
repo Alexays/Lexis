@@ -8,7 +8,8 @@
   import { fitDisplay } from '../lib/format.ts';
   import { isDark } from '../lib/light.ts';
 
-  let { titleId, name }: { titleId: number; name: string } = $props();
+  /** `as` what it stands for on its screen; `--logo-w`, `--logo-h` and `--logo-type` size it. */
+  let { titleId, name, as = 'h1' }: { titleId: number; name: string; as?: 'h1' | 'span' } = $props();
 
   let none = $state(false);
   let dark = $state(false);
@@ -22,7 +23,7 @@
 </script>
 
 <!-- The title's own lettering, in a box screens stand on its foot: whatever its height, nothing under it moves. -->
-<h1 class="logo" class:none style:--ratio={ratio || null}>
+<svelte:element this={as} class="logo" class:head={as === 'h1'} class:none style:--ratio={ratio || null}>
   {#if none}
     <span class="t-display title" use:fitDisplay={name}>{name}</span>
   {:else}
@@ -45,13 +46,13 @@
       />
     {/key}
   {/if}
-</h1>
+</svelte:element>
 
 <style>
   .logo {
     margin: 0;
-    --w: 42rem;
-    --h: 11rem;
+    --w: var(--logo-w, 42rem);
+    --h: var(--logo-h, 11rem);
     width: min(var(--w), 100%);
     height: min(var(--h), var(--w) / var(--ratio, 1));
     display: flex;
@@ -79,11 +80,12 @@
 
   .title {
     width: 100%;
+    font-size: var(--logo-type, var(--type-display));
     white-space: nowrap;
   }
 
   .title:global(.wrapped) {
-    font-size: 3.75rem;
+    font-size: var(--logo-type, 3.75rem);
     line-height: 1.06;
     white-space: normal;
     text-wrap: balance;
@@ -96,7 +98,7 @@
   }
 
   @media (max-width: 600px) {
-    .logo {
+    .head {
       --w: 26rem;
       --h: 9rem;
       margin-inline: auto;
@@ -104,7 +106,7 @@
       text-align: center;
     }
 
-    img {
+    .head img {
       object-position: center bottom;
     }
   }

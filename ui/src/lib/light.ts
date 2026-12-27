@@ -21,9 +21,13 @@ function pixels(img: HTMLImageElement): Uint8ClampedArray | null {
   }
 }
 
-/** The mean of the picture brought down to a near black, and its most vivid colour brought up to a light. */
-export function lightOf(img: HTMLImageElement): Light | null {
+/**
+ * The mean of the picture brought down to a near black, and its most vivid colour brought up to a light.
+ * `blurred` is given the picture out of focus: the few pixels read, drawn large, where a filter would run on the screen.
+ */
+export function lightOf(img: HTMLImageElement, blurred: HTMLCanvasElement): Light | null {
   const data = pixels(img);
+  if (canvas) blurred.getContext('2d')?.drawImage(canvas.canvas, 0, 0, blurred.width, blurred.height);
   if (!data) return null;
   const mean = [0, 0, 0];
   let vivid = [255, 255, 255];
