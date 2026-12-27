@@ -462,8 +462,9 @@ pub struct WatchRecord {
 pub enum WatchAuthority {
     /// A position this device reported: it may raise the flag, never lower it.
     Report,
-    /// The server that owns the item, answering for it in full.
-    Owner,
+    /// The server that owns the item, answering for it in full with what it
+    /// held at `as_of`: a row written since stands.
+    Owner { as_of: i64 },
 }
 
 /// One file as the writeback path needs it: where it lives, and the Plex item
@@ -3317,6 +3318,10 @@ impl Db {
         w: &WatchRecord,
         authority: WatchAuthority,
     ) -> Result<(), IndexError> {
+        let as_of = match authority {
+            WatchAuthority::Owner { as_of } => Some(as_of),
+            WatchAuthority::Report => None,
+        };
         // the effective runtime is resolved once, before any rule reads it, so
         // the 90% test and the stored column cannot disagree. SQLite needs the
         // WHERE to tell this ON CONFLICT from a join's ON clause.
@@ -3344,7 +3349,7 @@ impl Db {
                 w.position_secs,
                 w.duration_secs,
                 w.updated_at,
-                matches!(authority, WatchAuthority::Owner),
+                as_of.is_some(),
                 TASTE_FINISHED
             ])?;
         self.conn
@@ -3372,7 +3377,7 @@ impl Db {
                             THEN watch_state.plays + 1
                             ELSE watch_state.plays END,
                updated_at = excluded.updated_at
-             WHERE NOT ?6 OR excluded.updated_at >= watch_state.updated_at",
+             WHERE NOT ?6 OR ?8 >= watch_state.updated_at",
             )?
             .execute(params![
                 w.file_id,
@@ -3380,8 +3385,9 @@ impl Db {
                 w.duration_secs,
                 w.watched,
                 w.updated_at,
-                matches!(authority, WatchAuthority::Owner),
-                w.plays
+                as_of.is_some(),
+                w.plays,
+                as_of
             ])?;
         Ok(())
     }
@@ -6017,7 +6023,7 @@ mod tests {
                     plays,
                     updated_at: 1,
                 },
-                WatchAuthority::Owner,
+                WatchAuthority::Owner { as_of: 1 },
             )
             .unwrap();
         };
@@ -8806,7 +8812,7 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                 plays: 0,
                 updated_at: 500,
             },
-            WatchAuthority::Owner,
+            WatchAuthority::Owner { as_of: 500 },
         )
         .unwrap();
         assert!(!db.watch_state(file_id).unwrap().unwrap().watched);

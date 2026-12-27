@@ -911,6 +911,9 @@ fn index_item(
                 db.upsert_episode_meta(file_id, meta)?;
             }
             if played {
+                // continue watching orders on this column, so the row takes
+                // the server's own date, not this sync's clock
+                let viewed_at = item.last_viewed_at.unwrap_or(now);
                 db.upsert_watch_state(
                     &WatchRecord {
                         file_id,
@@ -918,11 +921,9 @@ fn index_item(
                         duration_secs: item.duration.unwrap_or(0) as f64 / 1000.0,
                         watched: item.view_count.unwrap_or(0) > 0,
                         plays: item.view_count.unwrap_or(0),
-                        // continue watching orders on this column, so the row
-                        // takes the server's own date, not this sync's clock
-                        updated_at: item.last_viewed_at.unwrap_or(now),
+                        updated_at: viewed_at,
                     },
-                    WatchAuthority::Owner,
+                    WatchAuthority::Owner { as_of: viewed_at },
                 )?;
             }
             written += 1;

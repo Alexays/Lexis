@@ -1204,7 +1204,8 @@ fn upsert_item_files(
                         plays,
                         updated_at,
                     },
-                    WatchAuthority::Owner,
+                    // its date is when the last play began, older than what that play wrote
+                    WatchAuthority::Owner { as_of: now },
                 )?;
             }
         }
@@ -1495,6 +1496,8 @@ mod tests {
     use crate::ffi::LexisStream;
     use crate::index::queries::{list_titles, Filter, SortOrder};
     use crate::plex::fake::{query, FakeServer, Reply};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
 
     static NOT_PAUSED: Pause = Pause::new();
 
@@ -1934,6 +1937,55 @@ mod tests {
         assert_eq!(shows[0].file_count, 2);
         let show_meta = db_guard.metadata(shows[0].id).unwrap().unwrap();
         assert_eq!(show_meta.tmdb_id, Some(777_001));
+    }
+
+    #[test]
+    fn a_film_finished_elsewhere_is_seen_though_the_server_dates_it_before_this_devices_row() {
+        let played = Arc::new(AtomicBool::new(false));
+        let ends = played.clone();
+        let server = FakeServer::start(move |req| {
+            if req.url == "/Users/u1/Views" {
+                return Reply::json(
+                    r#"{"Items":[{"Id":"v1","Name":"Movies","CollectionType":"movies"}]}"#,
+                );
+            }
+            // a server moves the date as a play begins, never as it goes on or ends
+            Reply::json(&format!(
+                r#"{{"TotalRecordCount":1,"Items":[{{"Id":"mov-1","Name":"Quiet Harbor","Type":"Movie",
+                    "RunTimeTicks":60000000000,"MediaSources":[{{"Id":"ms-1","Size":1}}],
+                    "UserData":{{"PlaybackPositionTicks":6000000000,"Played":{},
+                                "LastPlayedDate":"2024-03-10T10:00:00Z"}}}}]}}"#,
+                ends.load(Ordering::SeqCst)
+            ))
+        });
+        let db = Writer::new(Db::open_in_memory().unwrap());
+        let source = JellyfinSource::new("jf1", &server.base_url, "tok", "u1", "dev-1");
+        source.pull(&db, &NOT_PAUSED, true).unwrap();
+        let path = JellyfinSource::stream_path("mov-1", "ms-1");
+        let file_id = db.lock().file_id("jf1", &path).unwrap().unwrap();
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+        let left_here = |at: i64| {
+            let here = WatchRecord {
+                file_id,
+                position_secs: 1200.0,
+                duration_secs: 6000.0,
+                watched: false,
+                plays: 0,
+                updated_at: at,
+            };
+            (db.lock().upsert_watch_state(&here, WatchAuthority::Report)).unwrap();
+        };
+        let row = || db.lock().watch_state(file_id).unwrap().unwrap();
+
+        left_here(now - 60);
+        played.store(true, Ordering::SeqCst);
+        source.pull(&db, &NOT_PAUSED, true).unwrap();
+        assert!(row().watched);
+
+        // a row written since the walk began stands
+        left_here(now + 60);
+        source.pull(&db, &NOT_PAUSED, true).unwrap();
+        assert_eq!(row().position_secs, 1200.0);
     }
 
     #[test]

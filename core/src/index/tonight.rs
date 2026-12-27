@@ -1489,7 +1489,7 @@ mod tests {
                 plays: n,
                 updated_at: at,
             },
-            WatchAuthority::Owner,
+            WatchAuthority::Owner { as_of: at },
         )
         .unwrap();
     }
@@ -2691,7 +2691,7 @@ mod tests {
                 plays: 1,
                 updated_at: at,
             },
-            WatchAuthority::Owner,
+            WatchAuthority::Owner { as_of: at },
         )
         .unwrap();
     }
