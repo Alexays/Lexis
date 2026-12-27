@@ -1099,6 +1099,30 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('leaves the screen to a film being opened', async () => {
+    trailer = '/tests/browser/long.webm';
+    const before = posted.length;
+    const page = await openTrailer();
+    await page.run(`document.querySelector('.detail-screen .actions button').click(); document.activeElement.click()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    assert.equal(await page.run(`!!document.querySelector('dialog[open]')`), false);
+    assert.ok(!posted.slice(before).some((p) => p.path.startsWith('/api/trailer/')), 'its session is not replaced');
+    await page.close();
+  });
+
+  it('keeps its page under it when Settings are asked for from the menu', async () => {
+    trailer = '/tests/browser/long.webm';
+    const page = await openTrailer();
+    await page.press('Enter');
+    await page.until(`${trailerVideo}?.currentTime > 0`);
+    await page.run(`location.hash = '#settings'`);
+    await page.until(`location.hash === ''`);
+    await sleep(300);
+    await page.press('Escape');
+    await page.until(trailerLeft);
+    await page.close();
+  });
+
   it('says a trailer cannot be played as it says it of a film, refused or unreadable', async () => {
     for (const answer of [null, '/media/none.mkv']) {
       trailer = answer;

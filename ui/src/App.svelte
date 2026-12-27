@@ -219,11 +219,11 @@
   });
 
   // the app menu's Settings (Cmd+,) comes as #settings: a move to it, or a load on it (asked during
-  // the launch, or a reload); a film playing keeps the screen
+  // the launch, or a reload); a film or a trailer playing keeps the screen
   function onHashChange() {
     if (location.hash !== '#settings') return;
     history.replaceState(history.state, '', location.pathname + location.search);
-    if (playSession === null) void selectTab('settings');
+    if (playSession === null && trailer === null) void selectTab('settings');
   }
   onHashChange();
 
@@ -303,7 +303,12 @@
             onPlay={startPlayback}
             onOpenTitle={openTitle}
             onOpenPerson={openPerson}
-            onTrailer={(id) => ((playErrorToast = ''), (trailer = api.trailer(id)))}
+            onTrailer={(id) => {
+              // a film being opened has the screen, and the host's one session
+              if (starting) return;
+              playErrorToast = '';
+              trailer = api.trailer(id);
+            }}
           />
         {:else if route.name === 'person'}
           {#await later.person() then { default: PersonScreen }}
