@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import type { Lang, LaunchSurface, PersonDetail, TitleItem } from '../lib/types.ts';
   import PosterRow from '../components/PosterRow.svelte';
 
@@ -74,7 +75,7 @@
     <span class="disc">
       <span class="initials">{name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
       {#if person?.person_id}
-        <img src={api.artworkUrl('face', person.person_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+        <img use:picture={[api.artworkUrl('face', person.person_id)]} alt="" />
       {/if}
     </span>
     <div class="words">

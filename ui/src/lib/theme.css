@@ -282,8 +282,9 @@ img {
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px 0 rgb(255 255 255 / 0.22);
 }
 
-/* unwatched episode artwork, scaled past its frame so the blur stays solid to the edge */
-.masked-still {
+/* unwatched episode artwork, scaled past its frame so the blur stays solid to the edge; what stands in for a
+   missing still tells nothing */
+.masked-still[src*='/still/'] {
   filter: blur(22px) brightness(0.68) saturate(0.85);
   transform: scale(1.16);
 }

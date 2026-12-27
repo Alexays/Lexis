@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { formatDuration, formatEpisodeLabel } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { EpisodeRef, Lang } from '../lib/types.ts';
   import Icon from './Icon.svelte';
@@ -55,13 +56,8 @@
   <div class="still">
     <img
       class:masked-still={spoilers.hide && !episode.watched}
-      src={api.artworkUrl('still', episode.file_id)}
+      use:picture={[api.artworkUrl('still', episode.file_id), api.artworkUrl('backdrop', episode.title_id)]}
       alt=""
-      onerror={(e) => {
-        const img = e.currentTarget as HTMLImageElement;
-        img.onerror = null;
-        img.src = api.artworkUrl('backdrop', episode.title_id);
-      }}
     />
   </div>
   <div class="words">

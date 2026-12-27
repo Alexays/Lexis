@@ -69,12 +69,14 @@ const detail = {
 };
 // film 60 is a series left at its second season's third episode, a while ago
 let leftDays = 35;
+// its first episode not seen, set once the host heard its end
+let seen = 4;
 const episode = (n: number, season: number, episode: number) => ({
   file_id: 6000 + n, title_id: 60, name: 'Series', title: `Part ${n}`, summary: `What happens in part ${n}.`, season, episode, year: 2000,
-  watched: n < 4, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 3600,
+  watched: n < seen, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 3600,
 });
-const parts = [episode(0, 1, 1), episode(1, 1, 2), episode(2, 2, 1), episode(3, 2, 2), episode(4, 2, 3), episode(5, 2, 4)];
-const series = () => ({ ...detail, item: { ...films[60], kind: 'show' }, episodes: parts, up_next: parts[4], left_at: Date.now() / 1000 - leftDays * 86_400 });
+const parts = () => [episode(0, 1, 1), episode(1, 1, 2), episode(2, 2, 1), episode(3, 2, 2), episode(4, 2, 3), episode(5, 2, 4)];
+const series = () => ({ ...detail, changes: hostChanges, item: { ...films[60], kind: 'show' }, episodes: parts(), up_next: parts()[seen], left_at: Date.now() / 1000 - leftDays * 86_400 });
 const more: Record<string, unknown[]> = { saga: [films[2], films[3]], genre: [films[3], films[4]], cast: [] };
 
 const shownSources = [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null as string | null }];
@@ -99,6 +101,10 @@ const served: Record<string, number> = {};
 let hostChanges = 0;
 // set while a test plays a real clip: the home then holds it part way through
 let queued = false;
+// set while the home holds an episode of film 60 part way through: whether it was seen before
+let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number } | null = null;
+// what the next play says of what it plays, over a film's
+let playing = {};
 // what the next play answers: its stream and the host's resume point
 let stream = '';
 let resumeMs = 0;
@@ -157,7 +163,7 @@ before(async () => {
             }
             if (chunk) return void setTimeout(next, chunk);
             // wide pictures read, posters missing
-            if (url.pathname.startsWith('/api/artwork/thumb/')) {
+            if (/^\/api\/artwork\/(thumb|still)\//.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
             }
@@ -170,7 +176,7 @@ before(async () => {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
                 rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], review: reviewed ? [films[60]] : [] };
+              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, library_changed: false, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -183,7 +189,7 @@ before(async () => {
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
                 posted.push({ path: url.pathname, body: JSON.parse(body) });
-                setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: resumeMs }), 200);
+                setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: resumeMs, ...playing }), 200);
               });
             }
             if (url.pathname === '/api/stop') {
@@ -371,7 +377,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = false;
     rowFilms = [];
-    tonight = null;
+    queuedEpisode = tonight = null;
+    playing = {};
+    seen = 4;
+    leftDays = 35;
     stream = '';
     resumeMs = detailMs = 0;
     eveningEnd = null;
@@ -1545,6 +1554,46 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     } finally {
       leftDays = 35;
     }
+  });
+
+  // the page of series 60, from its card on the home, with its second season's third episode about to be seen
+  const third = `document.querySelectorAll('.episode')[2]`;
+  const clear = (img: string) => `(() => {
+    const i = ${img};
+    return !!i && i.getClientRects().length > 0 && i.complete && i.naturalWidth > 0 && !getComputedStyle(i).filter.includes('blur');
+  })()`;
+  const onSeries = async () => {
+    leftDays = 2;
+    queuedEpisode = { watched: false };
+    stream = '/tests/browser/long.webm';
+    playing = { title_id: 60, file_id: 6004, subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    const page = await open('app');
+    await page.until(`!!document.querySelector('[data-lane="0"] .card')`);
+    await page.run(`document.querySelector('[data-lane="0"] .card').focus()`);
+    await page.press('ArrowRight');
+    await page.press('ArrowLeft');
+    await page.run(`document.activeElement.click()`);
+    await page.until(`!!${third}`);
+    return page;
+  };
+
+  it('shows an episode just seen in clear, though its still could not be read before, and the next one on the home', async () => {
+    chunks['/api/artwork/still/6004'] = true;
+    const page = await onSeries();
+    await page.until(`${third}.querySelector('img').getClientRects().length === 0`);
+    assert.match(await page.run(`${third}.textContent`), /Episode 3/);
+    await page.run(`document.querySelector('.detail-screen .play').click()`);
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    delete chunks['/api/artwork/still/6004'];
+    seen = 5;
+    queuedEpisode = { watched: false, resume_file_id: 6005, episode: 4 };
+    for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) await page.press('Escape');
+    await page.until(`${third}?.classList.contains('watched')`);
+    await page.until(clear(`${third}.querySelector('.still img')`));
+    assert.match(await page.run(`${third}.textContent`), /3\. Part 4/);
+    await page.press('Escape');
+    await page.until(`document.querySelector('[data-lane="0"] .scene img')?.src.includes('/still/6005')`);
+    await page.close();
   });
 
   it('lands a title on Play, its default focus, over the summary above it', async () => {

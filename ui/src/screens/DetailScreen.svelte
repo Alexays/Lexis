@@ -4,6 +4,7 @@
   import { screenRead } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { Light } from '../lib/light.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
@@ -451,7 +452,7 @@
             >
               <span class="still highlight">
                 <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
-                <img class:masked-still={spoilers.hide && !ep.watched} src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                <img class:masked-still={spoilers.hide && !ep.watched} use:picture={[api.artworkUrl('still', ep.file_id)]} alt="" loading="lazy" />
                 {#if ep.watched}
                   <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
                 {/if}
@@ -478,7 +479,7 @@
                   <span class="disc highlight">
                     <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
                     {#if person.person_id}
-                      <img src={api.artworkUrl('face', person.person_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                      <img use:picture={[api.artworkUrl('face', person.person_id)]} alt="" loading="lazy" />
                     {/if}
                   </span>
                   <span class="who">{person.name}</span>

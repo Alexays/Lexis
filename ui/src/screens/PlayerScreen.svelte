@@ -3,6 +3,7 @@
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -1305,7 +1306,7 @@
   </video>
 
   {#if upright.current}
-    <img class="glow" src={api.artworkUrl('backdrop', session.title_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+    <img class="glow" use:picture={[api.artworkUrl('backdrop', session.title_id)]} alt="" />
   {/if}
 
   {#if statusBanner}
@@ -1436,7 +1437,7 @@
               <h2>{translate(lang, 'player.upNext')}</h2>
               {#each following as ep (ep.file_id)}
                 <button type="button" class="episode" onclick={() => playEpisode(ep)}>
-                  <span class="picture highlight"><img class:masked-still={spoilers.hide && !ep.watched} src={api.artworkUrl('still', ep.file_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
+                  <span class="picture highlight"><img class:masked-still={spoilers.hide && !ep.watched} use:picture={[api.artworkUrl('still', ep.file_id)]} alt="" /></span>
                   <span>
                     <strong>{ep.season === null || ep.episode === null ? formatEpisodeHeading(ep, lang, spoilers.hide) : heading.season === ep.season ? translate(lang, 'search.inEpisode', { episode: ep.episode }) : translate(lang, 'home.episodeLong', { season: ep.season, episode: ep.episode })}</strong>
                     <span>{formatDuration(ep.runtime_secs, lang)}</span>

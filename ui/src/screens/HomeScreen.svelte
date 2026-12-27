@@ -11,6 +11,7 @@
   import { screenRead } from '../lib/focus.ts';
   import { formatDuration, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import type {
     ApiVerdict,
@@ -388,15 +389,9 @@
           >
             <span class="scene highlight">
               <img
-                src={api.artworkUrl('backdrop', pick.item.id)}
+                use:picture={[api.artworkUrl('backdrop', pick.item.id), api.artworkUrl('poster', pick.item.id)]}
                 alt=""
                 decoding="async"
-                onerror={(e) => {
-                  const img = e.currentTarget as HTMLImageElement;
-                  const poster = api.artworkUrl('poster', pick.item.id);
-                  if (img.getAttribute('src') === poster) img.hidden = true;
-                  else img.src = poster;
-                }}
               />
               <span class="name"><Logo as="span" titleId={pick.item.id} name={pick.item.name} /></span>
             </span>

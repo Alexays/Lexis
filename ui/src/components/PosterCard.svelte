@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { picture } from '../lib/picture.ts';
   import type { Lang, TitleItem } from '../lib/types.ts';
 
   interface Props {
@@ -19,8 +20,6 @@
 
   let { item, opens, near = false, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
 
-  let failed = $state(false);
-
   const ARTICLES = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'the', 'a', 'an']);
   // The first letters of the first two words that are not articles.
   let initials = $derived.by(() => {
@@ -33,11 +32,11 @@
       .toUpperCase();
   });
 
-  // The episode's own picture first, then the next one each time one is missing.
-  let missing = $state(0);
-  let scene = $derived(
-    [...(opens?.still ? [api.artworkUrl('still', opens.still)] : []), ...(['thumb', 'backdrop', 'poster'] as const).map((kind) => api.artworkUrl(kind, item.id))][missing],
-  );
+  // The episode's own picture first, the title's where it has none.
+  let scene = $derived([
+    ...(opens?.still ? [api.artworkUrl('still', opens.still)] : []),
+    ...(['thumb', 'backdrop', 'poster'] as const).map((kind) => api.artworkUrl(kind, item.id)),
+  ]);
   let ready = $state(false);
   let open = $state(false);
 
@@ -85,9 +84,7 @@
       <span class="monogram">{initials}</span>
       <span class="fallback-title">{item.name}</span>
     </span>
-    {#if !failed}
-      <img src={api.artworkUrl('poster', item.id)} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
-    {/if}
+    <img use:picture={[api.artworkUrl('poster', item.id)]} alt="" loading="lazy" decoding="async" />
     {#if progress > 0}
       <span class="foot part">{@render bar('')}</span>
     {/if}
@@ -98,7 +95,7 @@
       <span class="end"></span>
       <span class="door">
         <span class="view highlight">
-          {#if scene}<img class:ready class:masked-still={Boolean(opens?.blurStill && opens?.still && missing === 0)} src={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} onerror={() => missing++} />{/if}
+          <img class:ready class:masked-still={opens.blurStill} use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
           <span class="foot">
             <span class="words"><strong>{opens.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
             {#if progress > 0}{@render bar(left)}{/if}

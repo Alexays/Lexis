@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { formatDuration } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { picture } from '../lib/picture.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { EpisodeRef, Lang, TitleItem } from '../lib/types.ts';
   import Logo from './Logo.svelte';
@@ -38,7 +39,7 @@
 {#snippet scene(episode: EpisodeRef, heading: string, words: string, masked = false)}
   <li>
     <span class="still highlight">
-      <img class:masked-still={masked} src={api.artworkUrl('still', episode.file_id)} alt="" decoding="async" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />
+      <img class:masked-still={masked} use:picture={[api.artworkUrl('still', episode.file_id)]} alt="" decoding="async" />
     </span>
     <h3>{heading}</h3>
     <p>{words}</p>
