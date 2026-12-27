@@ -818,22 +818,32 @@ fn an_episode_the_next_one_replaced_still_says_where_it_ended() {
 }
 
 #[test]
-fn a_title_read_while_an_episode_ends_never_claims_a_count_it_does_not_hold() {
+fn a_title_read_while_an_episode_plays_never_claims_a_count_it_does_not_hold() {
     let (h, show, [first, _]) = with_a_series();
-    for round in 0..300 {
-        h.core.mark_episodes_watched(vec![first], false).unwrap();
-        let read = std::thread::scope(|s| {
-            let read = s.spawn(|| h.get_json(&format!("/api/detail/{show}")));
-            std::thread::sleep(std::time::Duration::from_micros(round * 10));
+    // the positions go on from this one, each with the count that has it
+    let start = 100.0;
+    let mut counts = Vec::new();
+    let reads = std::thread::scope(|s| {
+        let detail = || h.get_json(&format!("/api/detail/{show}"));
+        let reads = s.spawn(move || (0..50).map(|_| detail()).collect::<Vec<_>>());
+        while !reads.is_finished() {
+            let at = start + counts.len() as f64;
             h.core
-                .report_playback(first, 990.0, 1000.0, PlaybackState::Stopped)
+                .report_playback(first, at, 1e6, PlaybackState::Playing)
                 .unwrap();
-            read.join().unwrap()
-        });
-        let seen = read["episodes"][0]["watched"] == true;
+            counts.push(h.core.changes());
+        }
+        reads.join().unwrap()
+    });
+    for read in reads {
+        let shown = read["episodes"][0]["resume_position_secs"]
+            .as_f64()
+            .unwrap();
+        let next = (shown - start + 1.0).max(0.0);
+        let claimed = read["changes"].as_u64().unwrap();
         assert!(
-            seen || read["changes"].as_u64().unwrap() < h.core.changes(),
-            "round {round}: an episode unseen at the count that saw it"
+            (counts.get(next as usize)).is_none_or(|&count| count > claimed),
+            "{shown} shown at the count of a later position"
         );
     }
 }
