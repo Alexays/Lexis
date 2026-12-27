@@ -1,4 +1,4 @@
-import type { ChapterInfo } from './types.ts';
+import type { ChapterInfo, Lang } from './types.ts';
 
 export const SUBTITLE_SIZES = ['small', 'medium', 'large'] as const;
 export const SUBTITLE_STYLES = ['outline', 'scrim', 'glass'] as const;
@@ -17,6 +17,8 @@ export interface PlayerPrefs {
   subtitleStyle: SubtitleStyle;
   zoomMode: ZoomMode;
   playbackSpeed: number;
+  /** The technical details of the playback, in the player's settings. */
+  figures: boolean;
 }
 
 export interface StorageLike {
@@ -50,6 +52,7 @@ export function loadPlayerPrefs(storage = browserStorage()): PlayerPrefs {
     subtitleStyle: oneOf(SUBTITLE_STYLES, raw.subtitleStyle, 'outline'),
     zoomMode: oneOf(ZOOM_MODES, raw.zoomMode, 'fit'),
     playbackSpeed: oneOf(PLAYBACK_SPEEDS, raw.playbackSpeed, 1),
+    figures: raw.figures === true,
   };
 }
 
@@ -99,13 +102,23 @@ export function matchPreferredTrack(
   return plain !== -1 ? plain : tracks.findIndex(spoken);
 }
 
+/** Subtitles of a film's foreign passages alone. */
+export const isForced = (track: { label: string }): boolean => TRACK_KINDS[0][0].test(track.label);
+
+/** Index of the foreign passages' subtitles for a film heard in `language`, or -1. */
+export function forcedTrack(tracks: ReadonlyArray<{ language: string; label: string }>, language: string): number {
+  const heard = normalizeLangCode(language);
+  return tracks.findIndex((t) => isForced(t) && heard !== '' && normalizeLangCode(t.language) === heard);
+}
+
 export function clampSubtitleOffset(seconds: number): number {
   const clamped = Math.max(-SUBTITLE_OFFSET_LIMIT, Math.min(SUBTITLE_OFFSET_LIMIT, seconds));
   return Math.round(clamped * 10) / 10 || 0;
 }
 
-export function formatSubtitleOffset(seconds: number): string {
-  return `${seconds > 0 ? '+' : ''}${seconds.toFixed(1)}s`;
+export function formatSubtitleOffset(seconds: number, lang: Lang): string {
+  const said = seconds.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+  return `${said} s`;
 }
 
 export interface CueLike {

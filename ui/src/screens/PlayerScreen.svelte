@@ -2,9 +2,8 @@
   import { api } from '../lib/api.ts';
   import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatDuration, formatTimecode, mediaMarks, trackNames } from '../lib/format.ts';
+  import { formatDuration, formatTimecode, languageName, mediaMarks, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import { languageChoices, type LanguageChoice } from '../lib/language.ts';
   import {
     PLAYBACK_SPEEDS,
     SUBTITLE_OFFSET_STEP,
@@ -14,20 +13,24 @@
     computeBufferedAhead,
     findAdjacentChapter,
     findCurrentChapterIndex,
+    forcedTrack,
     formatSubtitleOffset,
+    isForced,
     loadPlayerPrefs,
     matchPreferredTrack,
     normalizeLangCode,
     savePlayerPrefs,
+    SUBTITLE_SIZES,
+    SUBTITLE_STYLES,
     type CueLike,
     type SubtitleSize,
     type SubtitleStyle,
     type ZoomMode,
   } from '../lib/prefs.ts';
   import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import LanguagePanel from '../components/LanguagePanel.svelte';
+  import PlayerSettings, { stepped, type PlayerSetting } from '../components/PlayerSettings.svelte';
   import Logo from '../components/Logo.svelte';
   import ScrubPreview from '../components/ScrubPreview.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
@@ -102,29 +105,14 @@
   let slideShows = false;
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
-  type Tab = 'chapters' | 'more';
-  const TAB_KEYS: Record<Tab, string> = {
-    chapters: 'player.tabChapters',
-    more: 'detail.more',
-  };
-  const SUB_SIZES = [
-    ['small', 'player.sizeSmall'],
-    ['medium', 'player.sizeMedium'],
-    ['large', 'player.sizeLarge'],
-  ] as const;
-  const SUB_STYLES = [
-    ['outline', 'player.styleOutline'],
-    ['scrim', 'player.styleScrim'],
-    ['glass', 'player.styleGlass'],
-  ] as const;
-  // what is open: a tab under the bar, the figures of the playback, or the languages beside the picture
-  let layer = $state<'none' | Tab | 'stats' | 'language'>('none');
-  let languagePanel = $state<LanguagePanel>();
-  let languageEl = $state<HTMLDivElement>();
+  const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
+  const STYLE_NAMES = { outline: 'player.styleOutline', scrim: 'player.styleScrim', glass: 'player.styleGlass' } as const;
+  // what is open: the chapters under the bar, or a sheet that has the remote to itself
+  let layer = $state<'none' | 'chapters' | 'more' | 'language'>('none');
+  let sheetEl = $state<HTMLDivElement>();
   // a phone held upright: the film at the top, everything else under it and always there
   const upright = new MediaQuery('max-width: 600px');
   let barEl = $state<HTMLInputElement | null>(null);
-  let fullscreen = $state(false);
   // minutes until the film pauses; 0 off, -1 at the end of this film
   const SLEEP_CHOICES = [0, 30, 60, 90, -1];
   let sleep = $state(0);
@@ -138,6 +126,7 @@
   let subtitleStyle = $state<SubtitleStyle>(initialPrefs.subtitleStyle);
   let zoomMode = $state<ZoomMode>(initialPrefs.zoomMode);
   let playbackSpeed = $state(initialPrefs.playbackSpeed);
+  let figures = $state(initialPrefs.figures);
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
   let preferredSubtitleLang = $derived(session.preferred_subtitle_lang ?? '');
 
@@ -162,7 +151,6 @@
   let lastReportedWall = 0;
   let stoppedSent = false;
   let autoAudioApplied = false;
-  let autoSubApplied = false;
 
   let mediaSrc = $derived(api.mediaUrl(session));
   let sidecarSubtitles = $derived(session.subtitles ?? []);
@@ -185,14 +173,22 @@
     }
     return cuts.map((from, i) => ({ from, share: (cuts[i + 1] ?? 1) - from }));
   });
-  let tabs = $derived<Tab[]>(chapters.length > 0 ? ['chapters', 'more'] : ['more']);
 
   let currentChapterIndex = $derived(findCurrentChapterIndex(chapters, currentTime));
   let currentChapter = $derived(
     currentChapterIndex >= 0 ? (chapters[currentChapterIndex] ?? null) : null,
   );
 
-  let languages = $derived(languageChoices(audioTracks, textTracks, lang));
+  let hears = $derived(audioTracks.find((t) => t.enabled)?.language ?? '');
+  // foreign passages, in the language heard: on whenever no other subtitles are
+  let forced = $derived(textTracks[forcedTrack(textTracks, hears)]);
+  let shownSubtitle = $derived(textTracks.find((t) => t.showing && t !== forced));
+  let languageLabel = $derived.by(() => {
+    const [voice, language] = [hears, shownSubtitle?.language ?? ''].map((code) => languageName(normalizeLangCode(code), lang));
+    const said = voice ? voice[0].toUpperCase() + voice.slice(1) : translate(lang, 'player.noTracks');
+    if (!shownSubtitle) return said;
+    return translate(lang, language ? 'player.subtitledIn' : 'player.withSubtitles', { voice: said, language });
+  });
 
   // the two episodes after this one, asked for by the upright phone alone
   let following = $state.raw<EpisodeRef[]>([]);
@@ -274,7 +270,7 @@
 
   function clickPicture(e: MouseEvent) {
     if (asking === 'next') return seeCredits();
-    if (layer === 'language') return closeLayer();
+    if (sheetEl) return closeLayer();
     if (!touch) return togglePlay();
     if (playError) return;
     const third = Math.floor((e.clientX / window.innerWidth) * 3) - 1;
@@ -392,12 +388,10 @@
       if (match !== -1) enableAudio(v.audioTracks, audioTracks[match].index);
     }
 
-    if (!autoSubApplied && preferredSubtitleLang && textTracks.length > 0) {
-      if (preferredSubtitleLang === 'off') enableSubtitle(v.textTracks, null);
-      else {
-        const match = matchPreferredTrack(textTracks, preferredSubtitleLang);
-        if (match !== -1) enableSubtitle(v.textTracks, textTracks[match].index);
-      }
+    if (!subtitleChosen && preferredSubtitleLang && textTracks.length > 0) {
+      const match = matchPreferredTrack(textTracks, preferredSubtitleLang);
+      if (match !== -1) subtitleChosen = v.textTracks[textTracks[match].index];
+      else if (preferredSubtitleLang === 'off') subtitleChosen = 'none';
     }
   }
 
@@ -422,39 +416,17 @@
     }
 
     const tt = v.textTracks;
-    if (autoSubApplied) {
-      for (const track of tt) if (track.mode === 'showing' && track !== subtitleOn) track.mode = 'disabled';
-    }
-    const subs: { index: number; label: string; language: string; showing: boolean }[] = [];
-    for (let i = 0; i < tt.length; i++) {
-      const track = tt[i];
-      if (track.kind === 'subtitles' || track.kind === 'captions') {
-        subs.push({
-          index: i,
-          label: track.label,
-          language: track.language || '',
-          showing: track.mode === 'showing',
-        });
-      }
-    }
-    textTracks = subs;
+    textTracks = [...tt].flatMap((track, index) =>
+      track.kind === 'subtitles' || track.kind === 'captions'
+        ? [{ index, label: track.label, language: track.language || '', showing: track.mode === 'showing' }]
+        : [],
+    );
 
-    const beforeAudio = autoAudioApplied;
-    const beforeSub = autoSubApplied;
     tryApplyPreferredTracks();
-    if (autoAudioApplied !== beforeAudio || autoSubApplied !== beforeSub) {
-      // Refresh reflected enabled/showing flags once without looping.
-      if (at && at.length > 0) {
-        audioTracks = audioTracks.map((item) => ({
-          ...item,
-          enabled: at[item.index]?.enabled ?? item.enabled,
-        }));
-      }
-      textTracks = textTracks.map((item) => ({
-        ...item,
-        showing: tt[item.index]?.mode === 'showing',
-      }));
+    if (at && at.length > 0) {
+      audioTracks = audioTracks.map((item) => ({ ...item, enabled: at[item.index]?.enabled ?? item.enabled }));
     }
+    showSubtitle(tt);
 
     if (subtitleOffset !== 0) {
       applyOffsetToTextTracks();
@@ -563,30 +535,16 @@
     showStatus(`${translate(lang, 'player.chapterLabel')}: ${target.title}`);
   }
 
-  function nudgeSubtitleOffset(delta: number) {
-    subtitleOffset = clampSubtitleOffset(subtitleOffset + delta);
+  function setSubtitleOffset(seconds: number) {
+    subtitleOffset = clampSubtitleOffset(seconds);
     applyOffsetToTextTracks();
-    showStatus(
-      translate(lang, 'player.subtitleSyncToast', {
-        offset: formatSubtitleOffset(subtitleOffset),
-      }),
-    );
-    bumpHud();
-  }
-
-  function resetSubtitleOffset() {
-    subtitleOffset = 0;
-    applyOffsetToTextTracks();
-    showStatus(
-      translate(lang, 'player.subtitleSyncToast', {
-        offset: formatSubtitleOffset(0),
-      }),
-    );
+    if (layer !== 'none') return;
+    showStatus(translate(lang, 'player.subtitleSyncToast', { offset: formatSubtitleOffset(subtitleOffset, lang) }));
     bumpHud();
   }
 
   function persistPrefs() {
-    savePlayerPrefs({ subtitleSize, subtitleStyle, zoomMode, playbackSpeed });
+    savePlayerPrefs({ subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures });
     bumpHud();
   }
 
@@ -595,13 +553,12 @@
     if (videoEl) {
       videoEl.playbackRate = speed;
     }
-    showStatus(translate(lang, 'player.speedToast', { speed: formatSpeed(speed) }));
     persistPrefs();
   }
 
   function setZoomMode(mode: ZoomMode) {
     zoomMode = mode;
-    showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
+    if (layer === 'none') showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
     persistPrefs();
   }
 
@@ -638,9 +595,10 @@
   function cycleSubtitles() {
     syncTracks();
     // past the last one, none
-    const next = textTracks.findIndex((t) => t.showing) + 1;
-    if (textTracks.length > 0) selectSubtitle(textTracks[next]?.index ?? null);
-    showStatus(`${translate(lang, 'player.subtitles')}: ${trackNames(textTracks, lang)[next] ?? translate(lang, 'player.subtitlesOff')}`);
+    const full = textTracks.filter((t) => !isForced(t));
+    const next = full.findIndex((t) => t.showing) + 1;
+    if (full.length > 0) selectSubtitle(full[next]?.index ?? null);
+    showStatus(`${translate(lang, 'player.subtitles')}: ${trackNames(full, lang)[next] ?? translate(lang, 'player.subtitlesOff')}`);
     bumpHud();
   }
 
@@ -691,40 +649,19 @@
     void api.setLanguage(session.title_id, choice).catch(() => {});
   }
 
-  function chooseLanguage(choice: LanguageChoice) {
-    const v = videoEl;
-    if (!v) return;
-    const voice = audioTracks[choice.audio];
-    if (voice && v.audioTracks) enableAudio(v.audioTracks, voice.index);
-    const text = choice.subtitle === null ? null : textTracks[choice.subtitle];
-    enableSubtitle(v.textTracks, text?.index ?? null);
-    remember({
-      audio: (voice && normalizeLangCode(voice.language)) || undefined,
-      subtitle: text ? normalizeLangCode(text.language) : 'off',
-    });
-    syncTracks();
-    closeLayer();
-  }
-
-  /** Back to the bar, or to what opened the languages. */
+  /** Back to the bar, or to what opened the sheet. */
   function closeLayer() {
-    const from = layer === 'language' ? containerEl?.querySelector<HTMLElement>('[data-language]') : barEl;
+    const from = containerEl?.querySelector<HTMLElement>(`[data-opens="${layer}"]`) ?? barEl;
     layer = 'none';
     from?.focus({ preventScroll: true });
     bumpHud();
   }
 
-  // the open tab follows the focus: a pill opens its own, the bar closes it
+  // the chapters follow the focus: their pill opens them, the bar closes them
   function followFocus(e: FocusEvent) {
     const el = e.target as HTMLElement;
-    if (el.dataset.tab) layer = el.dataset.tab as Tab;
-    else if (!el.closest('.band, .languages')) layer = 'none';
-  }
-
-  // the figures hold nothing to press: the remote stays on the tab they come from
-  function openStats() {
-    containerEl?.querySelector<HTMLElement>('[data-tab="more"]')?.focus();
-    layer = 'stats';
+    if (el.dataset.tab) layer = 'chapters';
+    else if (!el.closest('.band, .sheet')) layer = 'none';
   }
 
   function setSleep(minutes: number) {
@@ -739,24 +676,113 @@
     }, minutes * 60_000);
   }
 
-  // the browser may turn on a track of its own choosing beside the one applied
-  let subtitleOn: TextTrack | null = null;
+  let settings = $derived.by((): PlayerSetting[] => [
+    {
+      icon: 'speed',
+      label: translate(lang, 'player.speed'),
+      value: `${playbackSpeed.toLocaleString(lang)}x`,
+      step: (by, wraps) => setPlaybackSpeed(stepped(PLAYBACK_SPEEDS, playbackSpeed, by, wraps)),
+    },
+    {
+      icon: 'moon',
+      label: translate(lang, 'player.sleep'),
+      value: sleep === 0 ? translate(lang, 'player.sleepNever') : sleep < 0 ? translate(lang, 'player.sleepAtEnd') : translate(lang, 'fmt.minutes', { m: sleep }),
+      step: (by, wraps) => setSleep(stepped(SLEEP_CHOICES, sleep, by, wraps)),
+    },
+    {
+      icon: 'screen',
+      label: translate(lang, 'player.zoom'),
+      value: zoomLabel(zoomMode),
+      step: (by, wraps) => setZoomMode(stepped(ZOOM_MODES, zoomMode, by, wraps)),
+    },
+    {
+      icon: 'again',
+      label: translate(lang, 'player.fromBeginning'),
+      run: () => {
+        closeLayer();
+        seekTo(0);
+      },
+    },
+  ]);
 
-  function enableSubtitle(tracks: TextTrackList, index: number | null) {
-    autoSubApplied = true;
-    subtitleOn = index === null ? null : tracks[index];
-    for (let i = 0; i < tracks.length; i++) {
-      const track = tracks[i];
-      if (track.kind === 'subtitles' || track.kind === 'captions') {
-        track.mode = i === index ? 'showing' : 'disabled';
-      }
+  /** `tracks` in everyday words, the viewer's own language first. */
+  function listed<T extends { label: string; language: string }>(tracks: T[]) {
+    const names = trackNames(tracks, lang);
+    const own = (t: T) => Number(normalizeLangCode(t.language) === lang);
+    return tracks.map((track, i) => ({ track, name: names[i] })).sort((a, b) => own(b.track) - own(a.track));
+  }
+
+  let languageSettings = $derived.by((): PlayerSetting[] => {
+    const voices = listed(audioTracks);
+    const texts = [
+      { track: null, name: translate(lang, forced ? 'player.foreignOnly' : 'player.subtitlesOff') },
+      ...listed(textTracks.filter((t) => !isForced(t))),
+    ];
+    const voice = voices.find((v) => v.track.enabled);
+    const text = texts.find((t) => t.track?.showing) ?? texts[0];
+    const rows: PlayerSetting[] = [
+      {
+        icon: 'speech',
+        label: translate(lang, 'player.spoken'),
+        value: voice?.name ?? translate(lang, 'player.noTracks'),
+        step: (by, wraps) => voice && selectAudio(stepped(voices, voice, by, wraps).track.index),
+      },
+      {
+        icon: 'captions',
+        label: translate(lang, 'player.subtitles'),
+        value: text.name,
+        step: (by, wraps) => selectSubtitle(stepped(texts, text, by, wraps).track?.index ?? null),
+      },
+    ];
+    if (textTracks.length === 0) return rows;
+    return [
+      ...rows,
+      {
+        icon: 'letters',
+        label: translate(lang, 'player.subtitleSize'),
+        value: translate(lang, SIZE_NAMES[subtitleSize]),
+        step: (by, wraps) => {
+          subtitleSize = stepped(SUBTITLE_SIZES, subtitleSize, by, wraps);
+          persistPrefs();
+        },
+      },
+      {
+        icon: 'pen',
+        label: translate(lang, 'player.subtitleStyle'),
+        value: translate(lang, STYLE_NAMES[subtitleStyle]),
+        step: (by, wraps) => {
+          subtitleStyle = stepped(SUBTITLE_STYLES, subtitleStyle, by, wraps);
+          persistPrefs();
+        },
+      },
+      {
+        icon: 'clock',
+        label: translate(lang, 'player.subtitleOffset'),
+        value: formatSubtitleOffset(subtitleOffset, lang),
+        // a press puts it back
+        step: (by, wraps) => setSubtitleOffset(wraps ? 0 : subtitleOffset + by * SUBTITLE_OFFSET_STEP),
+      },
+    ];
+  });
+
+  // the subtitles chosen; none yet, the file's own default shows
+  let subtitleChosen: TextTrack | 'none' | null = null;
+
+  /** Shows the chosen subtitles alone, or without any the foreign passages. */
+  function showSubtitle(tracks: TextTrackList) {
+    const byDefault = textTracks.find((t) => t.showing && !isForced(t));
+    const on = subtitleChosen === 'none' ? forced : subtitleChosen ? textTracks.find((t) => tracks[t.index] === subtitleChosen) : (byDefault ?? forced);
+    for (const { index } of textTracks) {
+      const mode = index === on?.index ? 'showing' : 'disabled';
+      if (tracks[index].mode !== mode) tracks[index].mode = mode;
     }
+    textTracks = textTracks.map((t) => ({ ...t, showing: t.index === on?.index }));
   }
 
   function selectSubtitle(index: number | null) {
     const tracks = videoEl?.textTracks;
     if (!tracks || (index !== null && !tracks[index])) return;
-    enableSubtitle(tracks, index);
+    subtitleChosen = index === null ? 'none' : tracks[index];
     remember({ subtitle: index === null ? 'off' : normalizeLangCode(tracks[index].language) });
     syncTracks();
   }
@@ -791,7 +817,7 @@
     if (Number.isFinite(v.duration) && v.duration > 0) {
       duration = v.duration;
     }
-    if (layer === 'stats') {
+    if (layer === 'more' && figures) {
       sampleQuality();
     }
     if (!v.paused && !v.ended) {
@@ -923,7 +949,7 @@
     barOnly = false;
     stoppedSent = false;
     autoAudioApplied = false;
-    autoSubApplied = false;
+    subtitleChosen = null;
     subtitleOffset = 0;
     playError = '';
     statusBanner = '';
@@ -952,7 +978,7 @@
 
   // Samples the bytes served once a second, only while the figures are shown.
   $effect(() => {
-    if (layer !== 'stats' || playError) return;
+    if (layer !== 'more' || !figures || playError) return;
     const sid = session.session_id;
     let cancelled = false;
     let last: { bytes: number; at: number } | null = null;
@@ -985,7 +1011,7 @@
     const v = videoEl;
     if (!v) return;
     void sidecarSubtitles;
-    syncTracks();
+    untrack(syncTracks);
     const tt = v.textTracks;
     const at = v.audioTracks;
     const onTrackChange = () => syncTracks();
@@ -1011,7 +1037,7 @@
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // what covers the film is modal: the arrows and Tab move between its buttons, Enter and space are the focused
       // button's own, and every other key goes nowhere
-      const modal = failEl ?? languageEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
+      const modal = failEl ?? sheetEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
       if (modal) {
         const move = e.key === 'Tab' ? (e.shiftKey ? 'left' : 'right') : e.key.startsWith('Arrow') ? e.key.slice(5).toLowerCase() : null;
         if (move) {
@@ -1020,7 +1046,7 @@
         } else if (e.key === 'Escape' || e.key === 'Backspace') {
           e.preventDefault();
           if (failEl) exitPlayer();
-          else if (languageEl) languagePanel?.back() || closeLayer();
+          else if (sheetEl) closeLayer();
           else if (ended) exitPlayer();
           else seeCredits();
         }
@@ -1089,7 +1115,7 @@
             barEl?.focus();
           } else if (e.key === 'ArrowUp' && active?.closest('.pills')) {
             closeLayer();
-          } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.closest('.pills [data-language]')) {
+          } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.closest('.pills [data-opens]')) {
             active.click();
           } else if (e.key === 'ArrowDown' && active instanceof HTMLElement && active.closest('.pills')) {
             // down from a pill enters its tab on the choice in use, wherever the sliding rows are
@@ -1141,12 +1167,12 @@
         case 'g':
         case 'G':
           e.preventDefault();
-          nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP);
+          setSubtitleOffset(subtitleOffset - SUBTITLE_OFFSET_STEP);
           break;
         case 'h':
         case 'H':
           e.preventDefault();
-          nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP);
+          setSubtitleOffset(subtitleOffset + SUBTITLE_OFFSET_STEP);
           break;
         case 'z':
         case 'Z':
@@ -1183,8 +1209,8 @@
         case 'i':
         case 'I':
           e.preventDefault();
-          if (layer === 'stats') closeLayer();
-          else openStats();
+          figures = true;
+          layer = 'more';
           bumpHud();
           break;
       }
@@ -1237,12 +1263,6 @@
   }
 </script>
 
-<svelte:document onfullscreenchange={() => (fullscreen = document.fullscreenElement !== null)} />
-
-{#snippet choice(label: string, selected: boolean, pick: () => void)}
-  <button type="button" class="lit opt" aria-current={selected || undefined} onclick={pick}>{label}</button>
-{/snippet}
-
 {#snippet tenSeconds(back: boolean)}
   <g transform={back ? 'matrix(-1 0 0 1 24 0)' : undefined}
     ><path d="M12 1.5A10.5 10.5 0 1 1 3.4 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
@@ -1278,31 +1298,22 @@
   >
 {/snippet}
 
-{#snippet subtitleSettings()}
-  <span>{translate(lang, 'player.subtitleSize')}</span>
-  <div class="opts" data-focus-section="current">
-    {#each SUB_SIZES as [sz, key] (sz)}
-      {@render choice(translate(lang, key), subtitleSize === sz, () => {
-        subtitleSize = sz;
-        persistPrefs();
-      })}
-    {/each}
-  </div>
-  <span>{translate(lang, 'player.subtitleStyle')}</span>
-  <div class="opts" data-focus-section="current">
-    {#each SUB_STYLES as [st, key] (st)}
-      {@render choice(translate(lang, key), subtitleStyle === st, () => {
-        subtitleStyle = st;
-        persistPrefs();
-      })}
-    {/each}
-  </div>
-  <span>{translate(lang, 'player.subtitleOffset')}</span>
-  <div class="opts t-tabular" data-focus-section="current">
-    {@render choice(translate(lang, 'player.earlier'), false, () => nudgeSubtitleOffset(-SUBTITLE_OFFSET_STEP))}
-    {@render choice(formatSubtitleOffset(subtitleOffset), true, resetSubtitleOffset)}
-    {@render choice(translate(lang, 'player.later'), false, () => nudgeSubtitleOffset(SUBTITLE_OFFSET_STEP))}
-  </div>
+{#snippet stats()}
+  <dl class="stats t-tabular">
+    <div><dt>{translate(lang, 'player.resolution')}</dt><dd>{videoWidth} x {videoHeight}</dd></div>
+    <div><dt>{translate(lang, 'player.frames')}</dt><dd>{totalFrames} ({translate(lang, 'player.dropped')} {droppedFrames})</dd></div>
+    <div><dt>{translate(lang, 'player.buffer')}</dt><dd>{bufferAheadSecs.toFixed(1)}s</dd></div>
+    <div><dt>{translate(lang, 'player.throughput')}</dt><dd>{streamMBps === null ? '-' : `${streamMBps.toFixed(1)} MB/s`} · {(streamBytes / 1e6).toFixed(0)} MB</dd></div>
+    <div><dt>{translate(lang, 'player.audio')}</dt><dd>{audioTracks.find((t) => t.enabled)?.label ?? '-'}</dd></div>
+    <div><dt>{translate(lang, 'player.subtitles')}</dt><dd>{textTracks.find((t) => t.showing)?.label ?? '-'}</dd></div>
+    <div><dt>{translate(lang, 'player.playback')}</dt><dd>{formatSpeed(playbackSpeed)}x · {zoomLabel(zoomMode)}</dd></div>
+    <div><dt>{translate(lang, 'player.subtitleOffset')}</dt><dd>{formatSubtitleOffset(subtitleOffset, lang)}</dd></div>
+    <div><dt>{translate(lang, 'player.time')}</dt><dd>{formatTimecode(currentTime)} / {formatTimecode(duration)}</dd></div>
+    <div><dt>{translate(lang, 'player.source')}</dt><dd>{session.is_stitch_source ? 'Stitch AppSource' : 'HTTP Range'} · {jitless ? 'JITless' : 'JIT'}</dd></div>
+    {#if currentChapter}
+      <div><dt>{translate(lang, 'player.chapterLabel')}</dt><dd>{currentChapter.title}</dd></div>
+    {/if}
+  </dl>
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1373,13 +1384,13 @@
   <div
     class="hud"
     class:hidden={(!hudVisible && layer === 'none') || asking === 'next' || !!playError}
-    class:open={layer !== 'none' && layer !== 'language'}
-    class:speaking={layer === 'language'}
+    class:open={layer === 'chapters'}
+    class:speaking={layer === 'language' || layer === 'more'}
     class:bar-only={barOnly || previewing}
   >
     <div class="top" class:pointed>
       {@render pointerButton('exit', 'player.back', upright.current ? 'open' : 'back', exitPlayer)}
-      {#if upright.current}{@render pointerButton('expand', 'player.fullscreen', 'expand', toggleFullscreen)}{/if}
+      {#if document.fullscreenEnabled || upright.current}{@render pointerButton('expand', 'player.fullscreen', 'expand', toggleFullscreen)}{/if}
       <Logo titleId={session.title_id} name={session.title} />
       <div class="clock t-tabular">
         <span class="hour">{clock(nowMinute)}</span>
@@ -1406,10 +1417,13 @@
       {/if}
 
       <div class="panel glass-panel">
-        <div class="heading">
-          <strong class="t-headline">{heading.title}</strong>
-          {#if heading.place}<span>{heading.place}</span>{/if}
-        </div>
+        <!-- a film's name is its logo at the top -->
+        {#if session.subtitle !== null || upright.current}
+          <div class="heading">
+            <strong class="t-headline">{heading.title}</strong>
+            {#if heading.place}<span>{heading.place}</span>{/if}
+          </div>
+        {/if}
         <div class="tags">
           {#each mediaMarks(session.media) as mark (mark)}<span class="tag">{mark}</span>{/each}
         </div>
@@ -1452,14 +1466,17 @@
 
           {#if !asking && !upright.current}
             <div class="pills" role="tablist" data-focus-section="current">
-              <button type="button" class="pill-tab lit" data-language aria-haspopup="dialog" aria-expanded={layer === 'language'} onclick={() => (layer = 'language')}>
+              <button type="button" class="pill-tab lit" data-opens="language" aria-haspopup="dialog" aria-expanded={layer === 'language'} onclick={() => (layer = 'language')}>
                 {translate(lang, 'player.audio')}
               </button>
-              {#each tabs as tab (tab)}
-                <button type="button" role="tab" class="pill-tab lit" data-tab={tab} aria-selected={layer === tab || (tab === 'more' && layer === 'stats')} onclick={(e) => e.currentTarget.focus()}>
-                  {translate(lang, TAB_KEYS[tab])}
+              {#if chapters.length > 0}
+                <button type="button" role="tab" class="pill-tab lit" data-tab="chapters" aria-selected={layer === 'chapters'} onclick={(e) => e.currentTarget.focus()}>
+                  {translate(lang, 'player.tabChapters')}
                 </button>
-              {/each}
+              {/if}
+              <button type="button" class="pill-tab lit" data-opens="more" aria-haspopup="dialog" aria-expanded={layer === 'more'} onclick={() => (layer = 'more')}>
+                {translate(lang, 'detail.more')}
+              </button>
             </div>
           {/if}
           <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
@@ -1468,9 +1485,9 @@
 
       {#if upright.current}
         <div class="rows">
-          <button type="button" class="line glass-panel" data-language aria-haspopup="dialog" onclick={() => (layer = 'language')}>
+          <button type="button" class="line glass-panel" data-opens="language" aria-haspopup="dialog" onclick={() => (layer = 'language')}>
             {translate(lang, 'player.audio')}
-            <span>{languages.find((c) => c.current)?.short}</span>
+            <span>{languageLabel}</span>
             <Icon name="next" />
           </button>
           {#if following.length > 0}
@@ -1487,13 +1504,18 @@
               {/each}
             </section>
           {/if}
-          {#each tabs as tab (tab)}
-            <button type="button" class="line glass-panel" onclick={() => (layer = tab)}>
-              {translate(lang, TAB_KEYS[tab])}
+          {#if chapters.length > 0}
+            <button type="button" class="line glass-panel" onclick={() => (layer = 'chapters')}>
+              {translate(lang, 'player.tabChapters')}
               <span></span>
               <Icon name="next" />
             </button>
-          {/each}
+          {/if}
+          <button type="button" class="line glass-panel" data-opens="more" aria-haspopup="dialog" onclick={() => (layer = 'more')}>
+            {translate(lang, 'detail.more')}
+            <span></span>
+            <Icon name="next" />
+          </button>
         </div>
       {/if}
     </div>
@@ -1502,98 +1524,39 @@
       <button type="button" class="shade" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={closeLayer}></button>
     {/if}
 
-    {#if layer !== 'none' && layer !== 'language'}
+    {#if layer === 'chapters'}
       <div class="band glass-panel">
-        {#if layer === 'chapters'}
-          <div
-            class="chapters"
-            data-focus-section="current"
-            bind:this={chaptersEl}
-          >
-            {#each chapters as ch, idx (idx)}
-              <button
-                type="button"
-                class="chapter"
-                data-chapter={idx}
-                aria-current={idx === currentChapterIndex || undefined}
-                onclick={() => seekTo(ch.start_ms / 1000)}
-              >
-                {#if chapterFrameUrls[idx]}<img src={chapterFrameUrls[idx]} alt="" />{/if}
-                {#if idx === currentChapterIndex}<span class="now">{translate(lang, 'player.chapterNow')}</span>{/if}
-                <span>{ch.title}</span>
-                <span class="t-tabular">{formatTimecode(ch.start_ms / 1000)}</span>
-              </button>
-            {/each}
-          </div>
-        {:else if layer === 'more'}
-          <div class="choices pairs">
-            <span>{translate(lang, 'player.speed')}</span>
-            <div class="opts" data-focus-section="current">
-              {#each PLAYBACK_SPEEDS as sp (sp)}
-                {@render choice(`${sp.toLocaleString(lang)}x`, playbackSpeed === sp, () => setPlaybackSpeed(sp))}
-              {/each}
-            </div>
-            <span>{translate(lang, 'player.zoom')}</span>
-            <div class="opts" data-focus-section="current">
-              {#each ZOOM_MODES as zm (zm)}
-                {@render choice(zoomLabel(zm), zoomMode === zm, () => setZoomMode(zm))}
-              {/each}
-            </div>
-            <span>{translate(lang, 'player.sleep')}</span>
-            <div class="opts" data-focus-section="current">
-              {#each SLEEP_CHOICES as minutes (minutes)}
-                {@render choice(
-                  minutes === 0 ? translate(lang, 'player.off') : minutes < 0 ? translate(lang, 'player.sleepAtEnd') : translate(lang, 'fmt.minutes', { m: minutes }),
-                  sleep === minutes,
-                  () => setSleep(minutes),
-                )}
-              {/each}
-            </div>
-            <span>{translate(lang, 'player.fullscreen')}</span>
-            <div class="opts" data-focus-section="current">
-              {@render choice(translate(lang, 'player.off'), !fullscreen, () => fullscreen && toggleFullscreen())}
-              {@render choice(translate(lang, 'player.on'), fullscreen, () => fullscreen || toggleFullscreen())}
-            </div>
-            <div class="opts wide" data-focus-section>
-              {@render choice(translate(lang, 'player.fromBeginning'), false, () => seekTo(0))}
-              {@render choice(translate(lang, 'player.figures'), false, openStats)}
-            </div>
-          </div>
-        {:else}
-          <dl class="stats t-tabular">
-            <div><dt>{translate(lang, 'player.resolution')}</dt><dd>{videoWidth} x {videoHeight}</dd></div>
-            <div><dt>{translate(lang, 'player.frames')}</dt><dd>{totalFrames} ({translate(lang, 'player.dropped')} {droppedFrames})</dd></div>
-            <div><dt>{translate(lang, 'player.buffer')}</dt><dd>{bufferAheadSecs.toFixed(1)}s</dd></div>
-            <div><dt>{translate(lang, 'player.throughput')}</dt><dd>{streamMBps === null ? '-' : `${streamMBps.toFixed(1)} MB/s`} · {(streamBytes / 1e6).toFixed(0)} MB</dd></div>
-            <div><dt>{translate(lang, 'player.audio')}</dt><dd>{audioTracks.find((t) => t.enabled)?.label ?? '-'}</dd></div>
-            <div><dt>{translate(lang, 'player.subtitles')}</dt><dd>{textTracks.find((t) => t.showing)?.label ?? '-'}</dd></div>
-            <div><dt>{translate(lang, 'player.playback')}</dt><dd>{formatSpeed(playbackSpeed)}x · {zoomLabel(zoomMode)}</dd></div>
-            <div><dt>{translate(lang, 'player.offset')}</dt><dd>{formatSubtitleOffset(subtitleOffset)}</dd></div>
-            <div><dt>{translate(lang, 'player.time')}</dt><dd>{formatTimecode(currentTime)} / {formatTimecode(duration)}</dd></div>
-            <div><dt>{translate(lang, 'player.source')}</dt><dd>{session.is_stitch_source ? 'Stitch AppSource' : 'HTTP Range'} · {jitless ? 'JITless' : 'JIT'}</dd></div>
-            {#if currentChapter}
-              <div><dt>{translate(lang, 'player.chapterLabel')}</dt><dd>{currentChapter.title}</dd></div>
-            {/if}
-          </dl>
-        {/if}
+        <div
+          class="chapters"
+          data-focus-section="current"
+          bind:this={chaptersEl}
+        >
+          {#each chapters as ch, idx (idx)}
+            <button
+              type="button"
+              class="chapter"
+              data-chapter={idx}
+              aria-current={idx === currentChapterIndex || undefined}
+              onclick={() => seekTo(ch.start_ms / 1000)}
+            >
+              {#if chapterFrameUrls[idx]}<img src={chapterFrameUrls[idx]} alt="" />{/if}
+              {#if idx === currentChapterIndex}<span class="now">{translate(lang, 'player.chapterNow')}</span>{/if}
+              <span>{ch.title}</span>
+              <span class="t-tabular">{formatTimecode(ch.start_ms / 1000)}</span>
+            </button>
+          {/each}
+        </div>
       </div>
     {/if}
   </div>
 
-  {#if layer === 'language'}
-    <div class="languages" bind:this={languageEl}>
-      <LanguagePanel
-        bind:this={languagePanel}
-        {lang}
-        choices={languages}
-        audio={audioTracks}
-        subtitles={textTracks}
-        series={session.subtitle !== null}
-        onChoose={chooseLanguage}
-        onAudio={selectAudio}
-        onSubtitle={selectSubtitle}
-        settings={subtitleSettings}
-      />
+  {#if layer === 'more'}
+    <div class="sheet" bind:this={sheetEl}>
+      <PlayerSettings label={translate(lang, 'detail.more')} {settings} figures={figures ? stats : undefined} />
+    </div>
+  {:else if layer === 'language'}
+    <div class="sheet" bind:this={sheetEl}>
+      <PlayerSettings label={translate(lang, 'player.audio')} settings={languageSettings} />
     </div>
   {/if}
 
@@ -2036,10 +1999,6 @@
   }
 
   .pill-tab[aria-selected='true'],
-  .opt[aria-current='true'] {
-    background: rgb(255 255 255 / 0.22);
-    color: var(--white);
-  }
 
   .round {
     flex: none;
@@ -2166,33 +2125,6 @@
     font-weight: 600;
   }
 
-  .choices {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-    grid-template-columns: 22.5rem minmax(0, 1fr);
-    grid-auto-rows: max-content;
-    align-content: safe center;
-    max-height: 100%;
-    overflow: hidden auto;
-    scrollbar-width: none;
-    align-items: center;
-    row-gap: 0.75rem;
-    padding: 0 2.5rem;
-    font-size: var(--type-caption);
-    color: var(--text-secondary);
-  }
-
-  /* two questions to a line, under a taller band */
-  .pairs {
-    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
-    column-gap: var(--s24);
-  }
-
-  .opts.wide {
-    grid-column: span 2;
-  }
-
   .opts {
     display: flex;
     gap: var(--s8);
@@ -2212,16 +2144,11 @@
   }
 
   .stats {
-    flex: 1;
-    min-width: 0;
-    align-self: center;
     display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(4, 3rem);
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: 3.5rem;
-    margin: 0;
-    padding: 0 2.5rem;
+    gap: 0.75rem;
+    margin: 0.75rem 0 0;
+    padding: 1.25rem 1.5rem 0.75rem;
+    border-top: 1px solid rgb(255 255 255 / 0.14);
   }
 
   .stats div {
@@ -2420,19 +2347,6 @@
       box-shadow: 0 0.125rem 0.5rem rgb(0 0 0 / 0.4);
     }
 
-    .choices {
-      grid-template-columns: 14rem minmax(0, 1fr);
-      padding-block: var(--s16);
-    }
-
-    .player-root:has(.pairs) {
-      --under: 28rem;
-    }
-
-    .stats {
-      column-gap: 2rem;
-      padding: 0 1.75rem;
-    }
   }
 
   /* a phone held upright: the film at the top of the screen, all it needs under it, no glass to fade */
@@ -2724,10 +2638,6 @@
       border-radius: 2.5rem;
     }
 
-    .player-root:has(.pairs) {
-      --under: 0;
-    }
-
     .chapters {
       flex: 1;
       flex-wrap: wrap;
@@ -2738,24 +2648,6 @@
     .chapter {
       width: calc(50% - 0.5rem);
       height: 12rem;
-    }
-
-    .choices {
-      grid-template-columns: minmax(0, 1fr);
-      max-height: none;
-      padding: 1.75rem;
-    }
-
-    .opts.wide {
-      grid-column: auto;
-    }
-
-    .stats {
-      grid-auto-flow: row;
-      grid-template: none / minmax(0, 1fr);
-      grid-auto-rows: 3rem;
-      overflow-y: auto;
-      padding: 1.5rem 1.75rem;
     }
 
     .ask {

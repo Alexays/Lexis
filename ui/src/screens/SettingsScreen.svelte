@@ -3,6 +3,7 @@
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { loadPlayerPrefs, savePlayerPrefs } from '../lib/prefs.ts';
   import Icon from '../components/Icon.svelte';
   import type {
     BootstrapResponse,
@@ -25,6 +26,8 @@
   }
 
   let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats, onFirstSource }: Props = $props();
+
+  let playerPrefs = $state.raw(loadPlayerPrefs());
   // the system first and chosen until a language is pinned, as tvOS offers them
   let language = $derived<LangChoice>(bootstrap?.prefs.language ?? lang);
   let languageNames = $derived([
@@ -511,6 +514,17 @@
         ['1', '3', '5'].map((p) => [p, p]),
         String(bootstrap?.tonight_passes),
         (p) => setPref({ tonight_passes: Number(p) }),
+      )}
+      <hr />
+      {@render setting(
+        'player.figures',
+        'settings.figuresCaption',
+        [['yes', translate(lang, 'settings.yes')], ['no', translate(lang, 'settings.no')]],
+        playerPrefs.figures ? 'yes' : 'no',
+        (v) => {
+          playerPrefs = { ...playerPrefs, figures: v === 'yes' };
+          savePlayerPrefs(playerPrefs);
+        },
       )}
     </div>
     <form class="setting-card" onsubmit={saveTmdb}>

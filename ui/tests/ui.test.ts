@@ -23,7 +23,6 @@ import {
   trackNames,
 } from '../src/lib/format.ts';
 import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
-import { languageChoices } from '../src/lib/language.ts';
 
 await loadCatalog('fr');
 const fr = CATALOG.fr ?? {};
@@ -33,6 +32,7 @@ import {
   computeBufferedAhead,
   findAdjacentChapter,
   findCurrentChapterIndex,
+  forcedTrack,
   formatSubtitleOffset,
   loadPlayerPrefs,
   matchPreferredTrack,
@@ -243,23 +243,9 @@ describe('format helpers', () => {
     assert.deepEqual(trackNames([track('und', 'Main mix'), track('', ''), track('zz', '')], 'en'), ['Main mix', 'Track 2', 'Track 3']);
   });
 
-  it('says the language as a sentence, and what plays among them', () => {
-    const audio = (on: number, ...codes: string[]) => codes.map((language, i) => ({ language, label: '', enabled: i === on }));
-    const texts = (on: number, ...codes: string[]) => codes.map((language, i) => ({ language, label: '', showing: i === on }));
-    const said = (...args: Parameters<typeof languageChoices>) => languageChoices(...args).map((c) => `${c.current ? '*' : ''}${c.title} / ${c.detail}`);
-    assert.deepEqual(said(audio(1, 'fre', 'eng'), texts(0, 'fre', 'eng'), 'fr'), [
-      'En français / Voix françaises, sans sous-titres',
-      '*En anglais, sous-titré français / La version originale',
-      'En anglais / Sans sous-titres',
-    ]);
-    // what plays is always said, and a dub is never called the original
-    assert.deepEqual(said(audio(0, 'eng', 'ger'), texts(1, 'fre', 'eng'), 'fr'), [
-      'En anglais, sous-titré français / ',
-      'En anglais / Sans sous-titres',
-      '*En anglais, sous-titré anglais / ',
-    ]);
-    assert.deepEqual(said(audio(0, 'fre'), texts(-1), 'fr'), ['*En français / Sans sous-titres']);
-    assert.deepEqual(said([], texts(-1, 'fre'), 'fr'), ['Piste par défaut, sous-titré français / ', '*Piste par défaut / Sans sous-titres']);
+  it('finds the subtitles of the foreign passages in the language heard', () => {
+    const tracks = [['fr', 'FR Full'], ['en', 'EN Forced'], ['fre', 'FR Forced : SRT']].map(([language, label]) => ({ language, label }));
+    assert.deepEqual(['fr', 'eng', 'ja', ''].map((heard) => forcedTrack(tracks, heard)), [2, 1, -1, -1]);
   });
 
   it('counts a moment ago as a minute, as tvOS does', () => {
@@ -298,9 +284,9 @@ describe('player preferences, subtitle sync, chapters, and buffer helpers', () =
 
     assert.equal(clampSubtitleOffset(15.4), 10);
     assert.equal(clampSubtitleOffset(-12.9), -10);
-    assert.equal(formatSubtitleOffset(0.3), '+0.3s');
-    assert.equal(formatSubtitleOffset(-1.2), '-1.2s');
-    assert.equal(formatSubtitleOffset(clampSubtitleOffset(-0.01)), '0.0s');
+    assert.equal(formatSubtitleOffset(0.3, 'en'), '+0.3 s');
+    assert.equal(formatSubtitleOffset(-1.2, 'fr'), '-1,2 s');
+    assert.equal(formatSubtitleOffset(clampSubtitleOffset(-0.01), 'en'), '0.0 s');
   });
 
   it('matches preferred audio and subtitle languages across BCP-47 and ISO 639-2 codes', () => {
@@ -357,6 +343,7 @@ describe('player preferences, subtitle sync, chapters, and buffer helpers', () =
       subtitleStyle: 'glass',
       zoomMode: 'fill',
       playbackSpeed: 1.5,
+      figures: true,
     } as const;
     savePlayerPrefs(prefs, storage);
     assert.deepEqual(loadPlayerPrefs(storage), prefs);
