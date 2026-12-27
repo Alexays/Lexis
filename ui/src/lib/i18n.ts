@@ -360,6 +360,8 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.languageInterface': 'Language',
     'settings.languageSystem': 'System',
     'settings.languageCaption': 'Menus only: films keep their own language.',
+    'settings.dolbyVision': 'Dolby Vision',
+    'settings.dolbyVisionCaption': 'Choose HDR10 if your TV or projector plays smoother or truer in HDR10.',
     'settings.sound': 'Sound',
     'settings.soundCaption': 'What this device plays: every film is fitted to it.',
     'settings.stereo': 'Stereo',

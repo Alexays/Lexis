@@ -14,6 +14,8 @@ export interface HostPrefs {
   preferred_subtitle_lang: string;
   autoplay_next: boolean;
   skip_intro: boolean;
+  /** Off, a Dolby Vision film is shown in HDR10. */
+  dolby_vision: boolean;
 }
 
 export interface SourceInfo {

@@ -619,6 +619,14 @@
         language,
         (l) => onChangeLang(l as LangChoice),
       )}
+      <hr />
+      {@render setting(
+        'settings.dolbyVision',
+        'settings.dolbyVisionCaption',
+        [['on', 'Dolby Vision'], ['off', 'HDR10']],
+        bootstrap?.prefs.dolby_vision === false ? 'off' : 'on',
+        (v) => setPref({ dolby_vision: v === 'on' }),
+      )}
       {#if channels > 0}
         <hr />
         <div class="setting">

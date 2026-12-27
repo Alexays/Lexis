@@ -354,6 +354,8 @@ export default {
   'settings.languageInterface': 'Langue',
   'settings.languageSystem': 'Système',
   'settings.languageCaption': 'Pour les menus : les films gardent la leur.',
+  'settings.dolbyVision': 'Dolby Vision',
+  'settings.dolbyVisionCaption': 'Choisissez HDR10 si votre téléviseur ou projecteur est plus fluide ou plus juste en HDR10.',
   'settings.sound': 'Son',
   'settings.soundCaption': 'Ce que cet appareil restitue : chaque film y est adapté.',
   'settings.stereo': 'Stéréo',

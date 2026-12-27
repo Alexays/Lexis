@@ -742,11 +742,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('offers to follow the system language, first, and shows it chosen', async () => {
     const page = await open('settings&system');
     await page.until(`!!document.querySelector('.segmented')`);
-    const chips = `[...document.querySelectorAll('.segmented .chip')]`;
+    const chips = `[...document.querySelector('.segmented').querySelectorAll('.chip')]`;
     assert.deepEqual(await page.run(`${chips}.map((c) => c.textContent.trim())`), ['System', 'Français', 'English']);
     assert.equal(await page.run(`document.querySelector('.segmented [aria-current]').textContent.trim()`), 'System');
     await page.run(`${chips}[1].click()`);
     assert.deepEqual(await page.run(`window.picked`), ['fr']);
+    await page.close();
+  });
+
+  it('offers HDR10 in place of Dolby Vision', async () => {
+    const page = await open('settings&system');
+    await page.until(`!!document.querySelector('[aria-label="Dolby Vision"] [aria-current]')`);
+    await page.run(`document.querySelector('[aria-label="Dolby Vision"] [aria-current]').focus()`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Dolby Vision', 'on by default');
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    for (let i = 0; i < 40 && posted.at(-1)?.path !== '/api/prefs'; i++) await sleep(50);
+    assert.deepEqual(posted.at(-1), { path: '/api/prefs', body: { dolby_vision: false } });
     await page.close();
   });
 
