@@ -3306,7 +3306,8 @@ impl Db {
     /// report only ever raises it: a rewatch reports a low position every few
     /// seconds, and clearing it on those would lose a finished state no owner
     /// can hand back, so `set_watched` is the way down. A server that owns the
-    /// item answers for it either way, "not watched" included.
+    /// item answers for it either way, "not watched" included, unless its answer
+    /// is older than the row: a page read before a film is indexed after it.
     ///
     /// A caller that knows no runtime writes zero, and the row keeps the one it
     /// has: a player without a clock reports a position every few seconds, and
@@ -3370,7 +3371,8 @@ impl Db {
                                  AND excluded.position_secs / excluded.duration_secs > 0.9
                             THEN watch_state.plays + 1
                             ELSE watch_state.plays END,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at
+             WHERE NOT ?6 OR excluded.updated_at >= watch_state.updated_at",
             )?
             .execute(params![
                 w.file_id,

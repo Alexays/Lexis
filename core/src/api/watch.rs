@@ -2282,10 +2282,11 @@ mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert!(sent[0].starts_with("/:/scrobble?"), "{sent:?}");
 
-        // no stale position went out after the flag, so the mirror answers with
-        // the server's own offset and not with one this device abandoned
+        // no stale position went out after the flag, and the offset the server
+        // held before it is older than the mark: neither undoes it
         core.scan_all(false).unwrap();
-        assert_eq!(row(&core, only_file_id(&core)).position_secs, 1200.0);
+        assert_eq!(row(&core, file_id).position_secs, 0.0);
+        assert!(row(&core, file_id).watched);
     }
 
     #[test]
@@ -2504,6 +2505,20 @@ mod tests {
         assert_eq!(row(&core, file_id).position_secs, 3000.0);
         assert_eq!(row(&core, file_id).updated_at, t1);
         assert_eq!(core.queued_writes(), 0);
+    }
+
+    #[test]
+    fn a_mirror_of_older_server_state_does_not_undo_a_write_the_server_took() {
+        // the page of a walk the film parked, or a server answering before it has settled the finish
+        let server = refusing_library(Arc::new(AtomicBool::new(false)), 503, false);
+        let (_cache, _store, core, file_id) = queued_core(&server);
+        settle_report(&core, file_id, 8900.0, 9000.0);
+        assert!(row(&core, file_id).watched);
+
+        core.scan_all(true).unwrap();
+
+        assert!(row(&core, file_id).watched);
+        assert_eq!(row(&core, file_id).position_secs, 8900.0);
     }
 
     #[test]
