@@ -200,8 +200,8 @@
   // the deals asked for, each a turn of the button's arrows
   let dealt = $state(0);
   let trio = $derived(deck.length > 3 ? [0, 1, 2].map((i) => deck[(turn * 3 + i) % deck.length]) : deck);
-  // the choice the remote is on, the wide one until it moves
-  let at = $state(1);
+  // the choice the remote is on, the left one first until it moves
+  let at = $state(0);
   $effect(() => {
     const item = lane < 0 ? (trio[at] ?? trio[0])?.item : null;
     if (item) untrack(() => selectHero(item));
@@ -216,7 +216,7 @@
     const refused = home?.tonight?.passes_left ? trio.find((p) => p.role === 'safe_bet')?.item.id : undefined;
     turn++;
     dealt++;
-    at = 1;
+    at = 0;
     if (turn * 3 >= deck.length) {
       turn = 0;
       home = kept ?? home;
@@ -376,7 +376,7 @@
             class="choice"
             class:wide={i === 1}
             style:--i={i}
-            aria-current={i === 1 || trio.length === 1}
+            aria-current={i === 0}
             aria-label={[pick.item.name, when, tag].filter(Boolean).join(', ')}
             data-title={pick.item.id}
             data-focus-key="home:choice:{pick.item.id}"

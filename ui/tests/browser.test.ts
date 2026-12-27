@@ -1241,7 +1241,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens on the middle choice, and goes down from it to the first lane, however early the first press', async () => {
+  it('opens on the left choice, and goes down from it to the first lane, however early the first press', async () => {
     const ready = Promise.withResolvers<void>();
     homeRead = ready.promise;
     try {
@@ -1250,7 +1250,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.press('ArrowDown');
       assert.equal(await page.run(`document.activeElement === document.body`), true, 'nothing under the bar yet, and down never climbs to it');
       ready.resolve();
-      await page.until(`document.activeElement?.matches('.choice.wide')`);
+      await page.until(`document.activeElement === document.querySelector('.choice')`);
       await page.press('ArrowDown');
       assert.equal(await page.run(`document.activeElement === document.querySelector('[data-lane="0"] .card')`), true);
       await page.close();
@@ -1299,12 +1299,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       }
     });
 
-  it('goes from the bar to the middle choice, then to the head of the first lane, and comes back to the card left', async () => {
+  it('goes from the bar to the left choice, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
     await page.run(`document.querySelector('.bar [aria-current="page"]').focus()`);
     await page.press('ArrowDown');
-    assert.ok(await page.run(`document.activeElement.matches('.choice.wide')`));
+    assert.ok(await page.run(`document.activeElement === document.querySelector('.choice')`));
     const stood = `[...document.querySelectorAll('[data-lane="0"] .card')].map((c) => c.offsetLeft).join()`;
     const before = await page.run(stood);
     await page.press('ArrowDown');
@@ -1334,7 +1334,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     assert.equal(await page.run(column(0)), 3, 'and up on the card left');
     await page.press('ArrowUp');
-    assert.ok(await page.run(`document.activeElement.matches('.choice.wide')`), 'and up again on the middle choice');
+    assert.ok(await page.run(`document.activeElement === document.querySelector('.choice')`), 'and up again on the left choice');
     await page.until(`window.scrollY === 0`);
     await page.close();
   });
