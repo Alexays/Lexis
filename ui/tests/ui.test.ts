@@ -91,6 +91,8 @@ describe('spatial focus navigation math', () => {
     assert.equal(pickBestCandidate(boxOf('r1c2'), candsFrom('r1c2'), 'up'), 'r0c2');
     assert.equal(pickBestCandidate(boxOf('r0c0'), candsFrom('r0c0'), 'left'), null);
     assert.equal(pickBestCandidate(boxOf('r0c0'), candsFrom('r0c0'), 'up'), null);
+    const right = grid.filter((c) => c.item === 'r1c1');
+    assert.equal(pickBestCandidate(boxOf('r0c0'), right, 'right'), null, 'the end of a line is not left for another');
   });
 });
 

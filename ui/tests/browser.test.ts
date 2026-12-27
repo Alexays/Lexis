@@ -102,6 +102,8 @@ let moody = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
+// held while a test looks at the app before its home is read
+let homeRead = Promise.resolve();
 // the titles a pushed row reads, none by default
 let rowFilms: unknown[] = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
@@ -157,7 +159,7 @@ before(async () => {
                 rows: [], queue: [], moods: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
               const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], moods: moody ? moods : [], review: [] };
-              return void json(res, { ...home, library_changed: false, artwork_settled: 0 });
+              return void homeRead.then(() => json(res, { ...home, library_changed: false, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
@@ -199,7 +201,7 @@ before(async () => {
               const rail = url.searchParams.get('rail') ?? '';
               // film 4 has a summary to read
               const id = Number(other[1]);
-              const about = { ...detail.detail, overview: id === 4 ? 'A summary read whole.' : null };
+              const about = { ...detail.detail, overview: id === 4 ? 'A summary read whole. '.repeat(40) : null };
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'The Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
@@ -404,7 +406,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('reads a summary whole until back, with no button of its own', async () => {
     const page = await open('detail&title=4');
-    await page.until(`!!document.querySelector('.overview')`);
+    await page.until(`!!document.querySelector('.overview:enabled')`);
     await page.run(`document.querySelector('.overview').click()`);
     assert.ok(await page.run(`document.querySelector('.reader').open`));
     assert.equal(await page.run(`document.querySelector('.reader button')`), null, 'select has nothing to press');
@@ -415,7 +417,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('opens the summary reader from the remote clear of the overscan inset, with no ring round it', async () => {
     const page = await open('detail&title=4');
-    await page.until(`!!document.querySelector('.overview')`);
+    await page.until(`!!document.querySelector('.overview:enabled')`);
     await page.run(`document.querySelector('.overview').focus()`);
     await page.press(' ');
     await page.until(`document.querySelector('.reader').open`);
@@ -784,6 +786,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('waits for a trailer being fetched and reads the title again then, never on a timer', async () => {
+    landed = false;
+    Object.assign(reads, { detail: 0, changes: 0 });
     const page = await open('detail&title=2');
     await page.until(`!!document.querySelector('.actions [aria-label="Trailer"]')`);
     await sleep(2500);
@@ -1060,6 +1064,62 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('opens on Play, and goes down from it to the first lane, however early the first press', async () => {
+    const ready = Promise.withResolvers<void>();
+    homeRead = ready.promise;
+    try {
+      const page = await open('app&remote');
+      await page.until(`!!document.querySelector('.bar .tab')`);
+      await page.press('ArrowDown');
+      assert.equal(await page.run(`document.activeElement === document.body`), true, 'nothing under the bar yet, and down never climbs to it');
+      ready.resolve();
+      await page.until(`document.activeElement?.dataset.focusKey === 'home:play'`);
+      await page.press('ArrowDown');
+      assert.equal(await page.run(`document.activeElement === document.querySelector('[data-lane="0"] .card')`), true);
+      await page.close();
+    } finally {
+      homeRead = Promise.resolve();
+    }
+  });
+
+  it('stays beside an item removed under the remote', async () => {
+    const page = await open('search&remote');
+    await page.until(`!!document.querySelector('.found .chip')`);
+    await page.run(`localStorage.setItem('search.recent.v1', encodeURIComponent('one\\ntwo')); location.reload()`);
+    const clear = `[...document.querySelectorAll('.chip')].find((c) => c.textContent === 'Clear')`;
+    await page.until(`!!${clear}`);
+    await page.run(`${clear}.focus()`);
+    await page.press('Enter');
+    await page.until(`!${clear}`);
+    assert.equal(await page.run(`document.activeElement.matches('.found .chip')`), true);
+    await page.close();
+  });
+
+  it('reads a text longer than the screen with the arrows', async () => {
+    const page = await open('detail&title=4');
+    await page.until(`!!document.querySelector('.overview:enabled')`);
+    await page.run(`document.querySelector('.reader p').style.height = '3000px'; document.querySelector('.overview').click()`);
+    await page.press('ArrowDown');
+    await page.until(`document.querySelector('.reader').scrollTop > 500`);
+    await page.close();
+  });
+
+  for (const screen of ['app', 'library', 'detail', 'detail&title=4', 'person', 'row', 'search&remote', 'settings', 'stats'])
+    it(`walks ${screen} with the arrows alone: all reached, in sight, never the other way`, async () => {
+      moody = queued = true;
+      rowFilms = films.slice(0, 30);
+      try {
+        const page = await open(screen);
+        await page.until(`!!document.querySelector('button:enabled')`);
+        await page.run(`new Promise((r) => setTimeout(r, 500)).then(() => document.activeElement === document.body && document.querySelector('button:enabled').focus())`);
+        assert.deepEqual(await page.run(`import('/tests/browser/walk.ts').then((m) => m.walk())`), []);
+        await page.close();
+      } finally {
+        moody = queued = false;
+        rowFilms = [];
+      }
+    });
+
   it('goes from the bar to Play, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="1"] [data-focus-key]')`);
@@ -1326,7 +1386,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await row.close();
   });
 
-  it('reads the proposals as one table of the three windows, the remote down its lines, the encoder switched under it', async () => {
+  it('reads the proposals as one table of the three windows, the remote on it whole, the encoder switched under it', async () => {
     const page = await open('stats');
     await page.until(`document.querySelectorAll('.stats-screen .line').length === 8`);
     const text = await page.run<string[][]>(`[...document.querySelectorAll('.stats-screen .line')].map((l) => [...l.children].map((c) => c.textContent.trim()))`);
@@ -1343,10 +1403,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // tvOS's table: under the head's rule, a 56 point head line then 67 point lines, 260 point cells to the gutter
     const box = await page.run<number[]>(`(() => { const l = document.querySelectorAll('.stats-screen .line'); const c = l[1].lastElementChild.getBoundingClientRect(); return [l[0].getBoundingClientRect().top, l[1].getBoundingClientRect().top, l[1].getBoundingClientRect().height, c.right, c.width].map(Math.round); })()`);
     assert.deepEqual(box, [197, 253, 67, 1816, 260]);
-    assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Launches', 'the remote on the first line');
+    assert.equal(await page.run(`document.activeElement.getAttribute('role')`), 'table');
     await page.press('ArrowDown');
-    assert.equal(await page.run(`document.activeElement.firstElementChild?.textContent`), 'Finished within three days');
-    for (let i = 0; i < 6; i++) await page.press('ArrowDown');
     assert.equal(await page.run(`document.activeElement.textContent.replace(/\\s+/g, ' ').trim()`), 'Encoder Small (default)');
     await page.press('Enter');
     await page.until(`document.activeElement.textContent.includes('Base, 1.1 GB')`);

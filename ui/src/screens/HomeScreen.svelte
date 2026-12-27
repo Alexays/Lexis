@@ -8,6 +8,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, onIndexed } from '../lib/api.ts';
+  import { screenRead } from '../lib/focus.ts';
   import { formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type {
@@ -288,7 +289,7 @@
 
 <svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
 
-<div class="home-screen" bind:this={root} style:--ink={light?.ink} style:--light={light?.glow}>
+<div class="home-screen" bind:this={root} style:--ink={light?.ink} style:--light={light?.glow} use:screenRead={loading}>
   {#if loading && !home}
     <div class="empty-state">
       <p class="t-label">{translate(lang, 'common.loading')}</p>

@@ -405,6 +405,16 @@ img {
   background: rgb(0 0 0 / 0.4);
 }
 
+/* a text the remote reads: a ring says where it is, and nothing lights up as if it could be pressed */
+.reads {
+  scroll-margin-block: var(--overscan);
+}
+
+.reads:focus-visible {
+  outline: var(--focus-ring) solid var(--white);
+  outline-offset: 0.3125rem;
+}
+
 /* Focus visibility for generic focusable tiles; a dialog holding the remote is a tvOS scroll view, which draws no ring */
 [data-focusable]:focus-visible,
 dialog:focus-visible {

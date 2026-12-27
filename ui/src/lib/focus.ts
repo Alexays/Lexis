@@ -23,6 +23,7 @@ export function pickBestCandidate<T>(
   origin: Box,
   candidates: ReadonlyArray<SpatialCandidate<T>>,
   direction: Direction,
+  slack = 0,
 ): T | null {
   // a move up or down leaves by the middle of the item, and stands in line with anything that spans it
   const ox = (origin.left + origin.right) / 2;
@@ -39,6 +40,9 @@ export function pickBestCandidate<T>(
     const cy = (r.top + r.bottom) / 2;
     const dx = cx - ox;
     const dy = cy - oy;
+
+    // left and right stay on their line: with nothing beside it, an item is the end of it
+    if ((direction === 'left' || direction === 'right') && Math.max(origin.top, r.top) - Math.min(origin.bottom, r.bottom) > slack) continue;
 
     let primary = 0;
     let ortho = 0;
@@ -103,6 +107,40 @@ function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   return current || (section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next);
 }
 
+const drawn = (el: Element) => el.getClientRects().length > 0;
+
+/** The first item in `area` the remote can stand on, `area` itself included. */
+function firstIn(area: Element): HTMLElement | undefined {
+  return [area, ...area.querySelectorAll(FOCUSABLE_SELECTOR)].find((el) => el.matches(FOCUSABLE_SELECTOR) && drawn(el)) as HTMLElement | undefined;
+}
+
+/** Where the remote starts on a level: its autofocus item (tvOS .defaultFocus), else its first. */
+const defaultFocus = (level: Element) => firstIn(level.querySelector('[autofocus]') ?? level) ?? firstIn(level);
+
+/** The item the remote was on last, and where it goes should that one be removed: its neighbours, then what held it. */
+let held: HTMLElement | null = null;
+let trail: Element[] = [];
+
+function hold(item: HTMLElement): void {
+  held = item;
+  trail = [item.nextElementSibling, item.previousElementSibling].filter((el) => el !== null);
+  for (let el = item.parentElement; el && el !== document.body && !el.hasAttribute('data-level'); el = el.parentElement) trail.push(el);
+}
+
+/** The remote stays somewhere: off a removed item it goes along its trail, and back on one enabled again. */
+function keepFocus(changes: MutationRecord[]): void {
+  if (!held || document.activeElement !== document.body) return;
+  if (!held.isConnected) {
+    for (const el of trail) {
+      const next = el.isConnected && firstIn(el);
+      if (next) return next.focus({ preventScroll: true });
+    }
+  } else if (changes.some((c) => c.attributeName === 'disabled' && c.target === held) && held.matches(FOCUSABLE_SELECTOR)) held.focus({ preventScroll: true });
+}
+
+/** Between two rows of a grid: what stands beside the gap enters either of them. */
+const ROW_GAP = 40;
+
 /** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
 const OVERSCAN = 60;
 
@@ -116,9 +154,23 @@ export function moveSpatialFocus(
   direction: Direction,
   root: ParentNode = document.querySelector('dialog[open]') ?? document,
 ): boolean {
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const at = document.activeElement;
+  // an item disabled under the remote loses the focus, not its place
+  const active = at instanceof HTMLElement && at !== document.body ? at : held && root.contains(held) && drawn(held) ? held : null;
+  const vertical = direction === 'up' || direction === 'down';
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const behavior = still ? 'instant' : 'smooth';
+  // a text longer than the screen is read to its end before it is left
+  const read = active?.getBoundingClientRect();
+  if (read && vertical && read.height > window.innerHeight - 2 * OVERSCAN) {
+    const text = active instanceof HTMLDialogElement ? active : window;
+    if (text !== window || (direction === 'down' ? read.bottom > window.innerHeight - OVERSCAN + 1 : read.top < OVERSCAN - 1)) {
+      text.scrollBy({ top: (direction === 'down' ? 0.6 : -0.6) * window.innerHeight, behavior });
+      return true;
+    }
+  }
   // along a rail only its own cards are measured, until its end
-  const rail = direction === 'left' || direction === 'right' ? active?.closest('[data-rail]') : null;
+  const rail = !vertical ? active?.closest('[data-rail]') : null;
   if (rail && rail !== root && root.contains(rail) && moveSpatialFocus(direction, rail)) return true;
 
   const all = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
@@ -141,40 +193,46 @@ export function moveSpatialFocus(
   }
   if (items === 0) return false;
 
-  if (!active || active === document.body) {
-    sectionEntry(candidates[0].item, document.body).focus({ preventScroll: false });
-    return true;
+  if (!active) {
+    // nothing is focused: a move lands on the level shown; while that one is empty, down never climbs to the bar
+    const level = root.querySelector('[data-level]:not([hidden])');
+    const start = (level && defaultFocus(level)) ?? (level && direction === 'down' ? null : sectionEntry(candidates[0].item, document.body));
+    start?.focus({ preventScroll: false });
+    return !!start;
   }
 
   const { left, top, right, bottom, width, height } = active.getBoundingClientRect();
   // a card open in its rail leaves for the column it stood in closed
   const from = active.closest('[data-rail]');
-  const origin = { left, top, right: from && (direction === 'up' || direction === 'down') ? left + closedWidth(from) : right, bottom, width, height };
+  const origin = { left, top, right: from && vertical ? left + closedWidth(from) : right, bottom, width, height };
   const own = active.closest('[data-focus-section]')?.getBoundingClientRect();
   let picked: HTMLElement | null;
-  // up and down never cross to a section standing beside this one
+  // up and down never cross to a section standing to the side of this one
   for (;;) {
     picked = pickBestCandidate(origin, candidates, direction);
     if (!picked) return false;
-    const other = direction === 'up' || direction === 'down' ? picked.closest('[data-focus-section]') : null;
+    const other = vertical ? picked.closest('[data-focus-section]') : null;
     const box = other?.getBoundingClientRect();
-    if (!own || !box || (own.left < box.right && box.left < own.right) || own.top >= box.bottom || box.top >= own.bottom) break;
+    if (!own || !box || (own.left < box.right && box.left < own.right)) break;
     candidates = candidates.filter((c) => !other!.contains(c.item));
   }
   // a section hit by its box is entered on its item nearest the move
   if (picked.hasAttribute('data-focus-section')) {
     const box = picked;
-    picked = pickBestCandidate(origin, candidates.filter((c) => c.item !== box && box.contains(c.item)), direction) ?? box.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)!;
+    picked = pickBestCandidate(origin, candidates.filter((c) => c.item !== box && box.contains(c.item)), direction, ROW_GAP) ?? (vertical ? box.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) : null);
+    // the cards beside are still being read
+    if (!picked) return false;
   }
-  const next = sectionEntry(picked, active);
+  // an entry standing the other way is no way in
+  const entry = sectionEntry(picked, active);
+  const next = !vertical || pickBestCandidate(origin, [{ item: entry, rect: entry.getBoundingClientRect() }], direction) ? entry : picked;
 
   next.focus({ preventScroll: true });
   // tvOS's scroll view: an item reaching into the overscan inset is scrolled to the middle (as far as the content
   // goes), which leaves a lifted card room to grow; one clear of it stays put
   const box = next.getBoundingClientRect();
-  const block = box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const behavior = still ? 'instant' : 'smooth';
+  const tall = box.height > window.innerHeight - 2 * OVERSCAN;
+  const block = tall ? (direction === 'up' ? 'end' : 'start') : box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
   next.scrollIntoView({ block, inline: 'nearest', behavior });
   // a rail brings the card to its start, where it stands once the one left has closed
   const into = next.closest<HTMLElement>('[data-rail]');
@@ -251,8 +309,20 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
   }
 
+  const onFocusIn = (e: FocusEvent) => hold(e.target as HTMLElement);
+  // a press on nothing lets go of the focus on purpose
+  const onPointerDown = () => (held = null);
+  const kept = new MutationObserver(keepFocus);
+  kept.observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] });
   window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
+  window.addEventListener('focusin', onFocusIn);
+  window.addEventListener('pointerdown', onPointerDown);
+  return () => {
+    kept.disconnect();
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('focusin', onFocusIn);
+    window.removeEventListener('pointerdown', onPointerDown);
+  };
 }
 
 const SCREEN_READ = 'screenread';
@@ -265,8 +335,8 @@ export function screenRead(root: HTMLElement, busy: boolean) {
 }
 
 /**
- * A level pushed over the tabs lands the remote on its autofocus item, else its first, once its screen is first read, or on a Back it
- * gets when it has none, unless the remote is already somewhere live. A tab level (no onBack) leaves it on the bar.
+ * A level lands the remote on its default focus each time its screen is read, unless the remote is already somewhere
+ * live (the bar, for a tab just selected). One pushed over the tabs with nothing to focus gets a Back for it.
  */
 export function levelBack(level: HTMLElement, params: { label: string; onBack: (() => void) | null; shown: boolean }) {
   let back: HTMLButtonElement | null = null;
@@ -274,10 +344,9 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
   let owed = false;
   const land = () => {
     owed = !params.shown;
-    if (!params.onBack || owed) return;
-    // autofocus marks a screen's default focus (tvOS .defaultFocus)
-    let first = level.querySelector<HTMLElement>('[autofocus]') ?? level.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    if (!first) {
+    if (owed) return;
+    let first = defaultFocus(level);
+    if (!first && params.onBack) {
       first = back = document.createElement('button');
       back.type = 'button';
       back.className = 'btn level-back';
@@ -288,9 +357,10 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
     // the remote stays where it is live: on this level already, or anywhere not hidden under it
     const at = document.activeElement;
     const live = at && at !== document.body && at.isConnected && !at.closest('[hidden]');
-    if (!live) first.focus({ preventScroll: true });
+    if (!live) first?.focus({ preventScroll: true });
   };
-  level.addEventListener(SCREEN_READ, land, { once: true });
+  level.dataset.level = '';
+  level.addEventListener(SCREEN_READ, land);
   return {
     update(next: typeof params) {
       params = next;

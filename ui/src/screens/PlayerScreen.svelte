@@ -844,12 +844,11 @@
   // the remote starts on the bar
   $effect(() => barEl?.focus());
 
-  // over a film with no controls up, the button offered has the remote; once it goes, the bar does
+  // over a film with no controls up, the button offered has the remote
   let offer = $derived(showUpNext ? '.upnext-card button' : activeSkip && '.skip-pill');
   $effect(() => {
     if (!offer || hudVisible || layer !== 'none' || asking) return;
     containerEl?.querySelector<HTMLElement>(offer)?.focus();
-    return () => void tick().then(() => document.activeElement === document.body && barEl?.focus());
   });
 
   // Samples the bytes served once a second, only while the figures are shown.
@@ -969,9 +968,10 @@
           e.preventDefault();
           const shown = hudVisible;
           const active = document.activeElement;
-          if (askEl?.contains(active) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          const card = active?.closest('.ask, .upnext-card');
+          if (card && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             bumpHud();
-            moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', askEl);
+            moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', card);
             break;
           }
           const onBar = active === barEl || !containerEl?.contains(active);
@@ -1167,6 +1167,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="player-root"
+  data-level
   class:asking={!!asking}
   bind:this={containerEl}
   onpointermove={onPointer}

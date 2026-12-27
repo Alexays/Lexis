@@ -48,7 +48,7 @@
 </script>
 
 {#snippet line(label: string, cells: string[], head = false)}
-  <div role="row" class={['line', head && 'head']} tabindex={head ? undefined : 0}>
+  <div role="row" class={['line', head && 'head']}>
     <span role="rowheader">{label}</span>
     {#each cells as cell, i (i)}<span role={head ? 'columnheader' : 'cell'} class="t-tabular">{cell}</span>{/each}
   </div>
@@ -61,7 +61,8 @@
   </header>
 
   {#if windows}
-    <div class="table" role="table" aria-label={translate(lang, 'stats.title')}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="table reads" role="table" tabindex="0" aria-label={translate(lang, 'stats.title')}>
       {@render line('', DAYS.map((n) => translate(lang, 'stats.days', { n })), true)}
       {@render line(translate(lang, 'stats.launches'), windows.map((w) => String(w.launches)))}
       {@render line(translate(lang, 'stats.finished'), windows.map((w) => `${w.finished} / ${w.launches}`))}
@@ -104,7 +105,9 @@
   }
 
   .table {
-    padding-top: var(--s40);
+    margin-top: var(--s24);
+    padding-top: var(--s16);
+    border-radius: var(--radius-badge);
   }
 
   /* SwiftUI's line boxes for the body and label faces, the rule drawn over the line's last point */
@@ -116,18 +119,11 @@
     line-height: 2.1875rem;
     color: var(--text);
     box-shadow: inset 0 -1px 0 var(--glass-rule);
-    outline: none;
     white-space: nowrap;
   }
 
   .line > span + span {
     text-align: right;
-  }
-
-  .line:focus-visible {
-    border-radius: var(--radius-badge);
-    background: var(--lit);
-    color: var(--on-white);
   }
 
   .head {

@@ -226,7 +226,7 @@
       {/if}
     </div>
   {:else}
-    <div class="library-grid" class:indexed bind:this={grid} bind:clientWidth={width} style:--columns={columns}>
+    <div class="library-grid" class:indexed data-focus-section bind:this={grid} bind:clientWidth={width} style:--columns={columns}>
       {#each pages as page, p}
         {#if page}
           {#each page as item (`${item.kind}-${item.id}`)}

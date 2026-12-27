@@ -376,7 +376,7 @@
 
 <!-- one labelled row of a settings card: the picked word stands on a lighter pill -->
 {#snippet setting(label: string, caption: string, options: string[][], selected: string | undefined, pick: (value: string) => void)}
-  <div class="setting">
+  <div class="setting" data-focus-section="current">
     <div class="words">
       <span class="name">{translate(lang, label)}</span>
       <span class="muted">{translate(lang, caption)}</span>
@@ -393,10 +393,12 @@
 
 <div class="settings-screen" bind:this={pageEl}>
   {#if depth !== null}
-    <button type="button" class="back lit" onclick={() => go(null)}>
-      {@render glyph(GLYPH_CHEVRON)}
-      {translate(lang, 'settings.title')}
-    </button>
+    <div data-focus-section>
+      <button type="button" class="back lit" onclick={() => go(null)}>
+        {@render glyph(GLYPH_CHEVRON)}
+        {translate(lang, 'settings.title')}
+      </button>
+    </div>
   {/if}
   {#if actionError}
     <div class="error-banner" role="alert">{actionError}</div>
@@ -676,7 +678,6 @@
   .back {
     display: flex;
     align-items: center;
-    align-self: flex-start;
     gap: var(--s8);
     margin: -0.5rem 0 -0.5rem -1rem;
     padding: 0.5rem 1.25rem 0.5rem 0.75rem;

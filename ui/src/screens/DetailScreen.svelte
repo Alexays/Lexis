@@ -148,6 +148,13 @@
     (heldEpisode && (heldEpisode.watched || heldEpisode.resume_position_secs > 0) && heldEpisode.summary) || (data?.detail.overview ?? ''),
   );
 
+  let summary = $state<HTMLElement>();
+  let lines = $state(0);
+  let cut = $derived.by(() => {
+    void [story, lines];
+    return !!summary && summary.scrollHeight > summary.clientHeight + 1;
+  });
+
   let shownMedia = $derived.by((): TitleMedia | null => {
     if (!data) return null;
     return data.detail.versions.find((v) => v.file_id === chosenFile)?.media ?? data.detail.media;
@@ -313,8 +320,8 @@
         <Hero {lang} item={data.item} {data} media={shownMedia} />
         <div class="story">
           {#if story}
-            <!-- a few lines and a press for the rest -->
-            <button type="button" class="overview" onclick={() => reader?.showModal()}><span>{story}</span></button>
+            <!-- a few lines, and a press for the rest when there is more -->
+            <button type="button" class="overview" disabled={!cut || story !== data.detail.overview} onclick={() => reader?.showModal()}><span bind:this={summary} bind:clientHeight={lines}>{story}</span></button>
           {/if}
           <!-- read whole as tvOS's reader: back closes it, select has nothing to press; a click closes it too -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -481,7 +488,7 @@
           <Scores {lang} detail={data.detail} panel />
           <!-- nothing to press, but the remote has to reach it to bring it into sight -->
           <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <dl class="facts glass-panel" tabindex="0">
+          <dl class="facts reads glass-panel" tabindex="0">
             {#each facts as f (f.label)}
               <div>
                 <dt class="t-label">{f.label}</dt>
@@ -932,11 +939,6 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 2.25rem var(--s40);
-  }
-
-  .facts:focus-visible {
-    outline: var(--focus-ring) solid var(--white);
-    outline-offset: 0.3125rem;
   }
 
   .facts dd {
