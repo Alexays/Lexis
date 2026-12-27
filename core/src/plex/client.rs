@@ -25,7 +25,7 @@ pub const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(8);
 /// Percent-encodes one query value per RFC 3986. The transcode endpoint reads
 /// the art path back out of `url=`, so anything the query string would read
 /// as a delimiter has to leave as `%XX`.
-fn percent_encode_query(value: &str) -> String {
+pub(crate) fn percent_encode_query(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {

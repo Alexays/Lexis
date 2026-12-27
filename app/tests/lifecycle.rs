@@ -1,7 +1,8 @@
-use lexis_app::api::AppContext;
+use lexis_app::api::{AppContext, Asked};
 use lexis_app::media_bridge::{Host, MediaRegistry, MediaSession};
 use lexis_app::server::{LoopbackServer, ServerConfig};
 use lexis_app::store::FileHostStore;
+use lexis_core::api::library::ApiMediaKind;
 use lexis_core::api::{HostStore, LexisCore};
 use lexis_core::ffi::LexisStream;
 use serde_json::{Value, json};
@@ -15,6 +16,7 @@ struct TestHarness {
     _data_dir: tempfile::TempDir,
     media_dir: tempfile::TempDir,
     core: Arc<LexisCore>,
+    ctx: Arc<AppContext>,
     server: LoopbackServer,
     agent: ureq::Agent,
 }
@@ -82,10 +84,11 @@ impl TestHarness {
             store,
             media,
             jitless: true,
+            asked: Default::default(),
         });
 
         let server = LoopbackServer::start(
-            ctx,
+            ctx.clone(),
             ServerConfig {
                 port: 0,
                 ui_dir: None,
@@ -99,6 +102,7 @@ impl TestHarness {
             _data_dir: data_dir,
             media_dir,
             core,
+            ctx,
             server,
             agent,
         }
@@ -181,6 +185,26 @@ fn the_first_page_can_wait_for_a_background_scan_started_by_adding_a_source() {
     assert_eq!(page["total"], 2);
     assert!(page["scan_changes"].is_null());
     assert_eq!(home["scan_changes"], home["changes"]);
+}
+
+#[test]
+fn a_link_of_the_top_shelf_opens_its_title_once() {
+    let h = TestHarness::new();
+    let root = h.media_dir.path().to_string_lossy().into_owned();
+    let values = [("root".to_string(), root)].into();
+    h.core.add_source("local".into(), values).unwrap();
+    h.core.scan_all(false).unwrap();
+    let link = |name: &str| format!("lexis://title?kind=movie&year=2024&name={name}&play");
+    *h.ctx.asked.lock() = Asked::of(&h.core, &link("Orbit%20Drift"));
+    let asked = h.get_json("/api/bootstrap")["asked"].take();
+    assert_eq!(asked["play"], true);
+    let film = h
+        .core
+        .title_by_shelf_key(ApiMediaKind::Movie, "Orbit Drift".into(), 2024);
+    assert_eq!(asked["title_id"], film.unwrap().unwrap().id);
+    assert!(h.get_json("/api/bootstrap")["asked"].is_null());
+    assert!(Asked::of(&h.core, &link("Gone%20Since")).is_none());
+    assert!(Asked::of(&h.core, "lexis://title").is_none());
 }
 
 #[test]
@@ -388,11 +412,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
     assert_eq!(prefs["tonight_passes"], json!(5));
     // no pref the player does not read: a page decodes every track and has no upscaler
-    for key in [
-        "upscaling",
-        "neural_upscaling",
-        "audio_route",
-    ] {
+    for key in ["upscaling", "neural_upscaling", "audio_route"] {
         assert!(prefs["prefs"].get(key).is_none(), "{key}");
     }
 
@@ -899,6 +919,7 @@ fn static_ui_dist_serves_index_assets_and_spa_fallback() {
         store,
         media,
         jitless: true,
+        asked: Default::default(),
     });
 
     let server = LoopbackServer::start(

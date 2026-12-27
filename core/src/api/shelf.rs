@@ -9,13 +9,14 @@
 //! and the extension reads that and nothing else.
 //!
 //! The snapshot is written from the same two calls the home screen makes,
-//! the evening's trio and the queue under it, in the same order, so the shelf
-//! cannot drift from the screen. Nothing here decides what "still watching"
+//! the queue and the evening's trio, so the shelf cannot drift from the
+//! screen. Nothing here decides what "still watching"
 //! means.
 
 use super::library::{to_item, ApiMediaKind, TitleItem};
 use super::{unix_now, CoreError, LexisCore};
 use crate::index::queries::{title_by_key, up_next, QueueRow};
+use crate::plex::client::percent_encode_query;
 use crate::source::ArtKind;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -26,7 +27,7 @@ use std::path::PathBuf;
 /// except across an update, where last version's file is still on disk until
 /// this one replaces it, and a shelf read from a shape this build did not
 /// write would be wrong rather than absent.
-const SNAPSHOT_VERSION: u32 = 2;
+const SNAPSHOT_VERSION: u32 = 3;
 
 /// How many titles one section carries. The shelf shows about six at a time
 /// and a viewer holding right past eight of them has stopped reading it.
@@ -59,10 +60,8 @@ struct Section {
 /// viewer into whatever film inherited the number.
 #[derive(Serialize)]
 struct Item {
-    kind: String,
+    url: String,
     name: String,
-    /// 0 for a title nothing dated, the encoding the column itself uses.
-    year: u16,
     /// Relative to the directory the snapshot sits in: the two processes reach
     /// the same container by different absolute paths, and only one of them
     /// wrote this.
@@ -116,11 +115,11 @@ impl LexisCore {
                 })
                 .unwrap_or_default();
             vec![
-                (titles.tonight.as_str(), trio),
                 (
                     titles.up_next.as_str(),
                     up_next(&db, SECTION_LIMIT as u32, now)?,
                 ),
+                (titles.tonight.as_str(), trio),
             ]
         };
 
@@ -160,9 +159,13 @@ impl LexisCore {
                 let resume = watch.get(&item.id).and_then(|w| w.resume.as_ref());
                 named.insert(name.to_string());
                 items.push(Item {
-                    kind: item.kind.as_str().to_string(),
+                    url: format!(
+                        "lexis://title?kind={}&year={}&name={}",
+                        item.kind.as_str(),
+                        item.year.unwrap_or(0),
+                        percent_encode_query(&item.name),
+                    ),
                     name: item.name,
-                    year: item.year.unwrap_or(0),
                     image: format!("artwork/{name}"),
                     progress: resume
                         .filter(|w| w.duration_secs > 0.0)
@@ -339,8 +342,8 @@ mod tests {
         serde_json::from_slice(&fs::read(dir.path().join("shelf.json")).unwrap()).unwrap()
     }
 
-    /// The shelf is the home screen itself: the evening's trio, then the
-    /// queue under it, in that order.
+    /// The shelf is the home screen itself: what is left running, then the
+    /// evening's trio.
     #[test]
     fn the_shelf_carries_what_the_home_screen_puts_first() {
         let media = media_dir();
@@ -367,13 +370,12 @@ mod tests {
         assert!(count > 0);
 
         let shelf = read(&out);
-        assert_eq!(shelf["version"], 2);
+        assert_eq!(shelf["version"], 3);
         let sections = shelf["sections"].as_array().unwrap();
         assert_eq!(sections[0]["title"], "A suivre");
         let first = &sections[0]["items"].as_array().unwrap()[0];
         assert_eq!(first["name"], "Dune");
-        assert_eq!(first["year"], 2021);
-        assert_eq!(first["kind"], "movie");
+        assert_eq!(first["url"], "lexis://title?kind=movie&year=2021&name=Dune");
         // the bar tvOS draws is where the viewer actually stopped
         assert_eq!(first["progress"], 0.1);
         assert_eq!(
@@ -449,7 +451,9 @@ mod tests {
         let shelf = read(&out);
         let tile = &shelf["sections"][0]["items"][0];
         let name = tile["name"].as_str().unwrap().to_string();
-        let year = tile["year"].as_u64().unwrap() as u16;
+        let films = before.iter();
+        let year = films.clone().find(|f| f.name == name).unwrap().year;
+        let year = year.unwrap();
 
         // the purge tvOS may make of the cache directory, and the scan that
         // rebuilds it: every title is numbered again from scratch

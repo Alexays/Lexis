@@ -5,8 +5,8 @@ the Swift player package under `player/`.
 
 ## Layout
 
-- `project.yml`: the xcodegen project. `Lexis` (the app), `LexisTopShelf`
-  (the Top Shelf extension) and `LexisTests`. Sources are synchronized
+- `project.yml`: the xcodegen project. `Lexis` (the app) and
+  `LexisTests`. Sources are synchronized
   folders: a new file under `Sources/` is in the build without regenerating.
 - `LexisCore/`: a local Swift package around the Rust core. Everything in it
   is written by `scripts/build-core.sh`: the xcframework of the two static
@@ -18,7 +18,6 @@ the Swift player package under `player/`.
 - `Sources/Components/`: what every screen draws with.
 - `Sources/Screens/`: one file per screen, panes and the player beside them.
 - `Sources/Player/`: the bridge between the player package and a view.
-- `TopShelf/`: the extension, reading `shelf.json` from the app group.
 
 ## Building
 

@@ -296,6 +296,7 @@ fn jellyfin_end_to_end_connect_scan_library_artwork_play_and_watch_sync() {
         store,
         media,
         jitless: true,
+        asked: Default::default(),
     });
     let server = LoopbackServer::start(
         ctx,

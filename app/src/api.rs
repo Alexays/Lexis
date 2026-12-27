@@ -28,6 +28,31 @@ pub struct AppContext {
     pub store: Arc<FileHostStore>,
     pub media: Arc<MediaRegistry>,
     pub jitless: bool,
+    /// The title the system opened the app for, until the page takes it.
+    pub asked: parking_lot::Mutex<Option<Asked>>,
+}
+
+#[derive(Serialize)]
+pub struct Asked {
+    title_id: i64,
+    play: bool,
+}
+
+impl Asked {
+    /// The title of a link of the Top Shelf, none when the library lost it.
+    pub fn of(core: &LexisCore, url: &str) -> Option<Self> {
+        let query = parse_query(url.strip_prefix("lexis://title?")?);
+        let kind = match query.get("kind")?.as_str() {
+            "movie" => ApiMediaKind::Movie,
+            "show" => ApiMediaKind::Show,
+            _ => return None,
+        };
+        let (name, year) = (query.get("name")?.clone(), query.get("year")?.parse().ok()?);
+        Some(Self {
+            title_id: core.title_by_shelf_key(kind, name, year).ok()??.id,
+            play: query.contains_key("play"),
+        })
+    }
 }
 
 /// Binary or JSON HTTP response emitted by the API router.
@@ -262,6 +287,7 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
     ApiResponse::ok(&json!({
         "version": env!("CARGO_PKG_VERSION"),
         "language": prefs.language,
+        "asked": ctx.asked.lock().take(),
         "prefs": prefs,
         "step_aside_reach": step_aside_reach,
         "tonight_passes": tonight_passes,

@@ -1813,6 +1813,7 @@ dependencies = [
  "lexis-core",
  "libc",
  "objc2-foundation",
+ "objc2-tv-services",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1849,6 +1850,18 @@ dependencies = [
  "unicode-normalization",
  "uniffi",
  "ureq",
+]
+
+[[package]]
+name = "lexis-shelf"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-tv-services",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2317,6 +2330,18 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-metal",
+]
+
+[[package]]
+name = "objc2-tv-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7212106fefadc8b9f04b9936618a11eecae7e7d6df2df9d69efd5b1c68fde6ff"
+dependencies = [
+ "bitflags",
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

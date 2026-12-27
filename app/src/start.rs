@@ -176,6 +176,7 @@ pub fn run() -> Result<(), String> {
         store,
         media: Arc::new(MediaRegistry::new()),
         jitless: cli.jitless,
+        asked: Default::default(),
     });
     let server = if cli.headless_api || cli.port.is_some() || cli.dev_origin.is_some() {
         Some(LoopbackServer::start(

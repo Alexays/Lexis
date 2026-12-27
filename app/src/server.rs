@@ -552,6 +552,7 @@ mod tests {
             store,
             media: Arc::new(MediaRegistry::new()),
             jitless: true,
+            asked: Default::default(),
         });
         let handle = app_handler(ctx.clone(), Some(root));
         let send = |method: &str, path: &str, body: Vec<u8>| {

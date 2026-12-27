@@ -39,6 +39,8 @@ pub fn run(ctx: Arc<AppContext>, ui_dir: Option<PathBuf>, devtools: bool) -> Res
     if devtools {
         serve_devtools(page.raw())?;
     }
+    #[cfg(target_os = "tvos")]
+    crate::shelf::attach(&app, &window, page.ui_handle(), ctx);
     window.focus();
     app.run();
     Ok(())
