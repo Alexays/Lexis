@@ -87,6 +87,7 @@
       home = data;
       kept = data.rows.length || data.queue.length ? data : null;
       details = new Map();
+      asked = new Set();
       if (heroItem) read(heroItem.id);
       if (!opened) {
         opened = true;
@@ -104,12 +105,14 @@
   const REST = 340;
   let settling = 0;
 
+  let asked = new Set<number>();
   function read(id: number) {
-    if (details.has(id)) return;
+    if (asked.has(id)) return;
+    asked.add(id);
     void api
       .detail(id)
       .then((d) => (details = new Map(details).set(id, d)))
-      .catch(() => {});
+      .catch(() => asked.delete(id));
   }
 
   function land(item: TitleItem) {
