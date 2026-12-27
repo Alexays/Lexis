@@ -424,6 +424,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.nextWaiting': 'Lexis is waiting for your yes.',
     'player.creditsUp': 'Go up to see the credits',
     'player.creditsSee': 'See the Credits',
+    'player.upNext': 'Next',
     'player.verdictAsk': 'What did you think of',
     'player.afterThis': 'For tomorrow night',
     'player.afterThisYes': 'Yes',

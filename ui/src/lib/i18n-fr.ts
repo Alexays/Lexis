@@ -418,6 +418,7 @@ export default {
   'player.nextWaiting': 'Lexis attend votre oui.',
   'player.creditsUp': 'Remonter pour voir le générique',
   'player.creditsSee': 'Voir le générique',
+  'player.upNext': 'Ensuite',
   'player.verdictAsk': 'Votre avis sur',
   'player.afterThis': 'Pour demain soir',
   'player.afterThisYes': 'Oui',

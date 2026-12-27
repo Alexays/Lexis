@@ -2,7 +2,7 @@
   import { api } from '../lib/api.ts';
   import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatTimecode, mediaMarks, trackNames } from '../lib/format.ts';
+  import { formatDuration, formatTimecode, mediaMarks, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { languageChoices, type LanguageChoice } from '../lib/language.ts';
   import {
@@ -26,6 +26,7 @@
   } from '../lib/prefs.ts';
   import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
   import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import LanguagePanel from '../components/LanguagePanel.svelte';
   import Logo from '../components/Logo.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
@@ -114,6 +115,8 @@
   let layer = $state<'none' | Tab | 'stats' | 'language'>('none');
   let languagePanel = $state<LanguagePanel>();
   let languageEl = $state<HTMLDivElement>();
+  // a phone held upright: the film at the top, everything else under it and always there
+  const upright = new MediaQuery('max-width: 600px');
   let barEl = $state<HTMLInputElement | null>(null);
   let fullscreen = $state(false);
   // minutes until the film pauses; 0 off, -1 at the end of this film
@@ -163,9 +166,9 @@
   // an episode reads "S02E05 - Its name" from the host: its name heads the panel, its place under it
   let heading = $derived.by(() => {
     const [, season, episode, name] = /^S(\d+)E(\d+)(?: - (.+))?$/.exec(session.subtitle ?? '') ?? [];
-    if (!season) return { title: session.subtitle || session.title, place: '' };
+    if (!season) return { title: session.subtitle || session.title, place: '', season: null };
     const place = translate(lang, 'home.episodeLong', { season: Number(season), episode: Number(episode) });
-    return name ? { title: name, place } : { title: place, place: '' };
+    return { ...(name ? { title: name, place } : { title: place, place: '' }), season: Number(season) };
   });
   // the bar's pieces as shares of the film; one under a hundredth of it joins the one before
   let pieces = $derived.by(() => {
@@ -184,6 +187,23 @@
   );
 
   let languages = $derived(languageChoices(audioTracks, textTracks, lang));
+
+  // the two episodes after this one, asked for by the upright phone alone
+  let following = $state.raw<EpisodeRef[]>([]);
+  $effect(() => {
+    const next = session.next_episode;
+    following = next ? [next] : [];
+    if (!upright.current || !next) return;
+    let live = true;
+    void api
+      .episodes(session.title_id)
+      .then(({ episodes }) => {
+        const at = episodes.findIndex((e) => e.file_id === next.file_id);
+        if (live && at !== -1) following = episodes.slice(at, at + 2);
+      })
+      .catch(() => {});
+    return () => (live = false);
+  });
 
   let activeSkip = $derived.by((): { kind: 'intro' | 'recap' | 'credits'; win: SkipWindow } | null => {
     const t = currentTime;
@@ -603,7 +623,15 @@
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     } else if (typeof el.requestFullscreen === 'function') {
-      void el.requestFullscreen().catch(() => {});
+      // a phone held upright turns the film on its side, where the system lets a page ask
+      const lock = (screen.orientation as unknown as { lock?: (to: string) => Promise<void> }).lock;
+      void el
+        .requestFullscreen()
+        .then(() => (upright.current ? lock?.call(screen.orientation, 'landscape') : undefined))
+        .catch(() => {});
+    } else {
+      // an iPhone gives the whole screen to a video alone
+      (videoEl as unknown as { webkitEnterFullscreen?: () => void } | null)?.webkitEnterFullscreen?.();
     }
     bumpHud();
   }
@@ -1176,6 +1204,12 @@
   <button type="button" class="lit opt" aria-current={selected || undefined} onclick={pick}>{label}</button>
 {/snippet}
 
+{#snippet tenSeconds(back: boolean)}
+  <g transform={back ? 'matrix(-1 0 0 1 24 0)' : undefined}
+    ><path d="M12 1.5A10.5 10.5 0 1 1 3.4 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
+  ><text x="12" y="15.6">10</text>
+{/snippet}
+
 <!-- a skip is a ten-second arrow round its number, a scan a circled pair of triangles with its speed outside -->
 {#snippet stateMark(m: { back: boolean; speed: number })}
   {#if m.back && m.speed}<span class="speed">{m.speed}×</span>{/if}<svg
@@ -1187,9 +1221,7 @@
     {#if m.speed}
       <circle cx="12" cy="12" r="10.5" /><path class="fill" d={m.back ? 'M11.5 8v8l-5-4zM17.5 8v8l-5-4z' : 'M6.5 8v8l5-4zM12.5 8v8l5-4z'} />
     {:else}
-      <g transform={m.back ? 'matrix(-1 0 0 1 24 0)' : undefined}
-        ><path d="M12 1.5A10.5 10.5 0 1 1 3.4 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
-      ><text x="12" y="15.6">10</text>
+      {@render tenSeconds(m.back)}
     {/if}
   </svg>{#if !m.back && m.speed}<span class="speed">{m.speed}×</span>{/if}
 {/snippet}
@@ -1199,14 +1231,15 @@
 {/snippet}
 
 <!-- for a pointer or a finger alone: the remote acts on the bar, and a press leaves the focus there -->
-{#snippet pointerButton(name: string, label: string, d: string, act: () => void)}
+{#snippet pointerButton(name: string, label: string, d: string, act: () => void, tenBack?: boolean)}
   <button
     type="button"
     class={`round lit ${name}`}
     tabindex="-1"
     aria-label={translate(lang, label)}
     onmousedown={(e) => e.preventDefault()}
-    onclick={act}>{@render glyph(d)}</button
+    onclick={act}
+    >{#if tenBack !== undefined && upright.current}<svg class="ten" viewBox="-1 -1 26 26" aria-hidden="true">{@render tenSeconds(tenBack)}</svg>{:else}{@render glyph(d)}{/if}</button
   >
 {/snippet}
 
@@ -1278,6 +1311,10 @@
     {/each}
   </video>
 
+  {#if upright.current}
+    <img class="glow" src={api.artworkUrl('backdrop', session.title_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+  {/if}
+
   {#if statusBanner}
     <div class="status-pill glass-raised" role="status" aria-live="polite">
       {statusBanner}
@@ -1305,7 +1342,8 @@
     class:bar-only={barOnly}
   >
     <div class="top" class:pointed>
-      {@render pointerButton('exit', 'player.back', 'M14.5 6l-6 6 6 6', exitPlayer)}
+      {@render pointerButton('exit', 'player.back', upright.current ? 'M6 9l6 6 6-6' : 'M14.5 6l-6 6 6 6', exitPlayer)}
+      {#if upright.current}{@render pointerButton('expand', 'player.fullscreen', 'M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6', toggleFullscreen)}{/if}
       <Logo titleId={session.title_id} name={session.title} />
       <div class="clock t-tabular">
         <span class="hour">{clock(nowMinute)}</span>
@@ -1370,12 +1408,12 @@
           >
 
           <div class="transport">
-            {@render pointerButton('', 'player.skipBack', 'M11 6 5 12l6 6M19 6l-6 6 6 6', () => tap(true))}
+            {@render pointerButton('', 'player.skipBack', 'M11 6 5 12l6 6M19 6l-6 6 6 6', () => tap(true), true)}
             {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'M8.5 5.5v13M15.5 5.5v13' : 'M8 5.2v13.6L19 12z', togglePlay)}
-            {@render pointerButton('', 'player.skipForward', 'm13 6 6 6-6 6M5 6l6 6-6 6', () => tap(false))}
+            {@render pointerButton('', 'player.skipForward', 'm13 6 6 6-6 6M5 6l6 6-6 6', () => tap(false), false)}
           </div>
 
-          {#if !asking}
+          {#if !asking && !upright.current}
             <div class="pills" role="tablist" data-focus-section="current">
               <button type="button" class="pill-tab lit" data-language aria-haspopup="dialog" aria-expanded={layer === 'language'} onclick={() => (layer = 'language')}>
                 {translate(lang, 'player.audio')}
@@ -1390,7 +1428,42 @@
           <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
         </div>
       </div>
+
+      {#if upright.current}
+        <div class="rows">
+          <button type="button" class="line glass-panel" data-language aria-haspopup="dialog" onclick={() => (layer = 'language')}>
+            {translate(lang, 'player.audio')}
+            <span>{languages.find((c) => c.current)?.short}</span>
+            {@render glyph('M9 6l6 6-6 6')}
+          </button>
+          {#if following.length > 0}
+            <section>
+              <h2>{translate(lang, 'player.upNext')}</h2>
+              {#each following as ep (ep.file_id)}
+                <button type="button" class="episode" onclick={() => playEpisode(ep)}>
+                  <span class="picture highlight"><img src={api.artworkUrl('still', ep.file_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
+                  <span>
+                    <strong>{ep.season === null || ep.episode === null ? ep.title || ep.name : heading.season === ep.season ? translate(lang, 'search.inEpisode', { episode: ep.episode }) : translate(lang, 'home.episodeLong', { season: ep.season, episode: ep.episode })}</strong>
+                    <span>{formatDuration(ep.runtime_secs, lang)}</span>
+                  </span>
+                </button>
+              {/each}
+            </section>
+          {/if}
+          {#each tabs as tab (tab)}
+            <button type="button" class="line glass-panel" onclick={() => (layer = tab)}>
+              {translate(lang, TAB_KEYS[tab])}
+              <span></span>
+              {@render glyph('M9 6l6 6-6 6')}
+            </button>
+          {/each}
+        </div>
+      {/if}
     </div>
+
+    {#if upright.current && layer !== 'none'}
+      <button type="button" class="shade" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={closeLayer}></button>
+    {/if}
 
     {#if layer !== 'none' && layer !== 'language'}
       <div class="band glass-panel">
@@ -1497,7 +1570,7 @@
       {usualEnd}
       waits={nextWaits}
       elapsed={Math.min(1, (currentTime - nextAskedAt) / Math.max(1, duration - nextAskedAt))}
-      {pointed}
+      pointed={pointed || upright.current}
       {clock}
       onYes={() => playEpisode(next)}
       onNo={exitPlayer}
@@ -1621,30 +1694,28 @@
     transition: opacity 400ms var(--ease-calm);
   }
 
-  .scrim.hidden,
-  .player-root:not(.offering) .hud.hidden .top,
-  .hud.hidden :is(.panel, .band),
-  .hud.speaking .panel,
-  .hud.bar-only .top {
-    opacity: 0;
-  }
-
   .hud :is(.panel, .band, .skip-pill),
   .top.pointed .exit {
     pointer-events: auto;
   }
 
-  .hud.speaking .panel,
-  .hud.hidden :is(.panel, .band, .exit) {
-    pointer-events: none;
-  }
-
-  .hud.speaking .skip-pill,
-  .offering :is(.skip-pill, .end) {
-    display: none;
+  .scrim.hidden {
+    opacity: 0;
   }
 
   @media (min-width: 601px) {
+    .player-root:not(.offering) .hud.hidden .top,
+    .hud.hidden :is(.panel, .band),
+    .hud.bar-only .top,
+    .hud.speaking .panel {
+      opacity: 0;
+    }
+
+    .hud.hidden :is(.panel, .band, .exit),
+    .hud.speaking .panel {
+      pointer-events: none;
+    }
+
     /* over the credits the film goes to its corner, the question under it: a quarter of the screen (NextEpisode's
        .credits stands on the same place) */
     .video-el {
@@ -1656,6 +1727,11 @@
       transform: translate(calc(-1 * var(--gutter)), 8.5rem) scale(0.25);
       border-radius: 5.5rem;
     }
+  }
+
+  .hud.speaking .skip-pill,
+  .offering :is(.skip-pill, .end) {
+    display: none;
   }
 
   .top {
@@ -1887,15 +1963,17 @@
   }
 
   /* a skip or a scan from a hidden overlay draws the bar alone */
-  .hud.bar-only .panel {
-    background: none;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-    box-shadow: none;
-  }
+  @media (min-width: 601px) {
+    .hud.bar-only .panel {
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      box-shadow: none;
+    }
 
-  .hud.bar-only :is(.heading, .tags, .pills, .transport) {
-    visibility: hidden;
+    .hud.bar-only :is(.heading, .tags, .pills, .transport) {
+      visibility: hidden;
+    }
   }
 
   .pills {
@@ -2338,83 +2416,316 @@
     }
   }
 
+  /* a phone held upright: the film at the top of the screen, all it needs under it, no glass to fade */
   @media (max-width: 600px) {
     .player-root {
-      --under: 30rem;
+      --foot: calc(1.2rem + env(safe-area-inset-bottom));
+      --top: env(safe-area-inset-top);
+      display: block;
+      overflow: hidden auto;
+      padding-top: var(--top);
+      background: rgb(var(--ink));
+      scrollbar-width: none;
     }
 
-    .player-root.asking {
-      --under: 12.5rem;
+    .player-root.offering {
+      overflow: hidden;
     }
 
-    .top {
-      gap: var(--s16);
+    .video-el {
+      position: sticky;
+      z-index: 1;
+      top: 0;
+      display: block;
+      height: auto;
+      aspect-ratio: 16 / 9;
+    }
+
+    /* the title's own picture, drawn small and blown up: a soft light behind the words for little work */
+    .glow {
+      position: fixed;
+      z-index: -1;
+      top: 50%;
+      left: 50%;
+      width: 25vw;
+      height: 25vh;
+      max-width: none;
+      object-fit: cover;
+      filter: blur(1.2rem) brightness(0.35) saturate(1.4);
+      transform: translate(-50%, -50%) scale(5.6);
+    }
+
+    .scrim,
+    .tags,
+    .hour,
+    .offering .hud {
+      display: none;
+    }
+
+    .hud {
+      position: static;
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      padding: 2.4rem 2rem calc(3rem + env(safe-area-inset-bottom));
+    }
+
+    .top,
+    .foot {
+      display: contents;
+    }
+
+    .top .exit,
+    .expand {
+      position: fixed;
+      z-index: 2;
+      top: calc(var(--top) + 1.2rem);
+      left: 1.2rem;
+      background: var(--glass), rgb(var(--ink) / 0.55);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      box-shadow: var(--glass-edge);
+      transition: opacity 400ms var(--ease-calm);
+    }
+
+    .expand {
+      left: auto;
+      right: 1.2rem;
+    }
+
+    .hud.hidden :is(.exit, .expand) {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .round svg {
+      width: 2.2rem;
+      height: 2.2rem;
     }
 
     .top :global(.logo) {
-      width: 16rem;
+      width: 18.6rem;
+      height: 3.2rem;
+      margin: 0;
     }
 
     .top :global(.title) {
-      font-size: 2.25rem;
+      font-size: 2.4rem;
+    }
+
+    .clock {
+      order: 0;
+    }
+
+    .end {
+      margin: 0;
+      font-size: 1.5rem;
     }
 
     .panel {
+      grid-column: 1 / -1;
       grid-template:
         'head head' auto
-        'tags tags' auto
         'bar bar' auto
-        'time time' auto
-        'play play' auto
-        'tabs tabs' auto / minmax(0, 1fr) auto;
-      padding: 1.5rem 1.75rem 1rem;
+        'left right' auto
+        'play play' auto / minmax(0, 1fr) auto;
+      padding: 1rem 0 0;
+      background: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      box-shadow: none;
     }
 
     .heading {
-      grid-column: 1;
+      grid-column: 1 / -1;
+      min-height: 0;
+      gap: 0.3rem;
+      font-size: 1.5rem;
+    }
+
+    .heading strong {
+      font-size: 1.7rem;
+      font-weight: 600;
+      letter-spacing: -0.012em;
     }
 
     .scrubber-wrap {
-      margin: 1.75rem 0 1.25rem;
+      height: 0.6rem;
+      margin: 2.4rem 0 1.4rem;
+    }
+
+    .scrubber::-webkit-slider-thumb {
+      width: 2rem;
+      height: 2rem;
     }
 
     .time-now,
     .time-end {
-      grid-area: time;
-    }
-
-    .tags {
-      grid-area: tags;
-      margin: 0.75rem 0 0;
+      font-size: 1.4rem;
+      color: var(--text-secondary);
     }
 
     .transport {
       grid-area: play;
       justify-self: center;
-      gap: 2.5rem;
-      margin: 0.5rem 0 1rem;
+      gap: 4.4rem;
+      margin-top: 0.4rem;
+    }
+
+    .transport .round {
+      width: 4.4rem;
+      height: 4.4rem;
+    }
+
+    .transport .round .ten {
+      width: 100%;
+      height: 100%;
+      stroke-width: 1.5;
+    }
+
+    .ten :global(text) {
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-anchor: middle;
+      fill: currentColor;
+      stroke: none;
     }
 
     .transport .toggle {
-      width: 6.75rem;
-      height: 6.75rem;
+      width: 7.6rem;
+      height: 7.6rem;
     }
 
-    .pills {
-      justify-self: stretch;
-      justify-content: space-between;
-      margin: 0 -0.75rem;
+    .transport .toggle svg {
+      width: 3.4rem;
+      height: 3.4rem;
+      stroke-width: 3;
     }
 
-    .pill-tab {
-      padding: 0 1rem;
+    /* over the foot of the film */
+    .skip-pill {
+      position: absolute;
+      z-index: 2;
+      top: calc(var(--top) + 56.25vw - 5.6rem);
+      right: 1.2rem;
+    }
+
+    .rows {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: 1.2rem;
+      margin-top: 2.2rem;
+    }
+
+    .line {
+      display: flex;
+      align-items: center;
+      height: 5.6rem;
+      padding: 0 1.4rem 0 1.8rem;
+      border-radius: 1.8rem;
+      font-size: 1.6rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .line span {
+      flex: 1;
+      overflow: hidden;
+      margin: 0 0.6rem 0 1.6rem;
+      text-overflow: ellipsis;
+      text-align: right;
+      font-size: 1.5rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .line svg {
+      flex: none;
+      width: 1.8rem;
+      height: 1.8rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    section {
+      margin: 1rem 0;
+    }
+
+    section h2 {
+      margin: 0 0 0.5rem;
+      font-size: 1.7rem;
+      font-weight: 650;
+    }
+
+    .episode {
+      display: flex;
+      align-items: center;
+      gap: 1.4rem;
+      width: 100%;
+      padding: 0.7rem 0;
+      text-align: left;
+    }
+
+    .episode .picture {
+      position: relative;
+      flex: none;
+      overflow: hidden;
+      width: 11.8rem;
+      height: 6.6rem;
+      border-radius: 1rem;
+      background: var(--glass-well);
+    }
+
+    .episode img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .episode strong {
+      display: block;
+      font-size: 1.6rem;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+
+    .episode strong + span {
+      display: block;
+      margin-top: 0.3rem;
       font-size: 1.4rem;
+      color: var(--text-secondary);
+    }
+
+    /* what a line opens comes up as a sheet, a press beside it closes it */
+    .shade {
+      position: fixed;
+      z-index: 3;
+      inset: 0;
+      background: rgb(0 0 0 / 0.5);
+    }
+
+    .band {
+      position: fixed;
+      z-index: 4;
+      left: 1.2rem;
+      right: 1.2rem;
+      height: auto;
+      max-height: 70%;
+      border-radius: 2.5rem;
+    }
+
+    .player-root:has(.pairs) {
+      --under: 0;
     }
 
     .chapters {
+      flex: 1;
       flex-wrap: wrap;
       gap: var(--s16);
-      height: 100%;
       overflow: hidden auto;
     }
 
@@ -2425,17 +2736,15 @@
 
     .choices {
       grid-template-columns: minmax(0, 1fr);
-      padding-inline: 1.75rem;
+      max-height: none;
+      padding: 1.75rem;
     }
 
-    .choices .opts {
-      margin-bottom: var(--s8);
-      overflow-x: auto;
-      scrollbar-width: none;
+    .opts.wide {
+      grid-column: auto;
     }
 
     .stats {
-      height: 100%;
       grid-auto-flow: row;
       grid-template: none / minmax(0, 1fr);
       grid-auto-rows: 3rem;
@@ -2444,9 +2753,13 @@
     }
 
     .ask {
+      position: fixed;
+      z-index: 4;
+      left: 1.2rem;
+      right: 1.2rem;
+      min-height: 0;
       flex-wrap: wrap;
       justify-content: flex-end;
-      align-content: center;
       padding: 1.5rem 1.75rem;
     }
 
@@ -2454,14 +2767,19 @@
       flex: 0 0 100%;
     }
 
+    .failure {
+      position: fixed;
+    }
+
     .status-pill {
-      top: 9rem;
+      position: fixed;
+      top: calc(var(--top) + 1.8rem);
       font-size: 1.4rem;
     }
   }
 
   /* no height for both: an open tab stands in the panel's place */
-  @media (max-height: 500px), (max-width: 600px) and (max-height: 700px) {
+  @media (min-width: 601px) and (max-height: 500px) {
     .player-root {
       --foot: max(1.6rem, env(safe-area-inset-bottom));
     }
