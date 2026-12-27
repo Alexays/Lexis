@@ -1,3 +1,4 @@
+use super::episodes::SkipKind;
 use super::{
     unix_now, CoreError, HostStore, LexisCore, LIVE_WATCH_KEY, MAX_QUEUE_ENTRIES,
     MAX_WATCH_ENTRIES, QUEUE_KEY, QUEUE_MAX_AGE_SECS, WATCH_KEY,
@@ -324,6 +325,10 @@ impl LexisCore {
     /// cache purge. A server that refuses the write fails *after* the local row
     /// is written: the position is not lost, and the caller may say that
     /// history is not syncing.
+    ///
+    /// A position past the start of the credits, where `skip_marks` found them,
+    /// is written and sent as the end of the file: it is seen everywhere, and
+    /// no device resumes in its credits.
     pub fn report_playback(
         &self,
         file_id: i64,
@@ -348,6 +353,14 @@ impl LexisCore {
             return Err(CoreError::NotFound {
                 msg: format!("no file with id {file_id} in the index"),
             });
+        };
+        let in_credits = self.skip_marks.lock().get(&file_id).is_some_and(|marks| {
+            (marks.iter()).any(|m| m.kind == SkipKind::Credits && position_secs >= m.start_secs)
+        });
+        let position_secs = if in_credits {
+            position_secs.max(duration_secs)
+        } else {
+            position_secs
         };
         let now = unix_now();
         let (watched, plays, finished_now, crossed) = {
@@ -2519,6 +2532,67 @@ mod tests {
 
         assert!(row(&core, file_id).watched);
         assert_eq!(row(&core, file_id).position_secs, 8900.0);
+    }
+
+    #[test]
+    fn an_episode_left_in_its_credits_is_seen_and_the_server_keeps_no_offset() {
+        let server = FakeServer::start(|req| {
+            if req.url.starts_with("/:/") {
+                return Reply::status(200);
+            }
+            if req.url.starts_with("/library/metadata/201?") {
+                return Reply::json(
+                    r#"{"MediaContainer":{"Metadata":[{"type":"episode","Marker":[
+                        {"type":"credits","startTimeOffset":2400000,"endTimeOffset":3000000}]}]}}"#,
+                );
+            }
+            crate::plex::fake::library_reply(req, false)
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let core = LexisCore::new(
+            cache.path().to_string_lossy().into_owned(),
+            Arc::new(MemStore::default()),
+        )
+        .unwrap();
+        core.add_or_replace(
+            PlexModule.id(),
+            "plex1".into(),
+            std::collections::BTreeMap::from([
+                ("base_url".to_string(), server.base_url.clone()),
+                ("token".to_string(), "tok".into()),
+            ]),
+        )
+        .unwrap();
+        core.scan_all(false).unwrap();
+        let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        let episode = || {
+            let mut episodes = core.episodes(show).unwrap().into_iter();
+            episodes.find(|e| e.title == "Dulcinea").unwrap()
+        };
+        let file_id = episode().file_id;
+        // the player asks for the marks as it opens the file
+        core.skip_marks(file_id).unwrap();
+
+        settle_report(&core, file_id, 2390.0, 3000.0);
+        assert!(!episode().watched);
+        assert_eq!(episode().resume_position_secs, 2390.0);
+
+        let before = server.requests().len();
+        settle_report(&core, file_id, 2400.0, 3000.0);
+        settle_report(&core, file_id, 2450.0, 3000.0);
+        assert!(episode().watched);
+        assert_eq!(episode().resume_position_secs, 0.0);
+        assert_eq!(row(&core, file_id).plays, 1);
+        let sent: Vec<String> = server.requests()[before..]
+            .iter()
+            .map(|r| r.url.clone())
+            .filter(|u| u.starts_with("/:/"))
+            .collect();
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[1].starts_with("/:/scrobble?"), "{sent:?}");
+        for at_its_end in [&sent[0], &sent[2]] {
+            assert!(at_its_end.contains("time=3000000"), "{sent:?}");
+        }
     }
 
     #[test]
