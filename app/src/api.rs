@@ -435,6 +435,8 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         Ok(id) => id,
         Err(resp) => return resp,
     };
+    // read before what it covers, so a change landing meanwhile has the page read again
+    let changes = ctx.core.changes();
     let item = match ctx.core.title_item(title_id) {
         Ok(Some(item)) => item,
         Ok(None) => {
@@ -463,8 +465,6 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     let evidence = ctx.core.title_evidence(title_id).ok().flatten();
     let similar = ctx.core.similar_titles(title_id).unwrap_or_default();
     let taste = ctx.core.title_taste(title_id).ok().flatten();
-    // read before what it covers, so a change landing between the two wakes the wait
-    let changes = ctx.core.changes();
     let trailer = ctx.core.trailer_now(title_id).ok();
     let learning = ctx.core.learn_title(title_id);
 

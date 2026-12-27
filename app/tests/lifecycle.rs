@@ -5,6 +5,7 @@ use lexis_app::store::FileHostStore;
 use lexis_core::api::library::ApiMediaKind;
 use lexis_core::api::{HostStore, LexisCore};
 use lexis_core::ffi::LexisStream;
+use lexis_core::source::PlaybackState;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{Cursor, Read, Write};
@@ -814,6 +815,27 @@ fn an_episode_the_next_one_replaced_still_says_where_it_ended() {
     assert_eq!(h.post_json("/api/watch", ended(&one))["ok"], false);
     assert_eq!(h.post_json("/api/stop", ended(&one))["stopped"], false);
     assert!(!h.core.episodes(show).unwrap()[0].watched);
+}
+
+#[test]
+fn a_title_read_while_an_episode_ends_never_claims_a_count_it_does_not_hold() {
+    let (h, show, [first, _]) = with_a_series();
+    for round in 0..300 {
+        h.core.mark_episodes_watched(vec![first], false).unwrap();
+        let read = std::thread::scope(|s| {
+            let read = s.spawn(|| h.get_json(&format!("/api/detail/{show}")));
+            std::thread::sleep(std::time::Duration::from_micros(round * 10));
+            h.core
+                .report_playback(first, 990.0, 1000.0, PlaybackState::Stopped)
+                .unwrap();
+            read.join().unwrap()
+        });
+        let seen = read["episodes"][0]["watched"] == true;
+        assert!(
+            seen || read["changes"].as_u64().unwrap() < h.core.changes(),
+            "round {round}: an episode unseen at the count that saw it"
+        );
+    }
 }
 
 #[test]
