@@ -2,7 +2,7 @@
   import { api } from '../lib/api.ts';
   import { chapterFrames } from '../lib/chapterFrames.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatEpisodeLabel, formatTimecode, mediaMarks, trackNames } from '../lib/format.ts';
+  import { formatTimecode, mediaMarks, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -23,9 +23,10 @@
     type SubtitleStyle,
     type ZoomMode,
   } from '../lib/prefs.ts';
-  import type { ApiVerdict, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
+  import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
   import { tick } from 'svelte';
   import Logo from '../components/Logo.svelte';
+  import NextEpisode from '../components/NextEpisode.svelte';
 
   interface AudioTrackLike {
     id: string;
@@ -76,17 +77,20 @@
   let scrub = $state<number | null>(null);
   let mark = $state<{ back: boolean; speed: number } | null>(null);
   let barOnly = $state(false);
-  // tvOS's question over the credits: the verdict on a film nobody judged, then the proposal for after it.
-  // Asked once: as a film's credits begin, else at the end of a file with no next episode.
-  let asking = $state<'verdict' | TitleItem | null>(null);
+  // tvOS's question over the credits: another episode, else the verdict on a film nobody judged, then the proposal
+  // for after it. Asked once, as the credits begin; an episode sent back to its credits asks again at its end.
+  let asking = $state<'next' | 'verdict' | TitleItem | null>(null);
+  // the next episode starts without an answer, until the hour the evenings usually end or once the viewer moved
+  let nextWaits = $state(false);
+  let usualEnd = $state<number | null>(null);
+  let nextAskedAt = $state(0);
   let asked = false;
   const THUMB = 'M3 10h3.5v10H3zM8.5 20h8.3a2 2 0 0 0 2-1.6l1.4-6.6a2 2 0 0 0-2-2.4H14l.7-3.6a1.9 1.9 0 0 0-3.4-1.4L8.5 9.6z';
   const VERDICTS = [
     ['up', 'detail.like'],
     ['down', 'detail.dislike'],
   ] as const;
-  let ended = false;
-  let askEl = $state<HTMLDivElement | null>(null);
+  let ended = $state(false);
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   type Tab = 'tracks' | 'chapters' | 'more';
@@ -141,10 +145,6 @@
   let streamBytes = $state(0);
   let streamMBps = $state<number | null>(null);
 
-  // Up Next countdown state
-  let upNextDismissed = $state(false);
-  let upNextSeconds = $state<number | null>(null);
-
   let hideHudTimer: number | null = null;
   let statusBannerTimer: number | null = null;
   let lastReportedWall = 0;
@@ -197,14 +197,6 @@
     return null;
   });
 
-  let showUpNext = $derived(
-    Boolean(session.next_episode) &&
-      !upNextDismissed &&
-      sleep !== -1 &&
-      duration > 30 &&
-      (session.credits ? currentTime >= session.credits.start_secs : duration - currentTime <= 20),
-  );
-
   function zoomLabel(mode: ZoomMode): string {
     switch (mode) {
       case 'fit':
@@ -253,6 +245,7 @@
   }
 
   function clickPicture(e: MouseEvent) {
+    if (asking === 'next') return seeCredits();
     if (!touch) return togglePlay();
     if (playError) return;
     const third = Math.floor((e.clientX / window.innerWidth) * 3) - 1;
@@ -740,13 +733,35 @@
     playing = false;
     ended = true;
     reportProgress('stopped', true);
-    if (session.next_episode && !upNextDismissed && sleep !== -1) {
-      sendStopOnce();
-      onPlayNext(session.next_episode.title_id, session.next_episode.file_id);
+    if (session.next_episode && sleep !== -1) {
+      if (asking === 'next' && !nextWaits) return playEpisode(session.next_episode);
+      nextWaits = true;
+      if (!asked) void askNext();
+      else if (!asking) void setAsking('next');
     } else {
       hudVisible = true;
       if (!session.next_episode && !asked) void ask(true);
     }
+  }
+
+  function playEpisode(episode: EpisodeRef) {
+    sendStopOnce();
+    onPlayNext(episode.title_id, episode.file_id);
+  }
+
+  // asked past the hour the evenings usually end, or landing past it, the next episode waits for a yes
+  async function askNext() {
+    asked = true;
+    const id = session.session_id;
+    const end = await api.evening().then((r) => r.ends_at, () => null);
+    if (!asked || session.session_id !== id) return;
+    usualEnd = end;
+    nextAskedAt = currentTime;
+    const startsAt = Date.now() / 1000 + (duration - currentTime) / playbackSpeed;
+    nextWaits = end !== null && startsAt >= end;
+    if (ended && !nextWaits) return playEpisode(session.next_episode!);
+    layer = 'none';
+    await setAsking('next');
   }
 
   // a film nobody judged is asked its verdict; one already judged, only at the end, what to watch after it
@@ -756,6 +771,11 @@
     if (!r) return;
     if (r.detail.verdict === null) await setAsking('verdict');
     else if (atEnd) await setAsking(r.after_this);
+  }
+
+  // back to the whole picture; the question comes again at the end, and waits there
+  function seeCredits() {
+    if (!ended) void setAsking(null);
   }
 
   async function answer(verdict: ApiVerdict) {
@@ -769,22 +789,23 @@
   }
 
   // the question takes the remote on its first answer; once it goes, the remote goes back to the bar
-  async function setAsking(next: 'verdict' | TitleItem | null) {
+  async function setAsking(next: typeof asking) {
     asking = next;
     bumpHud();
     await tick();
-    (askEl?.querySelector('button') ?? barEl)?.focus();
+    (containerEl?.querySelector<HTMLElement>('.ask .btn, .next .btn') ?? barEl)?.focus();
   }
 
-  // a film's credits begin at its marked roll, else 5 % before its end (40 s at most); a rewind well before them
-  // takes the question back
+  // the credits begin at their marked roll, else 20 s before an episode's end and 5 % before a film's (40 s at
+  // most); a rewind well before them takes the question back
   let credits = $derived.by(() => {
-    if (session.subtitle !== null || session.next_episode || !(duration > 0)) return 'none';
-    const at = session.credits?.start_secs ?? duration - Math.min(40, duration * 0.05);
+    const next = session.next_episode !== null;
+    if (next ? sleep === -1 || duration <= 30 : session.subtitle !== null || !(duration > 0)) return 'none';
+    const at = session.credits?.start_secs ?? duration - (next ? 20 : Math.min(40, duration * 0.05));
     return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
   });
   $effect(() => {
-    if (credits === 'in' && !asked) void ask(false);
+    if (credits === 'in' && !asked) void (session.next_episode ? askNext() : ask(false));
     else if (credits === 'before' && asked) {
       asked = false;
       if (asking) void setAsking(null);
@@ -807,16 +828,6 @@
     onRetry(videoEl && videoEl.readyState >= 1 ? Math.round(videoEl.currentTime * 1000) : session.start_ms);
   }
 
-  // Up Next countdown runs ONLY during the final 10s when showUpNext is true
-  $effect(() => {
-    if (!showUpNext || !session.next_episode) {
-      upNextSeconds = null;
-      return;
-    }
-    const rem = Math.max(1, Math.ceil(duration - currentTime));
-    upNextSeconds = rem;
-  });
-
   // Reset per-session flags when switching episodes inside player
   $effect(() => {
     void session.session_id;
@@ -828,7 +839,8 @@
     subtitleOffset = 0;
     playError = '';
     statusBanner = '';
-    upNextDismissed = false;
+    asking = null;
+    asked = ended = nextWaits = false;
     lastReportedWall = 0;
     // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
     queueMicrotask(() => barEl?.focus());
@@ -845,10 +857,9 @@
   $effect(() => barEl?.focus());
 
   // over a film with no controls up, the button offered has the remote
-  let offer = $derived(showUpNext ? '.upnext-card button' : activeSkip && '.skip-pill');
   $effect(() => {
-    if (!offer || hudVisible || layer !== 'none' || asking) return;
-    containerEl?.querySelector<HTMLElement>(offer)?.focus();
+    if (!activeSkip || hudVisible || layer !== 'none' || asking) return;
+    containerEl?.querySelector<HTMLElement>('.skip-pill')?.focus();
   });
 
   // Samples the bytes served once a second, only while the figures are shown.
@@ -910,16 +921,19 @@
   $effect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      // the failure panel is modal: the arrows and Tab move between its buttons, back leaves, Enter and space are
-      // the focused button's own, and every other key goes nowhere
-      if (failEl) {
+      // what covers the film is modal: the arrows and Tab move between its buttons, Enter and space are the focused
+      // button's own, and every other key goes nowhere
+      const modal = failEl ?? (asking === 'next' ? containerEl?.querySelector('.next') : null);
+      if (modal) {
         const move = e.key === 'Tab' ? (e.shiftKey ? 'left' : 'right') : e.key.startsWith('Arrow') ? e.key.slice(5).toLowerCase() : null;
         if (move) {
           e.preventDefault();
-          moveSpatialFocus(move as Direction, failEl);
+          if (!moveSpatialFocus(move as Direction, modal) && move === 'up' && modal.matches('.next')) seeCredits();
         } else if (e.key === 'Escape' || e.key === 'Backspace') {
           e.preventDefault();
-          exitPlayer();
+          if (failEl) exitPlayer();
+          else if (ended) exitPlayer();
+          else seeCredits();
         }
         return;
       }
@@ -940,8 +954,6 @@
           } else if (hudVisible) {
             // as the remote's menu: the controls go first, the film on the next press
             resetHud(false);
-          } else if (showUpNext) {
-            upNextDismissed = true;
           } else {
             exitPlayer();
           }
@@ -968,7 +980,7 @@
           e.preventDefault();
           const shown = hudVisible;
           const active = document.activeElement;
-          const card = active?.closest('.ask, .upnext-card');
+          const card = active?.closest('.ask');
           if (card && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
             bumpHud();
             moveSpatialFocus(e.key === 'ArrowLeft' ? 'left' : 'right', card);
@@ -1110,9 +1122,16 @@
   let shownTime = $derived(scrub ?? currentTime);
   let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
   // in minutes, read again as the film moves or the controls come back: the words change once a minute
+  let ticked = $state(0);
   let nowMinute = $derived.by(() => {
-    void [currentTime, hudVisible];
+    void [currentTime, hudVisible, ticked];
     return Math.floor(Date.now() / 60_000);
+  });
+  // a question left waiting over an ended film keeps its clock right
+  $effect(() => {
+    if (!ended || asking !== 'next') return;
+    const timer = window.setInterval(() => ticked++, 60_000);
+    return () => window.clearInterval(timer);
   });
   let endMinute = $derived.by(() => {
     void hudVisible;
@@ -1168,7 +1187,8 @@
 <div
   class="player-root"
   data-level
-  class:asking={!!asking}
+  class:asking={!!asking && asking !== 'next'}
+  class:offering={asking === 'next'}
   bind:this={containerEl}
   onpointermove={onPointer}
   onpointerdown={onPointer}
@@ -1222,10 +1242,10 @@
   {/if}
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
-  <div class="scrim" class:hidden={(!hudVisible && layer === 'none' && !asking) || !!playError}></div>
+  <div class="scrim" class:hidden={(!hudVisible && layer === 'none' && !asking) || asking === 'next' || !!playError}></div>
   <div
     class="hud"
-    class:hidden={(!hudVisible && layer === 'none') || !!playError}
+    class:hidden={(!hudVisible && layer === 'none') || asking === 'next' || !!playError}
     class:open={layer !== 'none'}
     class:bar-only={barOnly}
   >
@@ -1233,8 +1253,8 @@
       {@render pointerButton('exit', 'player.back', 'M14.5 6l-6 6 6 6', exitPlayer)}
       <Logo titleId={session.title_id} name={session.title} />
       <div class="clock t-tabular">
-        {clock(nowMinute)}
-        {#if endMinute !== null}<span>{translate(lang, 'player.endsAt', { time: clock(endMinute) })}</span>{/if}
+        <span class="hour">{clock(nowMinute)}</span>
+        {#if endMinute !== null}<span class="end">{translate(lang, 'player.endsAt', { time: clock(endMinute) })}</span>{/if}
       </div>
     </div>
 
@@ -1254,31 +1274,6 @@
                 : 'player.skipCredits',
           )}
         </button>
-      {/if}
-
-      {#if showUpNext && session.next_episode}
-        {@const nextEp = session.next_episode}
-        <div class="upnext-card glass-raised">
-          <span class="t-label t-tabular">
-            {translate(lang, 'player.advanceLabel', { seconds: upNextSeconds ?? 0 })}
-          </span>
-          <strong>{formatEpisodeLabel(nextEp, lang)}</strong>
-          <div class="upnext-actions">
-            <button
-              type="button"
-              class="btn btn-primary btn-sm"
-              onclick={() => {
-                sendStopOnce();
-                onPlayNext(nextEp.title_id, nextEp.file_id);
-              }}
-            >
-              {translate(lang, 'player.advanceNow')}
-            </button>
-            <button type="button" class="btn btn-sm" onclick={() => (upNextDismissed = true)}>
-              {translate(lang, 'player.advanceCancel')}
-            </button>
-          </div>
-        </div>
       {/if}
 
       <div class="panel glass-panel">
@@ -1460,8 +1455,24 @@
     {/if}
   </div>
 
-  {#if asking}
-    <div class="ask glass-panel" bind:this={askEl}>
+  {#if asking === 'next' && session.next_episode}
+    {@const next = session.next_episode}
+    <NextEpisode
+      {lang}
+      episode={next}
+      minute={nowMinute}
+      speed={playbackSpeed}
+      {usualEnd}
+      waits={nextWaits}
+      elapsed={Math.min(1, (currentTime - nextAskedAt) / Math.max(1, duration - nextAskedAt))}
+      {pointed}
+      {clock}
+      onYes={() => playEpisode(next)}
+      onNo={exitPlayer}
+      onCredits={ended ? null : seeCredits}
+    />
+  {:else if asking && asking !== 'next'}
+    <div class="ask glass-panel">
       <div class="ask-words">
         <span>{translate(lang, asking === 'verdict' ? 'player.verdictAsk' : 'player.afterThis')}</span>
         <strong>{asking === 'verdict' ? session.title : asking.name}</strong>
@@ -1579,18 +1590,37 @@
   }
 
   .scrim.hidden,
-  .hud.hidden :is(.top, .panel, .band),
+  .player-root:not(.offering) .hud.hidden .top,
+  .hud.hidden :is(.panel, .band),
   .hud.bar-only .top {
     opacity: 0;
   }
 
-  .hud :is(.panel, .band, .skip-pill, .upnext-card),
+  .hud :is(.panel, .band, .skip-pill),
   .top.pointed .exit {
     pointer-events: auto;
   }
 
   .hud.hidden :is(.panel, .band, .exit) {
     pointer-events: none;
+  }
+
+  .offering :is(.skip-pill, .end) {
+    display: none;
+  }
+
+  @media (min-width: 601px) {
+    /* over the credits the film goes to its corner, the question under it: a quarter of the screen (NextEpisode's
+       .credits stands on the same place) */
+    .video-el {
+      transform-origin: top right;
+      transition: transform 500ms var(--ease-calm);
+    }
+
+    .offering .video-el {
+      transform: translate(calc(-1 * var(--gutter)), 8.5rem) scale(0.25);
+      border-radius: 5.5rem;
+    }
   }
 
   .top {
@@ -1648,7 +1678,7 @@
     text-shadow: 0 0 1rem rgb(0 0 0 / 0.4);
   }
 
-  .clock span {
+  .end {
     display: block;
     margin-top: 0.25rem;
     font-size: 1.375rem;
@@ -2121,21 +2151,6 @@
 
   .ask-glyph svg.down {
     rotate: 180deg;
-  }
-
-  .upnext-card {
-    flex: none;
-    max-width: min(32rem, 100%);
-    padding: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.625rem;
-  }
-
-  .upnext-actions {
-    display: flex;
-    gap: var(--s8);
-    margin-top: var(--s8);
   }
 
   .failure {

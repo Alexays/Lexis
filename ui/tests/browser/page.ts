@@ -97,7 +97,7 @@ if (screen === 'app') {
   const { default: PlayerScreen } = await import('../../src/screens/PlayerScreen.svelte');
   // a retry lands in window.retries, the position asked for
   const onRetry = (at: number) => (window as unknown as { retries: number[] }).retries.push(at);
-  mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: () => {}, onRetry, onClose: () => {} } });
+  mount(PlayerScreen, { target: document.body, props: { lang: 'en', session, jitless: false, onPlayNext: (_: number, file: number) => played.push(file), onRetry, onClose } });
 }
 // counts the presses that reached the screen's back
 Object.assign(window, { backs: 0, stats: 0, picked: [], retries: [] });

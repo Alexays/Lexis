@@ -92,6 +92,8 @@ const sources = {
 const reads = { detail: 0, changes: 0 };
 const posted: { path: string; body: unknown }[] = [];
 let landed = false;
+// when the evening usually ends, in unix seconds; null in the daytime
+let eveningEnd: number | null = null;
 // requests per path in the whole app, and the host's changes count a stop moves
 const served: Record<string, number> = {};
 let hostChanges = 0;
@@ -155,6 +157,7 @@ before(async () => {
             }
             if (chunk) return void setTimeout(next, chunk);
             if (url.pathname === '/api/library') return void library(url, res);
+            if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
               return void json(res, { language: 'en', sources: shownSources });
@@ -365,6 +368,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     tonight = null;
     stream = '';
     resumeMs = detailMs = 0;
+    eveningEnd = null;
     sources.sources = shownSources;
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
@@ -657,6 +661,51 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
     assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
+    await page.close();
+  });
+
+  // the credits of an episode, the film held still so the test says when it ends
+  const atCredits = async () => {
+    const page = await open('player&episode');
+    await page.until(`document.querySelector('video')?.readyState >= 2`);
+    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 70; })()`);
+    await page.until(`document.activeElement?.matches('.next .yes')`);
+    return page;
+  };
+  const end = `document.querySelector('video').dispatchEvent(new Event('ended'))`;
+
+  it('starts the next episode on its own before the usual hour, and goes up to the credits', async () => {
+    eveningEnd = Math.floor(Date.now() / 1000) + 3 * 3600;
+    let page = await atCredits();
+    assert.match(await page.run(`document.querySelector('.next').innerText`), /One More\?[^]*Season 1, episode 3[^]*before your usual hour[^]*starts on its own/);
+    await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'We Stop Here');
+    await page.run(end);
+    assert.deepEqual(await page.run(`played`), [3]);
+    await page.close();
+
+    page = await atCredits();
+    await page.press('ArrowUp');
+    await page.until(`!document.querySelector('.next')`);
+    assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the credits have the screen, the remote its bar');
+    await page.run(end);
+    await page.until(`document.activeElement?.matches('.next .yes')`);
+    assert.deepEqual(await page.run(`played`), [], 'a viewer who moved is asked again, and waited for');
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`played`), [3]);
+    await page.close();
+  });
+
+  it('waits for a yes past the usual hour, and stops on a no', async () => {
+    eveningEnd = Math.floor(Date.now() / 1000) - 600;
+    const page = await atCredits();
+    assert.match(await page.run(`document.querySelector('.next').innerText`), /past your usual hour[^]*waits for a yes/);
+    await page.run(end);
+    await sleep(200);
+    assert.deepEqual(await page.run(`[played.length, !!document.querySelector('.next')]`), [0, true]);
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`[played.length, exits]`), [0, 1]);
     await page.close();
   });
 

@@ -123,6 +123,11 @@ pub fn dispatch(
         ("POST", ["api", "tonight", "defer"]) => handle_tonight_defer(ctx, body),
         ("POST", ["api", "tonight", "queue"]) => handle_tonight_queue(ctx, body),
 
+        // when the evening usually ends: past it the next episode waits for a yes
+        ("GET", ["api", "evening"]) => match ctx.core.evening_end(query_i32(query, "tz", 0)) {
+            Ok(ends_at) => ApiResponse::ok(&json!({ "ends_at": ends_at })),
+            Err(e) => ApiResponse::core_err(e),
+        },
         ("GET", ["api", "queue"]) => ApiResponse::ok(&json!({
             "queue": ctx.core.queue(20).unwrap_or_default(),
         })),

@@ -701,6 +701,8 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         .unwrap_err();
     assert_eq!(gone_sub.into_response().unwrap().status(), 404);
 
+    assert!(h.get_json("/api/evening?tz=0").get("ends_at").is_some());
+
     // 7. Delete source cleanly
     let del = h
         .agent

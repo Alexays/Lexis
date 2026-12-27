@@ -3,6 +3,30 @@ use super::{unix_now, CoreError, LexisCore};
 use crate::index::tonight::PASSES_SETTING as TONIGHT_PASSES;
 
 impl LexisCore {
+    /// When the evening under way usually ends, in unix seconds on the quarter hour nearest what the
+    /// watch history says. None outside 18:00-06:00.
+    pub fn evening_end(&self, tz_offset_secs: i32) -> Result<Option<i64>, CoreError> {
+        self.evening_end_at(unix_now(), tz_offset_secs)
+    }
+
+    pub(crate) fn evening_end_at(
+        &self,
+        now: i64,
+        tz_offset_secs: i32,
+    ) -> Result<Option<i64>, CoreError> {
+        use crate::index::tonight::{bedtime, evening_of, weekend, EVENING_START_MIN};
+        let Some(evening) = evening_of(now, tz_offset_secs) else {
+            return Ok(None);
+        };
+        let ends = self.read_db.lock().watch_ends()?;
+        let minutes = bedtime(&ends, tz_offset_secs, now, weekend(evening));
+        let quarter = (minutes + 7) / 15 * 15;
+        Ok(Some(
+            evening * 86_400 + i64::from(EVENING_START_MIN + quarter) * 60
+                - i64::from(tz_offset_secs),
+        ))
+    }
+
     /// What the app said about the weather, while it still holds.
     pub(crate) fn ambient_at(&self, now: i64) -> Option<crate::index::tonight::Ambient> {
         self.ambient
@@ -351,6 +375,52 @@ mod tests {
     use super::*;
     use crate::api::testing::*;
     use std::sync::Arc;
+
+    #[test]
+    fn the_evening_ends_at_the_quarter_hour_its_history_says() {
+        use crate::index::db::Db;
+
+        let media = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(media.path().join("Shows")).unwrap();
+        for n in 1..=8 {
+            std::fs::write(
+                media.path().join(format!("Shows/Berserk S01E0{n}.mkv")),
+                b"x",
+            )
+            .unwrap();
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let (core, _) = scanned_show(&media, &cache);
+
+        // a Thursday, two hours east of Greenwich
+        let (tz, midnight) = (7_200, 20_685 * 86_400 - 7_200);
+        let at = |h: i64, m: i64| midnight + h * 3_600 + m * 60;
+        let end = |now| core.evening_end_at(now, tz).unwrap();
+        assert_eq!(
+            end(at(20, 0)),
+            Some(at(23, 15)),
+            "no history: a weeknight's default"
+        );
+        assert_eq!(end(at(15, 0)), None, "an afternoon has no usual end");
+
+        // eight Thursdays that ended at 23:34
+        let db = Db::open(&cache.path().join("index.sqlite")).unwrap();
+        let changed = db
+            .conn()
+            .execute(
+                "INSERT INTO watch_state (file_id, position_secs, duration_secs, watched, updated_at)
+                 SELECT id, 0, 60, 1, ?1 - episode * 604800 FROM files",
+                [at(23, 34)],
+            )
+            .unwrap();
+        assert_eq!(changed, 8);
+        assert_eq!(end(at(20, 0)), Some(at(23, 30)));
+        assert_eq!(
+            end(at(25, 10)),
+            Some(at(23, 30)),
+            "past midnight it is still that evening"
+        );
+    }
 
     #[test]
     fn tonight_answers_over_the_ffi_and_defers() {
