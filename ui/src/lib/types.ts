@@ -3,7 +3,6 @@ export type Lang = 'en' | 'fr';
 export type LangChoice = Lang | 'system';
 
 export type ApiMediaKind = 'movie' | 'show';
-export type LibrarySort = 'name' | 'year' | 'recently_added';
 export type ApiVerdict = 'down' | 'up' | 'loved';
 export type StepAsideReach = 'close' | 'default' | 'far';
 
@@ -160,11 +159,6 @@ export interface QueueItem {
   episode: number | null;
 }
 
-export interface MoodShelf {
-  key: string;
-  title_ids: number[];
-}
-
 export type TonightRole = 'familiar' | 'safe_bet' | 'gamble';
 
 export interface TonightCard {
@@ -201,7 +195,6 @@ export interface HomeResponse {
   rows: HomeRow[];
   tonight: TonightTrio | null;
   queue: QueueItem[];
-  moods: MoodShelf[];
   review: TitleItem[];
   library_changed: boolean;
   artwork_settled: number;
@@ -209,27 +202,24 @@ export interface HomeResponse {
   changes: number;
 }
 
-export interface LibraryLetter {
-  letter: string;
-  offset: number;
-}
-
-export interface LibraryFacets {
-  genres: string[];
-  min_year: number | null;
-  max_year: number | null;
+/** What the viewer feels like; what is absent is not asked. */
+export interface Find {
+  kind?: ApiMediaKind;
+  mood?: string;
+  genre?: string;
+  /** The first letter of the name. */
+  initial?: string;
+  unwatched?: boolean;
+  max_minutes?: number;
 }
 
 export interface LibraryResponse {
   scan_changes: number | null;
-  kind: ApiMediaKind;
-  sort: LibrarySort;
-  offset: number;
-  limit: number;
   total: number;
   items: TitleItem[];
-  letters: LibraryLetter[];
-  facets: LibraryFacets | null;
+  /** With the first page of a kind: what else can be asked of it. */
+  genres?: string[];
+  moods?: string[];
 }
 
 export interface CastCredit {
@@ -504,7 +494,7 @@ export type LaunchSurface =
   | { surface: 'review' }
   | { surface: 'other' };
 
-export type TopTab = 'search' | 'home' | 'movies' | 'series' | 'settings';
+export type TopTab = 'home' | 'find' | 'settings';
 
 export type Route =
   | { name: TopTab }

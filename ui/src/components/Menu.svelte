@@ -22,18 +22,24 @@
 
   let button: HTMLButtonElement;
   let dialog: HTMLDialogElement;
+  let shown = $state(false);
 
   // A modal dialog: the page under it is inert, and spatial navigation stays inside it.
   // It hangs from its button on the side with the more room, and scrolls past that room.
   function open() {
-    const r = button.getBoundingClientRect();
+    // where the button stands at rest, not grown under the focus
+    const grown = button.getBoundingClientRect();
+    const dx = (grown.width - button.offsetWidth) / 2;
+    const dy = (grown.height - button.offsetHeight) / 2;
+    const r = { left: grown.left + dx, top: grown.top + dy, bottom: grown.bottom - dy };
     const up = r.top > window.innerHeight - r.bottom;
     dialog.classList.toggle('up', up);
     dialog.style.setProperty('--x', `${r.left}px`);
     dialog.style.setProperty('--y', `${up ? window.innerHeight - r.top : r.bottom}px`);
     dialog.showModal();
-    // on its first line, as the system menu opens; the choice in use only ticked
-    dialog.querySelector('button')?.focus();
+    shown = true;
+    // on the choice in use: the next one is a step away, whatever the length of the list
+    (dialog.querySelector<HTMLElement>('[aria-checked="true"]') ?? dialog.querySelector('button'))?.focus();
   }
 
   function pick(item: MenuItem) {
@@ -46,6 +52,7 @@
   type="button"
   class={trigger}
   aria-haspopup="dialog"
+  aria-expanded={shown}
   aria-label={label}
   data-focus-key={focusKey}
   bind:this={button}
@@ -61,7 +68,10 @@
   bind:this={dialog}
   aria-label={label}
   onclick={(e) => e.target === dialog && dialog.close()}
-  onclose={() => button.focus({ preventScroll: true })}
+  onclose={() => {
+    shown = false;
+    button.focus({ preventScroll: true });
+  }}
 >
   {#each items as item, i (i)}
     {#if item.run}
@@ -72,8 +82,8 @@
         aria-checked={item.checked ?? false}
         onclick={() => pick(item)}
       >
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5" /></svg>
         {item.label}
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l5 5L19.5 7" /></svg>
       </button>
     {:else}
       <p class="heading t-label">{item.label}</p>
@@ -84,11 +94,11 @@
 <style>
   dialog {
     --edge: var(--overscan);
-    --from: calc(var(--y) + 0.75rem);
+    --from: calc(var(--y) + 1rem);
     position: fixed;
-    inset: var(--from) auto auto clamp(var(--edge), var(--x), calc(100vw - 28.125rem - var(--edge)));
+    inset: var(--from) auto auto clamp(var(--edge), var(--x), calc(100vw - 26.25rem - var(--edge)));
     margin: 0;
-    width: 28.125rem;
+    width: 26.25rem;
     max-width: none;
     max-height: min(44rem, calc(100vh - var(--from) - var(--edge)));
     overflow-y: auto;
@@ -119,30 +129,32 @@
   }
 
   .heading {
-    margin: var(--s16) 1.25rem var(--s8);
+    margin: var(--s16) 1.5rem var(--s8);
   }
 
   .option {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--s16);
     width: 100%;
-    min-height: 4.125rem;
-    padding: var(--s8) 1.25rem;
+    min-height: 4.375rem;
+    padding: var(--s8) 1.5rem;
     border-radius: 1.25rem;
-    font-size: var(--type-caption);
-    font-weight: 500;
+    font-size: 1.75rem;
+    font-weight: 600;
+    line-height: 1.2;
     text-align: left;
     outline: none;
   }
 
   .option svg {
     flex: none;
-    width: 1.5rem;
-    height: 1.5rem;
+    width: 1.625rem;
+    height: 1.625rem;
     fill: none;
     stroke: currentColor;
-    stroke-width: 2.2;
+    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
     visibility: hidden;

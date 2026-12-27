@@ -1,5 +1,5 @@
 use super::db::{Db, IndexError, IN_PROGRESS};
-use super::tonight;
+use super::tonight::{self, RUNTIME};
 use super::MediaKind;
 use crate::metadata::genre;
 use rusqlite::params;
@@ -344,6 +344,90 @@ static NEW_SEASON: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
+/// What the viewer says they feel like. Every field absent is every title with
+/// a file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Find {
+    pub kind: Option<MediaKind>,
+    pub genre: Option<String>,
+    /// A key of `taste::MOODS`: only the titles its lists hold.
+    pub mood: Option<String>,
+    /// The first letter of the name, as `initial` reads it.
+    pub initial: Option<char>,
+    pub unwatched: bool,
+    /// Of a film, or of a show's usual episode. A title of unknown length is
+    /// out of every limit.
+    pub max_minutes: Option<u32>,
+}
+
+/// The names and lengths are read only where they are asked for: the CASE
+/// never runs the durations' subquery otherwise.
+static FIND: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT t.id, t.kind, t.name, CASE WHEN ?4 THEN {RUNTIME} END
+  FROM titles t
+  LEFT JOIN title_taste tt ON tt.title_id = t.id
+  WHERE (?1 = '' OR t.kind = ?1)
+    AND EXISTS (SELECT 1 FROM files c WHERE c.title_id = t.id)
+    AND (?2 = '' OR EXISTS (SELECT 1 FROM metadata m WHERE m.title_id = t.id
+          AND INSTR(',' || m.genres || ',', ',' || ?2 || ',') > 0))
+    AND (?3 = 0 OR NOT EXISTS (SELECT 1 FROM files c
+          JOIN watch_state w ON w.file_id = c.id WHERE c.title_id = t.id AND w.watched = 1))
+  ORDER BY CASE WHEN ?5 THEN 0 ELSE COALESCE(tt.affinity, 0) END DESC, t.name COLLATE NOCASE, t.id"
+    )
+});
+
+/// How many titles answer, and one page of them, the likeliest to please
+/// first: by the mood's own ranking when one is asked, by name under a
+/// letter, else by taste.
+pub fn find_titles(
+    db: &Db,
+    find: &Find,
+    offset: u32,
+    limit: u32,
+) -> Result<(u32, Vec<TitleRow>), IndexError> {
+    let mut stmt = db.conn().prepare_cached(&FIND)?;
+    let mut rows = stmt.query(params![
+        find.kind.map_or("", |k| k.as_str()),
+        find.genre.as_deref().unwrap_or(""),
+        find.unwatched,
+        find.max_minutes.is_some(),
+        find.initial.is_some(),
+    ])?;
+    let mut ids: Vec<i64> = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Some(letter) = find.initial {
+            if initial(row.get_ref(2)?.as_str().unwrap_or("")) != Some(letter) {
+                continue;
+            }
+        }
+        if let Some(max) = find.max_minutes {
+            let show = row.get_ref(1)?.as_str() == Ok(MediaKind::Show.as_str());
+            let runtime = tonight::runtime_of(row.get(3)?, show);
+            if runtime <= 0.0 || runtime > f64::from(max) * 60.0 {
+                continue;
+            }
+        }
+        ids.push(row.get(0)?);
+    }
+    if let Some(mood) = &find.mood {
+        let found: std::collections::HashSet<i64> = ids.drain(..).collect();
+        ids = db.seasonal_titles(mood)?;
+        ids.extend(db.seasonal_titles(&format!("seen:{mood}"))?);
+        ids.retain(|id| found.contains(id));
+    }
+    let page = ids.iter().skip(offset as usize).take(limit as usize);
+    let page = page.filter_map(|id| title_by_id(db, *id).transpose());
+    Ok((ids.len() as u32, page.collect::<Result<_, _>>()?))
+}
+
+/// The letter or digit a name opens on, its accent dropped, in capitals.
+pub fn initial(name: &str) -> Option<char> {
+    name.nfd()
+        .find(|c| !is_combining_mark(*c))
+        .map(|c| c.to_ascii_uppercase())
+}
+
 /// Which shelf the library is browsed as. Each order has an index built for
 /// it, and the query pins that index: the order is a walk that stops at the
 /// page, never a sort of the shelf.
@@ -515,13 +599,8 @@ pub fn title_initials(
     let mut offset = 0u32;
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
-        let initial = name
-            .nfd()
-            .find(|c| !is_combining_mark(*c))
-            .map(|c| c.to_ascii_uppercase())
-            .filter(char::is_ascii_alphabetic)
-            .unwrap_or('#');
-        first.entry(initial).or_insert(offset);
+        let letter = initial(&name).filter(char::is_ascii_alphabetic);
+        first.entry(letter.unwrap_or('#')).or_insert(offset);
         offset += 1;
     }
     Ok(first.into_iter().collect())
@@ -1385,6 +1464,88 @@ mod tests {
 
     /// Unwatched and 4K narrow the shelf like the genre does, and the count
     /// follows them.
+    #[test]
+    fn finding_narrows_by_length_mood_and_letter_the_likeliest_to_please_first() {
+        use crate::index::db::{TastePassOutput, TitleTasteRow};
+        let db = Db::open_in_memory().unwrap();
+        let film = |name: &str, minutes: f64| {
+            let id = one_film(&db, name);
+            db.conn()
+                .execute(
+                    "UPDATE files SET duration_secs = ?1 WHERE title_id = ?2",
+                    params![minutes * 60.0, id],
+                )
+                .unwrap();
+            id
+        };
+        let brief = film("Brief", 80.0);
+        let eclair = film("\u{c9}clair", 90.0);
+        let endless = film("Endless", 170.0);
+        film("Unknown", 0.0);
+        db.upsert_title(MediaKind::Movie, "Gone", None).unwrap();
+        db.upsert_title(MediaKind::Show, "Elsewhere", None).unwrap();
+        db.replace_taste(&TastePassOutput {
+            title_taste: vec![TitleTasteRow {
+                title_id: endless,
+                facet: 0,
+                affinity: 0.8,
+                rejected: String::new(),
+            }],
+            seasonal: vec![
+                ("light".into(), vec![eclair, brief]),
+                ("seen:light".into(), vec![endless]),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let found = |find: Find| {
+            let (total, all) = find_titles(&db, &find, 0, 10).unwrap();
+            assert_eq!(total as usize, all.len());
+            let (same, rest) = find_titles(&db, &find, 1, 10).unwrap();
+            assert_eq!((same, &rest[..]), (total, all.get(1..).unwrap_or(&[])));
+            all.into_iter().map(|t| t.name).collect::<Vec<_>>()
+        };
+        let movie = Find {
+            kind: Some(MediaKind::Movie),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            found(movie.clone()),
+            ["Endless", "Brief", "Unknown", "\u{c9}clair"],
+            "taste, then the name; a title with no file left is not on the shelf"
+        );
+        let short = Find {
+            max_minutes: Some(90),
+            ..movie.clone()
+        };
+        assert_eq!(found(short.clone()), ["Brief", "\u{c9}clair"]);
+        let light = Some("light".to_string());
+        assert_eq!(
+            found(Find {
+                mood: light.clone(),
+                ..movie
+            }),
+            ["\u{c9}clair", "Brief", "Endless"],
+            "the mood's own order, what was seen after"
+        );
+        assert_eq!(
+            found(Find {
+                mood: light,
+                ..short
+            }),
+            ["\u{c9}clair", "Brief"]
+        );
+        assert_eq!(
+            found(Find {
+                initial: initial("e"),
+                ..Default::default()
+            }),
+            ["Endless", "\u{c9}clair"],
+            "by name, an accent under its letter"
+        );
+    }
+
     #[test]
     fn unwatched_and_4k_narrow_the_shelf() {
         let db = shelf();

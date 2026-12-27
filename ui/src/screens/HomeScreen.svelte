@@ -57,8 +57,6 @@
   let light = $state<Light | null>(null);
   // The lane the remote is in, -1 on the three choices and under a pointer, which scrolls by itself.
   let lane = $state(-1);
-  // The remote is on the moods, which have no title to hold over them.
-  let onMoods = $state(false);
   let root = $state<HTMLElement>();
 
   let opened = false;
@@ -69,8 +67,8 @@
       const data = await api.home();
       if (data.rows.length === 0 && data.queue.length === 0) {
         const [mLib, sLib] = await Promise.all([
-          api.library({ kind: 'movie', sort: 'recently_added', limit: 24 }).catch(() => null),
-          api.library({ kind: 'show', sort: 'recently_added', limit: 24 }).catch(() => null),
+          api.library({ kind: 'movie', limit: 24 }).catch(() => null),
+          api.library({ kind: 'show', limit: 24 }).catch(() => null),
         ]);
         const fallbackItems = [...(mLib?.items ?? []), ...(sLib?.items ?? [])];
         if (fallbackItems.length > 0) {
@@ -131,7 +129,6 @@
     if (!(e.target instanceof Element) || !root?.offsetParent || !e.target.matches(':focus-visible')) return;
     const at = e.target.closest<HTMLElement>('[data-lane]');
     lane = at ? Number(at.dataset.lane) : -1;
-    onMoods = !!at?.matches('.mood-rail');
     if (!at) now = Date.now();
   }
 
@@ -319,11 +316,6 @@
     const idle = requestIdleCallback(() => built++, { timeout: 500 });
     return () => cancelIdleCallback(idle);
   });
-
-  // The moods close the head of the screen: under the list when the core deals one, else under what was started.
-  let moodAt = $derived(Math.max(laid.map((l) => l.reason.type === 'watchlist' || !l.key.startsWith('home:row-')).lastIndexOf(true), 0));
-  // each mood's card in its own colour, as a hue
-  const HUES: Record<string, number> = { light: 42, gripping: 4, moving: 330, chills: 205, escape: 150, mind: 265, cosy: 24 };
 </script>
 
 <svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
@@ -418,7 +410,7 @@
       {/if}
     </section>
 
-    {#if lane >= 0 && !onMoods && heroItem}
+    {#if lane >= 0 && heroItem}
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
       <section class="hero">
         <Hero {lang} item={heroItem} data={shown} {lead} />
@@ -445,26 +437,6 @@
             onSeeAll={() => onOpenRow(l.title, l.reason)}
           />
         </div>
-        {#if i === moodAt && home.moods.length > 0}
-          <!-- ideas right under the head of the screen, for when none of it calls -->
-          <section class="moods lane" class:past={i < lane}>
-            <h2 class="t-row-title">{translate(lang, 'mood.title')}</h2>
-            <div class="mood-rail" data-focus-section data-lane={i}>
-              {#each home.moods as mood (mood.key)}
-                {@const name = translate(lang, `mood.${mood.key}`)}
-                <button type="button" class="mood" style:--hue={HUES[mood.key] ?? 256} onclick={() => onOpenRow(name, { type: 'mood', key: mood.key })}>
-                  <strong>{name}</strong>
-                  <span>{translate(lang, `moodLine.${mood.key}`)}</span>
-                  <span class="mood-posters">
-                    {#each mood.title_ids.slice(0, 3) as id (id)}
-                      <img src={api.artworkUrl('poster', id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')} />
-                    {/each}
-                  </span>
-                </button>
-              {/each}
-            </div>
-          </section>
-        {/if}
       {/each}
     </div>
   {/if}
@@ -721,71 +693,8 @@
   }
 
   /* a card with these margins is as tall as the screen: brought into view, its lane lands on its place */
-  .lanes :global(.rail > *),
-  .mood {
+  .lanes :global(.rail > *) {
     scroll-margin: calc(var(--lane-top) + var(--lane-head)) 0 calc(100vh - var(--lane-top) - var(--lane-head) - var(--poster-h));
-  }
-
-  .moods h2 {
-    height: 2.25rem;
-    margin: 0;
-    padding: 0 var(--gutter);
-  }
-
-  .mood-rail {
-    display: flex;
-    gap: 1.375rem;
-    overflow-x: auto;
-    padding: 1.5rem var(--gutter);
-    scroll-padding-inline: var(--gutter);
-    scrollbar-width: none;
-  }
-
-  .mood {
-    flex: none;
-    position: relative;
-    width: 22rem;
-    height: var(--poster-h);
-    padding: 1.5rem 1.625rem;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
-    border-radius: var(--radius-card);
-    background: linear-gradient(160deg, hsl(var(--hue) 46% 34%), hsl(var(--hue) 50% 16%));
-    box-shadow: var(--shadow-rest), inset 0 1px 0 rgb(255 255 255 / 0.24);
-    font-size: 1.375rem;
-    color: rgb(255 255 255 / 0.78);
-    text-align: left;
-    white-space: nowrap;
-  }
-
-  .mood strong {
-    font-size: 1.875rem;
-    font-weight: 600;
-    letter-spacing: -0.024em;
-    color: var(--white);
-  }
-
-  .mood:focus-visible {
-    outline: var(--focus-ring) solid var(--white);
-    outline-offset: 0.3125rem;
-  }
-
-  .mood-posters {
-    position: absolute;
-    left: 1.625rem;
-    bottom: 1.5rem;
-    display: flex;
-    gap: 0.625rem;
-  }
-
-  .mood-posters img {
-    width: 5.75rem;
-    height: 8.625rem;
-    border-radius: 0.625rem;
-    object-fit: cover;
-    box-shadow: 0 0.375rem 0.875rem rgb(0 0 0 / 0.4);
   }
 
   /* the wide choice first, the two others side by side under it */

@@ -12,9 +12,7 @@
 
   const TABS: { id: TopTab; labelKey: string; icon: string }[] = [
     { id: 'home', labelKey: 'nav.home', icon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z' },
-    { id: 'movies', labelKey: 'nav.movies', icon: 'M6 4.5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM8 4.5v15M16 4.5v15M4 12h16' },
-    { id: 'series', labelKey: 'nav.series', icon: 'M5.5 6h13a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM9 20.5h6' },
-    { id: 'search', labelKey: 'nav.search', icon: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5' },
+    { id: 'find', labelKey: 'nav.find', icon: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5' },
   ];
 
   // a television shows the hour nowhere else; one wake a minute, and none on any other screen

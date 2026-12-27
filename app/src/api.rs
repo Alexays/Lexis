@@ -7,7 +7,7 @@ use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::artwork::TrailerState;
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark};
-use lexis_core::api::library::{ApiMediaKind, LibraryFilter, LibrarySort};
+use lexis_core::api::library::{ApiMediaKind, Find, LibraryFilter, initial};
 use lexis_core::api::passes::tmdb_attribution;
 use lexis_core::api::rows::HomeReason;
 use lexis_core::api::stats::{InterestKind, LaunchSurface};
@@ -295,7 +295,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
     };
     let tonight = ctx.core.tonight(tz).ok().flatten();
     let queue = ctx.core.queue(20).unwrap_or_default();
-    let moods = ctx.core.moods().unwrap_or_default();
     let review = ctx.core.evening_review(tz).unwrap_or_default();
 
     ApiResponse::ok(&json!({
@@ -304,7 +303,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "rows": rows,
         "tonight": tonight,
         "queue": queue,
-        "moods": moods,
         "review": review,
         "library_changed": ctx.core.take_library_changed(),
         "artwork_settled": ctx.core.artwork_settled(),
@@ -363,25 +361,20 @@ fn handle_tonight_queue(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     }
 }
 
+/// One page of what the viewer feels like, and with the first one what they can ask for.
 fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
-    let kind = query
-        .get("kind")
-        .and_then(|k| parse_media_kind(k))
-        .unwrap_or(ApiMediaKind::Movie);
-    let sort = match query.get("sort").map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("year") => LibrarySort::Year,
-        Some("recently_added" | "recent") => LibrarySort::RecentlyAdded,
-        _ => LibrarySort::Name,
+    let asked = |key: &str| query.get(key).filter(|s| !s.is_empty()).cloned();
+    let kind = query.get("kind").and_then(|k| parse_media_kind(k));
+    let find = Find {
+        kind: kind.map(Into::into),
+        genre: asked("genre"),
+        mood: asked("mood"),
+        initial: query.get("initial").and_then(|s| initial(s)),
+        unwatched: query_bool(query, "unwatched"),
+        max_minutes: query.get("max_minutes").and_then(|v| v.parse().ok()),
     };
     let offset = query_u32(query, "offset", 0);
     let limit = query_u32(query, "limit", 60).min(500);
-    let filter = || LibraryFilter {
-        genre: query.get("genre").filter(|s| !s.is_empty()).cloned(),
-        min_year: query.get("min_year").and_then(|v| v.parse::<u16>().ok()),
-        max_year: query.get("max_year").and_then(|v| v.parse::<u16>().ok()),
-        unwatched: query_bool(query, "unwatched"),
-        uhd: query_bool(query, "uhd"),
-    };
 
     // Take the cursor before checking the scan and reading the first page. Even
     // a scan ending between these steps will wake an empty grid.
@@ -391,28 +384,18 @@ fn handle_library(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> Api
     } else {
         None
     };
-    let items = match ctx.core.browse_titles(kind, filter(), sort, offset, limit) {
-        Ok(items) => items,
+    let (total, items) = match ctx.core.find(&find, offset, limit) {
+        Ok(found) => found,
         Err(e) => return ApiResponse::core_err(e),
     };
-    let total = match ctx.core.count_titles(kind, filter()) {
-        Ok(t) => t,
-        Err(e) => return ApiResponse::core_err(e),
-    };
-    let letters = ctx.core.library_letters(kind, filter()).unwrap_or_default();
-    let facets = ctx.core.library_facets(kind).ok();
-
-    ApiResponse::ok(&json!({
-        "scan_changes": scan_changes,
-        "kind": kind,
-        "sort": sort,
-        "offset": offset,
-        "limit": limit,
-        "total": total,
-        "items": items,
-        "letters": letters,
-        "facets": facets,
-    }))
+    let mut page = json!({ "scan_changes": scan_changes, "total": total, "items": items });
+    if let (0, Some(kind)) = (offset, kind) {
+        let genres = ctx.core.library_facets(kind).map(|f| f.genres);
+        page["genres"] = json!(genres.unwrap_or_default());
+        let moods = ctx.core.moods().unwrap_or_default();
+        page["moods"] = moods.into_iter().map(|m| m.key).collect();
+    }
+    ApiResponse::ok(&page)
 }
 
 fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {

@@ -12,8 +12,8 @@ import type {
   HostPrefs,
   LangChoice,
   LaunchSurface,
+  Find,
   LibraryResponse,
-  LibrarySort,
   PersonDetail,
   PlayResponse,
   PlayStatsResponse,
@@ -210,30 +210,18 @@ export function createApiClient(config: ApiClientConfig) {
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
+    /** When the evening under way usually ends, in unix seconds; null in the daytime. */
+    evening: () => request<{ ends_at: number | null }>('GET', `/api/evening?tz=${localTzOffsetSecs()}`),
+
     deferTonight: (titleId: number) =>
       request<{ trio: TonightTrio | null }>('POST', '/api/tonight/defer', {
         title_id: titleId,
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
-    library: (params: {
-      kind: ApiMediaKind;
-      sort: LibrarySort;
-      genre?: string | null;
-      unwatched?: boolean;
-      uhd?: boolean;
-      offset?: number;
-      limit?: number;
-    }) => {
-      const qs = new URLSearchParams({
-        kind: params.kind,
-        sort: params.sort,
-        offset: String(params.offset ?? 0),
-        limit: String(params.limit ?? 60),
-      });
-      if (params.genre) qs.set('genre', params.genre);
-      if (params.unwatched) qs.set('unwatched', 'true');
-      if (params.uhd) qs.set('uhd', 'true');
+    library: (params: Find & { offset?: number; limit: number }) => {
+      const qs = new URLSearchParams();
+      for (const [key, value] of Object.entries(params)) if (value) qs.set(key, String(value));
       return request<LibraryResponse>('GET', `/api/library?${qs.toString()}`);
     },
 

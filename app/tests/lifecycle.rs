@@ -425,7 +425,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(h.get_json("/api/queue")["queue"].is_array());
 
     // 3. Query library (movies + shows)
-    let movies = h.get_json("/api/library?kind=movie&sort=name&offset=0&limit=20");
+    let movies = h.get_json("/api/library?kind=movie&offset=0&limit=20");
     assert_eq!(movies["total"], json!(1));
     let movie = &movies["items"][0];
     assert_eq!(movie["name"], json!("Orbit Drift"));
@@ -433,7 +433,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let movie_id = movie["id"].as_i64().unwrap();
     let movie_file_id = movie["first_file_id"].as_i64().unwrap();
 
-    let shows = h.get_json("/api/library?kind=show&sort=name&offset=0&limit=20");
+    let shows = h.get_json("/api/library?kind=show&offset=0&limit=20");
     assert_eq!(shows["total"], json!(1));
     let show_id = shows["items"][0]["id"].as_i64().unwrap();
 

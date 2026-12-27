@@ -367,7 +367,7 @@ fn jellyfin_end_to_end_connect_scan_library_artwork_play_and_watch_sync() {
     // 5. Verify library & detail metadata
     let library: Value = agent
         .get(&format!(
-            "{}/api/library?kind=movie&sort=name&offset=0&limit=20",
+            "{}/api/library?kind=movie&offset=0&limit=20",
             server.origin
         ))
         .set("Authorization", &format!("Bearer {}", server.token))

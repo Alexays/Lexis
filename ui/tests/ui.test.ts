@@ -53,10 +53,10 @@ describe('i18n EN/FR catalog parity', () => {
   });
 
   it('interpolates placeholders and plural forms cleanly in EN and FR', () => {
-    assert.equal(translate('en', 'library.count.movie', { n: 1 }), '1 movie');
-    assert.equal(translate('en', 'library.count.movie', { n: 42 }), '42 movies');
-    assert.equal(translate('fr', 'library.count.show', { n: 1 }), '1 série');
-    assert.equal(translate('fr', 'library.count.show', { n: 42 }), '42 séries');
+    assert.equal(translate('en', 'find.count.movie', { n: 1 }), '1 film at home');
+    assert.equal(translate('en', 'find.count.movie', { n: 42 }), '42 films at home');
+    assert.equal(translate('fr', 'find.count.show', { n: 1 }), '1 série chez vous');
+    assert.equal(translate('fr', 'find.count.show', { n: 42 }), '42 séries chez vous');
     assert.equal(translate('fr', 'settings.titlesCount', { n: 1 }), '1 titre');
   });
 });

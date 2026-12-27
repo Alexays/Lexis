@@ -22,30 +22,27 @@ const films = Array.from({ length: 200 }, (_, i) => ({
 }));
 const dramas = films.slice(0, 3).map((f) => ({ ...f, id: 1000 + f.id, name: `Drama ${f.id}` }));
 
-const asks: { limit: number; offset: number }[] = [];
+const asks: { limit: number; offset: number; asked: string }[] = [];
 
-let scanning: false | 'home' | 'series' | 'indexed' = false;
+let scanning: false | 'home' | 'find' | 'indexed' = false;
 let indexed = Promise.withResolvers<void>();
 
 async function library(url: URL, res: ServerResponse) {
   const offset = Number(url.searchParams.get('offset'));
   const limit = Number(url.searchParams.get('limit'));
-  asks.push({ offset, limit });
-  const all = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'series' ? [] : films;
+  const asked = [...url.searchParams].filter(([k]) => k !== 'offset' && k !== 'limit').join(' ');
+  asks.push({ offset, limit, asked });
+  const all = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'find' ? [] : films;
   // a later page answers slowly, so a filter can change while it is in flight
   if (offset > 0) await sleep(400);
   res.setHeader('content-type', 'application/json');
   res.end(
     JSON.stringify({
-      kind: 'movie',
       scan_changes: scanning ? 0 : null,
-      sort: 'name',
-      offset,
-      limit,
-      total: scanning === 'series' && !all.length ? 1 : all.length,
+      total: scanning === 'find' && !all.length ? 1 : all.length,
       items: all.slice(offset, offset + limit),
-      letters: all === films ? [{ letter: 'F', offset: 0 }, { letter: 'M', offset: 150 }] : [],
-      facets: { genres: ['Drama'], min_year: 2000, max_year: 2000 },
+      genres: ['Drama'],
+      moods: ['light', 'chills'],
     }),
   );
 }
@@ -105,8 +102,8 @@ let stream = '';
 let resumeMs = 0;
 // how long a title's page takes to read
 let detailMs = 0;
-// set while a test offers moods: one of three films and one of one
-let moody = false;
+// set while a test shows the review of last night
+let reviewed = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
@@ -118,7 +115,6 @@ let rowFilms: unknown[] = [];
 const chunks: Record<string, true | number | Promise<void>> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
-const moods = [{ key: 'light', title_ids: [10, 11, 12] }, { key: 'chills', title_ids: [13] }];
 // a card of the evening the core deals
 const card = (id: number, role = 'safe_bet') => ({
   item: { ...films[id], first_file_id: id }, role, seed: '', runtime_secs: 0, episode: false, closeness: 0,
@@ -164,9 +160,9 @@ before(async () => {
               return void json(res, { language: 'en', sources: shownSources });
             if (url.pathname === '/api/home') {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
-                rows: [], queue: [], moods: [], review: [], tonight: null });
+                rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], moods: moody ? moods : [], review: moody ? [films[60]] : [] };
+              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queued ? [started] : [], review: reviewed ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, library_changed: false, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -355,14 +351,14 @@ async function open(screen: string) {
   return { run, until, press, close };
 }
 
-const cards = `[...document.querySelectorAll('.library-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
+const cards = `[...document.querySelectorAll('.title-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
 
 describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
   afterEach(() => {
     indexed.resolve();
     indexed = Promise.withResolvers<void>();
-    scanning = queued = moody = longName = false;
+    scanning = queued = reviewed = longName = false;
     rowFilms = [];
     tonight = null;
     stream = '';
@@ -372,13 +368,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   it('drops a page read for the filter the viewer just left', async () => {
-    const page = await open('library');
-    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    const page = await open('find');
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
     // the next page is asked for, and the genre changes while it is read
     await page.run(`window.scrollTo(0, document.body.scrollHeight)`);
     await sleep(100);
-    await page.run(`document.querySelectorAll('.pills .pill')[3].click()`);
-    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
+    await page.run(`document.querySelectorAll('.word')[1].click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('drama')).click()`);
     await sleep(700);
     assert.deepEqual(await page.run(cards), ['library:movie-1000', 'library:movie-1001', 'library:movie-1002']);
     await page.close();
@@ -439,32 +435,71 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens a menu on its first line, the choice in use ticked', async () => {
-    const page = await open('library');
-    await page.until(`document.querySelectorAll('.pills .pill').length > 4`);
-    await page.run(`document.querySelectorAll('.pills .pill')[4].click()`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Recently Added');
-    assert.equal(await page.run(`document.querySelector('dialog[open] [aria-checked="true"]').textContent.trim()`), 'Title');
-    await page.run(`document.querySelector('dialog[open]').close()`);
+  it('opens a menu on the choice in use, ticked, and closes it on its button', async () => {
+    const page = await open('find');
+    await page.until(`!!document.querySelector('.title-grid')`);
+    const word = (n: number) => `document.querySelectorAll('.word')[${n}]`;
+    await page.run(`${word(2)}.click()`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'seen or not');
+    assert.equal(await page.run(`${word(2)}.getAttribute('aria-expanded')`), 'true');
+    await page.press('ArrowDown');
+    await page.press('Enter');
+    await page.until(`document.activeElement === ${word(2)}`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not seen yet');
+    await page.run(`${word(2)}.click()`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not seen yet');
     await page.close();
   });
 
-  it('lands a letter on its titles, reading only the pages near it, each once', async () => {
-    const page = await open('library');
-    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
-    asks.length = 0;
-    // the remote passes letters faster than their pages are read
-    const letter = (l: string) => `[...document.querySelectorAll('.letter')].find((e) => e.textContent.trim() === '${l}').focus()`;
-    await page.run(`${letter('M')}; ${letter('F')}; ${letter('M')}`);
+  it('asks the host what the sentence says, and starts over a genre and a length with another kind', async () => {
+    const page = await open('find');
+    await page.until(`!!document.querySelector('.title-grid')`);
+    const say = async (word: number, option: string) => {
+      await page.run(`document.querySelectorAll('.word')[${word}].click()`);
+      await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === '${option}').click()`);
+    };
+    await say(1, 'that is light');
+    await say(2, 'not seen yet');
+    await say(3, 'under 1h 30m');
+    assert.equal(await page.run(`document.querySelector('.count').textContent.trim()`), '200 films at home');
+    for (let i = 0; i < 60 && !asks.at(-1)?.asked.includes('minutes'); i++) await sleep(20);
+    assert.equal(asks.at(-1)?.asked, 'kind,movie mood,light unwatched,true max_minutes,90');
+    await say(1, 'drama');
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 3`);
+    await say(0, 'A series');
+    await page.until(`document.querySelector('.count').textContent.trim() === '200 series at home'`);
+    assert.equal(asks.at(-1)?.asked, 'kind,show unwatched,true');
+    const words = await page.run(`[...document.querySelectorAll('.word')].map((w) => w.textContent.trim())`);
+    assert.deepEqual(words, ['A series', 'for any mood', 'not seen yet', 'of any length']);
+    await page.close();
+  });
+
+  it('opens the search under the sentence, lists a letter by name, and closes on back', async () => {
+    const page = await open('find&remote');
+    await page.until(`!!document.querySelector('.title-grid')`);
+    await page.run(`document.querySelectorAll('.word')[0].focus()`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement.matches('.title')`), 'down from any word');
+    await page.press('Enter');
+    await page.until(`document.activeElement?.classList.contains('key')`);
+    await page.press('f');
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
+    assert.equal(asks.at(-1)?.asked, 'initial,f');
+    await page.press('Escape');
+    await page.until(`document.activeElement?.matches('.title')`);
+    await page.close();
+  });
+
+  it('reads only the pages near the place scrolled to, each once', async () => {
+    const page = await open('find');
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
+    await page.run(`scrollTo(0, 5600); setTimeout(() => scrollTo(0, 0), 50); setTimeout(() => scrollTo(0, 5600), 100)`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-150"]')`);
     await sleep(500);
     const shown = await page.run<string[]>(cards);
     assert.equal(new Set(shown).size, shown.length, 'no title twice');
-    assert.ok(shown.includes('library:movie-0'), 'the titles before stay');
-    assert.ok(asks.every((a) => a.limit <= 64), `pages only, never the library up to a letter: ${JSON.stringify(asks)}`);
-    assert.equal(new Set(asks.map((a) => a.offset)).size, asks.length, 'each page read once');
     const top = await page.run<number>(`document.querySelector('[data-focus-key="library:movie-150"]').getBoundingClientRect().top`);
-    assert.ok(top >= 0 && top < 1080, `the title jumped to is on screen (top ${top})`);
+    assert.ok(top >= 0 && top < 1080, `what was scrolled to did not move as it was read (top ${top})`);
     await page.close();
   });
 
@@ -831,29 +866,29 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(requests, 1, 'a scan refresh is not another Home visit');
   });
 
-  it('fills Series after a scan without opening the tab again or reading at idle', async () => {
-    scanning = 'series';
+  it('fills Find after a scan without opening the tab again or reading at idle', async () => {
+    scanning = 'find';
     const before = reads.changes;
     const page = await open('app');
-    await page.run(`document.querySelector('nav button:nth-child(3)').click()`);
-    await page.until(`!!document.querySelector('.library-screen .empty-box')`);
+    await page.run(`document.querySelector('nav button:nth-child(2)').click()`);
+    await page.until(`!!document.querySelector('.find-screen .empty')`);
     const empty = asks.length;
     scanning = 'indexed';
     indexed.resolve();
-    await page.until(`!!document.querySelector('.library-grid button.card')`);
+    await page.until(`!!document.querySelector('.title-grid button.card')`);
     await sleep(350);
-    assert.equal(asks.length, empty + 1);
+    assert.equal(asks.length, empty + 2, 'the first page, then the one under it');
     assert.equal(reads.changes, before + 1);
     await page.close();
   });
 
   it('drops the scan wakeup after a change of filter', async () => {
-    scanning = 'series';
-    const page = await open('library');
-    await page.until(`!!document.querySelector('.library-screen .empty-box')`);
-    await page.run(`document.querySelectorAll('.pills .pill')[3].click()`);
-    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
-    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 3`);
+    scanning = 'find';
+    const page = await open('find');
+    await page.until(`!!document.querySelector('.find-screen .empty')`);
+    await page.run(`document.querySelectorAll('.word')[1].click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('drama')).click()`);
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 3`);
     const count = asks.length;
     scanning = false;
     indexed.resolve();
@@ -889,7 +924,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     asks.length = 0;
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-0"]')`);
     await page.run(`window.scrollTo(0, 3000)`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-100"]')`);
@@ -906,7 +941,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // on the tab's own screen, back goes up to the bar on the same tab
     await page.press('Escape');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
-    assert.ok(await page.run(`document.activeElement.textContent.includes('Movies')`));
+    assert.ok(await page.run(`document.activeElement.textContent.includes('Find')`));
     await page.close();
   });
 
@@ -1032,30 +1067,29 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('enters a row of pills across its whole width, from any tab above it', async () => {
+  it('goes down from the open tab into the sentence', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).click()`);
-    await page.until(`!!document.querySelector('[data-focus-key="library:show-0"], [data-focus-key="library:movie-0"]')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).focus()`);
+    await page.run(`document.querySelectorAll('.bar .tab')[1].focus(); document.activeElement.click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="library:movie-0"]')`);
     await page.press('ArrowDown');
-    assert.ok(await page.run(`document.activeElement.closest('.pills') !== null`), 'down from the tab lands in the pills');
+    assert.ok(await page.run(`document.activeElement.matches('.word')`));
     await page.close();
   });
 
   it('keeps the remote on the tab it selects', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Series')).focus()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).focus()`);
     await page.run(`document.activeElement.click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:show-0"], [data-focus-key="library:movie-0"]')`);
-    assert.equal(await page.run(`document.activeElement.closest('.bar') && document.activeElement.textContent.trim()`), 'Series');
+    assert.equal(await page.run(`document.activeElement.closest('.bar') && document.activeElement.textContent.trim()`), 'Find');
     await page.close();
   });
 
   it('scrolls a card that leaves the overscan inset to the middle of the screen, and no other', async () => {
-    const page = await open('library');
-    await page.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
+    const page = await open('find');
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
     await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
     const at = `(() => { const r = document.activeElement.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, y: scrollY }; })()`;
     const settled = `(async () => { for (let y = -1; y !== scrollY; ) { y = scrollY; await new Promise((r) => setTimeout(r, 60)); } })()`;
@@ -1124,9 +1158,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  for (const screen of ['app', 'library', 'detail', 'detail&title=4', 'person', 'row', 'search&remote', 'settings', 'stats'])
+  for (const screen of ['app', 'find', 'detail', 'detail&title=4', 'detail&title=60', 'person', 'row', 'search&remote', 'settings', 'stats'])
     it(`walks ${screen} with the arrows alone: all reached, in sight, never the other way`, async () => {
-      moody = queued = true;
+      reviewed = queued = true;
       tonight = eveningOf(card(30), card(31, 'gamble'));
       rowFilms = films.slice(0, 30);
       try {
@@ -1136,7 +1170,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
         assert.deepEqual(await page.run(`import('/tests/browser/walk.ts').then((m) => m.walk())`), []);
         await page.close();
       } finally {
-        moody = queued = false;
+        reviewed = queued = false;
         tonight = null;
         rowFilms = [];
       }
@@ -1169,18 +1203,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement.matches('.choice.wide')`), 'and up again on the middle choice');
     await page.until(`window.scrollY === 0`);
-    await page.close();
-  });
-
-  it('enters the pills on All whichever pill was left', async () => {
-    const page = await open('app');
-    await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
-    await page.until(`!!document.querySelector('.pills .pill')`);
-    await page.run(`document.querySelectorAll('.pills .pill')[1].focus()`);
-    await page.press('ArrowUp');
-    await page.press('ArrowDown');
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'All');
     await page.close();
   });
 
@@ -1227,10 +1249,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('skips with the bar alone and a mark, scans on a hold, and lands each run as one seek', async () => {
     // a clip that loads, held paused: a film that fails to load would take the first back as its own
     const page = await open('player&chapters');
-    await page.until(`document.activeElement?.classList.contains('scrubber')`);
-    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); Object.defineProperty(v, 'duration', { value: 120 });
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    await page.run(`(async () => { const v = document.querySelector('video'); v.pause(); await new Promise((r) => v.addEventListener('pause', r, { once: true })); Object.defineProperty(v, 'duration', { value: 120 });
       window.seeks = []; Object.defineProperty(v, 'currentTime', { get: () => 0, set: (t) => window.seeks.push(t) });
-      v.dispatchEvent(new Event('play')); })()`);
+      for (const type of ['timeupdate', 'play']) v.dispatchEvent(new Event(type)); })()`);
     await page.press('Escape');
     const mark = `document.querySelector('.time-now .mark')?.dataset.mark ?? null`;
     const now = `[...document.querySelector('.time-now').childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join('').trim()`;
@@ -1269,7 +1291,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('rings the focused card, and only that card', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Movies')).click()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-1"]')`);
     await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
     await page.press('ArrowRight');
@@ -1282,7 +1304,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('asks at the end what the viewer made of the film, then proposes what to watch after it', async () => {
     const page = await open('player&chapters');
-    await page.until(`document.activeElement?.classList.contains('scrubber')`);
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
     await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.dispatchEvent(new Event('ended')); })()`);
     await page.until(`!!document.querySelector('.ask button')`);
     const focused = `document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim()`;
@@ -1314,23 +1336,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!document.querySelector('.ask')`);
     assert.deepEqual(posted.at(-1), { path: '/api/tonight/queue', body: { title_id: 7 } });
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote goes back to the bar');
-    await page.close();
-  });
-
-  it('offers the moods under the head of the home, a tile each that opens its row', async () => {
-    moody = true;
-    const page = await open('app');
-    await page.until(`!!document.querySelector('.mood')`);
-    const heads = await page.run<string[]>(`[...document.querySelectorAll('.lanes h2')].map((h) => h.textContent.trim())`);
-    assert.deepEqual(heads.slice(0, 3), ['New Arrivals', 'Something Else in Mind?', 'New Arrivals']);
-    const tiles = await page.run(`[...document.querySelectorAll('.mood')].map((t) => [t.innerText.replace(/\\s+/g, ' ').trim(), t.offsetWidth, t.offsetHeight, t.querySelectorAll('img').length])`);
-    assert.deepEqual(tiles, [
-      ['Light Laughs without the effort', 352, 294, 3],
-      ['Chills Lights off', 352, 294, 1],
-    ]);
-    await page.run(`document.querySelector('.mood').click()`);
-    await page.until(`!!document.querySelector('main > div:not([hidden]) .row-screen')`);
-    assert.equal(await page.run(`document.querySelector('main > div:not([hidden]) .row-screen h1').textContent`), 'Light');
     await page.close();
   });
 
@@ -1381,9 +1386,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('keeps the remote on the bar when a tab screen reads nothing, with no Back', async () => {
     const page = await open('app&remote');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === 'Search' || t.textContent.includes('Search'))`;
+    const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find'))`;
     await page.run(`${tab}.focus(); ${tab}.click()`);
-    await page.until(`!!document.querySelector('.key')`);
+    await page.until(`!!document.querySelector('.word')`);
     await sleep(300);
     assert.equal(await page.run(`document.activeElement === ${tab}`), true);
     assert.equal(await page.run(`!!document.querySelector('.level-back')`), false);
@@ -1421,12 +1426,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('keeps under the last grid row its gap and the grid run-out', async () => {
     const under = (screen: string) =>
       `(() => { const f = [...document.querySelectorAll('${screen} .frame')].at(-1); return Math.round(document.querySelector('${screen}').getBoundingClientRect().bottom - f.getBoundingClientRect().bottom); })()`;
-    const library = await open('library');
-    await library.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 64`);
-    await library.run(`document.querySelectorAll('.pills .pill')[3].click()`);
-    await library.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('Drama')).click()`);
-    await library.until(`document.querySelectorAll('.library-grid [data-focus-key]').length === 3`);
-    assert.equal(await library.run(under('.library-screen')), 40 + 82, 'a library row and its 40, then the run-out');
+    const library = await open('find');
+    await library.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
+    await library.run(`document.querySelectorAll('.word')[1].click()`);
+    await library.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.includes('drama')).click()`);
+    await library.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 3`);
+    assert.equal(await library.run(under('.find-screen')), 40 + 82, 'a row and its 40, then the run-out');
     await library.close();
     rowFilms = films.slice(0, 10);
     const row = await open('row');

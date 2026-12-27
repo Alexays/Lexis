@@ -1,8 +1,9 @@
 use super::{CoreError, LexisCore};
 use crate::index::queries::{
-    count_titles, library_facets, list_titles, search_titles, title_initials, Filter, MatchField,
-    SortOrder,
+    count_titles, find_titles, library_facets, list_titles, search_titles, title_initials, Filter,
+    MatchField, SortOrder,
 };
+pub use crate::index::queries::{initial, Find};
 use crate::index::MediaKind;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, uniffi::Enum, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +251,18 @@ impl LexisCore {
 }
 
 impl LexisCore {
+    /// How many titles answer what the viewer asks for, and one page of them.
+    pub fn find(
+        &self,
+        find: &Find,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(u32, Vec<TitleItem>), CoreError> {
+        let db = self.read_db.lock();
+        let (total, rows) = find_titles(&db, find, offset, limit)?;
+        Ok((total, rows.into_iter().map(to_item).collect()))
+    }
+
     /// Looks up a single title summary by its index id.
     pub fn title_item(&self, title_id: i64) -> Result<Option<TitleItem>, CoreError> {
         let db = self.read_db.lock();

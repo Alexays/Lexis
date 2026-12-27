@@ -5,15 +5,17 @@
   import { translate } from '../lib/i18n.ts';
   import type { AskFilters, AskResult, Lang, LaunchSurface, QueueItem, SearchHit, SearchResults } from '../lib/types.ts';
 
-  import PosterCard from '../components/PosterCard.svelte';
-  import PosterRow from '../components/PosterRow.svelte';
+  import PosterCard from './PosterCard.svelte';
+  import PosterRow from './PosterRow.svelte';
+  import TitleGrid from './TitleGrid.svelte';
 
   interface Props {
     lang: Lang;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
+    onClose: () => void;
   }
 
-  let { lang, onOpenTitle }: Props = $props();
+  let { lang, onOpenTitle, onClose }: Props = $props();
 
   // a mouse or a finger comes with a keyboard of its own; a remote types on the one drawn here
   const pointer = matchMedia('(hover: hover) or (pointer: coarse)').matches;
@@ -84,6 +86,9 @@
   }
 
   onDestroy(remember);
+
+  let entry: HTMLElement;
+  $effect(() => entry.querySelector<HTMLElement>(pointer ? 'input' : '.key')?.focus({ preventScroll: true }));
 
   api
     .queue()
@@ -232,6 +237,9 @@
     return list;
   });
 
+  // one letter alone is the index: every title beginning with it, by name
+  let letter = $derived(/^[\p{L}\d]$/u.test(query.trim()) ? query.trim() : '');
+  let lettered = $derived({ initial: letter });
   let asked = $derived(ran !== '');
   let ideas = $derived(ask?.items.slice(0, 16) ?? []);
   // words that match no title whole read as a wish: its answer comes first, the loose matches wait for it
@@ -239,7 +247,7 @@
 </script>
 
 <div class="search-screen">
-  <div class="entry">
+  <div class="entry" bind:this={entry}>
     <label class="field-row glass-panel">
       <svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="M17 17l7 7" /></svg>
       <!-- out of the arrows' reach where the remote types on the keys below -->
@@ -254,10 +262,11 @@
         oninput={() => (picked = false)}
         onkeydown={go}
         placeholder={translate(lang, 'search.placeholder')}
-        aria-label={translate(lang, 'nav.search')}
+        aria-label={translate(lang, 'find.title')}
       />
-      {#if pointer && query}
-        <button type="button" class="clear lit" aria-label={translate(lang, 'search.clearRecent')} onclick={() => (query = '')}>
+      {#if pointer}
+        <!-- empties the field, then leaves it -->
+        <button type="button" class="clear lit" aria-label={translate(lang, query ? 'search.erase' : 'common.close')} onclick={() => (query ? (query = '') : onClose())}>
           <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 6l14 14M20 6L6 20" /></svg>
         </button>
       {/if}
@@ -296,6 +305,11 @@
         </div>
       {/each}
       {#if !results?.relaxed}{@render wish()}{/if}
+    {:else if letter}
+      <h2 class="t-title group-head">{translate(lang, 'search.letter', { letter: letter.toUpperCase() })}</h2>
+      <TitleGrid {lang} find={lettered} {onOpenTitle}>
+        {#snippet empty()}<p class="note">{translate(lang, 'find.nothing')}</p>{/snippet}
+      </TitleGrid>
     {:else if !asked}
       <h2 class="t-title group-head">{translate(lang, 'search.tonight')}</h2>
       <div class="chip-row" data-focus-section>
@@ -333,7 +347,7 @@
       <p class="note">{translate(lang, 'search.hint')}</p>
     {/if}
   </div>
-  {#if !asked && queue.length}
+  {#if !asked && !letter && queue.length}
     <PosterRow
       title={translate(lang, 'row.upNext')}
       items={queue.map((q) => q.item)}

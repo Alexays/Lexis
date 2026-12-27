@@ -3,11 +3,11 @@ import { mount } from 'svelte';
 import '../../src/lib/theme.css';
 import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
 import App from '../../src/App.svelte';
+import Search from '../../src/components/Search.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
-import LibraryScreen from '../../src/screens/LibraryScreen.svelte';
+import FindScreen from '../../src/screens/FindScreen.svelte';
 import PersonScreen from '../../src/screens/PersonScreen.svelte';
-import SearchScreen from '../../src/screens/SearchScreen.svelte';
 
 // a level of the app's stack, as App holds a pushed screen: Back (counted in window.backs) when it has nothing to focus
 function level() {
@@ -25,10 +25,10 @@ if (new URLSearchParams(location.search).has('remote')) {
 }
 if (screen === 'app') {
   mount(App, { target: document.body });
-} else if (screen === 'library') {
-  mount(LibraryScreen, { target: document.body, props: { lang: 'en', kind: 'movie', onOpenTitle: () => {} } });
+} else if (screen === 'find') {
+  mount(FindScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
 } else if (screen === 'bar') {
-  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'movies', onSelectTab: () => {} } });
+  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'home', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
 } else if (screen === 'detail') {
   const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
@@ -39,8 +39,8 @@ if (screen === 'app') {
 } else if (screen === 'person') {
   mount(PersonScreen, { target: level(), props: { lang: 'en', personName: new URLSearchParams(location.search).get('person') ?? 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
-  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'search', onSelectTab: () => {} } });
-  mount(SearchScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
+  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'find', onSelectTab: () => {} } });
+  mount(Search, { target: document.body, props: { lang: 'en', onOpenTitle: () => {}, onClose: () => {} } });
 } else if (screen === 'stats') {
   const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
   mount(StatsScreen, { target: level(), props: { lang: 'en' } });
@@ -81,6 +81,19 @@ if (screen === 'app') {
       chapters: Array.from({ length: 60 }, (_, i) => ({ title: `Part ${i}`, start_ms: i < 4 ? i * 1000 : 3000 + (i - 3) * 10 })),
     }),
   };
+  const query = new URLSearchParams(location.search);
+  const next = { file_id: 3, title_id: 1, name: 'Show', title: 'Third', summary: '', season: 1, episode: 3, year: null, watched: false, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 2940 };
+  // an episode of a series with another after it, its credits from the first minute
+  if (query.has('episode')) {
+    Object.assign(session, { url: '/tests/browser/long.webm', title: 'Show', subtitle: 'S01E02 - Second', file_id: 2, next_episode: next, credits: { start_secs: 60, end_secs: 120 } });
+    Object.assign(session, { preferred_audio_lang: 'en', preferred_subtitle_lang: 'fr' });
+    const tracks = [['fr', 'VF'], ['en', 'VO'], ['en', 'Commentary']].map(([language, label], i) => ({ language, label, enabled: i === 0 }));
+    Object.defineProperty(HTMLVideoElement.prototype, 'audioTracks', { get: () => tracks });
+    Object.assign(window, { subtitled: () => ['Forced', 'Full'].map((label) => document.querySelector('video')?.addTextTrack('subtitles', label, 'fr')) });
+  }
+  const played: number[] = [];
+  Object.assign(window, { played, exits: 0 });
+  const onClose = () => (window as unknown as { exits: number }).exits++;
   const { default: PlayerScreen } = await import('../../src/screens/PlayerScreen.svelte');
   // a retry lands in window.retries, the position asked for
   const onRetry = (at: number) => (window as unknown as { retries: number[] }).retries.push(at);

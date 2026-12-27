@@ -116,6 +116,7 @@ const TRACK_SOUNDS = [/atmos/i, /\b7\.1\b/, /\b5\.1\b/, /\b2\.0\b|stereo/i];
 
 /** What each track is in everyday words: its language and what sets it apart, its codec left out. */
 export function trackNames(tracks: ReadonlyArray<{ label: string; language: string }>, lang: Lang): string[] {
+  const languages = new Intl.DisplayNames(lang, { type: 'language', fallback: 'none' });
   let names = tracks.map(({ label, language }, i) => {
     const code = normalizeLangCode(language);
     const name = /^[a-z]{2,3}$/.test(code) && languages.of(code);

@@ -16,9 +16,6 @@
   import TopNav from './components/TopNav.svelte';
   import DetailScreen from './screens/DetailScreen.svelte';
   import HomeScreen from './screens/HomeScreen.svelte';
-  import LibraryScreen from './screens/LibraryScreen.svelte';
-  import PersonScreen from './screens/PersonScreen.svelte';
-  import RowScreen from './screens/RowScreen.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
@@ -32,10 +29,15 @@
   let changes = $state(0);
 
   // What the first screen does not draw comes when asked: Settings with its Stats as they open, the
-  // player once the first screen is idle, so a Play rarely waits for it.
+  // others and the player once the first screen is idle, so a press rarely waits for them.
   let SettingsScreen = $state.raw<typeof import('./screens/SettingsScreen.svelte').default>();
   let StatsScreen = $state.raw<typeof import('./screens/StatsScreen.svelte').default>();
   let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
+  const later = {
+    find: () => import('./screens/FindScreen.svelte'),
+    person: () => import('./screens/PersonScreen.svelte'),
+    row: () => import('./screens/RowScreen.svelte'),
+  };
   const loadPlayer = () => import('./screens/PlayerScreen.svelte').then((m) => (PlayerScreen = m.default));
   async function loadSettings() {
     const [settings, stats] = await Promise.all([
@@ -188,7 +190,9 @@
 
   $effect(() => {
     void refreshBootstrap();
-    const idle = requestIdleCallback(() => void loadPlayer().catch(() => {}));
+    const idle = requestIdleCallback(() => {
+      for (const load of [...Object.values(later), loadPlayer]) void load().catch(() => {});
+    });
     return () => cancelIdleCallback(idle);
   });
 
@@ -214,6 +218,10 @@
   onfocusin={(e) => document.documentElement.classList.toggle('remote', (e.target as Element).matches(':focus-visible'))}
   onpointerdown={() => document.documentElement.classList.remove('remote')}
 />
+
+{#snippet notLoaded()}
+  <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
+{/snippet}
 
 <div class="app-shell">
   {#if playErrorToast || chunkFailed}
@@ -248,14 +256,10 @@
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
           />
-        {:else if route.name === 'movies' || route.name === 'series'}
-          <LibraryScreen {lang} kind={route.name === 'movies' ? 'movie' : 'show'} onOpenTitle={openTitle} />
-        {:else if route.name === 'search'}
-          {#await import('./screens/SearchScreen.svelte') then { default: SearchScreen }}
-            <SearchScreen {lang} onOpenTitle={openTitle} />
-          {:catch}
-            <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
-          {/await}
+        {:else if route.name === 'find'}
+          {#await later.find() then { default: FindScreen }}
+            <FindScreen {lang} onOpenTitle={openTitle} />
+          {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
         {:else if route.name === 'settings' && SettingsScreen}
@@ -278,9 +282,13 @@
             onOpenPerson={openPerson}
           />
         {:else if route.name === 'person'}
-          <PersonScreen {lang} personName={route.personName} onOpenTitle={openTitle} />
+          {#await later.person() then { default: PersonScreen }}
+            <PersonScreen {lang} personName={route.personName} onOpenTitle={openTitle} />
+          {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'row'}
-          <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
+          {#await later.row() then { default: RowScreen }}
+            <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
+          {:catch}{@render notLoaded()}{/await}
         {/if}
       </div>
     {/each}
@@ -315,6 +323,8 @@
     z-index: 44;
     height: calc(var(--pill-top) + 7rem);
     background: linear-gradient(rgb(var(--ink) / 0.96), rgb(var(--ink) / 0.86) 60%, transparent);
+    /* a page too short to scroll has no timeline, and nothing to darken */
+    opacity: 0;
     pointer-events: none;
     animation: darken linear both;
     animation-timeline: scroll(root);
@@ -322,8 +332,8 @@
   }
 
   @keyframes darken {
-    from {
-      opacity: 0;
+    to {
+      opacity: 1;
     }
   }
 
