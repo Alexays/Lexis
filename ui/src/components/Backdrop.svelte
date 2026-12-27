@@ -79,6 +79,16 @@
     opacity: 1;
   }
 
+  /* as large as the screen, and drawn only where it shows */
+  canvas {
+    visibility: hidden;
+    transition: opacity var(--dur-backdrop) ease-out, visibility var(--dur-backdrop);
+  }
+
+  .soft canvas {
+    visibility: visible;
+  }
+
   /* the picture sinks into its own dark, under the words and at the foot */
   .fall {
     position: absolute;

@@ -98,10 +98,9 @@
     }
   }
 
-  // A step lands its title at once; a sweep (steps closer than REST) lands once, on the card it ends
-  // on, and only then are the backdrop decoded and the detail read.
-  const REST = 180;
-  let moved = -REST;
+  // Along the lanes a title lands once the remote has moved and its rail is still: a picture as large as the screen
+  // is no work for the middle of a movement.
+  const REST = 340;
   let settling = 0;
 
   function read(id: number) {
@@ -118,11 +117,9 @@
   }
 
   function selectHero(item: TitleItem) {
-    if (heroItem?.id === item.id) return;
     clearTimeout(settling);
-    const sweeping = performance.now() - moved < REST;
-    moved = performance.now();
-    if (!sweeping) return land(item);
+    if (heroItem?.id === item.id) return;
+    if (lane < 0) return land(item);
     settling = window.setTimeout(() => land(item), REST);
   }
 

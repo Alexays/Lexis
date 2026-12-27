@@ -7,7 +7,7 @@
     lang: Lang;
     /** Opens into a wide picture under the remote, which says this under its name, or its episode's, over its foot. */
     opens?: { line: string; still?: number | null };
-    /** Under the remote or beside it: its wide picture is read, for the step to come. */
+    /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
     episode?: string | null;
     progress?: number;

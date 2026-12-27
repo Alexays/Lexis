@@ -1124,7 +1124,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     for (let i = 0; i < 5; i++) await page.press('ArrowRight');
     await sleep(500);
     const after = Object.entries(served).filter(([k]) => k.startsWith('/api/detail/')).reduce((n, [, v]) => n + v, 0);
-    assert.equal(after - before, 2, 'a sweep of five reads its first step and the card it ends on');
+    assert.equal(after - before, 1, 'a sweep of five reads the card it ends on alone');
     assert.equal(await page.run(`document.querySelector('.hero h1').textContent.trim()`), 'Film 015');
     assert.deepEqual(await page.run(`[...document.querySelectorAll('.hero .facts > span')].map((e) => e.textContent)`), ['2000', 'Drama']);
     await page.press('ArrowDown');

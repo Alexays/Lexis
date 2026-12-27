@@ -33,8 +33,16 @@
     return id !== undefined && resume?.has(id) && items.some((i) => i.id === id) ? { id, title: shown?.up_next?.title } : null;
   });
 
-  // the card the remote is on
-  let on = $state(-2);
+  // The card the remote is on, once its rail is still: the cards within two of it hold their wide picture ready.
+  const REST = 340;
+  let on = $state(-9);
+  let settling = 0;
+
+  function reached(idx: number) {
+    clearTimeout(settling);
+    if (Math.abs(idx - on) > 1) on = idx;
+    else settling = window.setTimeout(() => (on = idx), REST);
+  }
 
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
@@ -61,7 +69,7 @@
         {item}
         {lang}
         opens={lane === undefined ? undefined : opens(idx, item)}
-        near={Math.abs(idx - on) < 2}
+        near={Math.abs(idx - on) < 3}
         episode={named?.id === item.id ? named.title : undefined}
         progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
         left={q && q.duration_secs > q.position_secs
@@ -70,7 +78,7 @@
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
         onFocusItem={(it) => {
-          on = idx;
+          reached(idx);
           onFocusItem?.(it);
         }}
       />
