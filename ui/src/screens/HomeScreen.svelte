@@ -58,6 +58,8 @@
   let light = $state<Light | null>(null);
   // The lane the remote is in, -1 on the evening's proposal and under a pointer, which scrolls by itself.
   let lane = $state(-1);
+  // The remote is on the moods, which have no title to hold over them.
+  let onMoods = $state(false);
   let root = $state<HTMLElement>();
 
   let opened = false;
@@ -126,6 +128,7 @@
     if (!(e.target instanceof Element) || !root?.offsetParent || !e.target.matches(':focus-visible')) return;
     const at = e.target.closest<HTMLElement>('[data-lane]');
     lane = at ? Number(at.dataset.lane) : -1;
+    onMoods = !!at?.matches('.mood-rail');
   }
 
   // A page scrolled by anything but the remote leaves its lane: the title held over it goes too.
@@ -360,7 +363,7 @@
       </section>
     {/if}
 
-    {#if lane >= 0 && heroItem}
+    {#if lane >= 0 && !onMoods && heroItem}
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
       <section class="hero">
         <Hero {lang} item={heroItem} data={shown} {lead} />
