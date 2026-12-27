@@ -895,8 +895,11 @@ fn shared_stream_agent_pool_id(url: &str) -> usize {
 pub struct RangeReader {
     agent: ureq::Agent,
     url: String,
-    /// Sent on every request to the host it was opened on. An empty name means
-    /// the stream needs no auth.
+    /// Where the redirects from `url` led: asked directly and without the
+    /// credential, until it stops serving.
+    found: Option<String>,
+    /// Sent on every request to `url`. An empty name means the stream needs no
+    /// auth.
     header_name: String,
     header_value: String,
     len: u64,
@@ -944,6 +947,7 @@ impl RangeReader {
         let mut reader = RangeReader {
             agent,
             url,
+            found: None,
             header_name: header_name.to_string(),
             header_value: header_value.to_string(),
             len: 0,
@@ -973,9 +977,25 @@ impl RangeReader {
         self.request(start, start.saturating_add(span - 1))
     }
 
+    /// Asks for a range where the last one was found. A signed address expires:
+    /// one that fails is forgotten, and `url` asked for another.
+    fn request(&mut self, start: u64, end: u64) -> Result<(), SourceError> {
+        let known = self.found.is_some();
+        let answer = self.ask(start, end);
+        if answer.is_ok() {
+            return answer;
+        }
+        self.found = None;
+        if known {
+            self.ask(start, end)
+        } else {
+            answer
+        }
+    }
+
     /// Sends one range request and keeps its body open, retrying what fails
     /// in transit. Whatever the last response had delivered is dropped.
-    fn request(&mut self, start: u64, end: u64) -> Result<(), SourceError> {
+    fn ask(&mut self, start: u64, end: u64) -> Result<(), SourceError> {
         // Even a fast response can stall on its last byte. Only completed
         // responses return their connection to the pool.
         self.body = None;
@@ -986,11 +1006,11 @@ impl RangeReader {
         loop {
             let mut req = self
                 .agent
-                .get(&self.url)
+                .get(self.found.as_ref().unwrap_or(&self.url))
                 .set("Range", &format!("bytes={start}-{end}"));
-            // the credential rides in a header; keeping it out of the URL keeps it
-            // out of proxy and server logs
-            if !self.header_name.is_empty() {
+            // the credential is for the source's own host, and rides in a header;
+            // keeping it out of the URL keeps it out of proxy and server logs
+            if self.found.is_none() && !self.header_name.is_empty() {
                 req = req.set(&self.header_name, &self.header_value);
             }
             let failure = match req.call() {
@@ -1001,11 +1021,7 @@ impl RangeReader {
                             && redirects < MAX_REDIRECTS
                     });
                     if let Some(to) = elsewhere {
-                        // the credential is for the source's own host: from
-                        // here on nothing is sent with it
-                        self.header_name.clear();
-                        self.header_value.clear();
-                        self.url = to.to_string();
+                        self.found = Some(to.to_string());
                         redirects += 1;
                         continue;
                     }
@@ -1973,6 +1989,58 @@ mod tests {
         for req in archive.requests().iter().chain(&cdn.requests()) {
             assert_eq!(req.header("X-Plex-Token"), None);
             assert!(!format!("{req:?}").contains("tok"), "{req:?}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_stopped_serving_is_asked_for_again() {
+        let data = body(FIRST_CHUNK as usize + 1000);
+        // expired, or a page that serves no range
+        for refusal in [403, 200] {
+            let (served, given) = (data.clone(), AtomicU64::new(0));
+            let asked = Mutex::new(std::collections::HashSet::new());
+            // each address is good for one range
+            let cdn = FakeServer::start(move |req| {
+                if !asked.lock().insert(req.url.clone()) {
+                    return Reply::status(refusal);
+                }
+                let range = req.header("Range").unwrap().trim_start_matches("bytes=");
+                let (from, to) = range.split_once('-').unwrap();
+                let from: usize = from.parse().unwrap();
+                let to = to.parse::<usize>().unwrap().min(served.len() - 1);
+                Reply {
+                    status: 206,
+                    headers: vec![(
+                        "Content-Range".to_string(),
+                        format!("bytes {from}-{to}/{}", served.len()),
+                    )],
+                    body: served[from..=to].to_vec(),
+                }
+            });
+            let base = secure(&cdn);
+            let server = FakeServer::start(move |_req| Reply {
+                status: 302,
+                headers: vec![(
+                    "Location".to_string(),
+                    format!("{base}/?signed={}", given.fetch_add(1, Ordering::SeqCst)),
+                )],
+                body: Vec::new(),
+            });
+
+            let mut read = Vec::new();
+            open_redirected(&server)
+                .unwrap()
+                .read_to_end(&mut read)
+                .unwrap();
+            assert!(read == data);
+            let asked = server.requests();
+            assert_eq!(asked.len(), 2);
+            assert!(asked
+                .iter()
+                .all(|r| r.header("X-Plex-Token") == Some("tok")));
+            let sent = cdn.requests();
+            assert_eq!(sent.len(), 3);
+            assert!(sent.iter().all(|r| r.header("X-Plex-Token").is_none()));
         }
     }
 
