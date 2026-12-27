@@ -3242,13 +3242,16 @@ impl Db {
         Ok(())
     }
 
-    /// The source that lists a trailer of the title, and its key there.
+    /// The source that lists a trailer of the title, and its key there, while
+    /// that source holds a file of it.
     pub fn source_trailer(&self, title_id: i64) -> Result<Option<(String, String)>, IndexError> {
         Ok(self
             .conn
             .prepare_cached(
                 "SELECT extra_source, extra_key FROM metadata
-                 WHERE title_id = ?1 AND extra_key IS NOT NULL",
+                 WHERE title_id = ?1 AND extra_key IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM files WHERE title_id = ?1
+                     AND source_id = extra_source AND rating_key IS NOT NULL)",
             )?
             .query_row(params![title_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
@@ -7465,6 +7468,12 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                      INSERT INTO dirs (source_id, path, mtime) VALUES ('plex1', '1', 1700000000);",
                 )
                 .unwrap();
+            db.upsert_file(&FileRecord {
+                source_id: "plex1".to_string(),
+                rating_key: Some("7".to_string()),
+                ..record_for("1/film.mkv", 1)
+            })
+            .unwrap();
             db.conn().pragma_update(None, "user_version", 55).unwrap();
         }
 
@@ -7483,6 +7492,43 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
         );
         db.set_source_trailer(1, "plex1", None).unwrap();
         assert_eq!(db.source_trailer(1).unwrap(), None);
+    }
+
+    #[test]
+    fn a_trailer_is_listed_while_its_source_holds_a_file_of_the_title() {
+        let db = Db::open_in_memory().unwrap();
+        let film = db
+            .upsert_title(MediaKind::Movie, "Film", Some(2020))
+            .unwrap();
+        let hold = |source: &str| {
+            db.upsert_file(&FileRecord {
+                source_id: source.to_string(),
+                rating_key: Some("7".to_string()),
+                ..record_for("1/film.mkv", film)
+            })
+            .unwrap();
+        };
+        hold("plex1");
+        hold("plex2");
+        db.conn()
+            .execute(
+                "INSERT INTO metadata (title_id, source, fetched_at) VALUES (?1, 'plex', 5)",
+                [film],
+            )
+            .unwrap();
+        db.set_source_trailer(film, "plex1", Some("/library/metadata/9"))
+            .unwrap();
+        assert!(db.source_trailer(film).unwrap().is_some());
+
+        // its id names another server now, whose item 9 is any other
+        db.clear_rating_keys("plex1").unwrap();
+        assert_eq!(db.source_trailer(film).unwrap(), None);
+        hold("plex1");
+        assert!(db.source_trailer(film).unwrap().is_some());
+
+        db.purge_source("plex1").unwrap();
+        assert!(db.metadata(film).unwrap().is_some(), "plex2 still has it");
+        assert_eq!(db.source_trailer(film).unwrap(), None);
     }
 
     #[test]
