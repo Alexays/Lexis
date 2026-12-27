@@ -13,6 +13,7 @@
   import type { Lang, LaunchSurface } from '../lib/types.ts';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import TitleGrid from '../components/TitleGrid.svelte';
+  import Icon from '../components/Icon.svelte';
 
   interface Props {
     lang: Lang;
@@ -153,7 +154,7 @@
       {#each parts as part, i (i)}
         <Menu label={part.label} trigger="word lit" items={part.items}>
           {part.label}
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          <Icon name="open" />
         </Menu>
       {/each}
     </div>
@@ -163,7 +164,7 @@
         {#if first}{translate(lang, `find.count.${kind}`, { n: first.total.toLocaleString(lang) })}{/if}
       </p>
       <button type="button" class="title lit" bind:this={button} onclick={() => (searching = true)}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM15.5 15.5L21 21" /></svg>
+        <Icon name="search" />
         {translate(lang, 'find.title')}
       </button>
     </div>
@@ -208,23 +209,13 @@
     border-radius: 1.375rem;
     font-family: var(--font-display);
     font-size: 3.375rem;
+    --icon: 0.65em;
     font-weight: 650;
     letter-spacing: -0.035em;
   }
 
   .words :global(.word[aria-expanded='true']) {
     background: rgb(255 255 255 / 0.26);
-  }
-
-  svg {
-    flex: none;
-    width: 1.625rem;
-    height: 1.625rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 
   .found {

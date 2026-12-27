@@ -30,6 +30,7 @@
   import LanguagePanel from '../components/LanguagePanel.svelte';
   import Logo from '../components/Logo.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
+  import Icon, { type IconName } from '../components/Icon.svelte';
 
   interface AudioTrackLike {
     id: string;
@@ -88,7 +89,6 @@
   let usualEnd = $state<number | null>(null);
   let nextAskedAt = $state(0);
   let asked = false;
-  const THUMB = 'M3 10h3.5v10H3zM8.5 20h8.3a2 2 0 0 0 2-1.6l1.4-6.6a2 2 0 0 0-2-2.4H14l.7-3.6a1.9 1.9 0 0 0-3.4-1.4L8.5 9.6z';
   const VERDICTS = [
     ['up', 'detail.like'],
     ['down', 'detail.dislike'],
@@ -1226,12 +1226,8 @@
   </svg>{#if !m.back && m.speed}<span class="speed">{m.speed}×</span>{/if}
 {/snippet}
 
-{#snippet glyph(d: string)}
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
-{/snippet}
-
 <!-- for a pointer or a finger alone: the remote acts on the bar, and a press leaves the focus there -->
-{#snippet pointerButton(name: string, label: string, d: string, act: () => void, tenBack?: boolean)}
+{#snippet pointerButton(name: string, label: string, icon: IconName, act: () => void, tenBack?: boolean)}
   <button
     type="button"
     class={`round lit ${name}`}
@@ -1239,7 +1235,7 @@
     aria-label={translate(lang, label)}
     onmousedown={(e) => e.preventDefault()}
     onclick={act}
-    >{#if tenBack !== undefined && upright.current}<svg class="ten" viewBox="-1 -1 26 26" aria-hidden="true">{@render tenSeconds(tenBack)}</svg>{:else}{@render glyph(d)}{/if}</button
+    >{#if tenBack !== undefined && upright.current}<svg class="ten" viewBox="-1 -1 26 26" aria-hidden="true">{@render tenSeconds(tenBack)}</svg>{:else}<Icon name={icon} />{/if}</button
   >
 {/snippet}
 
@@ -1342,8 +1338,8 @@
     class:bar-only={barOnly}
   >
     <div class="top" class:pointed>
-      {@render pointerButton('exit', 'player.back', upright.current ? 'M6 9l6 6 6-6' : 'M14.5 6l-6 6 6 6', exitPlayer)}
-      {#if upright.current}{@render pointerButton('expand', 'player.fullscreen', 'M14 4h6v6M10 20H4v-6M20 4l-6 6M4 20l6-6', toggleFullscreen)}{/if}
+      {@render pointerButton('exit', 'player.back', upright.current ? 'open' : 'back', exitPlayer)}
+      {#if upright.current}{@render pointerButton('expand', 'player.fullscreen', 'expand', toggleFullscreen)}{/if}
       <Logo titleId={session.title_id} name={session.title} />
       <div class="clock t-tabular">
         <span class="hour">{clock(nowMinute)}</span>
@@ -1408,9 +1404,9 @@
           >
 
           <div class="transport">
-            {@render pointerButton('', 'player.skipBack', 'M11 6 5 12l6 6M19 6l-6 6 6 6', () => tap(true), true)}
-            {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'M8.5 5.5v13M15.5 5.5v13' : 'M8 5.2v13.6L19 12z', togglePlay)}
-            {@render pointerButton('', 'player.skipForward', 'm13 6 6 6-6 6M5 6l6 6-6 6', () => tap(false), false)}
+            {@render pointerButton('', 'player.skipBack', 'rewind', () => tap(true), true)}
+            {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'pause' : 'play', togglePlay)}
+            {@render pointerButton('', 'player.skipForward', 'forward', () => tap(false), false)}
           </div>
 
           {#if !asking && !upright.current}
@@ -1434,7 +1430,7 @@
           <button type="button" class="line glass-panel" data-language aria-haspopup="dialog" onclick={() => (layer = 'language')}>
             {translate(lang, 'player.audio')}
             <span>{languages.find((c) => c.current)?.short}</span>
-            {@render glyph('M9 6l6 6-6 6')}
+            <Icon name="next" />
           </button>
           {#if following.length > 0}
             <section>
@@ -1454,7 +1450,7 @@
             <button type="button" class="line glass-panel" onclick={() => (layer = tab)}>
               {translate(lang, TAB_KEYS[tab])}
               <span></span>
-              {@render glyph('M9 6l6 6-6 6')}
+              <Icon name="next" />
             </button>
           {/each}
         </div>
@@ -1585,7 +1581,7 @@
       {#if asking === 'verdict'}
         {#each VERDICTS as [verdict, key] (verdict)}
           <button type="button" class="btn ask-glyph" onclick={() => answer(verdict)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true" class:down={verdict === 'down'}><path d={THUMB} /></svg>
+            <Icon name={verdict} />
             {translate(lang, key)}
           </button>
         {/each}
@@ -2018,12 +2014,13 @@
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), inset 0 0 0 1px rgb(255 255 255 / 0.07);
   }
 
-  .round svg {
-    width: 1.875rem;
-    height: 1.875rem;
+  .round {
+    --icon: 1.875rem;
+  }
+
+  .ten {
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
@@ -2036,31 +2033,17 @@
   }
 
   .transport .round {
+    --icon: 2.125rem;
     width: 4.875rem;
     height: 4.875rem;
   }
 
-  .transport .round svg {
-    width: 2.125rem;
-    height: 2.125rem;
-  }
-
   .transport .toggle {
+    --icon: 2.375rem;
     width: 5.75rem;
     height: 5.75rem;
     background: var(--lit);
     color: var(--on-white);
-  }
-
-  .transport .toggle svg {
-    width: 2.375rem;
-    height: 2.375rem;
-    stroke-width: 4;
-  }
-
-  .transport .play svg {
-    fill: currentColor;
-    stroke-width: 2;
   }
 
   .band,
@@ -2256,14 +2239,8 @@
     padding: 1rem 1.5rem;
   }
 
-  .ask-glyph svg {
-    width: 1.75rem;
-    height: 1.75rem;
-    fill: currentColor;
-  }
-
-  .ask-glyph svg.down {
-    rotate: 180deg;
+  .ask-glyph {
+    --icon: 1.75rem;
   }
 
   .failure {
@@ -2499,9 +2476,8 @@
       pointer-events: none;
     }
 
-    .round svg {
-      width: 2.2rem;
-      height: 2.2rem;
+    .round {
+      --icon: 2.2rem;
     }
 
     .top :global(.logo) {
@@ -2593,14 +2569,9 @@
     }
 
     .transport .toggle {
+      --icon: 3.4rem;
       width: 7.6rem;
       height: 7.6rem;
-    }
-
-    .transport .toggle svg {
-      width: 3.4rem;
-      height: 3.4rem;
-      stroke-width: 3;
     }
 
     /* over the foot of the film */
@@ -2640,15 +2611,8 @@
       color: var(--text-secondary);
     }
 
-    .line svg {
-      flex: none;
-      width: 1.8rem;
-      height: 1.8rem;
-      fill: none;
-      stroke: currentColor;
-      stroke-width: 2;
-      stroke-linecap: round;
-      stroke-linejoin: round;
+    .line {
+      --icon: 1.8rem;
     }
 
     section {

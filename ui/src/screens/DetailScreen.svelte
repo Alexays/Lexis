@@ -8,6 +8,7 @@
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Backdrop from '../components/Backdrop.svelte';
   import Hero from '../components/Hero.svelte';
+  import Icon, { type IconName } from '../components/Icon.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import PosterRow from '../components/PosterRow.svelte';
   import Recap from '../components/Recap.svelte';
@@ -151,6 +152,12 @@
     episodeRail?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
   }
 
+  /** Its number then its name, the number alone while it has none. */
+  function episodeName(ep: EpisodeRef): string {
+    if (!ep.episode) return ep.title || ep.name;
+    return ep.title ? `${ep.episode}. ${ep.title}` : translate(lang, 'search.inEpisode', { episode: ep.episode });
+  }
+
   let playLabel = $derived(
     resuming
       ? code
@@ -165,13 +172,6 @@
   let story = $derived(
     (heldEpisode && (heldEpisode.watched || heldEpisode.resume_position_secs > 0) && heldEpisode.summary) || (data?.detail.overview ?? ''),
   );
-
-  let summary = $state<HTMLElement>();
-  let lines = $state(0);
-  let cut = $derived.by(() => {
-    void [story, lines];
-    return !!summary && summary.scrollHeight > summary.clientHeight + 1;
-  });
 
   let shownMedia = $derived.by((): TitleMedia | null => {
     if (!data) return null;
@@ -196,27 +196,28 @@
   let facts = $derived.by(() => {
     if (!data) return [];
     const d = data.detail;
-    const out: { label: string; value: string }[] = [];
+    const out: { icon: IconName; label: string; value: string }[] = [];
     const names = (list: { name: string }[]) => list.map((p) => p.name).join(', ');
-    const fact = (key: string, value: string) => {
-      if (value) out.push({ label: translate(lang, key), value });
+    const fact = (icon: IconName, key: string, value: string) => {
+      if (value) out.push({ icon, label: translate(lang, key), value });
     };
-    fact('detail.directedBy', names(d.directors));
-    fact('detail.writing', names(d.writers));
-    fact('detail.music', names(d.composers));
+    fact('film', 'detail.directedBy', names(d.directors));
+    fact('pen', 'detail.writing', names(d.writers));
+    fact('note', 'detail.music', names(d.composers));
     fact(
+      'spark',
       'detail.tone',
       d.tones
         .map((t) => translate(lang, `tone.${t}`))
         .map((w) => w[0].toUpperCase() + w.slice(1))
         .join(', '),
     );
-    if (d.watched && d.plays > 1) fact('detail.seen', translate(lang, 'detail.seenCount', { count: d.plays }));
+    if (d.watched && d.plays > 1) fact('eye', 'detail.seen', translate(lang, 'detail.seenCount', { count: d.plays }));
     const m = shownMedia;
     if (m) {
-      fact('detail.video', mediaBadges(m).filter((b) => b !== 'Atmos' && !/^\d\.\d$/.test(b)).join(', '));
+      fact('screen', 'detail.video', mediaBadges(m).filter((b) => b !== 'Atmos' && !/^\d\.\d$/.test(b)).join(', '));
       const layout = m.audio_channels === 1 ? 'Mono' : m.audio_channels === 2 ? 'Stereo' : m.audio_channels > 2 ? `${m.audio_channels - 1}.1` : '';
-      fact('detail.sound', [m.atmos ? 'Dolby Atmos' : '', [m.audio_codec.toUpperCase(), layout].filter(Boolean).join(' ')].filter(Boolean).join('  ·  '));
+      fact('sound', 'detail.sound', [m.atmos ? 'Dolby Atmos' : '', [m.audio_codec.toUpperCase(), layout].filter(Boolean).join(' ')].filter(Boolean).join('  ·  '));
       const language = new Intl.DisplayNames(lang, { type: 'language' });
       const languages = (codes: string[]) =>
         codes
@@ -229,13 +230,13 @@
             }
           })
           .join(', ');
-      fact('detail.languages', languages(m.audio_languages));
-      fact('detail.subtitles', languages(m.subtitle_languages));
+      fact('speech', 'detail.languages', languages(m.audio_languages));
+      fact('captions', 'detail.subtitles', languages(m.subtitle_languages));
     }
     if (d.versions.length > 1) {
-      fact('detail.versions', d.versions.map((v) => versionLabel(v)).join('\n'));
+      fact('disk', 'detail.versions', d.versions.map((v) => versionLabel(v)).join('\n'));
     } else {
-      fact('detail.size', formatFileSize(d.versions[0]?.size_bytes ?? 0, lang));
+      fact('disk', 'detail.size', formatFileSize(d.versions[0]?.size_bytes ?? 0, lang));
     }
     return out;
   });
@@ -310,18 +311,6 @@
   });
 </script>
 
-{#snippet glyph(name: 'play' | 'trailer' | 'plus' | 'check' | 'eye' | 'eye-fill' | 'more')}
-  <svg viewBox="0 0 28 28" aria-hidden="true" class={`g-${name}`}>
-    {#if name === 'play'}<path d="M8 4.5v19l15-9.5z" />
-    {:else if name === 'trailer'}<rect x="3" y="6" width="22" height="16" rx="3" /><path d="M12 10.5v7l6-3.5z" />
-    {:else if name === 'plus'}<path d="M14 5v18M5 14h18" />
-    {:else if name === 'check'}<path d="M5 14.5l6 6L23 8" />
-    {:else if name === 'more'}<circle cx="6" cy="14" r="2.3" /><circle cx="14" cy="14" r="2.3" /><circle cx="22" cy="14" r="2.3" />
-    {:else}<path d="M2 14s4.5-8.5 12-8.5S26 14 26 14s-4.5 8.5-12 8.5S2 14 2 14z" /><circle cx="14" cy="14" r="4" />
-    {/if}
-  </svg>
-{/snippet}
-
 <div class="detail-screen" style:--ink={light?.ink} style:--light={light?.glow} use:screenRead={loading}>
   <Backdrop {titleId} bind:light {dim} />
 
@@ -347,12 +336,16 @@
         <Hero {lang} item={data.item} {data} media={shownMedia} />
         <div class="story">
           {#if story}
-            <!-- a few lines, and a press for the rest when there is more -->
-            <button type="button" class="overview" disabled={!cut || story !== data.detail.overview} onclick={() => reader?.showModal()}><span bind:this={summary} bind:clientHeight={lines}>{story}</span></button>
+            <!-- a few lines, and a press for the whole -->
+            <button type="button" class="overview" onclick={() => reader?.showModal()}><span>{story}</span></button>
           {/if}
           <!-- read whole as tvOS's reader: back closes it, select has nothing to press; a click closes it too -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
           <dialog class="reader" bind:this={reader} aria-label={data.item.name} onclick={() => reader?.close()}>
+            {#if heldEpisode && story !== data.detail.overview}
+              <h2 class="t-title">{episodeName(heldEpisode)}</h2>
+              <p>{story}</p>
+            {/if}
             <h2 class="t-title">{data.item.name}</h2>
             <p>{data.detail.overview}</p>
           </dialog>
@@ -373,7 +366,7 @@
               aria-label={resuming ? `${playLabel}, ${formatTimecode(resumeAt)}` : playLabel}
               onclick={() => data && onPlay(data.item.id, file, playSurface)}
             >
-              {@render glyph('play')}
+              <Icon name="play" />
               <span class="play-label">{playLabel}</span>
               {#if resuming && resumeOf > 0}
                 <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
@@ -390,7 +383,7 @@
               aria-label={translate(lang, 'detail.trailer')}
               onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
             >
-              {@render glyph('trailer')}
+              <Icon name="trailer" />
               <span class="name">{translate(lang, 'detail.trailer')}</span>
             </button>
           {/if}
@@ -407,7 +400,7 @@
               void write({ in_watchlist: next }, () => api.setWatchlist(id, next));
             }}
           >
-            {@render glyph(data.detail.in_watchlist ? 'check' : 'plus')}
+            <Icon name={data.detail.in_watchlist ? 'check' : 'plus'} />
             <span class="name">{translate(lang, 'nav.watchlist')}</span>
           </button>
           <button
@@ -423,11 +416,11 @@
               void write({ watched: next }, () => api.markWatched(id, next));
             }}
           >
-            {@render glyph(data.detail.watched ? 'eye-fill' : 'eye')}
+            <Icon name={data.detail.watched ? 'check' : 'eye'} />
             <span class="name">{translate(lang, 'detail.seen')}</span>
           </button>
           <Menu label={translate(lang, 'detail.more')} trigger="act lit" focusKey="detail:more" items={moreItems}>
-            {@render glyph('more')}
+            <Icon name="more" />
             <span class="name">{translate(lang, 'detail.more')}</span>
           </Menu>
         </div>
@@ -457,20 +450,19 @@
               class:watched={ep.watched}
               aria-current={ep.file_id === upNext?.file_id}
               onfocus={() => (heldEpisode = ep)}
-              onblur={() => (heldEpisode = null)}
               onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
             >
               <span class="still highlight">
                 <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
                 <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
                 {#if ep.watched}
-                  <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}>{@render glyph('check')}</span>
+                  <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
                 {/if}
                 {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
                   <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
                 {/if}
               </span>
-              <span class="heading">{ep.episode ? `${ep.episode}. ` : ''}{ep.title || ep.name}</span>
+              <span class="heading">{episodeName(ep)}</span>
               <span class="length t-tabular">{formatDuration(ep.runtime_secs, lang)}</span>
             </button>
           {/each}
@@ -513,17 +505,19 @@
         {#if facts.length > 0}
           <section>
             <h2 class="t-row-title">{translate(lang, 'detail.sectionInfo')}</h2>
-            <Scores {lang} detail={data.detail} panel />
             <!-- nothing to press, but the remote has to reach it to bring it into sight -->
             <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <dl class="facts reads glass-panel" tabindex="0">
-              {#each facts as f (f.label)}
-                <div>
-                  <dt class="t-label">{f.label}</dt>
-                  <dd>{f.value}</dd>
-                </div>
-              {/each}
-            </dl>
+            <div class="info" tabindex="0">
+              <Scores {lang} detail={data.detail} panel />
+              <dl class="facts">
+                {#each facts as f (f.label)}
+                  <div>
+                    <dt><Icon name={f.icon} />{f.label}</dt>
+                    <dd>{f.value}</dd>
+                  </div>
+                {/each}
+              </dl>
+            </div>
           </section>
         {/if}
       </div>
@@ -647,6 +641,7 @@
   }
 
   .actions {
+    --icon: 1.75rem;
     margin-top: 2.25rem;
     display: flex;
     gap: 1rem;
@@ -709,32 +704,6 @@
 
   .actions :global(.act.on) {
     background: rgb(255 255 255 / 0.26);
-  }
-
-  svg {
-    width: 1.75rem;
-    height: 1.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-
-  .g-play,
-  .g-more,
-  .g-eye-fill path {
-    fill: currentColor;
-    stroke: none;
-  }
-
-  .g-eye-fill circle {
-    fill: rgb(var(--ink));
-    stroke: none;
-  }
-
-  :global(.act:is(:focus-visible, :hover)) .g-eye-fill circle {
-    fill: var(--white);
   }
 
   .seasons {
@@ -824,6 +793,7 @@
   }
 
   .seen {
+    --icon: 1.25rem;
     position: absolute;
     top: 0.875rem;
     right: 0.875rem;
@@ -834,12 +804,6 @@
     border-radius: 50%;
     background: var(--white);
     color: var(--on-white);
-  }
-
-  .seen svg {
-    width: 1.125rem;
-    height: 1.125rem;
-    stroke-width: 3.4;
   }
 
   .plate {
@@ -958,21 +922,41 @@
     color: var(--text-muted);
   }
 
-  .below :global(.scores) {
-    margin: 1.5rem var(--gutter) 0;
+  /* on the page itself, a pane of light under it while the remote reads it */
+  .info {
+    --pad: 1.75rem;
+    margin: 0 calc(var(--gutter) - var(--pad));
+    padding: var(--pad);
+    border-radius: var(--radius-panel);
+    scroll-margin-block: var(--overscan);
+    outline: none;
+    transition: background-color var(--dur-overlay-out) ease-out;
+  }
+
+  .info:focus-visible {
+    background: rgb(255 255 255 / 0.08);
   }
 
   .facts {
-    margin: 1.5rem var(--gutter) 0;
-    padding: 2.25rem 2.5rem;
+    margin: 0;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(5, auto);
     gap: 2.25rem var(--s40);
+    justify-content: space-between;
+  }
+
+  .facts dt {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    font-size: 1.3125rem;
+    color: var(--text-muted);
   }
 
   .facts dd {
-    margin: 0.375rem 0 0;
-    font-size: var(--type-caption);
+    margin: 0.5rem 0 0;
+    font-size: 1.5625rem;
+    font-weight: 550;
     line-height: 1.35;
     white-space: pre-line;
   }
@@ -1042,7 +1026,6 @@
     .facts {
       grid-template-columns: 1fr;
       gap: 1.5rem;
-      padding: 1.75rem;
     }
   }
 </style>

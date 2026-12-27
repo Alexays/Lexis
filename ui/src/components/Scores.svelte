@@ -50,7 +50,7 @@
 
 {#if scores.length > 0}
   {#if panel}
-    <dl class="scores glass-panel">
+    <dl class="scores">
       {#each scores as s (s.key)}
         <div>
           <span class="mark">{@render mark(s.mark, s.rotten)}</span>
@@ -111,66 +111,52 @@
   }
 
   .scores {
-    padding: 0.75rem;
+    margin: 0 0 2.25rem;
     display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem 3.5rem;
   }
 
   .scores > div {
-    flex: 1;
     display: grid;
-    justify-items: center;
-    gap: 0.5rem;
-    padding: 1rem 0.25rem;
-  }
-
-  .scores > div + div {
-    box-shadow: -1px 0 0 rgb(255 255 255 / 0.12);
+    grid-template-columns: auto auto;
+    align-items: center;
+    column-gap: 1rem;
   }
 
   .mark {
-    height: 2.5rem;
-    display: grid;
-    place-items: center;
+    grid-row: span 2;
   }
 
   .scores svg {
-    width: 2.5rem;
-    height: 2.5rem;
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .scores em {
+    font-size: 1.375rem;
   }
 
   dt {
     order: 1;
-    font-size: var(--type-caption);
-    color: var(--text-secondary);
+    font-size: 1.3125rem;
+    color: var(--text-muted);
   }
 
   dd {
     margin: 0;
-    font-size: 2.5rem;
-    font-weight: 600;
-    letter-spacing: -0.035em;
+    line-height: 1.1;
+    font-size: 2.25rem;
+    font-weight: 650;
+    letter-spacing: -0.03em;
     color: var(--white);
   }
 
   small {
     margin-left: 0.1875rem;
-    font-size: 1.375rem;
+    font-size: 1.3125rem;
     font-weight: 500;
     letter-spacing: 0;
     color: var(--text-muted);
-  }
-
-  @media (max-width: 600px) {
-    dt {
-      font-size: 1.25rem;
-    }
-
-    dd {
-      font-size: 2rem;
-    }
-
-    small {
-      font-size: 1.125rem;
-    }
   }
 </style>

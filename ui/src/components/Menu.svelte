@@ -9,6 +9,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     label: string;
@@ -83,7 +84,7 @@
         onclick={() => pick(item)}
       >
         {item.label}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l5 5L19.5 7" /></svg>
+        <span class="tick"><Icon name="check" /></span>
       </button>
     {:else}
       <p class="heading t-label">{item.label}</p>
@@ -148,19 +149,13 @@
     outline: none;
   }
 
-  .option svg {
-    flex: none;
-    width: 1.625rem;
-    height: 1.625rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .tick {
+    --icon: 1.625rem;
+    display: grid;
     visibility: hidden;
   }
 
-  .option[aria-checked='true'] svg {
+  .option[aria-checked='true'] .tick {
     visibility: visible;
   }
 

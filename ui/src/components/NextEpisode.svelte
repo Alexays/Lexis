@@ -3,6 +3,7 @@
   import { formatDuration, formatEpisodeLabel } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { EpisodeRef, Lang } from '../lib/types.ts';
+  import Icon from './Icon.svelte';
 
   interface Props {
     lang: Lang;
@@ -68,7 +69,7 @@
     <div class="answers">
       <button type="button" class="btn yes" onclick={onYes}>
         {#if !waits}<span class="left" style:transform={`scaleX(${1 - elapsed})`}></span>{/if}
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" /></svg>
+        <Icon name="play" />
         {translate(lang, 'player.nextYes')}
       </button>
       <button type="button" class="btn no" onclick={onNo}>{translate(lang, 'player.nextNo')}</button>
@@ -192,12 +193,6 @@
     overflow: hidden;
     gap: 0.875rem;
     background: rgb(255 255 255 / 0.2);
-  }
-
-  .yes svg {
-    width: 1.625rem;
-    height: 1.625rem;
-    fill: currentColor;
   }
 
   /* what is left of the wait, a shade that shrinks to the right as the credits run */

@@ -6,8 +6,8 @@ import type { Lang } from './types.ts';
  */
 export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> } = {
   en: {
-    'nav.home': 'Tonight',
-    'nav.find': 'Find',
+    'nav.home': 'Home',
+    'nav.find': 'Explore',
     'nav.settings': 'Settings',
     'nav.watchlist': 'My List',
     'settings.recoStats': 'Statistics',
@@ -98,7 +98,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'tonight.ask': 'What Are We Watching Tonight?',
     'tonight.askAfternoon': 'What Are We Watching This Afternoon?',
     'tonight.askNow': 'What Are We Watching?',
-    'tonight.others': 'Three Others',
+    'tonight.others': 'Other Ideas',
     'tonight.left': '{time} left',
     'tonight.early': 'before your usual bedtime',
     'tonight.finish': 'To finish',
@@ -374,10 +374,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.languageCaption': 'For the menus. The language of a movie is chosen while it plays.',
     'settings.dolbyVision': 'Dolby Vision',
     'settings.dolbyVisionCaption': 'Choose HDR10 if the picture is smoother or more accurate with it on your TV or projector.',
-    'settings.sound': 'Sound',
-    'settings.soundCaption': 'What this device can play. Lexis fits every movie to it.',
-    'settings.stereo': 'Stereo',
-    'settings.mono': 'Mono',
     'settings.advanced': 'Advanced',
     'settings.advancedCaption': 'Suggestions, posters and statistics. Lexis works well without touching any of it.',
 

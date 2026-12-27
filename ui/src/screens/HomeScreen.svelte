@@ -24,6 +24,7 @@
   import type { Light } from '../lib/light.ts';
   import Backdrop from '../components/Backdrop.svelte';
   import Hero from '../components/Hero.svelte';
+  import Icon, { type IconName } from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
@@ -169,9 +170,9 @@
     surface: LaunchSurface;
   }
   const ROLE = {
-    safe_bet: { label: 'tonight.safe', surface: 'tonight_safe' },
-    gamble: { label: 'tonight.gamble', surface: 'tonight_gamble' },
-    familiar: { label: 'tonight.familiar', surface: 'tonight_familiar' },
+    safe_bet: { label: 'tonight.safe', icon: 'shield', surface: 'tonight_safe' },
+    gamble: { label: 'tonight.gamble', icon: 'compass', surface: 'tonight_gamble' },
+    familiar: { label: 'tonight.familiar', icon: 'heart', surface: 'tonight_familiar' },
   } as const;
   let deck = $derived.by((): Pick[] => {
     if (!home) return [];
@@ -191,13 +192,15 @@
       ...reasons.flatMap((r) => of(r, r.items.slice(0, 1))),
     ];
     const queued = new Set(queue.map((q) => q.item.id));
-    const dealt = new Map<number, Pick>();
-    const deal = (picks: Pick[]) => picks.forEach((p) => dealt.has(p.item.id) || dealt.set(p.item.id, p));
+    const picked = new Map<number, Pick>();
+    const deal = (picks: Pick[]) => picks.forEach((p) => picked.has(p.item.id) || picked.set(p.item.id, p));
     deal([...(left ? [left] : []), ...ideas.filter((p) => !queued.has(p.item.id))]);
-    if (dealt.size < 3) deal([...started, ...rows.flatMap((r) => of(r, r.items.slice(0, 3)))]);
-    return [...dealt.values()];
+    if (picked.size < 3) deal([...started, ...rows.flatMap((r) => of(r, r.items.slice(0, 3)))]);
+    return [...picked.values()];
   });
   let turn = $state(0);
+  // the deals asked for, each a turn of the button's arrows
+  let dealt = $state(0);
   let trio = $derived(deck.length > 3 ? [0, 1, 2].map((i) => deck[(turn * 3 + i) % deck.length]) : deck);
   // the choice the remote is on, the wide one until it moves
   let at = $state(1);
@@ -214,6 +217,7 @@
   function passOn() {
     const refused = home?.tonight?.passes_left ? trio.find((p) => p.role === 'safe_bet')?.item.id : undefined;
     turn++;
+    dealt++;
     at = 1;
     if (turn * 3 >= deck.length) {
       turn = 0;
@@ -261,9 +265,17 @@
       wide && home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
     const tone = data?.detail.tones[0];
     const { season, episode } = q ?? next ?? {};
+    const [icon, label]: [IconName, string] = started
+      ? ['clock', 'tonight.finish']
+      : q
+        ? ['play', 'row.upNext']
+        : role
+          ? [ROLE[role].icon, ROLE[role].label]
+          : ['bulb', 'tonight.idea'];
     return {
+      icon,
+      tag: translate(lang, label),
       when: !length ? '' : started ? translate(lang, 'tonight.left', { time: length }) : translate(lang, 'tonight.ends', { time }),
-      tag: translate(lang, started ? 'tonight.finish' : q ? 'row.upNext' : role ? ROLE[role].label : 'tonight.idea'),
       line:
         season && episode
           ? translate(lang, 'home.episodeLong', { season, episode })
@@ -360,11 +372,12 @@
       <h1>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.askAfternoon' : 'tonight.ask') : 'tonight.askNow')}</h1>
       <div class="choices" data-focus-section="current">
         {#each trio as pick, i (pick.item.id)}
-          {@const { when, tag, line } = facts(pick, i === 1)}
+          {@const { icon, when, tag, line } = facts(pick, i === 1)}
           <button
             type="button"
             class="choice"
             class:wide={i === 1}
+            style:--i={i}
             aria-current={i === 1 || trio.length === 1}
             aria-label={[pick.item.name, when, tag].filter(Boolean).join(', ')}
             data-focus-key="home:choice:{pick.item.id}"
@@ -386,10 +399,9 @@
               <span class="name"><Logo as="span" titleId={pick.item.id} name={pick.item.name} /></span>
             </span>
             <span class="facts">
-              <span class="when"><strong class="t-tabular">{when}</strong><span>{tag}</span></span>
+              <span class="when"><strong class="t-tabular">{when}</strong><span class="tag"><Icon name={icon} />{tag}</span></span>
               <span class="line">{line}</span>
             </span>
-            {#if i === 1}<span class="about">{details.get(pick.item.id)?.detail.overview ?? ''}</span>{/if}
           </button>
         {/each}
       </div>
@@ -399,14 +411,17 @@
         <aside class="review">
           <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
           <div class="verdicts" data-focus-section>
-            {#each [['up', 'detail.like'], ['down', 'detail.dislike'], [null, 'review.later']] as const as [verdict, key] (key)}
-              <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}>{translate(lang, key)}</button>
+            {#each [['up', 'detail.like', 'up'], ['down', 'detail.dislike', 'down'], [null, 'review.later', 'clock']] as const as [verdict, key, icon] (key)}
+              <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}><Icon name={icon} />{translate(lang, key)}</button>
             {/each}
           </div>
         </aside>
       {/if}
       {#if deck.length > 3}
-        <button type="button" class="btn others" data-focus-key="home:others" onclick={passOn}>{translate(lang, 'tonight.others')}</button>
+        <button type="button" class="btn others" data-focus-key="home:others" onclick={passOn}>
+          {#key dealt}<span class="turn"><Icon name="again" /></span>{/key}
+          {translate(lang, 'tonight.others')}
+        </button>
       {/if}
     </section>
 
@@ -474,7 +489,7 @@
     min-height: 58.25rem;
     padding: 10.75rem var(--gutter) 2rem;
     display: grid;
-    grid-template: 'title review others' auto 'choices choices choices' 1fr / auto 1fr auto;
+    grid-template: 'title others review' auto 'choices choices choices' 1fr / auto auto 1fr;
     align-items: start;
     gap: 2.875rem 2rem;
   }
@@ -497,9 +512,21 @@
   .others {
     grid-area: others;
     min-height: 4.25rem;
-    padding: 0 1.875rem;
+    padding: 0 1.75rem 0 1.5rem;
+    gap: 0.75rem;
     font-size: 1.5rem;
     font-weight: 600;
+  }
+
+  .turn {
+    display: grid;
+    animation: turn 600ms var(--ease-calm);
+  }
+
+  @keyframes turn {
+    from {
+      transform: rotate(-180deg);
+    }
   }
 
   .choices {
@@ -513,7 +540,7 @@
     min-width: 0;
     display: grid;
     align-content: start;
-    column-gap: 0.5rem;
+    animation: deal 520ms calc(var(--i) * 60ms) var(--ease-calm) backwards;
     outline: none;
     text-align: left;
     font-size: 1.5rem;
@@ -521,8 +548,15 @@
     color: var(--text-muted);
   }
 
+  /* the three are dealt one after the other */
+  @keyframes deal {
+    from {
+      opacity: 0;
+      transform: translateX(3rem);
+    }
+  }
+
   .scene {
-    grid-column: 1 / -1;
     position: relative;
     height: 28.5rem;
     border-radius: 1.625rem;
@@ -550,12 +584,8 @@
   }
 
   /* over the shadow of a picture under the remote */
-  .facts,
-  .about {
-    position: relative;
-  }
-
   .facts {
+    position: relative;
     min-width: 0;
     min-height: 5.25rem;
     margin-top: 2rem;
@@ -564,7 +594,7 @@
 
   .when {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 1.125rem;
     min-height: 2.75rem;
     color: var(--text-secondary);
@@ -584,23 +614,13 @@
     line-height: 1.3;
   }
 
-  .about {
-    align-self: start;
-    margin-top: 2.25rem;
-    line-height: 1.4;
-    color: var(--text-secondary);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .tag {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 
   @media (min-width: 901px) {
-    .wide {
-      grid-template-columns: 1fr 1fr;
-    }
-
     .wide .scene {
       --logo-w: 25rem;
       --logo-type: 4rem;
@@ -722,11 +742,6 @@
 
     .wide .scene {
       aspect-ratio: 872 / 456;
-    }
-
-    .about {
-      margin-top: 0.5rem;
-      padding: 0 0.25rem;
     }
 
     .review {

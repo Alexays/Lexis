@@ -1,6 +1,7 @@
 <script lang="ts">
   import { translate } from '../lib/i18n.ts';
   import type { Lang, TopTab } from '../lib/types.ts';
+  import Icon, { type IconName } from './Icon.svelte';
 
   interface Props {
     lang: Lang;
@@ -10,9 +11,10 @@
 
   let { lang, activeTab, onSelectTab }: Props = $props();
 
-  const TABS: { id: TopTab; labelKey: string; icon: string }[] = [
-    { id: 'home', labelKey: 'nav.home', icon: 'M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z' },
-    { id: 'find', labelKey: 'nav.find', icon: 'M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM16 16l4.5 4.5' },
+  const TABS: { id: TopTab; labelKey: string; icon: IconName }[] = [
+    { id: 'home', labelKey: 'nav.home', icon: 'home' },
+    { id: 'find', labelKey: 'nav.find', icon: 'search' },
+    { id: 'settings', labelKey: 'nav.settings', icon: 'sliders' },
   ];
 
   // a television shows the hour nowhere else; one wake a minute, and none on any other screen
@@ -36,27 +38,12 @@
         aria-current={activeTab === tab.id ? 'page' : undefined}
         onclick={() => onSelectTab(tab.id)}
       >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={tab.icon} /></svg>
-        <span>{translate(lang, tab.labelKey)}</span>
+        <Icon name={tab.icon} />
+        <span class="name"><span>{translate(lang, tab.labelKey)}</span></span>
       </button>
     {/each}
   </nav>
-  <div class="aside">
-    {#if tv}<time class="t-tabular">{now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</time>{/if}
-    <!-- the panel holds the blur, the button the light: a focus never re-blurs what is behind -->
-    <div class="settings glass-panel">
-      <button
-        type="button"
-        class="tab lit"
-        class:active={activeTab === 'settings'}
-        aria-current={activeTab === 'settings' ? 'page' : undefined}
-        aria-label={translate(lang, 'nav.settings')}
-        onclick={() => onSelectTab('settings')}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9M18.6 8a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0zM10.6 16a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0z" /></svg>
-      </button>
-    </div>
-  </div>
+  {#if tv}<time class="t-tabular">{now.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })}</time>{/if}
 </header>
 
 <style>
@@ -71,10 +58,9 @@
     pointer-events: none;
   }
 
-  .pill,
-  .settings {
+  .pill {
+    --icon: 1.75rem;
     display: flex;
-    align-items: center;
     gap: 2px;
     height: var(--pill-height);
     padding: 0.4375rem;
@@ -82,21 +68,11 @@
     pointer-events: auto;
   }
 
-  .aside {
-    position: absolute;
-    top: 0;
-    right: var(--gutter);
-    height: var(--pill-height);
+  .tab {
     display: flex;
     align-items: center;
-    gap: 1.75rem;
-  }
-
-  .tab {
-    display: grid;
-    place-items: center;
     height: 100%;
-    padding: 0 1.6875rem;
+    padding: 0 1.375rem;
     border-radius: var(--radius-pill);
     font-size: 1.5625rem;
     font-weight: 500;
@@ -105,9 +81,17 @@
     white-space: nowrap;
   }
 
-  .settings .tab {
-    width: calc(var(--pill-height) - 2 * 0.4375rem);
-    padding: 0;
+  /* only the tab shown spells its name, the others keep it for a screen reader */
+  .name {
+    display: grid;
+    grid-template-columns: 0fr;
+    opacity: 0;
+    transition: grid-template-columns 0.32s var(--ease-calm), opacity 0.2s;
+  }
+
+  .name span {
+    min-width: 0;
+    overflow: hidden;
   }
 
   .active {
@@ -116,47 +100,33 @@
     color: var(--white);
   }
 
-  .pill svg {
-    display: none;
+  .active .name {
+    grid-template-columns: 1fr;
+    opacity: 1;
   }
 
-  svg {
-    width: 1.75rem;
-    height: 1.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .active .name span {
+    padding-left: 0.75rem;
   }
 
   time {
+    position: absolute;
+    right: var(--gutter);
+    line-height: var(--pill-height);
     font-size: 1.625rem;
     font-weight: 500;
   }
 
   @media (max-width: 600px) {
     .pill {
+      --icon: 2rem;
       position: fixed;
       bottom: max(1.25rem, env(safe-area-inset-bottom));
-      height: 6.25rem;
-      width: calc(100% - 2.5rem);
-      padding: 0.5rem;
+      height: 5.25rem;
     }
 
-    .pill .tab {
-      flex: 1;
-      min-width: 0;
-      padding: 0;
-      align-content: center;
-      gap: 0.375rem;
-      font-size: 1rem;
-    }
-
-    .pill svg {
-      display: block;
-      width: 2.25rem;
-      height: 2.25rem;
+    .tab {
+      padding: 0 1.875rem;
     }
   }
 </style>

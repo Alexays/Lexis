@@ -8,6 +8,7 @@
   import PosterCard from './PosterCard.svelte';
   import PosterRow from './PosterRow.svelte';
   import TitleGrid from './TitleGrid.svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     lang: Lang;
@@ -249,7 +250,7 @@
 <div class="search-screen">
   <div class="entry" bind:this={entry}>
     <label class="field-row glass-panel">
-      <svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="M17 17l7 7" /></svg>
+      <Icon name="search" />
       <!-- out of the arrows' reach where the remote types on the keys below -->
       <input
         class="query"
@@ -267,7 +268,7 @@
       {#if pointer}
         <!-- empties the field, then leaves it -->
         <button type="button" class="clear lit" aria-label={translate(lang, query ? 'search.erase' : 'common.close')} onclick={() => (query ? (query = '') : onClose())}>
-          <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 6l14 14M20 6L6 20" /></svg>
+          <Icon name="close" />
         </button>
       {/if}
     </label>
@@ -281,7 +282,7 @@
           {/each}
         </div>
         <button type="button" class="mod lit" aria-label={translate(lang, 'search.erase')} onclick={() => (query = query.slice(0, -1))}>
-          <svg viewBox="0 0 42 32" aria-hidden="true"><path d="M13 2h25a4 4 0 014 4v20a4 4 0 01-4 4H13L0 16zM20 10l12 12M32 10L20 22" /></svg>
+          <Icon name="erase" />
         </button>
       </div>
     {/if}
@@ -370,7 +371,7 @@
             class="chip active"
             aria-label={translate(lang, 'search.askRemove', { filter: c.label })}
             onclick={() => void runAsk(() => api.askWith(c.without), query.trim())}
-            >{c.label}<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button
+            >{c.label}<Icon name="close" /></button
           >
         {/each}
       </div>
@@ -405,18 +406,11 @@
     outline: var(--focus-ring) solid var(--white);
   }
 
-  svg {
-    flex: none;
-    width: 2rem;
-    height: 2rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.4;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .search-screen {
+    --icon: 2rem;
   }
 
-  .field-row > svg {
+  .field-row > :global(svg) {
     color: var(--text-muted);
   }
 
@@ -449,9 +443,8 @@
     border-radius: 50%;
   }
 
-  .clear svg {
-    width: 1.5rem;
-    height: 1.5rem;
+  .clear {
+    --icon: 1.75rem;
   }
 
   .keys {
@@ -519,10 +512,8 @@
     margin-top: var(--s24);
   }
 
-  .chip svg {
-    width: 1rem;
-    height: 1rem;
-    stroke-width: 2;
+  .chip {
+    --icon: 1.25rem;
   }
 
   .note {

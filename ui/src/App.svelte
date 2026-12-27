@@ -16,6 +16,7 @@
   import TopNav from './components/TopNav.svelte';
   import DetailScreen from './screens/DetailScreen.svelte';
   import HomeScreen from './screens/HomeScreen.svelte';
+  import Icon from './components/Icon.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
@@ -71,10 +72,20 @@
       await loadCatalog(next);
       lang = next;
       document.documentElement.lang = lang;
+      if (data.asked) await openAsked(data.asked);
     } catch {
       // Keep running with defaults if bootstrap fails transiently
     }
   }
+
+  // a title pressed on the Top Shelf of an Apple TV takes the place of what was on the screen
+  async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
+    playSession = null;
+    await selectTab('home');
+    openTitle(title_id);
+    if (play) await startPlayback(title_id);
+  }
+  Object.assign(window, { lexisAsked: refreshBootstrap });
 
   // "system" follows the language the browser prefers, as tvOS follows the system's
   const resolveLang = (choice: LangChoice): Lang =>
@@ -241,7 +252,7 @@
       <div class="edge"></div>
       <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
       <button type="button" class="back glass-panel" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5" /></svg>
+        <Icon name="back" />
       </button>
     {/if}
     {#each stack as { id, route }, i (id)}
@@ -350,14 +361,8 @@
     color: var(--white);
   }
 
-  .back svg {
-    width: 1.875rem;
-    height: 1.875rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2.2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .back {
+    --icon: 1.875rem;
   }
 
   @media (any-pointer: fine), (any-pointer: coarse) {

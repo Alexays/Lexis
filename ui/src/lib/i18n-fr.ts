@@ -1,7 +1,7 @@
 // The French catalog, loaded only once the interface is in French.
 export default {
-  'nav.home': 'Ce soir',
-  'nav.find': 'Trouver',
+  'nav.home': 'Accueil',
+  'nav.find': 'Explorer',
   'nav.settings': 'Réglages',
   'nav.watchlist': 'Ma liste',
   'settings.recoStats': 'Statistiques',
@@ -92,7 +92,7 @@ export default {
   'tonight.ask': 'On regarde quoi ce soir ?',
   'tonight.askAfternoon': 'On regarde quoi cet après-midi ?',
   'tonight.askNow': 'On regarde quoi ?',
-  'tonight.others': 'Trois autres',
+  'tonight.others': 'Autres idées',
   'tonight.left': 'Encore {time}',
   'tonight.early': 'avant votre heure habituelle',
   'tonight.finish': 'À finir',
@@ -368,10 +368,6 @@ export default {
   'settings.languageCaption': 'Pour les menus. La langue des films se choisit pendant la lecture.',
   'settings.dolbyVision': 'Dolby Vision',
   'settings.dolbyVisionCaption': "Choisissez HDR10 si l'image y est plus fluide ou plus fidèle sur votre téléviseur ou projecteur.",
-  'settings.sound': 'Son',
-  'settings.soundCaption': 'Ce que cet appareil peut restituer. Lexis y adapte chaque film.',
-  'settings.stereo': 'Stéréo',
-  'settings.mono': 'Mono',
   'settings.advanced': 'Avancé',
   'settings.advancedCaption': 'Suggestions, affiches et statistiques. Lexis marche très bien sans y toucher.',
 

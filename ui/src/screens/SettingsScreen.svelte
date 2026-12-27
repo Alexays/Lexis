@@ -1,26 +1,9 @@
-<script module lang="ts">
-  // read as Settings first opens, once per app: an AudioContext starts the audio output
-  let channelsRead: number | undefined;
-  function outputChannels(): number {
-    if (channelsRead === undefined) {
-      channelsRead = 0;
-      try {
-        const ctx = new AudioContext();
-        channelsRead = ctx.destination.maxChannelCount;
-        void ctx.close();
-      } catch {
-        // an engine without Web Audio says nothing of the output
-      }
-    }
-    return channelsRead;
-  }
-</script>
-
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import Icon from '../components/Icon.svelte';
   import type {
     BootstrapResponse,
     Lang,
@@ -50,14 +33,9 @@
     ['en', 'English'],
   ]);
 
-  const GLYPH_CHEVRON = 'M9 5l7 7-7 7';
-  const GLYPH_PLUS = 'M12 5v14M5 12h14';
-  const GLYPH_FOLDER = 'M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z';
-  const GLYPH_SERVER = 'M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01';
   // the page itself at null, else what is open over it: 'add', 'advanced', or the id of a source
   let depth = $state<string | null>(untrack(() => (bootstrap?.sources.length === 0 ? 'add' : null)));
   let kind = $state<'plex' | 'jellyfin' | 'local'>('plex');
-  const channels = outputChannels();
 
   let sourcesData = $state<SourcesResponse | null>(null);
   let localPath = $state('');
@@ -359,10 +337,6 @@
   });
 </script>
 
-{#snippet glyph(d: string)}
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
-{/snippet}
-
 <!-- a row that opens another page -->
 {#snippet door(label: string, caption: string, opens: string | undefined, open: () => void)}
   <button type="button" class="source ringed door" data-opens={opens} onclick={open}>
@@ -370,7 +344,7 @@
       <span class="name">{label}</span>
       <span class="muted">{caption}</span>
     </span>
-    {@render glyph(GLYPH_CHEVRON)}
+    <Icon name="next" />
   </button>
 {/snippet}
 
@@ -395,7 +369,7 @@
   {#if depth !== null}
     <div data-focus-section>
       <button type="button" class="back lit" onclick={() => go(null)}>
-        {@render glyph(GLYPH_CHEVRON)}
+        <Icon name="back" />
         {translate(lang, 'settings.title')}
       </button>
     </div>
@@ -583,7 +557,7 @@
       {/if}
       {#each sources as src (src.id)}
         <button type="button" class="source ringed" class:failed={src.last_error} data-opens={src.id} onclick={() => go(src.id)}>
-          <span class="well">{@render glyph(src.module === 'local' ? GLYPH_FOLDER : GLYPH_SERVER)}</span>
+          <span class="well"><Icon name={src.module === 'local' ? 'folder' : 'server'} /></span>
           <span class="words">
             <span class="name">{src.name || src.id}</span>
             <span class="muted">{translate(lang, `sourceModule.${src.module}.label`)}</span>
@@ -597,7 +571,7 @@
       {/each}
       <div class="actions">
         <button type="button" class="btn" data-opens="add" onclick={() => go('add')}>
-          {@render glyph(GLYPH_PLUS)}
+          <Icon name="plus" />
           {translate(lang, 'settings.addSource')}
         </button>
         {#if sources.length > 0}
@@ -624,16 +598,6 @@
         bootstrap?.prefs.dolby_vision === false ? 'off' : 'on',
         (v) => setPref({ dolby_vision: v === 'on' }),
       )}
-      {#if channels > 0}
-        <hr />
-        <div class="setting">
-          <div class="words">
-            <span class="name">{translate(lang, 'settings.sound')}</span>
-            <span class="muted">{translate(lang, 'settings.soundCaption')}</span>
-          </div>
-          <span class="state">{channels > 2 ? `${channels - 1}.1` : translate(lang, channels === 2 ? 'settings.stereo' : 'settings.mono')}</span>
-        </div>
-      {/if}
     </div>
 
     {@render door(translate(lang, 'settings.advanced'), translate(lang, 'settings.advancedCaption'), 'advanced', () => go('advanced'))}
@@ -669,15 +633,8 @@
     margin: 0;
   }
 
-  svg {
-    flex: none;
-    width: 1.75rem;
-    height: 1.75rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  .settings-screen {
+    --icon: 1.75rem;
   }
 
   .back {
@@ -689,10 +646,6 @@
     border-radius: var(--radius-pill);
     color: var(--text-secondary);
     font-size: var(--type-caption);
-  }
-
-  .back svg {
-    transform: scaleX(-1);
   }
 
   .muted {

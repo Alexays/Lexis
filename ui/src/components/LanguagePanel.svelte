@@ -4,6 +4,7 @@
   import { translate } from '../lib/i18n.ts';
   import type { LanguageChoice } from '../lib/language.ts';
   import type { Lang } from '../lib/types.ts';
+  import Icon from './Icon.svelte';
 
   interface Track {
     index: number;
@@ -54,7 +55,7 @@
       <span class="title">{title}</span>
       {#if detail}<span class="detail">{detail}</span>{/if}
     </span>
-    {#if on}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l5 5L19.5 7" /></svg>{/if}
+    {#if on}<Icon name="check" />{/if}
   </button>
 {/snippet}
 
@@ -62,7 +63,7 @@
   <button type="button" class="row further lit" data-view={to} onclick={() => show(to)}>
     <span class="said">{label}</span>
     <span class="detail">{count}</span>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+    <Icon name="next" />
   </button>
 {/snippet}
 
@@ -181,17 +182,6 @@
     .row:hover .detail {
       color: #4a4e58;
     }
-  }
-
-  svg {
-    flex: none;
-    width: 1.625rem;
-    height: 1.625rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
   }
 
   hr {

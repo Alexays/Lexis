@@ -76,6 +76,8 @@ export interface ScanProgress {
 export interface BootstrapResponse {
   version: string;
   language: LangChoice;
+  /** The title the system opened the app for, given once. */
+  asked?: { title_id: number; play: boolean } | null;
   prefs: HostPrefs;
   step_aside_reach: StepAsideReach;
   tonight_passes: number;

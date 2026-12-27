@@ -201,5 +201,6 @@ Lexis is released under the [MIT licence](LICENSE).
 
 Built artifacts pull in third-party code under their own licences: FFmpeg
 (LGPL 2.1), libass and its dependencies (ISC, FTL, MIT, LGPL 2.1), and the
-embedding model (Apache-2.0), downloaded at runtime and never bundled. Lexis
-is not affiliated with Plex, Dolby or Apple.
+embedding model (Apache-2.0), downloaded at runtime and never bundled. Most icons
+are Solar Bold by 480 Design (CC BY 4.0), some redrawn or simplified. Lexis is not
+affiliated with Plex, Dolby or Apple.

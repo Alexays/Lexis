@@ -4,6 +4,7 @@
   import { translate } from '../lib/i18n.ts';
   import type { EpisodeRef, Lang, TitleItem } from '../lib/types.ts';
   import Logo from './Logo.svelte';
+  import Icon from './Icon.svelte';
 
   interface Props {
     lang: Lang;
@@ -50,7 +51,7 @@
   <div class="actions" data-focus-section="head">
     <!-- svelte-ignore a11y_autofocus -->
     <button type="button" class="btn answer" autofocus data-focus-key="recap:play" onclick={onPlay}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" /></svg>
+      <Icon name="play" />
       {translate(lang, next.resume_position_secs > 0 ? 'recap.resume' : 'recap.play', { episode: next.episode ?? '' })}
     </button>
     <button type="button" class="btn" data-focus-key="recap:all" onclick={onAll}>{translate(lang, 'recap.all')}</button>
@@ -104,12 +105,6 @@
     padding: 0 2.25rem;
     font-size: 1.625rem;
     font-weight: 600;
-  }
-
-  svg {
-    width: 1.625rem;
-    height: 1.625rem;
-    fill: currentColor;
   }
 
   h2 {
