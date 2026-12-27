@@ -31,7 +31,7 @@
           value: hundred
             ? String(Math.round(value * 10))
             : value.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-          unit: share ? '%' : hundred ? '/100' : '/10',
+          unit: share ? (lang === 'fr' ? '\u00a0%' : '%') : hundred ? '/100' : '/10',
         };
       }),
   );
@@ -61,7 +61,7 @@
     </dl>
   {:else}
     {#each scores as s (s.key)}
-      <span class="score t-tabular" title={s.label}>{@render mark(s.mark, s.rotten)}{s.value}{s.unit === '%' ? ' %' : ''}</span>
+      <span class="score t-tabular" title={s.label}>{@render mark(s.mark, s.rotten)}{s.value}{s.unit.endsWith('%') ? s.unit : ''}</span>
     {/each}
   {/if}
 {/if}

@@ -457,6 +457,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('agrees the sentence with its kind in French', async () => {
+    const page = await open('find&lang=fr');
+    const words = `[...document.querySelectorAll('.word')].map((w) => w.textContent.trim()).join(' ')`;
+    await page.until(`${words} === 'Un film pour toutes les envies vu ou non de toute durée'`);
+    await page.run(`document.querySelector('.word').click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'Une série').click()`);
+    await page.until(`${words} === 'Une série pour toutes les envies vue ou non de toute durée'`);
+    await page.close();
+  });
+
   it('asks the host what the sentence says, and starts over a genre and a length with another kind', async () => {
     const page = await open('find');
     await page.until(`!!document.querySelector('.title-grid')`);

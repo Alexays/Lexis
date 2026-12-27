@@ -36,8 +36,8 @@
   const SHORTEST = { movie: 75, show: 20 };
 
   let kind = $derived(find.kind ?? 'movie');
-  // the words about a series are feminine in French
-  let f = $derived(kind === 'show' ? 1 : 0);
+  // the words about a series are feminine in French: the first of their two forms
+  let f = $derived(kind === 'show' ? 1 : 2);
 
   function say(change: Partial<Find>, end: number | null = until) {
     find = { ...find, ...change };

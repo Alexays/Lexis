@@ -2,6 +2,7 @@
 import { mount } from 'svelte';
 import '../../src/lib/theme.css';
 import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
+import { loadCatalog } from '../../src/lib/i18n.ts';
 import App from '../../src/App.svelte';
 import Search from '../../src/components/Search.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
@@ -26,7 +27,9 @@ if (new URLSearchParams(location.search).has('remote')) {
 if (screen === 'app') {
   mount(App, { target: document.body });
 } else if (screen === 'find') {
-  mount(FindScreen, { target: document.body, props: { lang: 'en', onOpenTitle: () => {} } });
+  const lang = new URLSearchParams(location.search).get('lang') === 'fr' ? 'fr' : 'en';
+  await loadCatalog(lang);
+  mount(FindScreen, { target: document.body, props: { lang, onOpenTitle: () => {} } });
 } else if (screen === 'bar') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'home', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
