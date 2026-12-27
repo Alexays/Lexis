@@ -772,6 +772,50 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert!(del_json["sources"].as_array().unwrap().is_empty());
 }
 
+/// A harness over a scanned library, with its series and its two episodes' files.
+fn with_a_series() -> (TestHarness, i64, [i64; 2]) {
+    let h = TestHarness::new();
+    let root = h.media_dir.path().to_string_lossy().into_owned();
+    let values = [("root".to_string(), root)].into();
+    h.core.add_source("local".into(), values).unwrap();
+    h.core.scan_all(false).unwrap();
+    let show = h.get_json("/api/library?kind=show")["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let episodes = h.core.episodes(show).unwrap();
+    let files = [episodes[0].file_id, episodes[1].file_id];
+    (h, show, files)
+}
+
+#[test]
+fn an_episode_the_next_one_replaced_still_says_where_it_ended() {
+    let (h, show, [first, second]) = with_a_series();
+    let play = |file: i64| h.post_json("/api/play", json!({ "file_id": file }));
+    let ended = |session: &Value| {
+        json!({ "action": "report", "session_id": session["session_id"], "file_id": first,
+            "position_secs": 990.0, "duration_secs": 1000.0, "state": "stopped" })
+    };
+
+    // the page sends the end, the stop and the next play at once: here the play is served first
+    let one = play(first);
+    let two = play(second);
+    assert_eq!(h.post_json("/api/watch", ended(&one))["ok"], true);
+    assert!(h.core.episodes(show).unwrap()[0].watched);
+
+    h.core.mark_episodes_watched(vec![first], false).unwrap();
+    let stop = h.post_json("/api/stop", ended(&one));
+    assert_eq!(stop["stopped"], true);
+    assert!(h.core.episodes(show).unwrap()[0].watched);
+    let next = two["session_id"].as_str().unwrap();
+    assert!(h.ctx.media.get_session(next).is_some(), "it plays on");
+
+    // once stopped it has nothing more to say
+    h.core.mark_episodes_watched(vec![first], false).unwrap();
+    assert_eq!(h.post_json("/api/watch", ended(&one))["ok"], false);
+    assert_eq!(h.post_json("/api/stop", ended(&one))["stopped"], false);
+    assert!(!h.core.episodes(show).unwrap()[0].watched);
+}
+
 #[test]
 fn app_source_media_session_serves_exact_byte_ranges_and_bounds_eof() {
     let payload: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();

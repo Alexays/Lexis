@@ -668,12 +668,7 @@ fn handle_watch(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
             state,
         } => {
             let _transition = ctx.media.transition.lock();
-            if let Some(id) = session_id
-                && ctx
-                    .media
-                    .get_session(&id)
-                    .is_none_or(|s| s.file_id() != file_id)
-            {
+            if session_id.is_some_and(|id| !ctx.media.hears(&id, file_id)) {
                 return ApiResponse::ok(&json!({ "ok": false }));
             }
             ctx.core
@@ -1436,16 +1431,20 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     };
     let _transition = ctx.media.transition.lock();
     let stopped = ctx.media.stop(req.session_id.as_deref(), req.file_id);
-    if !stopped {
-        return ApiResponse::ok(&json!({ "stopped": false, "ticket": ctx.core.taste_ticket() }));
-    }
-    if let (Some(fid), Some(pos), Some(dur)) = (req.file_id, req.position_secs, req.duration_secs) {
+    if stopped
+        && let (Some(fid), Some(pos), Some(dur)) =
+            (req.file_id, req.position_secs, req.duration_secs)
+    {
         let _ = ctx
             .core
             .report_playback(fid, pos, dur, PlaybackState::Stopped);
     }
     // a film played through kicked the taste: the home it lands on waits for the ticket
-    let ticket = ctx.core.playback_ended();
+    let ticket = if ctx.media.has_active() {
+        ctx.core.taste_ticket()
+    } else {
+        ctx.core.playback_ended()
+    };
     ApiResponse::ok(&json!({ "stopped": stopped, "ticket": ticket }))
 }
 

@@ -6,6 +6,7 @@ use crate::store::random_token_128;
 use lexis_core::ffi::LexisStream;
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -377,6 +378,9 @@ impl ActivePlayback {
 #[derive(Default)]
 struct RegistryState {
     active: Option<ActivePlayback>,
+    /// The session each file's position is heard from: the last one opened on it, until it stops. Another
+    /// file opening first does not silence it.
+    heard: HashMap<i64, String>,
     host: Option<Host>,
 }
 
@@ -466,6 +470,7 @@ impl MediaRegistry {
             _ => (format!("/api/media/{session_id}"), false, None),
         };
 
+        state.heard.insert(file_id, session_id.clone());
         state.active = Some(ActivePlayback {
             session,
             stitch_registration,
@@ -481,17 +486,27 @@ impl MediaRegistry {
         })
     }
 
-    /// Stop only the playback identified by all supplied fields.
+    /// Stops only the playback identified by all supplied fields, and answers whether its position was
+    /// still heard: what it stopped at is then the file's.
     pub fn stop(&self, session_id: Option<&str>, file_id: Option<i64>) -> bool {
         let mut state = self.state.lock();
-        let Some(active) = state.active.take_if(|a| {
-            session_id.is_none_or(|id| a.session.session_id() == id)
-                && file_id.is_none_or(|id| a.session.file_id() == id)
-        }) else {
-            return false;
+        let named = |session: &str, file: i64| {
+            session_id.is_none_or(|id| session == id) && file_id.is_none_or(|id| file == id)
         };
-        active.teardown();
-        true
+        let before = state.heard.len();
+        state.heard.retain(|&file, session| !named(session, file));
+        let heard = state.heard.len() < before;
+        if let Some(active) =
+            (state.active).take_if(|a| named(a.session.session_id(), a.session.file_id()))
+        {
+            active.teardown();
+        }
+        heard
+    }
+
+    /// Whether `file_id`'s position is heard from this session.
+    pub fn hears(&self, session_id: &str, file_id: i64) -> bool {
+        (self.state.lock().heard.get(&file_id)).is_some_and(|id| id == session_id)
     }
 
     /// Returns the active session if its opaque `session_id` matches.
