@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
   import { loadCatalog, translate } from './lib/i18n.ts';
+  import { spoilers } from './lib/spoilers.svelte.ts';
   import { tick } from 'svelte';
   import { attachSpatialNavigation, levelBack } from './lib/focus.ts';
   import type {
@@ -70,6 +71,7 @@
     try {
       const data = await api.bootstrap();
       bootstrap = data;
+      spoilers.hide = data.prefs?.hide_spoilers !== false;
       const next = resolveLang(data.language);
       await loadCatalog(next);
       lang = next;

@@ -16,6 +16,8 @@ import {
 import {
   formatDuration,
   formatEpisodeCode,
+  formatEpisodeHeading,
+  formatEpisodeLabel,
   formatHomeReason,
   formatRelativeTime,
   formatTimecode,
@@ -244,6 +246,26 @@ describe('format helpers', () => {
   it('finds the subtitles of the foreign passages in the language heard', () => {
     const tracks = [['fr', 'FR Full'], ['en', 'EN Forced'], ['fre', 'FR Forced : SRT']].map(([language, label]) => ({ language, label }));
     assert.deepEqual(['fr', 'eng', 'ja', ''].map((heard) => forcedTrack(tracks, heard)), [2, 1, -1, -1]);
+  });
+
+  it('anonymizes unwatched episode headings and labels unless spoilers are shown', () => {
+    const unwatched = {
+      file_id: 1, title_id: 1, name: 'Show.S02E05.mkv', title: 'The Big Twist', summary: '',
+      season: 2, episode: 5, year: null, watched: false, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 2400,
+    };
+    const watched = { ...unwatched, watched: true };
+    const unnumbered = { ...unwatched, season: null, episode: null };
+
+    assert.equal(formatEpisodeHeading(unwatched, 'en', true), 'Episode 5');
+    assert.equal(formatEpisodeHeading(unwatched, 'fr', true), 'Épisode 5');
+    assert.equal(formatEpisodeHeading(unnumbered, 'en', true), 'Episode');
+    assert.equal(formatEpisodeHeading(unnumbered, 'fr', true), 'Épisode');
+    assert.equal(formatEpisodeHeading(watched, 'en', true), '5. The Big Twist');
+    assert.equal(formatEpisodeHeading(unwatched, 'en', false), '5. The Big Twist');
+    assert.equal(formatEpisodeLabel(unwatched, 'fr', true), 'S02É05');
+    assert.equal(formatEpisodeLabel(unnumbered, 'fr', true), 'Épisode');
+    assert.equal(formatEpisodeLabel(watched, 'fr', true), 'S02É05 · The Big Twist');
+    assert.equal(formatEpisodeLabel(unwatched, 'en', false), 'S02E05 · The Big Twist');
   });
 
   it('counts a moment ago as a minute, as tvOS does', () => {

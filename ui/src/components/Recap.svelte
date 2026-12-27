@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { formatDuration } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { EpisodeRef, Lang, TitleItem } from '../lib/types.ts';
   import Logo from './Logo.svelte';
   import Icon from './Icon.svelte';
@@ -34,10 +35,10 @@
   });
 </script>
 
-{#snippet scene(episode: EpisodeRef, heading: string, words: string)}
+{#snippet scene(episode: EpisodeRef, heading: string, words: string, masked = false)}
   <li>
     <span class="still highlight">
-      <img src={api.artworkUrl('still', episode.file_id)} alt="" decoding="async" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />
+      <img class:masked-still={masked} src={api.artworkUrl('still', episode.file_id)} alt="" decoding="async" onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)} />
     </span>
     <h3>{heading}</h3>
     <p>{words}</p>
@@ -61,7 +62,7 @@
     {#each seen as episode (episode.file_id)}
       {@render scene(episode, `${episode.episode}. ${episode.title}`, episode.summary)}
     {/each}
-    {@render scene(next, translate(lang, 'recap.next'), length)}
+    {@render scene(next, translate(lang, 'recap.next'), length, spoilers.hide && !next.watched)}
   </ol>
 </section>
 

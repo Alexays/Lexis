@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { formatDuration, formatEpisodeLabel } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { EpisodeRef, Lang } from '../lib/types.ts';
   import Icon from './Icon.svelte';
 
@@ -31,7 +32,7 @@
   let usualMinute = $derived(usualEnd === null ? null : usualEnd / 60);
   let place = $derived(
     episode.season === null || episode.episode === null
-      ? formatEpisodeLabel(episode, lang)
+      ? formatEpisodeLabel(episode, lang, spoilers.hide)
       : translate(lang, 'home.episodeLong', { season: episode.season, episode: episode.episode }),
   );
   let ends = $derived.by(() => {
@@ -53,6 +54,7 @@
 <div class="next">
   <div class="still">
     <img
+      class:masked-still={spoilers.hide && !episode.watched}
       src={api.artworkUrl('still', episode.file_id)}
       alt=""
       onerror={(e) => {
@@ -88,6 +90,7 @@
     inset: 0;
     /* under the film, over the player's black */
     z-index: -1;
+    overflow: hidden;
   }
 
   .still img {

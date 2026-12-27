@@ -228,6 +228,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'detail.sectionInfo': 'Details',
     'detail.season': 'Season {number}',
     'detail.specials': 'Specials',
+    'detail.episodeUnnamed': 'Episode',
     'detail.roleDirector': 'Director',
     'detail.roleWriter': 'Writer',
     'detail.roleComposer': 'Composer',
@@ -375,6 +376,8 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.languageCaption': 'For the menus. The language of a movie is chosen while it plays.',
     'settings.dolbyVision': 'Dolby Vision',
     'settings.dolbyVisionCaption': 'Choose HDR10 if the picture is smoother or more accurate with it on your TV or projector.',
+    'settings.hideSpoilers': 'Hide Unwatched Episodes',
+    'settings.hideSpoilersCaption': 'Blur the picture and hide the title of episodes you have not watched yet.',
     'settings.advanced': 'Advanced',
     'settings.advancedCaption': 'Suggestions, posters and statistics. Lexis works well without touching any of it.',
 

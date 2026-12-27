@@ -896,6 +896,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('offers to reveal unwatched episodes in Settings', async () => {
+    const page = await open('settings&system');
+    await page.until(`!!document.querySelector('[aria-label="Hide Unwatched Episodes"] [aria-current]')`);
+    await page.run(`document.querySelector('[aria-label="Hide Unwatched Episodes"] [aria-current]').focus()`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Yes', 'on by default');
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    for (let i = 0; i < 40 && posted.at(-1)?.path !== '/api/prefs'; i++) await sleep(50);
+    assert.deepEqual(posted.at(-1), { path: '/api/prefs', body: { hide_spoilers: false } });
+    await page.close();
+  });
+
   it('types from the inline keyboard and groups the hits by why they are hits', async () => {
     const page = await open('search&remote');
     await page.until(`!!document.querySelector('.key')`);
@@ -1513,13 +1525,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowRight');
     await page.press('Enter');
     await page.until(`document.activeElement?.matches('.episode[aria-current="true"]')`);
-    assert.ok(await page.run(`document.activeElement.textContent.includes('3. Part 4')`), 'on the episode to carry on with');
+    assert.ok(await page.run(`document.activeElement.textContent.includes('Episode 3')`), 'on the episode to carry on with, title anonymized');
+    assert.ok(await page.run(`!document.activeElement.textContent.includes('Part 4')`), 'unwatched title hidden by default');
+    assert.match(await page.run(`getComputedStyle(document.activeElement.querySelector('.still img')).filter`), /blur\(/, 'unwatched still blurred by default');
+    const watched = await page.run<string[]>(`[...document.querySelectorAll('.episode.watched .heading')].map((h) => h.textContent)`);
+    assert.deepEqual(watched, ['1. Part 2', '2. Part 3'], 'watched episodes keep their titles');
+    assert.doesNotMatch(await page.run(`getComputedStyle(document.querySelector('.episode.watched .still img')).filter`), /blur\(/, 'watched still stays sharp');
     await page.close();
     leftDays = 2;
     try {
       const lately = await open('detail&title=60');
       await lately.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
       await lately.close();
+      const revealed = await open('detail&title=60&spoilers');
+      await revealed.until(`!!document.querySelector('.episode[aria-current="true"]')`);
+      assert.ok(await revealed.run(`document.querySelector('.episode[aria-current="true"]').textContent.includes('3. Part 4')`), 'unwatched title shown when disabled');
+      assert.doesNotMatch(await revealed.run(`getComputedStyle(document.querySelector('.episode[aria-current="true"] .still img')).filter`), /blur\(/, 'unwatched still sharp when disabled');
+      await revealed.close();
     } finally {
       leftDays = 35;
     }

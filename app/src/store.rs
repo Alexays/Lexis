@@ -26,6 +26,8 @@ pub struct HostPrefs {
     pub skip_intro: bool,
     /// Off, a Dolby Vision film plays as the HDR10 picture it holds, if any.
     pub dolby_vision: bool,
+    /// On, unwatched episodes blur their still and hide their title.
+    pub hide_spoilers: bool,
 }
 
 impl Default for HostPrefs {
@@ -38,6 +40,7 @@ impl Default for HostPrefs {
             autoplay_next: true,
             skip_intro: true,
             dolby_vision: true,
+            hide_spoilers: true,
         }
     }
 }

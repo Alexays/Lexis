@@ -612,6 +612,14 @@
         bootstrap?.prefs.dolby_vision === false ? 'off' : 'on',
         (v) => setPref({ dolby_vision: v === 'on' }),
       )}
+      <hr />
+      {@render setting(
+        'settings.hideSpoilers',
+        'settings.hideSpoilersCaption',
+        [['yes', translate(lang, 'settings.yes')], ['no', translate(lang, 'settings.no')]],
+        bootstrap?.prefs?.hide_spoilers === false ? 'no' : 'yes',
+        (v) => setPref({ hide_spoilers: v === 'yes' }),
+      )}
     </div>
 
     {@render door(translate(lang, 'settings.advanced'), translate(lang, 'settings.advancedCaption'), 'advanced', () => go('advanced'))}

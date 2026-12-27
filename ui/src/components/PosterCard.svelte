@@ -6,7 +6,7 @@
     item: TitleItem;
     lang: Lang;
     /** Opens into a wide picture under the remote, which says over its foot what it carries on with, then this. */
-    opens?: { name: string; line: string; still?: number | null };
+    opens?: { name: string; line: string; still?: number | null; blurStill?: boolean };
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
     progress?: number;
@@ -98,7 +98,7 @@
       <span class="end"></span>
       <span class="door">
         <span class="view highlight">
-          {#if scene}<img class:ready src={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} onerror={() => missing++} />{/if}
+          {#if scene}<img class:ready class:masked-still={Boolean(opens?.blurStill && opens?.still && missing === 0)} src={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} onerror={() => missing++} />{/if}
           <span class="foot">
             <span class="words"><strong>{opens.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
             {#if progress > 0}{@render bar(left)}{/if}

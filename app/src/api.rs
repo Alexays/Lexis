@@ -1011,6 +1011,8 @@ struct PrefsPatch {
     #[serde(default)]
     dolby_vision: Option<bool>,
     #[serde(default)]
+    hide_spoilers: Option<bool>,
+    #[serde(default)]
     step_aside_reach: Option<String>,
     #[serde(default)]
     tonight_passes: Option<u32>,
@@ -1049,6 +1051,9 @@ fn handle_prefs_post(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     }
     if let Some(v) = patch.dolby_vision {
         prefs.dolby_vision = v;
+    }
+    if let Some(v) = patch.hide_spoilers {
+        prefs.hide_spoilers = v;
     }
     if let Some(reach) = patch.step_aside_reach
         && let Err(e) = ctx.core.set_step_aside_reach(reach)

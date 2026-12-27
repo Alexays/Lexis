@@ -15,6 +15,8 @@ export interface HostPrefs {
   skip_intro: boolean;
   /** Off, a Dolby Vision film is shown in HDR10. */
   dolby_vision: boolean;
+  /** On, unwatched episodes blur their still and hide their title. */
+  hide_spoilers: boolean;
 }
 
 export interface SourceInfo {

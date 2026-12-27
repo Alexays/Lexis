@@ -11,6 +11,7 @@
   import { screenRead } from '../lib/focus.ts';
   import { formatDuration, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type {
     ApiVerdict,
     DetailResponse,
@@ -427,7 +428,7 @@
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
       <section class="hero">
         <Hero {lang} item={heroItem} data={shown} {lead} />
-        <p class="overview">{(lead && shown?.up_next?.summary) || (shown?.detail.overview ?? '')}</p>
+        <p class="overview">{(lead && (!spoilers.hide || shown?.up_next?.watched) && shown?.up_next?.summary) || (shown?.detail.overview ?? '')}</p>
       </section>
     {/if}
 

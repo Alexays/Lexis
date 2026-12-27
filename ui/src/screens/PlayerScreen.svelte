@@ -1,8 +1,9 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
-  import { formatDuration, formatTimecode, languageName, trackNames } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import {
     PLAYBACK_SPEEDS,
     SUBTITLE_OFFSET_STEP,
@@ -1435,9 +1436,9 @@
               <h2>{translate(lang, 'player.upNext')}</h2>
               {#each following as ep (ep.file_id)}
                 <button type="button" class="episode" onclick={() => playEpisode(ep)}>
-                  <span class="picture highlight"><img src={api.artworkUrl('still', ep.file_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
+                  <span class="picture highlight"><img class:masked-still={spoilers.hide && !ep.watched} src={api.artworkUrl('still', ep.file_id)} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} /></span>
                   <span>
-                    <strong>{ep.season === null || ep.episode === null ? ep.title || ep.name : heading.season === ep.season ? translate(lang, 'search.inEpisode', { episode: ep.episode }) : translate(lang, 'home.episodeLong', { season: ep.season, episode: ep.episode })}</strong>
+                    <strong>{ep.season === null || ep.episode === null ? formatEpisodeHeading(ep, lang, spoilers.hide) : heading.season === ep.season ? translate(lang, 'search.inEpisode', { episode: ep.episode }) : translate(lang, 'home.episodeLong', { season: ep.season, episode: ep.episode })}</strong>
                     <span>{formatDuration(ep.runtime_secs, lang)}</span>
                   </span>
                 </button>

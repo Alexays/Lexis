@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
@@ -39,12 +40,14 @@
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
     const q = resume?.get(item.id);
+    const masked = spoilers.hide && !!q && item.kind === 'show';
     return {
-      name: q?.episode_name || item.name,
+      name: masked ? item.name : q?.episode_name || item.name,
       line: place
         ? `${place.name}, ${place.position}/${place.size}`
         : (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : ''),
       still: q && item.kind === 'show' ? q.resume_file_id : null,
+      blurStill: masked,
     };
   }
 </script>

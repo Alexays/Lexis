@@ -266,8 +266,24 @@ export function formatEvidence(ev: TitleEvidence | null, lang: Lang): string {
   }
 }
 
-export function formatEpisodeLabel(ep: EpisodeRef, lang: Lang): string {
+/** Its number then its name; anonymized to its number alone when unwatched and hidden. */
+export function formatEpisodeHeading(
+  ep: Pick<EpisodeRef, 'episode' | 'title' | 'name' | 'watched'>,
+  lang: Lang,
+  hideSpoilers = true,
+): string {
+  if (hideSpoilers && !ep.watched) {
+    return ep.episode ? translate(lang, 'search.inEpisode', { episode: ep.episode }) : translate(lang, 'detail.episodeUnnamed');
+  }
+  if (!ep.episode) return ep.title || ep.name;
+  return ep.title ? `${ep.episode}. ${ep.title}` : translate(lang, 'search.inEpisode', { episode: ep.episode });
+}
+
+export function formatEpisodeLabel(ep: EpisodeRef, lang: Lang, hideSpoilers = false): string {
   const code = formatEpisodeCode(ep.season, ep.episode, lang);
+  if (hideSpoilers && !ep.watched) {
+    return code || formatEpisodeHeading(ep, lang, true);
+  }
   if (code && ep.title) return `${code} · ${ep.title}`;
   return ep.title || code || ep.name;
 }

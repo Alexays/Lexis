@@ -3,6 +3,7 @@ import { mount } from 'svelte';
 import '../../src/lib/theme.css';
 import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
 import { loadCatalog } from '../../src/lib/i18n.ts';
+import { spoilers } from '../../src/lib/spoilers.svelte.ts';
 import App from '../../src/App.svelte';
 import Search from '../../src/components/Search.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
@@ -34,7 +35,9 @@ if (screen === 'app') {
   mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'home', onSelectTab: () => {} } });
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
 } else if (screen === 'detail') {
-  const props = { lang: 'en' as const, titleId: Number(new URLSearchParams(location.search).get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
+  const qs = new URLSearchParams(location.search);
+  spoilers.hide = !qs.has('spoilers');
+  const props = { lang: 'en' as const, titleId: Number(qs.get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
   mount(DetailScreen, { target: level(), props });
 } else if (screen === 'row') {
   const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');
@@ -53,7 +56,7 @@ if (screen === 'app') {
   const system = new URLSearchParams(location.search).has('system');
   // no source yet, the first one added counted in window.first
   const empty = new URLSearchParams(location.search).has('empty');
-  const bootstrap = system || empty ? ({ language: 'system', prefs: { language: 'system', dolby_vision: true }, sources: empty ? [] : [{}] } as never) : null;
+  const bootstrap = system || empty ? ({ language: 'system', prefs: { language: 'system', dolby_vision: true, hide_spoilers: true }, sources: empty ? [] : [{}] } as never) : null;
   const onFirstSource = () => ((window as unknown as { first?: boolean }).first = true);
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
   const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats, onFirstSource };

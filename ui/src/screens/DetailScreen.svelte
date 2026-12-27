@@ -2,8 +2,9 @@
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
-  import { formatDuration, formatEpisodeCode, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { Light } from '../lib/light.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Backdrop from '../components/Backdrop.svelte';
@@ -152,11 +153,7 @@
     episodeRail?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
   }
 
-  /** Its number then its name, the number alone while it has none. */
-  function episodeName(ep: EpisodeRef): string {
-    if (!ep.episode) return ep.title || ep.name;
-    return ep.title ? `${ep.episode}. ${ep.title}` : translate(lang, 'search.inEpisode', { episode: ep.episode });
-  }
+  const episodeName = (ep: EpisodeRef) => formatEpisodeHeading(ep, lang, spoilers.hide);
 
   let playLabel = $derived(
     resuming
@@ -168,9 +165,9 @@
         : translate(lang, 'detail.play'),
   );
 
-  // An episode seen or started tells its own story; one not reached keeps it to itself.
+  // An episode seen or started tells its own story; one not reached keeps it to itself while spoilers are hidden.
   let story = $derived(
-    (heldEpisode && (heldEpisode.watched || heldEpisode.resume_position_secs > 0) && heldEpisode.summary) || (data?.detail.overview ?? ''),
+    (heldEpisode && (!spoilers.hide || heldEpisode.watched || heldEpisode.resume_position_secs > 0) && heldEpisode.summary) || (data?.detail.overview ?? ''),
   );
 
   let shownMedia = $derived.by((): TitleMedia | null => {
@@ -454,7 +451,7 @@
             >
               <span class="still highlight">
                 <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
-                <img src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                <img class:masked-still={spoilers.hide && !ep.watched} src={api.artworkUrl('still', ep.file_id)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
                 {#if ep.watched}
                   <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
                 {/if}
