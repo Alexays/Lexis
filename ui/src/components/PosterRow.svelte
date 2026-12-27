@@ -33,6 +33,9 @@
     return id !== undefined && resume?.has(id) && items.some((i) => i.id === id) ? { id, title: shown?.up_next?.title } : null;
   });
 
+  // the card the remote is on
+  let on = $state(-2);
+
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
     const q = resume?.get(item.id);
@@ -58,6 +61,7 @@
         {item}
         {lang}
         opens={lane === undefined ? undefined : opens(idx, item)}
+        near={Math.abs(idx - on) < 2}
         episode={named?.id === item.id ? named.title : undefined}
         progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
         left={q && q.duration_secs > q.position_secs
@@ -65,7 +69,10 @@
           : ''}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
-        {onFocusItem}
+        onFocusItem={(it) => {
+          on = idx;
+          onFocusItem?.(it);
+        }}
       />
     {/each}
     {#if onSeeAll}

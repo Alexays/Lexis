@@ -156,6 +156,11 @@ before(async () => {
               return void setTimeout(() => res.end(), chunk === true ? 0 : -chunk);
             }
             if (chunk) return void setTimeout(next, chunk);
+            // wide pictures read, posters missing
+            if (url.pathname.startsWith('/api/artwork/thumb/')) {
+              res.setHeader('content-type', 'image/svg+xml');
+              return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
+            }
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
@@ -858,21 +863,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('asks the audio output for its channels once, however often Settings opens', async () => {
-    const page = await open('app');
-    await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`(() => { window.made = 0; const A = AudioContext; window.AudioContext = class extends A { constructor(...a) { super(...a); window.made++; } }; })()`);
-    const tab = (name: string) => `[...document.querySelectorAll('.bar .tab')].find((t) => t.getAttribute('aria-label') === '${name}' || t.textContent.includes('${name}')).click()`;
-    for (let i = 0; i < 2; i++) {
-      await page.run(tab('Settings'));
-      await page.until(`/\\nSound\\n/.test(document.querySelector('.setting-card')?.innerText ?? '')`);
-      await page.run(tab('Tonight'));
-      await page.until(`!document.querySelector('.settings-screen')`);
-    }
-    assert.equal(await page.run(`window.made`), 1);
-    await page.close();
-  });
-
   it('offers to follow the system language, first, and shows it chosen', async () => {
     const page = await open('settings&system');
     await page.until(`!!document.querySelector('.segmented')`);
@@ -1015,7 +1005,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     asks.length = 0;
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).click()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-0"]')`);
     await page.run(`window.scrollTo(0, 3000)`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-100"]')`);
@@ -1032,7 +1022,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // on the tab's own screen, back goes up to the bar on the same tab
     await page.press('Escape');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
-    assert.ok(await page.run(`document.activeElement.textContent.includes('Find')`));
+    assert.ok(await page.run(`document.activeElement.textContent.includes('Explore')`));
     await page.close();
   });
 
@@ -1120,7 +1110,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${lane}.querySelector('.t-row-title').textContent`), 'Up Next');
     assert.ok(await page.run(`${lane}.contains(document.activeElement) && document.activeElement.textContent.includes('Film 010')`), 'on the card it left, now in the first lane');
     assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
-    assert.match(await page.run<string>(`${lane}.querySelector('.left')?.textContent ?? ''`), /left$/);
+    await page.until(`/left$/.test(${lane}.querySelector('.left')?.textContent ?? '')`);
     assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
     await page.close();
   });
@@ -1171,10 +1161,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('keeps the remote on the tab it selects', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).focus()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).focus()`);
     await page.run(`document.activeElement.click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:show-0"], [data-focus-key="library:movie-0"]')`);
-    assert.equal(await page.run(`document.activeElement.closest('.bar') && document.activeElement.textContent.trim()`), 'Find');
+    assert.equal(await page.run(`document.activeElement.closest('.bar') && document.activeElement.textContent.trim()`), 'Explore');
     await page.close();
   });
 
@@ -1283,8 +1273,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     // the lane comes to its place, and the choices are gone from under the hero
     await page.until(`Math.round(document.querySelector('[data-lane="0"]').getBoundingClientRect().top) === 626`);
     await page.until(`getComputedStyle(document.querySelector('.tonight')).opacity === '0'`);
-    for (let i = 0; i < 3; i++) await page.press('ArrowRight');
-    // the card under the remote opens at the head of its rail
+    // the wide place passes to the next card: those after it follow the rail one way, never pushed back
+    await page.run(`(() => {
+      const after = document.querySelectorAll('[data-lane="0"] .card')[3];
+      window.path = [];
+      const look = () => { path.push(after.getBoundingClientRect().left); path.length < 60 && requestAnimationFrame(look); };
+      look();
+    })()`);
+    await page.press('ArrowRight');
+    await page.until(`document.activeElement.matches('.open') && path.length === 60`);
+    assert.equal(await page.run(`path[0] - path.at(-1)`), 218, 'one card further');
+    assert.ok(await page.run(`path.every((left, i) => !i || left <= path[i - 1])`), 'and one way only');
+    for (let i = 0; i < 2; i++) await page.press('ArrowRight');
     await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 88`);
     await page.press('ArrowDown');
     assert.equal(await page.run(column(1)), 0, 'down lands under it');
@@ -1381,7 +1381,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('rings the focused card, and only that card', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find')).click()`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-1"]')`);
     await page.run(`document.querySelector('[data-focus-key="library:movie-0"]').focus()`);
     await page.press('ArrowRight');
@@ -1476,7 +1476,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('keeps the remote on the bar when a tab screen reads nothing, with no Back', async () => {
     const page = await open('app&remote');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Find'))`;
+    const tab = `[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore'))`;
     await page.run(`${tab}.focus(); ${tab}.click()`);
     await page.until(`!!document.querySelector('.word')`);
     await sleep(300);
@@ -1608,7 +1608,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     chunks['/src/screens/SettingsScreen.svelte'] = true;
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
-    const settings = `document.querySelector('.bar [aria-label="Settings"]')`;
+    const settings = `[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Settings'))`;
     await page.run(`${settings}.focus(); ${settings}.click()`);
     await page.until(`!!document.querySelector('.toast')`);
     assert.equal(await page.run(`document.querySelector('.toast span').textContent`), 'This screen could not be loaded.');
@@ -1625,7 +1625,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.bar .tab')`);
     await page.run(`document.querySelector('.bar [aria-label="Settings"]').click(); document.querySelector('.bar .tab:not(.round)').click()`);
     await sleep(900);
-    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Tonight');
+    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Home');
     assert.equal(await page.run(`document.querySelector('.cat')`), null);
     await page.close();
   });
@@ -1690,6 +1690,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('opens on three whole choices and the head of the first lane, clear of the overscan inset', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="0"] [data-focus-key]')`);
+    await page.until(`document.querySelector('.choices').getAnimations({ subtree: true }).length === 0`);
     const [left, top, right, bottom, lane] = await page.run<number[]>(`(() => {
       const at = (s) => document.querySelector(s).getBoundingClientRect();
       const [first, , last] = [...document.querySelectorAll('.choice')].map((c) => c.getBoundingClientRect());

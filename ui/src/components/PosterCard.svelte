@@ -7,6 +7,8 @@
     lang: Lang;
     /** Opens into a wide picture under the remote, which says this under its name, or its episode's, over its foot. */
     opens?: { line: string; still?: number | null };
+    /** Under the remote or beside it: its wide picture is read, for the step to come. */
+    near?: boolean;
     episode?: string | null;
     progress?: number;
     /** What is left of a title part way through. */
@@ -16,7 +18,7 @@
     onFocusItem?: (item: TitleItem) => void;
   }
 
-  let { item, opens, episode, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
+  let { item, opens, near = false, episode, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
 
   let failed = $state(false);
 
@@ -32,26 +34,36 @@
       .toUpperCase();
   });
 
-  // The wide picture is asked for once the remote rests here, the episode's own first.
-  const REST = 180;
-  let wide = $state<string[]>([]);
-  let resting = 0;
+  // The episode's own picture first, then the next one each time one is missing.
+  let missing = $state(0);
+  let scene = $derived(
+    [...(opens?.still ? [api.artworkUrl('still', opens.still)] : []), ...(['thumb', 'backdrop', 'poster'] as const).map((kind) => api.artworkUrl(kind, item.id))][missing],
+  );
+  let ready = $state(false);
   let open = $state(false);
+
+  // A card opens once the remote rests on it. Along a rail already open the wide place passes from card to card at
+  // once: one opens as the other closes, and those after them only follow the rail.
+  const REST = 180;
+  let resting = 0;
 
   function focused(e: FocusEvent) {
     onFocusItem?.(item);
-    if (!opens || !(e.currentTarget as HTMLElement).matches(':focus-visible')) return;
-    open = true;
-    const still = opens.still;
-    resting = window.setTimeout(() => {
-      wide = [...(still ? [api.artworkUrl('still', still)] : []), api.artworkUrl('thumb', item.id), api.artworkUrl('backdrop', item.id)];
-    }, REST);
+    const card = e.currentTarget as HTMLElement;
+    if (!opens || !card.matches(':focus-visible')) return;
+    const from = e.relatedTarget as Element | null;
+    if (from?.matches('.open') && from.parentElement === card.parentElement) open = true;
+    else resting = window.setTimeout(() => (open = true), REST);
   }
 
   function blurred() {
     clearTimeout(resting);
     open = false;
-    wide = [];
+  }
+
+  async function decoded(img: HTMLImageElement) {
+    await img.decode().catch(() => {});
+    ready = true;
   }
 </script>
 
@@ -76,36 +88,31 @@
     {#if !failed}
       <img src={api.artworkUrl('poster', item.id)} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
     {/if}
-    {#if progress > 0 && !open}
-      <span class="foot part">{@render bar()}</span>
+    {#if progress > 0}
+      <span class="foot part">{@render bar('')}</span>
     {/if}
   </span>
-  {#if open && opens}
-    <!-- over the poster and the room its neighbours leave it: the rail itself never moves -->
-    <span class="scene highlight">
-      {#if wide.length > 0}
-        {#key wide[0]}
-          <img
-            class="wide"
-            src={wide[0]}
-            alt=""
-            onload={(e) => (e.currentTarget as HTMLElement).classList.add('in')}
-            onerror={() => (wide = wide.slice(1))}
-          />
-        {/key}
-      {/if}
-      <span class="foot">
-        <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
-        {#if progress > 0}{@render bar()}{/if}
+  {#if opens && near}
+    <!-- a door slides off the picture, which stands still behind it; the ring's own left end never moves -->
+    <span class="scene">
+      <span class="end"></span>
+      <span class="door">
+        <span class="view highlight">
+          {#if scene}<img class:ready src={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} onerror={() => missing++} />{/if}
+          <span class="foot">
+            <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
+            {#if progress > 0}{@render bar(left)}{/if}
+          </span>
+        </span>
       </span>
     </span>
   {/if}
 </button>
 
-{#snippet bar()}
+{#snippet bar(left: string)}
   <span class="bar">
     <span class="track"><span class="fill" style:width={`${Math.min(100, Math.max(4, progress * 100))}%`}></span></span>
-    {#if open && left}<span class="left t-tabular">{left}</span>{/if}
+    {#if left}<span class="left t-tabular">{left}</span>{/if}
   </span>
 {/snippet}
 
@@ -130,11 +137,11 @@
     transition: transform var(--dur-focus) ease-out;
   }
 
-  .card:not(.open):focus-visible .frame {
+  .card:not(.opens):focus-visible .frame {
     transform: scale(var(--focus-lift));
   }
 
-  .card:not(.open):hover .frame {
+  .card:not(.opens):hover .frame {
     transform: scale(1.03);
   }
 
@@ -151,25 +158,79 @@
 
   .open > .frame {
     outline: none;
-    box-shadow: none;
   }
 
+  /* the ring is in it, so that one edge cuts both */
   .scene {
+    --gap: 0.3125rem;
+    --out: calc(var(--gap) + var(--focus-ring));
+    --shut: calc(var(--open-w) - var(--poster-w));
+    --round: calc(var(--radius-poster) + var(--out));
     position: absolute;
-    top: 0;
-    left: 0;
-    width: var(--open-w);
-    height: 100%;
-    border-radius: var(--radius-poster);
+    inset: calc(0rem - var(--out));
+    width: calc(var(--open-w) + 2 * var(--out));
+    border-radius: var(--round);
     overflow: hidden;
-    background: linear-gradient(90deg, transparent var(--poster-w), var(--bg-1) 0);
-    animation: appear 200ms ease-out;
   }
 
-  @keyframes appear {
-    from {
-      opacity: 0;
-    }
+  .end,
+  .door,
+  .view {
+    position: absolute;
+    overflow: hidden;
+  }
+
+  .end,
+  .door {
+    inset: 0;
+    border: var(--focus-ring) solid transparent;
+    border-radius: var(--round);
+  }
+
+  .end {
+    right: auto;
+    width: calc(var(--poster-w) / 2);
+    border-right: 0;
+    border-radius: var(--round) 0 0 var(--round);
+  }
+
+  .door {
+    border-left: 0;
+    transform: translateX(calc(0rem - var(--shut)));
+    transition: transform var(--dur-open) var(--ease-calm);
+  }
+
+  .view {
+    inset: var(--gap) var(--gap) var(--gap) var(--out);
+    border-radius: var(--radius-poster);
+    background: var(--bg-1);
+    opacity: 0;
+    transform: translateX(var(--shut));
+    /* shut before it gives way to the poster: no hole beside the card meanwhile */
+    transition: transform var(--dur-open) var(--ease-calm), opacity 160ms 120ms ease-out;
+  }
+
+  .view img {
+    opacity: 0;
+    transition: opacity 160ms ease-out;
+  }
+
+  .view img.ready {
+    opacity: 1;
+  }
+
+  .open :is(.end, .door) {
+    border-color: var(--white);
+  }
+
+  .open .door {
+    transform: none;
+  }
+
+  .open .view {
+    opacity: 1;
+    transform: none;
+    transition-delay: 0ms;
   }
 
   img {
@@ -178,15 +239,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-  }
-
-  .wide {
-    opacity: 0;
-    transition: opacity var(--dur-overlay-out) ease-out;
-  }
-
-  .wide:global(.in) {
-    opacity: 1;
   }
 
   .fallback {
@@ -234,6 +286,14 @@
   .scene .foot {
     padding: 5rem 1.625rem 1.5rem;
     background: linear-gradient(0deg, rgb(0 0 0 / 0.76), transparent);
+    opacity: 0;
+    transition: opacity var(--dur-focus) ease-out;
+  }
+
+  /* said once the door has room for it */
+  .open .scene .foot {
+    opacity: 1;
+    transition-delay: 160ms;
   }
 
   .words {
