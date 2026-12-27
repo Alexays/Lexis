@@ -282,6 +282,8 @@ before(async () => {
     `--user-data-dir=${profile}`,
     '--window-size=1920,1080',
     '--no-first-run',
+    // the film starts on its own, as in the app, not at the first key
+    '--autoplay-policy=no-user-gesture-required',
     'about:blank',
   ]);
   devtools = await new Promise<string>((resolve, reject) => {
@@ -1237,10 +1239,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('marks a pause beside the time played', async () => {
     const page = await open('player&chapters');
-    await page.until(`!!document.querySelector('video')`);
-    await page.run(`document.querySelector('video').dispatchEvent(new Event('play'))`);
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
     assert.equal(await page.run(`!!document.querySelector('.time-now .mark')`), false, 'no mark while playing');
-    await page.run(`document.querySelector('video').dispatchEvent(new Event('pause'))`);
+    await page.run(`document.querySelector('video').pause()`);
     await page.until(`!!document.querySelector('.time-now .mark')`);
     assert.ok(await page.run(`!!document.querySelector('.time-now .mark')`));
     await page.close();
