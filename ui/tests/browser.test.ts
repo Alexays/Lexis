@@ -237,7 +237,7 @@ before(async () => {
               const body = { ...detail, item: films[2], changes: 0, trailer, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -621,7 +621,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     await page.run(`import('/src/lib/api.ts').then(({ api }) => {
       window.saved = [];
-      api.patchPrefs = async patch => window.saved.push(patch);
+      api.setLanguage = async (_, choice) => window.saved.push(choice);
       Object.defineProperty(document.querySelector('video'), 'audioTracks', { value: [
         { language: 'eng', label: 'Main', enabled: true },
         { language: '', label: 'Director commentary', enabled: false },
@@ -636,9 +636,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.querySelector('video').textTracks[0].mode`), 'showing');
     await page.press('c');
     assert.deepEqual(await page.run('window.saved'), [
-      { preferred_audio_lang: 'fr' },
-      { subtitles_enabled: true, preferred_subtitle_lang: '' },
-      { subtitles_enabled: false, preferred_subtitle_lang: 'off' },
+      { audio: 'fr' },
+      { subtitle: '' },
+      { subtitle: 'off' },
     ]);
     await page.close();
   });
@@ -648,8 +648,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
     const focused = `document.activeElement.textContent.trim()`;
     await page.press('ArrowDown');
-    assert.equal(await page.run(focused), 'Language and Subtitles');
-    assert.ok(await page.run(`!!document.querySelector('.band .choices')`), 'its tab is open');
+    assert.equal(await page.run(focused), 'Language');
+    assert.equal(await page.run(`document.querySelector('.band, .language')`), null, 'the languages wait for a press');
     await page.press('ArrowRight');
     assert.equal(await page.run(focused), 'Chapters');
     await page.press('ArrowRight');
@@ -661,6 +661,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'up from the pill is the bar');
     assert.equal(await page.run(`document.querySelector('.band')`), null, 'and the tab is closed');
+    await page.close();
+  });
+
+  it('says the language as one sentence, keeps the one chosen for the title, and hands the remote back', async () => {
+    const page = await open('player&episode');
+    await page.until(`document.activeElement?.classList.contains('scrubber') && document.querySelector('video').readyState >= 2`);
+    await page.run(`subtitled()`);
+    await page.until(`document.querySelector('video').textTracks[1]?.mode === 'showing'`);
+    assert.deepEqual(await page.run(`[...document.querySelector('video').textTracks].map((t) => t.mode)`), ['disabled', 'showing'], 'the full subtitles, not the forced ones');
+    assert.deepEqual(await page.run(`document.querySelector('video').audioTracks.map((t) => t.enabled)`), [false, true, false], 'the language remembered plays');
+    await page.press('ArrowDown');
+    await page.press('ArrowDown');
+    const focused = `(document.activeElement.querySelector('.title') ?? document.activeElement).textContent.trim()`;
+    await page.until(`!!document.querySelector('.language')`);
+    // the film is in the viewer's own language: that, then what plays
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.language .title')].map((e) => e.textContent)`), ['In English', 'In English, French subtitles']);
+    assert.equal(await page.run(focused), 'In English, French subtitles', 'the remote starts on the one in use');
+    await page.press('ArrowDown');
+    assert.match(await page.run(focused), /^All Tracks/);
+    await page.press('Enter');
+    await page.until(`document.querySelectorAll('.language .row').length === 6`);
+    assert.equal(await page.run(focused), 'English, original version');
+    await page.press('Escape');
+    await page.until(`document.activeElement.dataset.view === 'tracks'`);
+    await page.press('ArrowUp');
+    await page.press('ArrowUp');
+    await page.press('Enter');
+    await page.until(`!document.querySelector('.language')`);
+    assert.deepEqual(posted.at(-1), { path: '/api/language', body: { title_id: 1, audio: 'en', subtitle: 'off' } });
+    assert.ok(await page.run(`document.activeElement.hasAttribute('data-language')`), 'the remote is back on what opened it');
     await page.close();
   });
 

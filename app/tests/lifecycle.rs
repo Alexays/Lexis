@@ -701,6 +701,44 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         .unwrap_err();
     assert_eq!(gone_sub.into_response().unwrap().status(), 404);
 
+    // A language chosen on a series is that series' own; one chosen on a film is the general one.
+    let languages = |id: i64| {
+        let play = h.post_json("/api/play", json!({ "item_id": id }));
+        h.post_json(
+            "/api/stop",
+            json!({ "session_id": play["session_id"], "file_id": play["file_id"] }),
+        );
+        [
+            &play["preferred_audio_lang"],
+            &play["preferred_subtitle_lang"],
+        ]
+        .map(|l| l.as_str().unwrap().to_string())
+    };
+    h.post_json(
+        "/api/language",
+        json!({ "title_id": movie_id, "audio": "fr", "subtitle": "off" }),
+    );
+    assert_eq!(
+        languages(show_id),
+        ["fr", "off"],
+        "a series nobody chose for follows the general one"
+    );
+    h.post_json(
+        "/api/language",
+        json!({ "title_id": show_id, "audio": "en", "subtitle": "fr" }),
+    );
+    assert_eq!(languages(show_id), ["en", "fr"]);
+    assert_eq!(languages(movie_id), ["fr", "off"]);
+    h.post_json(
+        "/api/language",
+        json!({ "title_id": show_id, "subtitle": "off" }),
+    );
+    assert_eq!(
+        languages(show_id),
+        ["en", "off"],
+        "the voice stays when the subtitles alone change"
+    );
+
     assert!(h.get_json("/api/evening?tz=0").get("ends_at").is_some());
 
     // 7. Delete source cleanly

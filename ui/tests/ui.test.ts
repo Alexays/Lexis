@@ -23,6 +23,7 @@ import {
   trackNames,
 } from '../src/lib/format.ts';
 import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
+import { languageChoices } from '../src/lib/language.ts';
 
 await loadCatalog('fr');
 const fr = CATALOG.fr ?? {};
@@ -240,6 +241,25 @@ describe('format helpers', () => {
     assert.deepEqual(trackNames([track('und', 'Main mix'), track('', ''), track('zz', '')], 'en'), ['Main mix', 'Track 2', 'Track 3']);
   });
 
+  it('says the language as a sentence, and what plays among them', () => {
+    const audio = (on: number, ...codes: string[]) => codes.map((language, i) => ({ language, label: '', enabled: i === on }));
+    const texts = (on: number, ...codes: string[]) => codes.map((language, i) => ({ language, label: '', showing: i === on }));
+    const said = (...args: Parameters<typeof languageChoices>) => languageChoices(...args).map((c) => `${c.current ? '*' : ''}${c.title} / ${c.detail}`);
+    assert.deepEqual(said(audio(1, 'fre', 'eng'), texts(0, 'fre', 'eng'), 'fr'), [
+      'En français / Voix françaises, sans sous-titres',
+      '*En anglais, sous-titré français / La version originale',
+      'En anglais / Sans sous-titres',
+    ]);
+    // what plays is always said, and a dub is never called the original
+    assert.deepEqual(said(audio(0, 'eng', 'ger'), texts(1, 'fre', 'eng'), 'fr'), [
+      'En anglais, sous-titré français / ',
+      'En anglais / Sans sous-titres',
+      '*En anglais, sous-titré anglais / ',
+    ]);
+    assert.deepEqual(said(audio(0, 'fre'), texts(-1), 'fr'), ['*En français / Sans sous-titres']);
+    assert.deepEqual(said([], texts(-1, 'fre'), 'fr'), ['Piste par défaut, sous-titré français / ', '*Piste par défaut / Sans sous-titres']);
+  });
+
   it('counts a moment ago as a minute, as tvOS does', () => {
     assert.equal(formatRelativeTime(1000, 'en', 1010), '1 minute ago');
     assert.equal(formatRelativeTime(1000, 'fr', 1000 + 3 * 60), 'il y a 3 minutes');
@@ -296,6 +316,9 @@ describe('player preferences, subtitle sync, chapters, and buffer helpers', () =
     assert.equal(matchPreferredTrack(tracks, 'ja'), 2);
     assert.equal(matchPreferredTrack(tracks, 'off'), -1);
     assert.equal(matchPreferredTrack(tracks, 'de'), -1);
+    const french = ['FR Forced', 'FR SDH', 'FR Full'].map((label) => ({ language: 'fre', label }));
+    assert.equal(matchPreferredTrack(french, 'fr'), 2, 'the plain one first');
+    assert.equal(matchPreferredTrack(french.slice(0, 2), 'fr'), 0);
   });
 
   it('resolves current chapter and previous/next chapter jumps cleanly', () => {

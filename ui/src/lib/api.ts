@@ -197,6 +197,10 @@ export function createApiClient(config: ApiClientConfig) {
         patch,
       ),
 
+    /** A language chosen for a title: a series keeps it for itself, a film makes it the general one. */
+    setLanguage: (titleId: number, choice: { audio?: string; subtitle?: string }) =>
+      request<{ ok: boolean }>('POST', '/api/language', { title_id: titleId, ...choice }),
+
     home: (kind?: ApiMediaKind) => {
       const qs = new URLSearchParams({ tz: String(localTzOffsetSecs()) });
       if (kind) qs.set('kind', kind);

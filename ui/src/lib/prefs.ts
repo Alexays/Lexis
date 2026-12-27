@@ -75,14 +75,28 @@ export function normalizeLangCode(raw: string | null | undefined): string {
   return primary === 'und' ? '' : (ISO3_TO_ISO2[primary] ?? primary);
 }
 
-/** Index of the first track in `preferred`'s language, or -1. */
+/** What a track's label says sets it apart from the plain one of its language. */
+export const TRACK_KINDS = [
+  [/forced|forc[ée]/i, 'track.forced'],
+  [/\b(sdh|cc)\b|hearing|sourds|malentendant/i, 'track.sdh'],
+  [/\bad\b|audio.?desc|descriptive/i, 'track.described'],
+  [/comment/i, 'track.commentary'],
+  [/\bvfq\b|qu[ée]b|canad/i, 'track.quebec'],
+  [/\bvo\b|original/i, 'track.original'],
+] as const;
+
+/** Index of the track to take for `preferred`'s language: its plain one, else its first, or -1. */
 export function matchPreferredTrack(
-  tracks: ReadonlyArray<{ language: string }>,
+  tracks: ReadonlyArray<{ language: string; label: string }>,
   preferred: string,
 ): number {
   const target = normalizeLangCode(preferred);
   if (!target || target === 'off') return -1;
-  return tracks.findIndex((t) => normalizeLangCode(t.language) === target);
+  const spoken = (t: { language: string }) => normalizeLangCode(t.language) === target;
+  const plain = tracks.findIndex(
+    (t) => spoken(t) && !TRACK_KINDS.some(([said, key]) => key !== 'track.original' && said.test(t.label)),
+  );
+  return plain !== -1 ? plain : tracks.findIndex(spoken);
 }
 
 export function clampSubtitleOffset(seconds: number): number {

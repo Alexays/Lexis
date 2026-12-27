@@ -1,5 +1,5 @@
 import { translate } from './i18n.ts';
-import { normalizeLangCode } from './prefs.ts';
+import { TRACK_KINDS, normalizeLangCode } from './prefs.ts';
 import type {
   EpisodeRef,
   HomeReason,
@@ -104,22 +104,18 @@ const GENRES_EN: Record<string, string> = {
 
 export const genreName = (genre: string, lang: Lang): string => (lang === 'en' && GENRES_EN[genre]) || genre;
 
-const TRACK_KINDS = [
-  [/forced|forc[ée]/i, 'track.forced'],
-  [/\b(sdh|cc)\b|hearing|sourds|malentendant/i, 'track.sdh'],
-  [/\bad\b|audio.?desc|descriptive/i, 'track.described'],
-  [/comment/i, 'track.commentary'],
-  [/\bvfq\b|qu[ée]b|canad/i, 'track.quebec'],
-  [/\bvo\b|original/i, 'track.original'],
-] as const;
 const TRACK_SOUNDS = [/atmos/i, /\b7\.1\b/, /\b5\.1\b/, /\b2\.0\b|stereo/i];
+
+/** A language by its name in the interface's own, in lower case where that one writes it so; empty when unknown. */
+export function languageName(code: string, lang: Lang): string {
+  if (!/^[a-z]{2,3}$/.test(code)) return '';
+  return new Intl.DisplayNames(lang, { type: 'language', fallback: 'none' }).of(code) ?? '';
+}
 
 /** What each track is in everyday words: its language and what sets it apart, its codec left out. */
 export function trackNames(tracks: ReadonlyArray<{ label: string; language: string }>, lang: Lang): string[] {
-  const languages = new Intl.DisplayNames(lang, { type: 'language', fallback: 'none' });
   let names = tracks.map(({ label, language }, i) => {
-    const code = normalizeLangCode(language);
-    const name = /^[a-z]{2,3}$/.test(code) && languages.of(code);
+    const name = languageName(normalizeLangCode(language), lang);
     if (!name) return label || translate(lang, 'track.unnamed', { n: i + 1 });
     const kinds = TRACK_KINDS.filter(([said]) => said.test(label)).map(([, key]) => translate(lang, key));
     return [name[0].toUpperCase() + name.slice(1), ...kinds].join(', ');

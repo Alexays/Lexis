@@ -81,6 +81,39 @@ fn to_episode(r: EpisodeRow) -> EpisodeRef {
     }
 }
 
+/// The languages chosen for one series, over the general ones: none until its viewer chose.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SeriesLanguage {
+    pub audio: Option<String>,
+    /// `off` for no subtitles.
+    pub subtitle: Option<String>,
+}
+
+impl LexisCore {
+    pub fn series_language(&self, title_id: i64) -> Result<SeriesLanguage, CoreError> {
+        let db = self.read_db.lock();
+        Ok(SeriesLanguage {
+            audio: db.setting(&format!("series.{title_id}.audio"))?,
+            subtitle: db.setting(&format!("series.{title_id}.subtitle"))?,
+        })
+    }
+
+    /// Remembers what `choice` holds; what it leaves out stays as it was.
+    pub fn set_series_language(
+        &self,
+        title_id: i64,
+        choice: &SeriesLanguage,
+    ) -> Result<(), CoreError> {
+        let db = self.db.lock();
+        for (part, value) in [("audio", &choice.audio), ("subtitle", &choice.subtitle)] {
+            if let Some(value) = value {
+                db.set_setting(&format!("series.{title_id}.{part}"), value)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[uniffi::export]
 impl LexisCore {
     /// Every episode of a show, in air order, for its own detail screen. A
