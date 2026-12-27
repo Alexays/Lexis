@@ -271,7 +271,7 @@
       items.push({ label: translate(lang, key), checked: given(d.verdict) === v, run: () => setVerdict(v) });
     }
     items.push({
-      label: translate(lang, deferred ? 'detail.deferred' : 'tonight.notTonight'),
+      label: translate(lang, 'tonight.notTonight'),
       checked: deferred,
       run: setAside,
     });

@@ -558,14 +558,11 @@
       {#if sourcesData}
         <p class="muted t-tabular">
           {translate(lang, 'settings.embeddingsStatus', {
-            described: sourcesData.pass_progress.described,
             total: sourcesData.pass_progress.total,
-            linked: sourcesData.pass_progress.linked,
             embedded: sourcesData.pass_progress.embedded,
-            phase: sourcesData.pass_run.phase,
           })}
         </p>
-        <p class="muted">{translate(lang, 'settings.encoder')}: {sourcesData.encoder || 'small'}</p>
+        <p class="muted">{translate(lang, 'settings.encoder', { name: translate(lang, `stats.encoder.${sourcesData.encoder || 'small'}`) })}</p>
       {/if}
       <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
         {translate(lang, 'settings.embeddingsDownload')}

@@ -446,14 +446,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.title-grid')`);
     const word = (n: number) => `document.querySelectorAll('.word')[${n}]`;
     await page.run(`${word(2)}.click()`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'seen or not');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'watched or not');
     assert.equal(await page.run(`${word(2)}.getAttribute('aria-expanded')`), 'true');
     await page.press('ArrowDown');
     await page.press('Enter');
     await page.until(`document.activeElement === ${word(2)}`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not seen yet');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not watched yet');
     await page.run(`${word(2)}.click()`);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not seen yet');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'not watched yet');
     await page.close();
   });
 
@@ -465,18 +465,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === '${option}').click()`);
     };
     await say(1, 'that is light');
-    await say(2, 'not seen yet');
+    await say(2, 'not watched yet');
     await say(3, 'under 1h 30m');
-    assert.equal(await page.run(`document.querySelector('.count').textContent.trim()`), '200 films at home');
+    assert.equal(await page.run(`document.querySelector('.count').textContent.trim()`), '200 movies in your library');
     for (let i = 0; i < 60 && !asks.at(-1)?.asked.includes('minutes'); i++) await sleep(20);
     assert.equal(asks.at(-1)?.asked, 'kind,movie mood,light unwatched,true max_minutes,90');
     await say(1, 'drama');
     await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 3`);
     await say(0, 'A series');
-    await page.until(`document.querySelector('.count').textContent.trim() === '200 series at home'`);
+    await page.until(`document.querySelector('.count').textContent.trim() === '200 series in your library'`);
     assert.equal(asks.at(-1)?.asked, 'kind,show unwatched,true');
     const words = await page.run(`[...document.querySelectorAll('.word')].map((w) => w.textContent.trim())`);
-    assert.deepEqual(words, ['A series', 'for any mood', 'not seen yet', 'of any length']);
+    assert.deepEqual(words, ['A series', 'for any mood', 'not watched yet', 'of any length']);
     await page.close();
   });
 
@@ -707,9 +707,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('starts the next episode on its own before the usual hour, and goes up to the credits', async () => {
     eveningEnd = Math.floor(Date.now() / 1000) + 3 * 3600;
     let page = await atCredits();
-    assert.match(await page.run(`document.querySelector('.next').innerText`), /One More\?[^]*Season 1, episode 3[^]*before your usual hour[^]*starts on its own/);
+    assert.match(await page.run(`document.querySelector('.next').innerText`), /One More\?[^]*Season 1, episode 3[^]*before your usual bedtime[^]*starts by itself/);
     await page.press('ArrowRight');
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'We Stop Here');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), "That's It for Tonight");
     await page.run(end);
     assert.deepEqual(await page.run(`played`), [3]);
     await page.close();
@@ -729,7 +729,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('waits for a yes past the usual hour, and stops on a no', async () => {
     eveningEnd = Math.floor(Date.now() / 1000) - 600;
     const page = await atCredits();
-    assert.match(await page.run(`document.querySelector('.next').innerText`), /past your usual hour[^]*waits for a yes/);
+    assert.match(await page.run(`document.querySelector('.next').innerText`), /past your usual bedtime[^]*waits for your yes/);
     await page.run(end);
     await sleep(200);
     assert.deepEqual(await page.run(`[played.length, !!document.querySelector('.next')]`), [0, true]);
@@ -793,7 +793,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('opens Settings on the add form while there is no source, and leaves once the first is in', async () => {
     sources.sources = [];
     const page = await open('settings&empty');
-    await page.until(`document.activeElement?.textContent.trim() === 'Link Plex Account'`);
+    await page.until(`document.activeElement?.textContent.trim() === 'Connect a Plex Account'`);
     await page.run(`[...document.querySelectorAll('.kinds .chip')].at(-1).click()`);
     await page.run(`(() => { const f = document.querySelector('.field'); f.value = '/films'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.run(`document.querySelector('.setting-card [type="submit"]').click()`);
@@ -912,10 +912,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const rails = `Object.fromEntries([...document.querySelectorAll('.below .row-band')].map((r) => [r.querySelector('h2').textContent, [...r.querySelectorAll('.card')].map((c) => c.getAttribute('aria-label'))]))`;
     await page.until(`document.querySelectorAll('.below .row-band').length === 2`);
     assert.deepEqual(await page.run(rails), {
-      'In the Same Collection': ['Film 002', 'Film 003'],
-      Related: ['Film 005', 'Film 004'],
+      'In the Same Saga': ['Film 002', 'Film 003'],
+      'More Like This': ['Film 005', 'Film 004'],
     }, 'related leaves out the saga, each title once');
-    const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Tone')?.querySelector('dd').textContent`;
+    const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Mood')?.querySelector('dd').textContent`;
     assert.equal(await page.run(tone), 'Gripping, Mind-bending');
     assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
     await page.close();
@@ -1221,7 +1221,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('search&remote');
     await page.until(`!!document.querySelector('.found .chip')`);
     await page.run(`localStorage.setItem('search.recent.v1', encodeURIComponent('one\\ntwo')); location.reload()`);
-    const clear = `[...document.querySelectorAll('.chip')].find((c) => c.textContent === 'Clear')`;
+    const clear = `[...document.querySelectorAll('.chip')].find((c) => c.textContent === 'Clear All')`;
     await page.until(`!!${clear}`);
     await page.run(`${clear}.focus()`);
     await page.press('Enter');
@@ -1388,7 +1388,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.dispatchEvent(new Event('ended')); })()`);
     await page.until(`!!document.querySelector('.ask button')`);
     const focused = `document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent.trim()`;
-    assert.equal(await page.run(`document.querySelector('.ask span').textContent`), 'What did you think of');
+    assert.equal(await page.run(`document.querySelector('.ask span').textContent`), 'Did you like it?');
     assert.equal(await page.run(`document.querySelector('.ask strong').textContent`), 'Film 001');
     assert.equal(await page.run(focused), 'I Liked It', 'the first answer takes the remote');
     await page.press('ArrowRight');
@@ -1408,7 +1408,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`;
     assert.ok(await page.run(scrim), 'the foot stays darkened under the question, whatever the picture');
     await page.run(`document.activeElement.click()`);
-    await page.until(`document.querySelector('.ask span')?.textContent === 'For tomorrow night'`);
+    await page.until(`document.querySelector('.ask span')?.textContent === 'Keep for tomorrow night?'`);
     assert.deepEqual(posted.at(-1), { path: '/api/verdict', body: { title_id: 1, verdict: 'up' } });
     assert.equal(await page.run(`document.querySelector('.ask strong').textContent`), 'Film 007');
     assert.equal(await page.run(focused), 'Yes');
@@ -1529,12 +1529,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const text = await page.run<string[][]>(`[...document.querySelectorAll('.stats-screen .line')].map((l) => [...l.children].map((c) => c.textContent.trim()))`);
     assert.deepEqual(text, [
       ['', '7 days', '30 days', '90 days'],
-      ['Launches', '7', '30', '90'],
+      ['Titles played', '7', '30', '90'],
       ['Finished within three days', '6 / 7', '29 / 30', '89 / 90'],
-      ['Evenings the trio was taken up', '1 / 2', '1 / 2', '1 / 2'],
-      ['Median time to choose', '-', '1:15', '1:15'],
-      ['Passes per evening', '0.5', '0.5', '0.5'],
-      ['By surface, finished / launched', '', '', ''],
+      ['Evenings you took a suggestion', '1 / 2', '1 / 2', '1 / 2'],
+      ['Usual time to choose', '-', '1:15', '1:15'],
+      ['Suggestions turned down per evening', '0.5', '0.5', '0.5'],
+      ['By screen: finished / played', '', '', ''],
       ['Home row, saga', '0 / 0', '0 / 0', '2 / 3'],
     ]);
     // tvOS's table: under the head's rule, a 56 point head line then 67 point lines, 260 point cells to the gutter
@@ -1542,9 +1542,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(box, [197, 253, 67, 1816, 260]);
     assert.equal(await page.run(`document.activeElement.getAttribute('role')`), 'table');
     await page.press('ArrowDown');
-    assert.equal(await page.run(`document.activeElement.textContent.replace(/\\s+/g, ' ').trim()`), 'Encoder Small (default)');
+    assert.equal(await page.run(`document.activeElement.textContent.replace(/\\s+/g, ' ').trim()`), 'Suggestion engine Fast (default)');
     await page.press('Enter');
-    await page.until(`document.activeElement.textContent.includes('Base, 1.1 GB')`);
+    await page.until(`document.activeElement.textContent.includes('Accurate (1.1 GB')`);
     assert.deepEqual(posted.filter((p) => p.path === '/api/embeddings/download').at(-1)?.body, { model: 'base' });
     await page.close();
   });
@@ -1657,12 +1657,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app');
     const names = () => page.run(`[...document.querySelectorAll('.choice')].map((c) => c.getAttribute('aria-label').split(', ').filter((w) => !/^Ends/.test(w)).join(', '))`);
     await page.until(`document.querySelectorAll('.choice').length === 3`);
-    assert.deepEqual(await names(), ['Film 010, 2 min left, To finish', 'Film 030, A safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
+    assert.deepEqual(await names(), ['Film 010, 2 min left, To finish', 'Film 030, Safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
     const deferred = served['/api/tonight/defer'] ?? 0;
     await page.run(`document.querySelector('[data-focus-key="home:others"]').focus()`);
     await page.press('Enter');
     await page.until(`document.querySelector('.choice').getAttribute('aria-label').startsWith('Film 032')`);
-    assert.deepEqual(await names(), ['Film 032, To see again', 'Film 040, Another idea', 'Film 041, Another idea']);
+    assert.deepEqual(await names(), ['Film 032, Watch again', 'Film 040, Another idea', 'Film 041, Another idea']);
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:others', 'the remote stays for another turn');
     await page.press('Enter');
     await sleep(100);

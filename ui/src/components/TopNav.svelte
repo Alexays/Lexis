@@ -27,7 +27,7 @@
 
 <!-- The bar scrolls away with its screen; on a phone the tabs stay at the foot. -->
 <header class="bar" data-focus-section="current">
-  <nav class="pill glass-panel" aria-label="Main navigation">
+  <nav class="pill glass-panel">
     {#each TABS as tab (tab.id)}
       <button
         type="button"

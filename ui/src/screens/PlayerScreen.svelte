@@ -1389,7 +1389,7 @@
             max={duration > 0 ? duration : 1}
             step="0.5"
             value={shownTime}
-            aria-label="Seek"
+            aria-label={translate(lang, 'player.seek')}
             oninput={(e) => {
               cancelScrub();
               scrub = Number(e.currentTarget.value);

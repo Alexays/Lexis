@@ -54,10 +54,12 @@ describe('i18n EN/FR catalog parity', () => {
   });
 
   it('interpolates placeholders and plural forms cleanly in EN and FR', () => {
-    assert.equal(translate('en', 'find.count.movie', { n: 1 }), '1 film at home');
-    assert.equal(translate('en', 'find.count.movie', { n: 42 }), '42 films at home');
-    assert.equal(translate('fr', 'find.count.show', { n: 1 }), '1 série chez vous');
-    assert.equal(translate('fr', 'find.count.show', { n: 42 }), '42 séries chez vous');
+    assert.equal(translate('en', 'find.count.movie', { n: 1 }), '1 movie in your library');
+    assert.equal(translate('en', 'find.count.movie', { n: 42 }), '42 movies in your library');
+    assert.equal(translate('fr', 'find.count.show', { n: 1 }), '1 série dans votre bibliothèque');
+    assert.equal(translate('fr', 'find.count.show', { n: 0 }), '0 série dans votre bibliothèque');
+    assert.equal(translate('en', 'find.count.movie', { n: 0 }), '0 movies in your library');
+    assert.equal(translate('fr', 'find.count.show', { n: 42 }), '42 séries dans votre bibliothèque');
     assert.equal(translate('fr', 'settings.titlesCount', { n: 1 }), '1 titre');
   });
 });
@@ -235,7 +237,7 @@ describe('format helpers', () => {
     );
     assert.deepEqual(
       trackNames([track('fr', 'FR Forced : SRT'), track('fr', 'FR Full : SRT'), track('fr', 'FR SDH'), track('en', '')], 'fr'),
-      ['Français, passages étrangers seulement', 'Français', 'Français, pour malentendants', 'Anglais'],
+      ['Français, passages en langue étrangère', 'Français', 'Français, sourds et malentendants', 'Anglais'],
     );
     assert.deepEqual(trackNames([track('en', 'DTS 5.1'), track('en', 'Stereo'), track('en', 'Stereo')], 'en'), ['English, 5.1', 'English, Stereo', 'English, Stereo 2']);
     assert.deepEqual(trackNames([track('und', 'Main mix'), track('', ''), track('zz', '')], 'en'), ['Main mix', 'Track 2', 'Track 3']);
