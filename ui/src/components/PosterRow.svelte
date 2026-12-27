@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { DetailResponse, Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
+  import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
   interface Props {
@@ -15,8 +15,6 @@
     focusPrefix?: string;
     /** Its place among the home's reasons, whose cards open under the remote. */
     lane?: number;
-    /** The title under the remote, once read: its episode is named on the card. */
-    shown?: DetailResponse | null;
     /** How the remote enters the rail from outside, as focus.ts reads a section's value: by geometry when unset. */
     entry?: 'head';
     onOpen: (item: TitleItem) => void;
@@ -24,14 +22,8 @@
     onSeeAll?: () => void;
   }
 
-  let { title, subtitle = '', items, places = [], resume, lang, focusPrefix = '', lane, shown = null, entry, onOpen, onFocusItem, onSeeAll }: Props =
+  let { title, subtitle = '', items, places = [], resume, lang, focusPrefix = '', lane, entry, onOpen, onFocusItem, onSeeAll }: Props =
     $props();
-
-  // the one card a title just read renames: the others keep what they say, and nothing of them is worked out again
-  let named = $derived.by(() => {
-    const id = shown?.item.id;
-    return id !== undefined && resume?.has(id) && items.some((i) => i.id === id) ? { id, title: shown?.up_next?.title } : null;
-  });
 
   // The card the remote is on, once its rail is still: the cards within two of it hold their wide picture ready.
   const REST = 340;
@@ -48,6 +40,7 @@
     const place = places[idx];
     const q = resume?.get(item.id);
     return {
+      name: q?.episode_name || item.name,
       line: place
         ? `${place.name}, ${place.position}/${place.size}`
         : (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : ''),
@@ -70,7 +63,6 @@
         {lang}
         opens={lane === undefined ? undefined : opens(idx, item)}
         near={Math.abs(idx - on) < 3}
-        episode={named?.id === item.id ? named.title : undefined}
         progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
         left={q && q.duration_secs > q.position_secs
           ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })

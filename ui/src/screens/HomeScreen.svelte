@@ -441,7 +441,6 @@
             items={l.items}
             places={l.places}
             {resume}
-            {shown}
             {lang}
             focusPrefix={l.key}
             onOpen={l.open}

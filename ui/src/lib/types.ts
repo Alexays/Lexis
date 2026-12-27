@@ -159,6 +159,7 @@ export interface QueueItem {
   duration_secs: number;
   season: number | null;
   episode: number | null;
+  episode_name: string;
 }
 
 export type TonightRole = 'familiar' | 'safe_bet' | 'gamble';

@@ -115,7 +115,7 @@ let homeRead = Promise.resolve();
 let rowFilms: unknown[] = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
 const chunks: Record<string, true | number | Promise<void>> = {};
-const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null };
+const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null, episode_name: '' };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 // a card of the evening the core deals
 const card = (id: number, role = 'safe_bet') => ({

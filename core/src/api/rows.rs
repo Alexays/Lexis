@@ -256,6 +256,8 @@ pub struct QueueItem {
     /// episode nothing numbered.
     pub season: Option<u16>,
     pub episode: Option<u16>,
+    /// The episode's own name, empty on a film or where it has none.
+    pub episode_name: String,
 }
 
 /// A mood worth a press, and the first titles behind it.
@@ -386,22 +388,28 @@ impl LexisCore {
     /// What the viewer is in the middle of, likeliest first (see
     /// `queries::up_next`).
     pub fn queue(&self, limit: u32) -> Result<Vec<QueueItem>, CoreError> {
+        use crate::index::db::episode_name;
         use rusqlite::OptionalExtension;
         let db = self.read_db.lock();
-        let mut numbers = db
+        let mut parts = db
             .conn()
-            .prepare_cached("SELECT season, episode FROM files WHERE id = ?1")
+            .prepare_cached(
+                "SELECT f.season, f.episode, COALESCE(e.title, '') FROM files f
+                 LEFT JOIN episode_meta e ON e.file_id = f.id WHERE f.id = ?1",
+            )
             .map_err(crate::index::db::IndexError::from)?;
         crate::index::queries::up_next(&db, limit, unix_now())?
             .into_iter()
             .map(|q| {
-                let (season, episode) = match q.resume_file_id {
-                    Some(id) => numbers
-                        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
+                let (season, episode, episode_name) = match q.resume_file_id {
+                    Some(id) => parts
+                        .query_row([id], |r| {
+                            Ok((r.get(0)?, r.get(1)?, episode_name(r.get(2)?)))
+                        })
                         .optional()
                         .map_err(crate::index::db::IndexError::from)?
-                        .unwrap_or((None, None)),
-                    None => (None, None),
+                        .unwrap_or_default(),
+                    None => Default::default(),
                 };
                 Ok(QueueItem {
                     item: to_item(q.title),
@@ -410,6 +418,7 @@ impl LexisCore {
                     duration_secs: q.duration_secs,
                     season,
                     episode,
+                    episode_name,
                 })
             })
             .collect()
@@ -612,6 +621,8 @@ mod tests {
         assert_eq!(queue[0].season, Some(1));
         assert!(queue[0].episode.is_some());
         assert_eq!((queue[1].season, queue[1].episode), (None, None));
+        assert_eq!(queue[0].episode_name, "Dulcinea");
+        assert_eq!(queue[1].episode_name, "");
 
         // three titles are not a shelf of what arrived: the row waits for five
         let rows = core.browse_rows(None, 0).unwrap();

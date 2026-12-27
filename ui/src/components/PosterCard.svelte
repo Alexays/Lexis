@@ -5,11 +5,10 @@
   interface Props {
     item: TitleItem;
     lang: Lang;
-    /** Opens into a wide picture under the remote, which says this under its name, or its episode's, over its foot. */
-    opens?: { line: string; still?: number | null };
+    /** Opens into a wide picture under the remote, which says over its foot what it carries on with, then this. */
+    opens?: { name: string; line: string; still?: number | null };
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
-    episode?: string | null;
     progress?: number;
     /** What is left of a title part way through. */
     left?: string;
@@ -18,7 +17,7 @@
     onFocusItem?: (item: TitleItem) => void;
   }
 
-  let { item, opens, near = false, episode, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
+  let { item, opens, near = false, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
 
   let failed = $state(false);
 
@@ -100,7 +99,7 @@
         <span class="view highlight">
           {#if scene}<img class:ready src={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} onerror={() => missing++} />{/if}
           <span class="foot">
-            <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
+            <span class="words"><strong>{opens.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
             {#if progress > 0}{@render bar(left)}{/if}
           </span>
         </span>
@@ -284,6 +283,8 @@
   }
 
   .scene .foot {
+    /* over the picture's lit edge, which is then drawn with the picture alone */
+    z-index: 1;
     padding: 5rem 1.625rem 1.5rem;
     background: linear-gradient(0deg, rgb(0 0 0 / 0.76), transparent);
     opacity: 0;

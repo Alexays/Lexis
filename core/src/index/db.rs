@@ -1951,10 +1951,13 @@ fn write_people(conn: &Connection, csv: &str) -> Result<(), IndexError> {
     Ok(())
 }
 
-/// "Episode #1.2", "Épisode 2": what a source writes where an episode has no name yet.
-fn is_numbered(title: &str) -> bool {
+/// An episode's name, none for "Episode #1.2" or "Épisode 2": what a source writes where it has none yet.
+pub fn episode_name(title: String) -> String {
     let word = title.trim_end_matches(|c: char| c.is_ascii_digit() || " .#".contains(c));
-    word.len() < title.len() && ["episode", "épisode"].contains(&word.to_lowercase().as_str())
+    if word.len() < title.len() && ["episode", "épisode"].contains(&word.to_lowercase().as_str()) {
+        return String::new();
+    }
+    title
 }
 
 fn row_to_episode(r: &rusqlite::Row) -> rusqlite::Result<EpisodeRow> {
@@ -1967,13 +1970,7 @@ fn row_to_episode(r: &rusqlite::Row) -> rusqlite::Result<EpisodeRow> {
         watched: r.get(5)?,
         position_secs: r.get(6)?,
         duration_secs: r.get(7)?,
-        title: r.get(8).map(|title: String| {
-            if is_numbered(&title) {
-                String::new()
-            } else {
-                title
-            }
-        })?,
+        title: episode_name(r.get(8)?),
         summary: r.get(9)?,
         runtime_secs: r.get(10)?,
         air_year: Some(r.get::<_, u16>(11)?).filter(|y| *y != 0),
@@ -5855,10 +5852,10 @@ mod tests {
     #[test]
     fn a_number_a_source_writes_for_a_name_is_none() {
         for title in ["Episode #1.2", "Épisode 2", "Episode 12."] {
-            assert!(is_numbered(title), "{title}");
+            assert_eq!(episode_name(title.into()), "");
         }
         for title in ["", "Episode", "Episode of the Dog 2", "1408", "Pilot"] {
-            assert!(!is_numbered(title), "{title}");
+            assert_eq!(episode_name(title.into()), title);
         }
     }
 
