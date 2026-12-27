@@ -3427,7 +3427,6 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "image-webp",
- "memchr",
  "oxideav-av1",
  "oxideav-avif",
  "percent-encoding",
@@ -3440,6 +3439,7 @@ dependencies = [
  "stitch-filter",
  "stitch-hack",
  "stitch-html",
+ "stitch-jpeg",
  "stitch-layout",
  "stitch-loader",
  "stitch-paint",
@@ -3451,7 +3451,6 @@ dependencies = [
  "url",
  "wuff",
  "xxhash-rust",
- "zune-jpeg",
 ]
 
 [[package]]
@@ -3668,6 +3667,15 @@ dependencies = [
  "stitch-loader",
  "stitch-media",
  "stitch-paint",
+ "stitch-sys",
+]
+
+[[package]]
+name = "stitch-jpeg"
+version = "1.0.0"
+dependencies = [
+ "fearless_simd",
+ "memchr",
 ]
 
 [[package]]
@@ -5265,17 +5273,4 @@ dependencies = [
  "potential_utf",
  "resb",
  "serde",
-]
-
-[[package]]
-name = "zune-core"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
-
-[[package]]
-name = "zune-jpeg"
-version = "0.5.15"
-dependencies = [
- "zune-core",
 ]

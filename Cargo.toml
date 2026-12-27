@@ -24,4 +24,3 @@ rustls = { path = "../stitch-engine-ref/third_party/rustls/crate" }
 ruzstd = { path = "../stitch-engine-ref/third_party/ruzstd/crate" }
 url = { path = "../stitch-engine-ref/third_party/url/crate" }
 wgpu = { path = "../stitch-engine-ref/third_party/wgpu/crate" }
-zune-jpeg = { path = "../stitch-engine-ref/third_party/zune-jpeg/crate" }
