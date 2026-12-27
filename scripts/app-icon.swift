@@ -35,7 +35,7 @@ canvas.fillPath()
 canvas.restoreGState()
 canvas.addPath(shape)
 canvas.clip()
-for name in ["Back", "Middle", "Front"] {
+for name in ["Back", "Front"] {
   let image = layer(name)
   let side = min(image.width, image.height)
   let square = image.cropping(
