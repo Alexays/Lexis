@@ -231,7 +231,7 @@ export default {
   'detail.versions': 'Versions',
   'detail.subtitles': 'Sous-titres',
 
-  'recap.left': 'Vous avez laissé la saison {season} {when}.',
+  'recap.left': 'Dernier épisode de la saison {season} vu {when}.',
   'recap.play': "Lire l'épisode {episode}",
   'recap.resume': "Reprendre l'épisode {episode}",
   'recap.all': 'Tous les épisodes',
