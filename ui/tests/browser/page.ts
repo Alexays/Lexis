@@ -110,4 +110,5 @@ if (screen !== 'app') attachSpatialNavigation({
     return false;
   },
   isPlayerOpen: () => screen === 'player',
+  onPlay: () => {},
 });

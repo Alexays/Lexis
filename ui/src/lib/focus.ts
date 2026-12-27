@@ -240,6 +240,8 @@ export function moveSpatialFocus(
 export interface GlobalKeyHandlers {
   onBack: () => boolean;
   isPlayerOpen: () => boolean;
+  /** Play pressed on a title's card. */
+  onPlay: (titleId: number) => void;
 }
 
 /**
@@ -247,11 +249,35 @@ export interface GlobalKeyHandlers {
  * and not actively typing in a form field.
  */
 export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void {
+  // Select on a title's card acts as it is let go: held, it asks for the title's menu, as a finger held on it does.
+  const HELD = 500;
+  let holding = 0;
+
+  function onKeyUp(e: KeyboardEvent): void {
+    if (e.key !== 'Enter' || !holding) return;
+    clearTimeout(holding);
+    holding = 0;
+    (document.activeElement as HTMLElement | null)?.click();
+  }
+
   function onKeyDown(e: KeyboardEvent): void {
     if (handlers.isPlayerOpen()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const active = document.activeElement;
+    if (active instanceof HTMLElement && active.dataset.title && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.key === ' ') handlers.onPlay(Number(active.dataset.title));
+      else
+        holding = window.setTimeout(() => {
+          holding = 0;
+          active.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        }, HELD);
+      return;
+    }
+    // the press that opened a menu goes on over its first line
+    if (e.key === 'Enter' && e.repeat) return e.preventDefault();
     const editing = isEditable(active);
 
     // back closes an open menu before it leaves the screen
@@ -303,17 +329,23 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
   }
 
-  const onFocusIn = (e: FocusEvent) => hold(e.target as HTMLElement);
+  const onFocusIn = (e: FocusEvent) => {
+    clearTimeout(holding);
+    holding = 0;
+    hold(e.target as HTMLElement);
+  };
   // a press on nothing lets go of the focus on purpose
   const onPointerDown = () => (held = null);
   const kept = new MutationObserver(keepFocus);
   kept.observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] });
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
   window.addEventListener('focusin', onFocusIn);
   window.addEventListener('pointerdown', onPointerDown);
   return () => {
     kept.disconnect();
     window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('focusin', onFocusIn);
     window.removeEventListener('pointerdown', onPointerDown);
   };

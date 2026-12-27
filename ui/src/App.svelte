@@ -34,12 +34,14 @@
   let SettingsScreen = $state.raw<typeof import('./screens/SettingsScreen.svelte').default>();
   let StatsScreen = $state.raw<typeof import('./screens/StatsScreen.svelte').default>();
   let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
+  let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
   const later = {
     find: () => import('./screens/FindScreen.svelte'),
     person: () => import('./screens/PersonScreen.svelte'),
     row: () => import('./screens/RowScreen.svelte'),
   };
   const loadPlayer = () => import('./screens/PlayerScreen.svelte').then((m) => (PlayerScreen = m.default));
+  const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
   async function loadSettings() {
     const [settings, stats] = await Promise.all([
       import('./screens/SettingsScreen.svelte'),
@@ -202,7 +204,7 @@
   $effect(() => {
     void refreshBootstrap();
     const idle = requestIdleCallback(() => {
-      for (const load of [...Object.values(later), loadPlayer]) void load().catch(() => {});
+      for (const load of [...Object.values(later), loadPlayer, loadActions]) void load().catch(() => {});
     });
     return () => cancelIdleCallback(idle);
   });
@@ -220,6 +222,7 @@
     return attachSpatialNavigation({
       onBack: goBack,
       isPlayerOpen: () => playSession !== null,
+      onPlay: (id) => void startPlayback(id),
     });
   });
 </script>
@@ -304,6 +307,10 @@
       </div>
     {/each}
   </main>
+
+  {#if TitleActions}
+    <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={(n) => (changes = Math.max(changes, n))} />
+  {/if}
 
   {#if playSession && PlayerScreen}
     <PlayerScreen

@@ -345,11 +345,12 @@ async function open(screen: string) {
     }
   };
   const codes: Record<string, number> = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Backspace: 8, m: 77, ' ': 32, i: 73, Tab: 9 };
-  const press = async (key: string) => {
+  const press = async (key: string, held = 0) => {
     // Chrome activates a focused button on the character sent with Enter or Space.
     const k = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: codes[key] };
     const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
     await send('Input.dispatchKeyEvent', { type: 'keyDown', ...k, text });
+    if (held) await sleep(held);
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
   const close = async () => {
@@ -1112,6 +1113,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
     await page.until(`/left$/.test(${lane}.querySelector('.left')?.textContent ?? '')`);
     assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
+    await page.close();
+  });
+
+  it('opens a title pressed, its menu when held, and plays it on play', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').focus(); window.card = document.activeElement`);
+    await page.press('Enter', 700);
+    const lines = `[...document.querySelectorAll('dialog[open] .option')].map((o) => o.textContent.trim())`;
+    await page.until(`document.querySelector('dialog[open]')`);
+    assert.deepEqual(await page.run(lines), ['Play', 'Go to Details', 'Add to My List', 'Mark as Watched', 'I Liked It', 'Not for Me']);
+    assert.equal(await page.run(`document.querySelectorAll('main > div').length`), 2, 'let go, it opened nothing under it');
+    await page.press('Escape');
+    await page.until(`!document.querySelector('dialog[open]') && document.activeElement === card`);
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('main > div:not([hidden]) .detail-screen')`);
+    await page.press('Escape');
+    await page.until(`document.activeElement === card`);
+    await page.press(' ');
+    await page.until(`!!document.querySelector('.player-root')`);
     await page.close();
   });
 

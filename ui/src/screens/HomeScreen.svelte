@@ -377,6 +377,7 @@
             style:--i={i}
             aria-current={i === 1 || trio.length === 1}
             aria-label={[pick.item.name, when, tag].filter(Boolean).join(', ')}
+            data-title={pick.item.id}
             data-focus-key="home:choice:{pick.item.id}"
             onfocus={() => (at = i)}
             onclick={() => onOpenTitle(pick.item.id, pick.surface)}

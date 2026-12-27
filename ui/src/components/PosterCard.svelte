@@ -72,6 +72,7 @@
   class:opens
   class:open
   data-focusable="true"
+  data-title={item.id}
   data-focus-key={focusKey}
   aria-label={[item.name, left].filter(Boolean).join(', ')}
   onclick={() => onOpen(item)}

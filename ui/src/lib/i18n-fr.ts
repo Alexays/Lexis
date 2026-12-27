@@ -181,6 +181,7 @@ export default {
   'ask.person': 'Avec {name}',
   'ask.words': 'À propos de « {text} »',
 
+  'card.details': 'Voir la fiche',
   'detail.play': 'Lire',
   'detail.resume': 'Reprendre',
   'detail.resumeEpisode': 'Reprendre {episode}',

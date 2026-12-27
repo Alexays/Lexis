@@ -187,6 +187,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'ask.person': 'With {name}',
     'ask.words': 'About "{text}"',
 
+    'card.details': 'Go to Details',
     'detail.play': 'Play',
     'detail.resume': 'Resume',
     'detail.resumeEpisode': 'Resume {episode}',

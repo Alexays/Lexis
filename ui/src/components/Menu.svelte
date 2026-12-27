@@ -13,25 +13,27 @@
 
   interface Props {
     label: string;
-    trigger: string;
     items: ReadonlyArray<MenuItem>;
+    /** The class of its button, which holds `children`. Without one it opens from what `open` is given. */
+    trigger?: string;
     focusKey?: string;
-    children: Snippet;
+    children?: Snippet;
   }
 
   let { label, trigger, items, focusKey, children }: Props = $props();
 
-  let button: HTMLButtonElement;
+  let from: HTMLElement;
   let dialog: HTMLDialogElement;
   let shown = $state(false);
 
   // A modal dialog: the page under it is inert, and spatial navigation stays inside it.
-  // It hangs from its button on the side with the more room, and scrolls past that room.
-  function open() {
-    // where the button stands at rest, not grown under the focus
-    const grown = button.getBoundingClientRect();
-    const dx = (grown.width - button.offsetWidth) / 2;
-    const dy = (grown.height - button.offsetHeight) / 2;
+  // It hangs from what opened it on the side with the more room, and scrolls past that room.
+  export function open(opener: HTMLElement) {
+    from = opener;
+    // where that stands at rest, not grown under the focus
+    const grown = from.getBoundingClientRect();
+    const dx = (grown.width - from.offsetWidth) / 2;
+    const dy = (grown.height - from.offsetHeight) / 2;
     const r = { left: grown.left + dx, top: grown.top + dy, bottom: grown.bottom - dy };
     const up = r.top > window.innerHeight - r.bottom;
     dialog.classList.toggle('up', up);
@@ -49,18 +51,19 @@
   }
 </script>
 
-<button
-  type="button"
-  class={trigger}
-  aria-haspopup="dialog"
-  aria-expanded={shown}
-  aria-label={label}
-  data-focus-key={focusKey}
-  bind:this={button}
-  onclick={open}
->
-  {@render children()}
-</button>
+{#if children}
+  <button
+    type="button"
+    class={trigger}
+    aria-haspopup="dialog"
+    aria-expanded={shown}
+    aria-label={label}
+    data-focus-key={focusKey}
+    onclick={(e) => open(e.currentTarget)}
+  >
+    {@render children()}
+  </button>
+{/if}
 
 <!-- a press beside the lines is a press outside: a touch screen has no back key -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -71,7 +74,7 @@
   onclick={(e) => e.target === dialog && dialog.close()}
   onclose={() => {
     shown = false;
-    button.focus({ preventScroll: true });
+    from.focus({ preventScroll: true });
   }}
 >
   {#each items as item, i (i)}
