@@ -836,12 +836,31 @@ pub fn srt_to_webvtt(input: &str) -> String {
         out.push_str(&vtt_timing);
         out.push('\n');
         for cue in cue_lines {
-            out.push_str(cue.trim_end());
+            out.push_str(&strip_srt_ass_tags(cue.trim_end()));
             out.push('\n');
         }
         out.push('\n');
     }
 
+    out
+}
+
+/// A SubRip line without the override blocks of SubStation Alpha (`{\an8}`) its files borrow;
+/// other braces are text.
+fn strip_srt_ass_tags(text: &str) -> String {
+    if !text.contains("{\\") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{\\") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find('}') {
+            Some(end) => rest = &rest[start + end + 1..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
     out
 }
 
@@ -1255,6 +1274,15 @@ mod tests {
         assert!(vtt.contains("00:00:01.250 --> 00:00:04.500\nHello world!\nSecond line.\n\n"));
         assert!(
             vtt.contains("01:02:03.500 --> 01:02:05.050 align:center\n<i>Whispered line</i>\n\n")
+        );
+    }
+
+    #[test]
+    fn srt_to_webvtt_drops_override_blocks_and_keeps_other_braces() {
+        let srt = "1\n00:00:02,000 --> 00:00:04,000\n{\\an8}- What?\n{sighs} No{\\i1}.\n";
+        assert_eq!(
+            srt_to_webvtt(srt),
+            "WEBVTT\n\n00:00:02.000 --> 00:00:04.000\n- What?\n{sighs} No.\n\n"
         );
     }
 
