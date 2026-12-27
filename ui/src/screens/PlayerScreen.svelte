@@ -66,6 +66,7 @@
 
   let videoEl = $state<VideoWithTracks | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
+  let panelEl = $state<HTMLDivElement | null>(null);
 
   let playing = $state(false);
   // a pause the viewer made, marked beside the time played as tvOS does; not a film still loading or ended
@@ -360,6 +361,34 @@
         applyCueTimingOffset(track.cues as ArrayLike<CueLike> | null, subtitleOffset, cueOriginals);
       }
     }
+  }
+
+  // subtitles at the foot of the picture rise over the controls while these show
+  const atFoot = new WeakSet<TextTrackCue>();
+  $effect(() => {
+    void subtitleSize;
+    const shown = textTracks.find((t) => t.showing);
+    const track = shown && videoEl?.textTracks[shown.index];
+    if (!track) return;
+    const line = hudVisible && asking !== 'next' ? lineOverControls() : 'auto';
+    const place = () => {
+      for (const cue of [...(track.activeCues ?? [])] as VTTCue[]) {
+        if (cue.line === 'auto') atFoot.add(cue);
+        if (atFoot.has(cue)) cue.line = line;
+      }
+    };
+    place();
+    track.addEventListener('cuechange', place);
+    return () => track.removeEventListener('cuechange', place);
+  });
+
+  function lineOverControls(): number | 'auto' {
+    if (!videoEl || !panelEl) return 'auto';
+    const video = videoEl.getBoundingClientRect();
+    const covered = video.bottom - panelEl.getBoundingClientRect().top;
+    // a cue's em is a twentieth of the picture's height, and its lines are 1.35 of its size (::cue)
+    const lineHeight = (video.height / 20) * parseFloat(getComputedStyle(videoEl).getPropertyValue('--cue-size')) * 1.35;
+    return covered > 0 ? -1 - Math.ceil(covered / lineHeight) : 'auto';
   }
 
   function tryApplyPreferredTracks() {
@@ -1332,7 +1361,7 @@
         </button>
       {/if}
 
-      <div class="panel">
+      <div class="panel" bind:this={panelEl}>
         <div class="heading">
           <!-- a film's name is its logo -->
           {#if session.subtitle === null && !upright.current}

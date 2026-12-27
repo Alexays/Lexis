@@ -28,7 +28,7 @@
   let dialog: HTMLDialogElement;
 
   // A modal dialog: the page under it is inert, and spatial navigation stays inside it.
-  // It hangs from what opened it on the side with the more room, and scrolls past that room.
+  // It hangs from what opened it on the side with the more room, and slides over it where that room is short.
   export function open(opener: HTMLElement) {
     from = opener;
     // where that stands at rest, not grown under the focus
@@ -37,12 +37,12 @@
     const dy = (grown.height - from.offsetHeight) / 2;
     const r = { left: grown.left + dx, top: grown.top + dy, bottom: grown.bottom - dy };
     const up = r.top > window.innerHeight - r.bottom;
-    dialog.classList.toggle('up', up);
     dialog.style.setProperty('--x', `${r.left}px`);
-    dialog.style.setProperty('--y', `${up ? window.innerHeight - r.top : r.bottom}px`);
     // where a modal dialog gives the focus back as it closes
     from.focus({ preventScroll: true });
     dialog.showModal();
+    dialog.style.setProperty('--h', `${dialog.offsetHeight}px`);
+    dialog.style.setProperty('--y', up ? `calc(${r.top}px - 1rem - var(--h))` : `calc(${r.bottom}px + 1rem)`);
     shown = true;
     // on the choice in use: the next one is a step away, whatever the length of the list
     (dialog.querySelector<HTMLElement>('[aria-checked="true"]') ?? dialog.querySelector('button'))?.focus();
@@ -98,13 +98,12 @@
 <style>
   dialog {
     --edge: var(--overscan);
-    --from: calc(var(--y) + 1rem);
     position: fixed;
-    inset: var(--from) auto auto clamp(var(--gutter), var(--x), calc(100vw - var(--menu-w, 26.25rem) - var(--gutter)));
+    inset: clamp(var(--edge), var(--y), calc(100vh - var(--edge) - var(--h))) auto auto clamp(var(--gutter), var(--x), calc(100vw - var(--menu-w, 26.25rem) - var(--gutter)));
     margin: 0;
     width: var(--menu-w, 26.25rem);
     max-width: none;
-    max-height: min(44rem, calc(100vh - var(--from) - var(--edge)));
+    max-height: min(44rem, calc(100vh - 2 * var(--edge)));
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0.75rem;
@@ -114,11 +113,6 @@
     color: var(--text);
     scrollbar-width: none;
     animation: appear var(--dur-focus) ease-out;
-  }
-
-  dialog:global(.up) {
-    top: auto;
-    bottom: var(--from);
   }
 
   @keyframes appear {
@@ -174,8 +168,7 @@
   }
 
   @media (max-width: 600px) {
-    dialog,
-    dialog:global(.up) {
+    dialog {
       --rise: 2rem;
       inset: auto 1.25rem max(1.25rem, env(safe-area-inset-bottom));
       width: auto;

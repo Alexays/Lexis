@@ -659,6 +659,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('raises the subtitles over the controls while these show, and only those at the foot', async () => {
+    const page = await open('player&clip');
+    await page.until(`document.querySelector('video')?.readyState >= 2`);
+    await page.run(`(() => {
+      const track = document.querySelector('video').addTextTrack('subtitles', 'English', 'en');
+      track.addCue(new VTTCue(0, 60, 'At the foot'));
+      const top = new VTTCue(0, 60, 'At the top');
+      top.line = 0;
+      track.addCue(top);
+      track.mode = 'showing';
+    })()`);
+    const cueLines = `JSON.stringify([...document.querySelector('video').textTracks[0].cues].map((c) => typeof c.line === 'number' ? Math.sign(c.line) : c.line).sort())`;
+    await page.press('ArrowDown');
+    await page.until(`${cueLines} === '[-1,0]'`);
+    const [line, controls] = await page.run<number[]>(`[
+      [...document.querySelector('video').textTracks[0].cues].find((c) => c.line < 0).line,
+      innerHeight - document.querySelector('.panel').getBoundingClientRect().top,
+    ]`);
+    // a line is 1.05 of a twentieth of the picture, by 1.35
+    assert.ok(-(line + 1) * 54 * 1.05 * 1.35 >= controls, `${line} lines clear ${controls} px`);
+    await page.until(`document.querySelector('.hud').classList.contains('hidden')`);
+    await page.until(`${cueLines} === '[0,"auto"]'`);
+    await page.close();
+  });
+
   it('reaches the buttons over the bar and comes back to it', async () => {
     const page = await open('player&clip');
     await page.until(`document.activeElement?.classList.contains('scrubber')`);
@@ -1719,6 +1744,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`!!document.querySelector('main[hidden]')`);
     assert.deepEqual(posted.filter((p) => p.path === '/api/stats/launch').at(-1)?.body, { title_id: 30, surface: { surface: 'tonight_safe' } });
+    await page.close();
+  });
+
+  it('shows the menu of a tall card whole, over the card', async () => {
+    tonight = eveningOf(card(30), card(31, 'gamble'));
+    const page = await open('app');
+    await page.until(`document.querySelector('.choices')?.getAnimations({ subtree: true }).length === 0`);
+    await page.run(`document.querySelector('[data-focus-key="home:choice:30"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    const [hidden, top, bottom] = await page.run<number[]>(`(() => {
+      const d = document.querySelector('dialog[open]');
+      const r = { top: d.offsetTop, bottom: d.offsetTop + d.offsetHeight };
+      return [d.scrollHeight - d.clientHeight, r.top, r.bottom];
+    })()`);
+    assert.equal(hidden, 0, 'every line shows');
+    assert.ok(top >= 60 && bottom <= 1020, `clear of the overscan inset (${top}, ${bottom})`);
     await page.close();
   });
 
