@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn a_redirect_is_never_followed_so_the_credential_stays_on_the_host() {
+    fn a_redirect_to_plain_http_is_refused() {
         let elsewhere = FakeServer::start(|_req| Reply::status(200));
         let target = format!("{}/stolen.mkv", elsewhere.base_url);
         let redirector = FakeServer::start(move |_req| Reply {

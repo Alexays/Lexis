@@ -226,6 +226,14 @@ pub struct Metadata {
     /// "clearLogo"), each a path on the server like `thumb`.
     #[serde(rename = "Image", default)]
     pub image: Vec<Image>,
+    /// The title's trailer, as the key of an item of its own
+    /// ("/library/metadata/123"); absent where the server lists none.
+    #[serde(
+        rename = "primaryExtraKey",
+        default,
+        deserialize_with = "lenient_string"
+    )]
+    pub primary_extra_key: Option<String>,
 }
 
 impl Metadata {

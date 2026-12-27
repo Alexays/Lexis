@@ -176,6 +176,10 @@ pub trait Catalogue: Send + Sync {
     fn markers(&self, _rating_key: &str) -> Result<Vec<Marker>, SourceError> {
         Ok(Vec::new())
     }
+    /// The path `Source::open` reads a trailer at, from the key the pull stored for it.
+    fn trailer(&self, key: &str) -> Result<String, SourceError> {
+        Err(SourceError::NotFound(key.to_string()))
+    }
 }
 
 /// Whose opinion a rating is.

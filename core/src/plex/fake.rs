@@ -18,6 +18,7 @@ pub const MOVIES_JSON: &str = r#"{"MediaContainer":{"size":1,"totalSize":1,"Meta
    "Image":[{"type":"coverPoster","url":"/library/metadata/101/thumb/1"},
             {"type":"clearLogo","url":"/library/metadata/101/clearLogo/1"}],
    "viewOffset":1200000,"duration":9000000,"lastViewedAt":1699900000,
+   "primaryExtraKey":"/library/metadata/901",
    "Genre":[{"tag":"Science-Fiction"},{"tag":"Aventure"}],
    "Role":[{"tag":"Timothee Chalamet"},{"tag":"Rebecca Ferguson"}],
    "Director":[{"tag":"Denis Villeneuve"}],

@@ -1,6 +1,7 @@
 use super::{on_thread, source_error, CoreError, LexisCore};
 use crate::ffi::{lexis_stream_close, AnalysisKey, LexisStream};
 use crate::index::queries::file_location;
+use crate::source::SourceError;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -137,6 +138,33 @@ impl LexisCore {
         })
     }
 
+    /// Whether a source lists a trailer of the title.
+    pub fn has_trailer(&self, title_id: i64) -> Result<bool, CoreError> {
+        Ok(self.read_db.lock().source_trailer(title_id)?.is_some())
+    }
+
+    /// Opens the trailer a source lists of the title.
+    pub fn open_trailer(&self, title_id: i64) -> Result<LexisStream, CoreError> {
+        let listed = self.read_db.lock().source_trailer(title_id)?;
+        let (source_id, key) = listed.ok_or_else(|| CoreError::NotFound {
+            msg: format!("no trailer of title {title_id}"),
+        })?;
+        let source = self
+            .built_source(&source_id)
+            .ok_or_else(|| CoreError::SourceUnavailable {
+                source_id: source_id.clone(),
+                msg: "the source that lists this trailer is not configured".to_string(),
+            })?;
+        let part = match source.catalogue() {
+            Some(catalogue) => catalogue.trailer(&key),
+            None => Err(SourceError::NotFound(key)),
+        };
+        let stream = part
+            .and_then(|part| source.open(&part))
+            .map_err(|e| source_error(&source_id, e))?;
+        Ok(LexisStream::from_reader(stream))
+    }
+
     /// Resolves the owning `title_id` for a `file_id`.
     pub fn title_for_file(&self, file_id: i64) -> Result<Option<i64>, CoreError> {
         let db = self.read_db.lock();
@@ -243,6 +271,9 @@ mod stream_tests {
             if req.url.starts_with("/library/sections/2/all") {
                 return Reply::json(EPISODES_JSON);
             }
+            if req.url == "/library/metadata/901" {
+                return Reply::json(TRAILER_JSON);
+            }
             if req.url.starts_with("/library/parts/") {
                 let range = req.header("Range").unwrap_or("bytes=0-");
                 let (from, to) = range.trim_start_matches("bytes=").split_once('-').unwrap();
@@ -262,6 +293,41 @@ mod stream_tests {
             }
             Reply::status(404)
         })
+    }
+
+    const TRAILER_JSON: &str = r#"{"MediaContainer":{"Metadata":[{"type":"clip","Media":[
+      {"height":1080,"Part":[{"key":"/library/parts/901/1/trailer.mp4?fmt=4"}]},
+      {"height":720,"Part":[{"key":"/library/parts/902/1/trailer.mp4?fmt=2"}]}]}]}}"#;
+
+    #[test]
+    fn a_trailer_opens_its_largest_copy_and_asks_where_it_is_at_each_play() {
+        let server = library_with_parts(b"a trailer".to_vec());
+        let cache = tempfile::tempdir().unwrap();
+        let core = LexisCore::new(
+            cache.path().to_string_lossy().into_owned(),
+            Arc::new(MemStore::default()),
+        )
+        .unwrap();
+        configure_plex(&core, &server);
+        core.scan_all(false).unwrap();
+        let film = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].id;
+        let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        assert!(core.has_trailer(film).unwrap());
+        assert!(!core.has_trailer(show).unwrap());
+        assert!(matches!(
+            core.open_trailer(show),
+            Err(CoreError::NotFound { .. })
+        ));
+
+        for _ in 0..2 {
+            let mut read = [0; 9];
+            let mut trailer = core.open_trailer(film).unwrap();
+            assert_eq!(trailer.read_at(0, &mut read).unwrap(), 9);
+            assert_eq!(&read, b"a trailer");
+        }
+        let asked = |url: &str| server.requests().iter().filter(|r| r.url == url).count();
+        assert_eq!(asked("/library/metadata/901"), 2);
+        assert_eq!(asked("/library/parts/901/1/trailer.mp4?fmt=4"), 2);
     }
 
     fn configure_plex(core: &LexisCore, server: &FakeServer) {

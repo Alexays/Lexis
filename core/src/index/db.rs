@@ -1850,7 +1850,16 @@ CREATE INDEX idx_files_title_quality ON files(title_id, quality DESC, id);
 // screen reads: NULL until its page is first opened, "[]" for none.
 const MIGRATE_V54: &str = "ALTER TABLE metadata ADD COLUMN scores TEXT;";
 
-const SCHEMA_VERSION: i64 = 55;
+// v56 keeps the trailer a source lists for a title: the source, and the key it
+// alone knows it by. It forgets the stamps as v53 does, the key too being only
+// written as the item is read.
+const MIGRATE_V56: &str = "
+ALTER TABLE metadata ADD COLUMN extra_source TEXT;
+ALTER TABLE metadata ADD COLUMN extra_key TEXT;
+DELETE FROM dirs;
+";
+
+const SCHEMA_VERSION: i64 = 56;
 
 /// Puts one title back in `stage_show` if it is one, after anything the test
 /// reads moved; `STAGE_CLEAR` runs first.
@@ -2306,6 +2315,9 @@ impl Db {
                         conn.execute(STAGE_REFRESH, params![title_id])?;
                     }
                 }
+            }
+            if version < 56 {
+                conn.execute_batch(MIGRATE_V56)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -3211,6 +3223,35 @@ impl Db {
             params![title_id, path, now],
         )?;
         Ok(())
+    }
+
+    /// Records the trailer a source lists for the title. A source that lists
+    /// none takes back its own and leaves another's.
+    pub fn set_source_trailer(
+        &self,
+        title_id: i64,
+        source_id: &str,
+        key: Option<&str>,
+    ) -> Result<(), IndexError> {
+        self.conn
+            .prepare_cached(
+                "UPDATE metadata SET extra_source = ?2, extra_key = ?3
+                 WHERE title_id = ?1 AND (?3 IS NOT NULL OR extra_source = ?2)",
+            )?
+            .execute(params![title_id, source_id, key])?;
+        Ok(())
+    }
+
+    /// The source that lists a trailer of the title, and its key there.
+    pub fn source_trailer(&self, title_id: i64) -> Result<Option<(String, String)>, IndexError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT extra_source, extra_key FROM metadata
+                 WHERE title_id = ?1 AND extra_key IS NOT NULL",
+            )?
+            .query_row(params![title_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
     }
 
     pub fn trailer_state(&self, title_id: i64) -> Result<Option<TrailerState>, IndexError> {
@@ -5936,11 +5977,13 @@ mod tests {
                      ALTER TABLE metadata ADD COLUMN rating REAL NOT NULL DEFAULT 0;",
                 )
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 21).unwrap();
@@ -6231,11 +6274,13 @@ mod tests {
                      ALTER TABLE watch_state DROP COLUMN plays;"
                 ))
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 30).unwrap();
@@ -6291,11 +6336,13 @@ mod tests {
                      VALUES (20685, 1, 90);"
                 ))
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 37).unwrap();
@@ -6392,11 +6439,13 @@ mod tests {
                     [],
                 )
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 22).unwrap();
@@ -7380,11 +7429,13 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
         {
             let db = Db::open(&path).unwrap();
             db.upsert_similar(63639, MediaKind::Show, &[1668]).unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 47).unwrap();
@@ -7396,6 +7447,42 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
             .query_row("SELECT COUNT(*) FROM tmdb_similar", [], |r| r.get(0))
             .unwrap();
         assert_eq!(links, 0);
+    }
+
+    #[test]
+    fn a_v55_cache_gains_the_trailers_and_reads_every_source_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("index.sqlite");
+        {
+            let db = Db::open(&path).unwrap();
+            db.conn()
+                .execute_batch(
+                    "ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     INSERT INTO titles (id, kind, name) VALUES (1, 'movie', 'Film');
+                     INSERT INTO metadata (title_id, genres, source, fetched_at)
+                       VALUES (1, '', 'plex', 5);
+                     INSERT INTO dirs (source_id, path, mtime) VALUES ('plex1', '1', 1700000000);",
+                )
+                .unwrap();
+            db.conn().pragma_update(None, "user_version", 55).unwrap();
+        }
+
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.dir_mtime("plex1", "1").unwrap(), None);
+        assert_eq!(db.source_trailer(1).unwrap(), None);
+
+        let listed = |source: &str, key: &str| Some((source.to_string(), key.to_string()));
+        db.set_source_trailer(1, "plex1", Some("/library/metadata/9"))
+            .unwrap();
+        db.set_source_trailer(1, "plex2", None).unwrap();
+        assert_eq!(
+            db.source_trailer(1).unwrap(),
+            listed("plex1", "/library/metadata/9"),
+            "a server with none leaves the other's"
+        );
+        db.set_source_trailer(1, "plex1", None).unwrap();
+        assert_eq!(db.source_trailer(1).unwrap(), None);
     }
 
     #[test]
@@ -7501,11 +7588,13 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                        VALUES (1, 438631, '', 'plex', 5);",
                 )
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 28).unwrap();
@@ -7589,11 +7678,13 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                      ALTER TABLE discovery_pick DROP COLUMN closeness;",
                 )
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 24).unwrap();
@@ -10286,11 +10377,13 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
             db.conn()
                 .execute("INSERT INTO embeddings VALUES (?1, 2, 7, x'0102', 1)", [id])
                 .unwrap();
-            // v51's and v54's columns, which none of these older shapes had
+            // v51's, v54's and v56's columns, which none of these older shapes had
             db.conn()
                 .execute_batch(
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
-                     ALTER TABLE metadata DROP COLUMN scores;",
+                     ALTER TABLE metadata DROP COLUMN scores;
+                     ALTER TABLE metadata DROP COLUMN extra_source;
+                     ALTER TABLE metadata DROP COLUMN extra_key;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 39).unwrap();

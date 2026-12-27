@@ -216,9 +216,9 @@ pub fn sync(
                             paused,
                             |items| {
                                 committed(db, |db| {
-                                    items
-                                        .iter()
-                                        .try_for_each(|item| index_show(db, &section, item, now))
+                                    items.iter().try_for_each(|item| {
+                                        index_show(db, source_id, &section, item, now)
+                                    })
                                 })
                             },
                         )?
@@ -295,7 +295,7 @@ pub fn sync(
             // itself, one level above every episode the loop below walks; an
             // episode's own fields describe the episode, never the show it
             // belongs to
-            pull_show_summaries(db, client, &section, now, paused)?;
+            pull_show_summaries(db, client, source_id, &section, now, paused)?;
         }
         let mut answered = Answered::default();
         let mut newest_view = 0;
@@ -366,6 +366,7 @@ pub fn sync(
 fn pull_show_summaries(
     db: &Writer,
     client: &PlexClient,
+    source_id: &str,
     section: &Section,
     now: i64,
     paused: &crate::source::Pause,
@@ -374,14 +375,20 @@ fn pull_show_summaries(
         committed(db, |db| {
             page.items
                 .iter()
-                .try_for_each(|item| index_show(db, section, item, now))
+                .try_for_each(|item| index_show(db, source_id, section, item, now))
         })
     })?;
     Ok(())
 }
 
 /// Writes one show-level item as its series' title and Plex metadata.
-fn index_show(db: &Db, section: &Section, item: &Metadata, now: i64) -> Result<(), SyncError> {
+fn index_show(
+    db: &Db,
+    source_id: &str,
+    section: &Section,
+    item: &Metadata,
+    now: i64,
+) -> Result<(), SyncError> {
     // a nameless item would otherwise collapse with every other one
     let name = if item.title.is_empty() {
         section.title.as_str()
@@ -391,7 +398,7 @@ fn index_show(db: &Db, section: &Section, item: &Metadata, now: i64) -> Result<(
     // the one item that carries the series' own year: an episode only knows
     // the year it aired
     let title_id = db.upsert_title(MediaKind::Show, name, item.year)?;
-    write_plex_metadata(db, title_id, item, now)
+    write_plex_metadata(db, source_id, title_id, item, now)
 }
 
 /// Whether asking again could answer differently. A socket that was refused
@@ -590,7 +597,13 @@ where
 /// when it actually describes something. An item that describes nothing gets
 /// no row: an empty one would take the title off the queue TMDB fills in
 /// behind Plex.
-fn write_plex_metadata(db: &Db, title_id: i64, item: &Metadata, now: i64) -> Result<(), SyncError> {
+fn write_plex_metadata(
+    db: &Db,
+    source_id: &str,
+    title_id: i64,
+    item: &Metadata,
+    now: i64,
+) -> Result<(), SyncError> {
     let describes_something =
         !item.summary.trim().is_empty() || item.thumb.is_some() || !item.genre.is_empty();
     if !describes_something {
@@ -655,6 +668,7 @@ fn write_plex_metadata(db: &Db, title_id: i64, item: &Metadata, now: i64) -> Res
     if let Some(logo) = item.clear_logo() {
         db.set_source_logo(title_id, logo, now)?;
     }
+    db.set_source_trailer(title_id, source_id, item.primary_extra_key.as_deref())?;
     let characters = item
         .role
         .iter()
@@ -859,7 +873,7 @@ fn index_item(
     // poster and genres come from the section's separate show-level pass
     // above, since an episode's fields describe the episode, never the show.
     if kind == MediaKind::Movie {
-        write_plex_metadata(db, title_id, item, now)?;
+        write_plex_metadata(db, source_id, title_id, item, now)?;
     }
 
     // the server's own answer for this item, if it has played at all. Plex is
@@ -1057,6 +1071,10 @@ mod tests {
             logo.path.as_deref(),
             Some("/library/metadata/101/clearLogo/1")
         );
+        assert_eq!(
+            db.lock().source_trailer(dune).unwrap(),
+            Some(("plex1".to_string(), "/library/metadata/901".to_string()))
+        );
 
         // the show's own type=2 item describes it, not either episode: its
         // summary and poster carry ids of their own, not an episode's
@@ -1089,6 +1107,7 @@ mod tests {
         // no lettering on the server: the logo is left for TMDB to answer
         let logo = db.lock().logo_state(show).unwrap().unwrap();
         assert_eq!((logo.path, logo.checked_at), (None, 0));
+        assert_eq!(db.lock().source_trailer(show).unwrap(), None);
 
         // the ratingKey follows the file: watch state is written back with it
         let key: Option<String> = db

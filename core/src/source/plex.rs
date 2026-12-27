@@ -269,6 +269,15 @@ impl Catalogue for PlexSource {
             })
             .collect())
     }
+    /// The address its part redirects to expires, so it is asked for at each play.
+    fn trailer(&self, key: &str) -> Result<String, SourceError> {
+        let answer = self.client.get_json_value(key, &[]).map_err(convert)?;
+        // the largest copy comes first
+        answer["MediaContainer"]["Metadata"][0]["Media"][0]["Part"][0]["key"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| SourceError::NotFound(key.to_string()))
+    }
 }
 
 impl WatchSync for PlexSource {
@@ -826,6 +835,9 @@ const FIRST_CHUNK: u64 = 256 * 1024;
 /// dropped connection or a 5xx is retried, a 4xx is the server's answer.
 const RETRY_BACKOFF_MS: [u64; 3] = [0, 200, 800];
 
+/// A Plex trailer is two away: the archive that signs its address, then the CDN.
+const MAX_REDIRECTS: u32 = 2;
+
 static AGENT_POOL: OnceLock<Mutex<HashMap<String, Arc<ureq::Agent>>>> = OnceLock::new();
 
 fn agent_pool() -> &'static Mutex<HashMap<String, Arc<ureq::Agent>>> {
@@ -883,7 +895,8 @@ fn shared_stream_agent_pool_id(url: &str) -> usize {
 pub struct RangeReader {
     agent: ureq::Agent,
     url: String,
-    /// Sent on every request. An empty name means the stream needs no auth.
+    /// Sent on every request to the host it was opened on. An empty name means
+    /// the stream needs no auth.
     header_name: String,
     header_value: String,
     len: u64,
@@ -969,6 +982,7 @@ impl RangeReader {
         // no answer yet: this is the open's request
         let first = self.len == 0;
         let t0 = std::time::Instant::now();
+        let mut redirects = 0;
         loop {
             let mut req = self
                 .agent
@@ -981,6 +995,20 @@ impl RangeReader {
             }
             let failure = match req.call() {
                 Ok(resp) => {
+                    let elsewhere = resp.header("Location").filter(|to| {
+                        matches!(resp.status(), 301 | 302 | 303 | 307 | 308)
+                            && to.starts_with("https://")
+                            && redirects < MAX_REDIRECTS
+                    });
+                    if let Some(to) = elsewhere {
+                        // the credential is for the source's own host: from
+                        // here on nothing is sent with it
+                        self.header_name.clear();
+                        self.header_value.clear();
+                        self.url = to.to_string();
+                        redirects += 1;
+                        continue;
+                    }
                     if resp.status() != 206 {
                         return Err(SourceError::Io(io::Error::other(format!(
                             "range not honoured: status {}",
@@ -1887,18 +1915,79 @@ mod tests {
         assert!(!shown.contains("X-Plex-Token"), "{shown}");
     }
 
-    #[test]
-    fn a_redirect_is_never_followed_so_the_token_stays_on_the_host() {
-        let elsewhere = FakeServer::start(|_req| Reply::status(200));
-        let target = format!("{}/stolen.mkv", elsewhere.base_url);
-        let redirector = FakeServer::start(move |_req| Reply {
-            status: 302,
-            headers: vec![("Location".to_string(), target.clone())],
-            body: Vec::new(),
-        });
+    /// Answers an https address in plain HTTP, so a fake server can stand behind one.
+    struct PlainTls;
+    impl ureq::TlsConnector for PlainTls {
+        fn connect(
+            &self,
+            _dns_name: &str,
+            io: Box<dyn ureq::ReadWrite>,
+        ) -> Result<Box<dyn ureq::ReadWrite>, ureq::Error> {
+            Ok(io)
+        }
+    }
 
-        let src = PlexSource::new("plex1", &redirector.base_url, "tok", "install");
-        assert!(src.open("/library/parts/1/1/f.mkv").is_err());
+    fn redirector(to: String) -> FakeServer {
+        FakeServer::start(move |_req| Reply {
+            status: 302,
+            headers: vec![("Location".to_string(), to.clone())],
+            body: Vec::new(),
+        })
+    }
+
+    fn secure(server: &FakeServer) -> String {
+        server.base_url.replace("http://", "https://")
+    }
+
+    fn open_redirected(server: &FakeServer) -> Result<RangeReader, SourceError> {
+        RangeReader::open(
+            ureq::AgentBuilder::new()
+                .redirects(0)
+                .tls_connector(Arc::new(PlainTls))
+                .build(),
+            format!("{}/services/assets/1/video.mp4", server.base_url),
+            "X-Plex-Token",
+            "tok",
+        )
+    }
+
+    #[test]
+    fn a_redirect_is_followed_without_the_token() {
+        let data = body(FIRST_CHUNK as usize + 1000);
+        let cdn = range_server(data.clone());
+        let archive = redirector(format!("{}/video.mp4?signed=1", secure(&cdn)));
+        let server = redirector(format!("{}/asset", secure(&archive)));
+
+        let mut read = Vec::new();
+        open_redirected(&server)
+            .unwrap()
+            .read_to_end(&mut read)
+            .unwrap();
+        assert!(read == data);
+
+        let asked = server.requests();
+        assert_eq!(asked[0].header("X-Plex-Token"), Some("tok"));
+        // the ranges after the first go straight to where it was found
+        assert_eq!((asked.len(), archive.requests().len()), (1, 1));
+        assert_eq!(cdn.requests().len(), 2);
+        for req in archive.requests().iter().chain(&cdn.requests()) {
+            assert_eq!(req.header("X-Plex-Token"), None);
+            assert!(!format!("{req:?}").contains("tok"), "{req:?}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_plain_http_or_past_the_second_is_refused() {
+        let elsewhere = range_server(body(8));
+        let server = redirector(format!("{}/video.mp4", elsewhere.base_url));
+        assert!(open_redirected(&server).is_err());
+        assert!(elsewhere.requests().is_empty());
+
+        let third = redirector(format!("{}/video.mp4", secure(&elsewhere)));
+        let second = redirector(secure(&third));
+        let first = redirector(secure(&second));
+        assert!(open_redirected(&first).is_err());
+        assert_eq!(third.requests().len(), 1);
         assert!(elsewhere.requests().is_empty());
     }
 
