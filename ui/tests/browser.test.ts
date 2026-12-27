@@ -1596,6 +1596,28 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('reads the page again after an episode seen whose next one did not start, or whose stop failed', async () => {
+    for (const failing of ['/api/play', '/api/stop']) {
+      seen = 4;
+      resumeMs = 70_000;
+      const page = await onSeries();
+      await page.run(`document.querySelector('.detail-screen .play').click()`);
+      await page.until(`document.activeElement?.matches('.next .yes')`);
+      seen = 5;
+      hostChanges++;
+      chunks[failing] = true;
+      if (failing === '/api/play') {
+        await page.press('Enter');
+        await page.until(`!!document.querySelector('.toast')`);
+      }
+      for (let i = 0; i < 4 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) await page.press('Escape');
+      await page.until(`!document.querySelector('.scrubber')`);
+      await page.until(`${third}?.classList.contains('watched')`);
+      await page.close();
+      delete chunks[failing];
+    }
+  });
+
   it('lands a title on Play, its default focus, over the summary above it', async () => {
     const page = await open('detail&title=4');
     await page.until(`!!document.querySelector('.overview')`);

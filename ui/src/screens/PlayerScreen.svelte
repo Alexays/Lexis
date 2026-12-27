@@ -155,7 +155,7 @@
   let hideHudTimer: number | null = null;
   let statusBannerTimer: number | null = null;
   let lastReportedWall = 0;
-  let stoppedSent = false;
+  let stopped: Promise<{ ticket?: number }> | null = null;
   let autoAudioApplied = false;
 
   let mediaSrc = $derived(api.mediaUrl(session));
@@ -488,16 +488,16 @@
     void api.reportWatch(session.session_id, session.file_id, pos, dur, state).catch(() => {});
   }
 
+  // sent once, its answer kept: a player left after the next episode failed still says what the last one wrote
   function sendStopOnce(): Promise<{ ticket?: number }> {
-    if (stoppedSent) return Promise.resolve({});
-    stoppedSent = true;
+    if (stopped) return stopped;
     const v = videoEl;
     const pos = v && v.readyState >= 1 ? v.currentTime : NaN;
     const dur =
       v && Number.isFinite(v.duration) && v.duration > 0
         ? v.duration
         : session.duration_ms / 1000;
-    return api
+    stopped = api
       .stop({
         sessionId: session.session_id,
         fileId: session.file_id,
@@ -505,6 +505,7 @@
         durationSecs: dur > 0 ? dur : undefined,
       })
       .catch(() => ({}));
+    return stopped;
   }
 
   function exitPlayer() {
@@ -930,7 +931,7 @@
     void session.session_id;
     resetHud();
     barOnly = false;
-    stoppedSent = false;
+    stopped = null;
     autoAudioApplied = false;
     subtitleChosen = null;
     subtitleOffset = 0;

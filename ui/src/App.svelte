@@ -198,8 +198,9 @@
   function closePlayer(stopped: Promise<{ ticket?: number }>) {
     playSession = null;
     void land();
+    // a stop that failed gave no ticket: what the film wrote before it is past the last count
     void stopped
-      .then((r) => (r.ticket === undefined ? changes : api.reach(r.ticket)))
+      .then((r) => api.reach(r.ticket ?? changes + 1))
       .then((n) => (changes = Math.max(changes, n)), () => {});
   }
 
