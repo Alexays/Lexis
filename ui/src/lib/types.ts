@@ -1,3 +1,5 @@
+import type { PlayerPrefs } from './prefs.ts';
+
 export type Lang = 'en' | 'fr';
 /** What the viewer chose: a language, or the one the browser prefers. */
 export type LangChoice = Lang | 'system';
@@ -17,6 +19,7 @@ export interface HostPrefs {
   dolby_vision: boolean;
   /** On, unwatched episodes blur their still and hide their title. */
   hide_spoilers: boolean;
+  player: Partial<PlayerPrefs>;
 }
 
 export interface SourceInfo {

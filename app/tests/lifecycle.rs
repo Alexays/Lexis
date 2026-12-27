@@ -412,6 +412,12 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     assert_eq!(prefs["prefs"]["language"], json!("fr"));
     assert_eq!(prefs["prefs"]["skip_intro"], json!(false));
     assert_eq!(prefs["tonight_passes"], json!(5));
+    let look = json!({ "subtitleSize": "large", "playbackSpeed": 1.25 });
+    h.post_json("/api/prefs", json!({ "player": look }));
+    h.post_json("/api/prefs", json!({ "hide_spoilers": true }));
+    let relaunched = FileHostStore::open(h._data_dir.path()).unwrap();
+    assert_eq!(json!(relaunched.load_prefs().player), look);
+    assert_eq!(h.get_json("/api/bootstrap")["prefs"]["player"], look);
     // no pref the player does not read: a page decodes every track and has no upscaler
     for key in ["upscaling", "neural_upscaling", "audio_route"] {
         assert!(prefs["prefs"].get(key).is_none(), "{key}");

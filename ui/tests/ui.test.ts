@@ -34,12 +34,10 @@ import {
   computeBufferedAhead,
   forcedTrack,
   formatSubtitleOffset,
-  loadPlayerPrefs,
   matchPreferredTrack,
   normalizeLangCode,
-  savePlayerPrefs,
+  sanitizePlayerPrefs,
   type CueLike,
-  type StorageLike,
 } from '../src/lib/prefs.ts';
 
 describe('i18n EN/FR catalog parity', () => {
@@ -329,27 +327,11 @@ describe('player preferences, subtitle sync, and buffer helpers', () => {
     assert.equal(matchPreferredTrack(french.slice(0, 2), 'fr'), 0);
   });
 
-  it('persists sanitized player prefs and computes buffered ahead', () => {
-    const map = new Map<string, string>();
-    const storage: StorageLike = {
-      getItem: (k) => map.get(k) ?? null,
-      setItem: (k, v) => {
-        map.set(k, v);
-      },
-    };
-
-    const prefs = {
-      subtitleSize: 'large',
-      subtitleStyle: 'glass',
-      zoomMode: 'fill',
-      playbackSpeed: 1.5,
-      figures: true,
-    } as const;
-    savePlayerPrefs(prefs, storage);
-    assert.deepEqual(loadPlayerPrefs(storage), prefs);
-    map.set('lexis.player.prefs', '{"zoomMode":"huge","playbackSpeed":3}');
-    assert.equal(loadPlayerPrefs(storage).zoomMode, 'fit');
-    assert.equal(loadPlayerPrefs(storage).playbackSpeed, 1);
+  it('sanitizes the player prefs the host holds and computes buffered ahead', () => {
+    const prefs = { subtitleSize: 'large', subtitleStyle: 'glass', zoomMode: 'fill', playbackSpeed: 1.5, figures: true };
+    assert.deepEqual(sanitizePlayerPrefs(prefs), prefs);
+    assert.equal(sanitizePlayerPrefs({ zoomMode: 'huge' }).zoomMode, 'fit');
+    assert.equal(sanitizePlayerPrefs({ playbackSpeed: 3 }).playbackSpeed, 1);
 
     const ranges = {
       length: 2,

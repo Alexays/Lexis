@@ -21,6 +21,7 @@ pub struct HostPrefs {
     pub language: String,
     pub subtitles_enabled: bool,
     pub preferred_audio_lang: String,
+    /// The track as the player names it, its language first; `off` for no subtitles.
     pub preferred_subtitle_lang: String,
     pub autoplay_next: bool,
     pub skip_intro: bool,
@@ -28,6 +29,8 @@ pub struct HostPrefs {
     pub dolby_vision: bool,
     /// On, unwatched episodes blur their still and hide their title.
     pub hide_spoilers: bool,
+    /// How the player shows a film, in its own words: a page of the app's process has no storage.
+    pub player: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for HostPrefs {
@@ -41,6 +44,7 @@ impl Default for HostPrefs {
             skip_intro: true,
             dolby_vision: true,
             hide_spoilers: true,
+            player: serde_json::Map::new(),
         }
     }
 }

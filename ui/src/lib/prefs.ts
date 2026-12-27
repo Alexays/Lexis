@@ -11,7 +11,7 @@ export type SubtitleSize = (typeof SUBTITLE_SIZES)[number];
 export type SubtitleStyle = (typeof SUBTITLE_STYLES)[number];
 export type ZoomMode = (typeof ZOOM_MODES)[number];
 
-/** Display preferences of this device; track languages live in the host prefs. */
+/** How the player shows a film on this device; the host keeps it with its own preferences. */
 export interface PlayerPrefs {
   subtitleSize: SubtitleSize;
   subtitleStyle: SubtitleStyle;
@@ -21,32 +21,12 @@ export interface PlayerPrefs {
   figures: boolean;
 }
 
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-const STORAGE_KEY = 'lexis.player.prefs';
-
-function browserStorage(): StorageLike | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function oneOf<T>(allowed: readonly T[], value: unknown, fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
-export function loadPlayerPrefs(storage = browserStorage()): PlayerPrefs {
-  let raw: Partial<PlayerPrefs> = {};
-  try {
-    raw = JSON.parse(storage?.getItem(STORAGE_KEY) ?? '{}') ?? {};
-  } catch {
-    // A corrupt entry falls back to the defaults.
-  }
+/** `raw` as the host holds it, what it lacks or this build does not know at its default. */
+export function sanitizePlayerPrefs(raw: Partial<Record<keyof PlayerPrefs, unknown>> = {}): PlayerPrefs {
   return {
     subtitleSize: oneOf(SUBTITLE_SIZES, raw.subtitleSize, 'medium'),
     subtitleStyle: oneOf(SUBTITLE_STYLES, raw.subtitleStyle, 'outline'),
@@ -54,14 +34,6 @@ export function loadPlayerPrefs(storage = browserStorage()): PlayerPrefs {
     playbackSpeed: oneOf(PLAYBACK_SPEEDS, raw.playbackSpeed, 1),
     figures: raw.figures === true,
   };
-}
-
-export function savePlayerPrefs(prefs: PlayerPrefs, storage = browserStorage()): void {
-  try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Storage can be full or disabled: the choice then lasts for this session only.
-  }
 }
 
 // Matroska and MP4 tag tracks with ISO 639-2 codes, sidecar files with ISO 639-1.

@@ -4,6 +4,7 @@
   import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
+  import { playerPrefs, savePlayerPrefs } from '../lib/playerPrefs.svelte.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -15,15 +16,12 @@
     forcedTrack,
     formatSubtitleOffset,
     isForced,
-    loadPlayerPrefs,
     matchPreferredTrack,
     normalizeLangCode,
-    savePlayerPrefs,
     SUBTITLE_SIZES,
     SUBTITLE_STYLES,
     type CueLike,
-    type SubtitleSize,
-    type SubtitleStyle,
+    type PlayerPrefs,
     type ZoomMode,
   } from '../lib/prefs.ts';
   import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
@@ -63,8 +61,6 @@
   }
 
   let { lang, session, jitless, onPlayNext, onRetry, onClose }: Props = $props();
-
-  const initialPrefs = loadPlayerPrefs();
 
   let videoEl = $state<VideoWithTracks | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
@@ -128,11 +124,7 @@
   let failEl = $state<HTMLDivElement | null>(null);
   let statusBanner = $state('');
 
-  let subtitleSize = $state<SubtitleSize>(initialPrefs.subtitleSize);
-  let subtitleStyle = $state<SubtitleStyle>(initialPrefs.subtitleStyle);
-  let zoomMode = $state<ZoomMode>(initialPrefs.zoomMode);
-  let playbackSpeed = $state(initialPrefs.playbackSpeed);
-  let figures = $state(initialPrefs.figures);
+  let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
   let preferredSubtitleLang = $derived(session.preferred_subtitle_lang ?? '');
 
@@ -549,23 +541,21 @@
     bumpHud();
   }
 
-  function persistPrefs() {
-    savePlayerPrefs({ subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures });
+  function setPref(patch: Partial<PlayerPrefs>) {
+    savePlayerPrefs(patch);
     bumpHud();
   }
 
   function setPlaybackSpeed(speed: number) {
-    playbackSpeed = speed;
     if (videoEl) {
       videoEl.playbackRate = speed;
     }
-    persistPrefs();
+    setPref({ playbackSpeed: speed });
   }
 
   function setZoomMode(mode: ZoomMode) {
-    zoomMode = mode;
     showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
-    persistPrefs();
+    setPref({ zoomMode: mode });
   }
 
   function toggleMute() {
@@ -720,15 +710,9 @@
     if (menuName === 'display') {
       const subtitles = [
         { label: translate(lang, 'player.subtitleSize') },
-        ...choices(SUBTITLE_SIZES, subtitleSize, (size) => translate(lang, SIZE_NAMES[size]), (size) => {
-          subtitleSize = size;
-          persistPrefs();
-        }),
+        ...choices(SUBTITLE_SIZES, subtitleSize, (size) => translate(lang, SIZE_NAMES[size]), (size) => setPref({ subtitleSize: size })),
         { label: translate(lang, 'player.subtitleStyle') },
-        ...choices(SUBTITLE_STYLES, subtitleStyle, (style) => translate(lang, STYLE_NAMES[style]), (style) => {
-          subtitleStyle = style;
-          persistPrefs();
-        }),
+        ...choices(SUBTITLE_STYLES, subtitleStyle, (style) => translate(lang, STYLE_NAMES[style]), (style) => setPref({ subtitleStyle: style })),
         { label: translate(lang, 'player.subtitleOffset') },
         ...choices(OFFSET_CHOICES, subtitleOffset, (seconds) => formatSubtitleOffset(seconds, lang), setSubtitleOffset),
       ];
@@ -1161,8 +1145,7 @@
         case 'i':
         case 'I':
           e.preventDefault();
-          figures = !figures;
-          persistPrefs();
+          setPref({ figures: !figures });
           break;
       }
     }

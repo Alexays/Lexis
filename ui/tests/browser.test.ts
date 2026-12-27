@@ -115,6 +115,8 @@ let reviewed = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
+// what the host holds of the player's settings; none, no bootstrap is answered
+let playerPrefs: unknown = null;
 // held while a test looks at the app before its home is read
 let homeRead = Promise.resolve();
 // the titles a pushed row reads, none by default
@@ -170,6 +172,8 @@ before(async () => {
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
+            if (playerPrefs && url.pathname === '/api/bootstrap')
+              return void json(res, { language: 'en', sources: shownSources, prefs: { player: playerPrefs }, capabilities: { jitless: false } });
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
               return void json(res, { language: 'en', sources: shownSources });
             if (url.pathname === '/api/home') {
@@ -377,7 +381,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = false;
     rowFilms = [];
-    queuedEpisode = tonight = null;
+    queuedEpisode = tonight = playerPrefs = null;
     playing = {};
     seen = 4;
     leftDays = 35;
@@ -763,6 +767,43 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     await page.until(`!document.querySelector('dialog[open]')`);
     assert.ok(await page.run(`document.activeElement.matches('[data-opens=language]')`), 'the remote is back on what opened it');
+    await page.close();
+  });
+
+  const add = (label: string, language: string) => `document.querySelector('video').addTextTrack('subtitles', '${label}', '${language}').mode = 'disabled'`;
+
+  it('keeps how the subtitles look in the host, where a page has no storage of its own', async () => {
+    queued = true;
+    playerPrefs = { subtitleSize: 'large', subtitleStyle: 'glass' };
+    const page = await open('app');
+    // what a page of the application's own process answers
+    await page.run(`Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } })`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    const look = `[...document.querySelector('video').classList].filter((c) => c.startsWith('sub-')).join(' ')`;
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    await page.until(`!!${play}`);
+    await page.run(`${play}.click()`);
+    await page.until(`document.querySelector('video')?.readyState >= 1`);
+    assert.equal(await page.run(look), 'sub-size-large sub-style-glass');
+    await page.run(add('English', 'en'));
+    await page.run(`document.querySelector('[data-opens=language]').click()`);
+    const option = (name: string) => `[...document.querySelectorAll('dialog[open] .option')].find((o) => o.innerText.trim() === '${name}')`;
+    await page.until(`!!${option('Display')}`);
+    await page.run(`${option('Display')}.click()`);
+    await page.until(`!!${option('Small')}`);
+    await page.run(`${option('Small')}.click()`);
+    assert.equal(await page.run(look), 'sub-size-small sub-style-glass');
+    for (let i = 0; i < 40 && posted.at(-1)?.path !== '/api/prefs'; i++) await sleep(50);
+    const kept = { subtitleSize: 'small', subtitleStyle: 'glass', zoomMode: 'fit', playbackSpeed: 1, figures: false };
+    assert.deepEqual(posted.findLast((p) => p.path === '/api/prefs')?.body, { player: kept });
+    for (let i = 0; i < 5 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) {
+      await page.press('Escape');
+      await sleep(200);
+    }
+    await page.run(`${play}.click()`);
+    await page.until(`document.querySelector('video')?.readyState >= 1`);
+    assert.equal(await page.run(look), 'sub-size-small sub-style-glass', 'the next film looks the same');
     await page.close();
   });
 
