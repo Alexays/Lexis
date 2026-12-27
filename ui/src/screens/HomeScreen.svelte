@@ -547,7 +547,7 @@
     flex-direction: column;
     justify-content: flex-end;
     pointer-events: none;
-    animation: rise 300ms var(--ease-calm);
+    animation: rise 300ms 250ms var(--ease-calm) backwards;
   }
 
   @keyframes rise {
@@ -579,13 +579,15 @@
     padding-bottom: calc(100vh - var(--lane-top) - var(--lane-head) - var(--poster-h));
   }
 
+  /* a lane coming back down crosses the title held there: it shows once clear of it */
   .tonight,
   .lane {
-    transition: opacity 200ms ease-out;
+    transition: opacity 200ms 200ms ease-out;
   }
 
   .past {
     opacity: 0;
+    transition: opacity 100ms ease-out;
   }
 
   /* a card with these margins is as tall as the screen: brought into view, its lane lands on its place */
