@@ -91,7 +91,7 @@ if (screen === 'app') {
   // an episode of a series with another after it, its credits from the first minute
   if (query.has('episode')) {
     Object.assign(session, { url: '/tests/browser/long.webm', title: 'Show', subtitle: 'S01E02 - Second', file_id: 2, next_episode: next, credits: { start_secs: 60, end_secs: 120 } });
-    Object.assign(session, { preferred_audio_lang: 'en', preferred_subtitle_lang: 'fr' });
+    Object.assign(session, { preferred_audio_lang: 'en', preferred_subtitle_lang: query.get('read') ?? 'fr' });
     const tracks = [['fr', 'VF'], ['en', 'VO'], ['en', 'Commentary']].map(([language, label], i) => ({ language, label, enabled: i === 0 }));
     Object.defineProperty(HTMLVideoElement.prototype, 'audioTracks', { get: () => tracks });
     Object.assign(window, { subtitled: () => ['Forced', 'Full'].map((label) => document.querySelector('video')?.addTextTrack('subtitles', label, 'fr')) });

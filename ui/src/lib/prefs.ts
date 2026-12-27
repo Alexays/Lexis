@@ -60,18 +60,34 @@ export const TRACK_KINDS = [
   [/\bvo\b|original/i, 'track.original'],
 ] as const;
 
-/** Index of the track to take for `preferred`'s language: its plain one, else its first, or -1. */
+/** `names`, each after its first told apart by its place among those alike. */
+export function numbered(names: string[]): string[] {
+  return names.map((name, i) => {
+    const before = names.slice(0, i).filter((n) => n === name).length;
+    return before > 0 ? `${name} ${before + 1}` : name;
+  });
+}
+
+/** What the host remembers of each track: its language, what sets it apart, its place among those alike. */
+export function trackKeys(tracks: ReadonlyArray<{ language: string; label: string }>): string[] {
+  return numbered(
+    tracks.map(({ language, label }) => {
+      // the original version is a plain track
+      const kinds = TRACK_KINDS.filter(([said, key]) => key !== 'track.original' && said.test(label));
+      return [normalizeLangCode(language) || 'und', ...kinds.map(([, key]) => key.slice('track.'.length))].join(' ');
+    }),
+  );
+}
+
+/** Index of the track `preferred` (a `trackKeys`, or a language) names, else its language's plain one, else its first, or -1. */
 export function matchPreferredTrack(
   tracks: ReadonlyArray<{ language: string; label: string }>,
   preferred: string,
 ): number {
-  const target = normalizeLangCode(preferred);
-  if (!target || target === 'off') return -1;
-  const spoken = (t: { language: string }) => normalizeLangCode(t.language) === target;
-  const plain = tracks.findIndex(
-    (t) => spoken(t) && !TRACK_KINDS.some(([said, key]) => key !== 'track.original' && said.test(t.label)),
-  );
-  return plain !== -1 ? plain : tracks.findIndex(spoken);
+  const keys = trackKeys(tracks);
+  const language = preferred && (normalizeLangCode(preferred) || 'und');
+  const exact = [preferred, language].map((key) => keys.indexOf(key)).find((at) => at !== -1);
+  return exact ?? keys.findIndex((key) => key.split(' ')[0] === language);
 }
 
 /** Subtitles of a film's foreign passages alone. */

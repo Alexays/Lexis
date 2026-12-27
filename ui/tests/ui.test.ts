@@ -37,6 +37,7 @@ import {
   matchPreferredTrack,
   normalizeLangCode,
   sanitizePlayerPrefs,
+  trackKeys,
   type CueLike,
 } from '../src/lib/prefs.ts';
 
@@ -325,6 +326,15 @@ describe('player preferences, subtitle sync, and buffer helpers', () => {
     const french = ['FR Forced', 'FR SDH', 'FR Full'].map((label) => ({ language: 'fre', label }));
     assert.equal(matchPreferredTrack(french, 'fr'), 2, 'the plain one first');
     assert.equal(matchPreferredTrack(french.slice(0, 2), 'fr'), 0);
+  });
+
+  it('names each track by its language, what sets it apart and its place among those alike', () => {
+    const tracks = [['fre', 'Full'], ['fr', 'SDH'], ['fr', 'VO'], ['und', ''], ['', 'SDH'], ['fr', 'Forced']].map(([language, label]) => ({ language, label }));
+    assert.deepEqual(trackKeys(tracks), ['fr', 'fr sdh', 'fr 2', 'und', 'und sdh', 'fr forced']);
+    trackKeys(tracks).forEach((key, i) => assert.equal(matchPreferredTrack(tracks, key), i, key));
+    assert.equal(matchPreferredTrack(tracks.slice(0, 1), 'fr sdh'), 0, 'the plain one for want of it');
+    assert.equal(matchPreferredTrack(tracks.slice(0, 3), 'und'), -1);
+    assert.equal(matchPreferredTrack(tracks, ''), -1, 'nothing remembered');
   });
 
   it('sanitizes the player prefs the host holds and computes buffered ahead', () => {

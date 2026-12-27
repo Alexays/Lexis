@@ -18,6 +18,7 @@
     isForced,
     matchPreferredTrack,
     normalizeLangCode,
+    trackKeys,
     SUBTITLE_SIZES,
     SUBTITLE_STYLES,
     type CueLike,
@@ -126,7 +127,8 @@
 
   let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
-  let preferredSubtitleLang = $derived(session.preferred_subtitle_lang ?? '');
+  // the subtitles the host remembers, until others are chosen here; empty, the file's own default shows
+  let wantedSubtitle = $derived(session.preferred_subtitle_lang ?? '');
 
   let subtitleOffset = $state(0);
   const cueOriginals = new WeakMap<CueLike, CueLike>();
@@ -385,22 +387,6 @@
     return covered > 0 ? -1 - Math.ceil(covered / lineHeight) : 'auto';
   }
 
-  function tryApplyPreferredTracks() {
-    const v = videoEl;
-    if (!v) return;
-
-    if (!autoAudioApplied && preferredAudioLang && audioTracks.length > 0 && v.audioTracks) {
-      const match = matchPreferredTrack(audioTracks, preferredAudioLang);
-      if (match !== -1) enableAudio(v.audioTracks, audioTracks[match].index);
-    }
-
-    if (!subtitleChosen && preferredSubtitleLang && textTracks.length > 0) {
-      const match = matchPreferredTrack(textTracks, preferredSubtitleLang);
-      if (match !== -1) subtitleChosen = v.textTracks[textTracks[match].index];
-      else if (preferredSubtitleLang === 'off') subtitleChosen = 'none';
-    }
-  }
-
   function syncTracks() {
     const v = videoEl;
     if (!v) return;
@@ -428,8 +414,9 @@
         : [],
     );
 
-    tryApplyPreferredTracks();
     if (at && at.length > 0) {
+      const match = autoAudioApplied ? -1 : matchPreferredTrack(audioTracks, preferredAudioLang);
+      if (match !== -1) enableAudio(at, match);
       audioTracks = audioTracks.map((item) => ({ ...item, enabled: at[item.index]?.enabled ?? item.enabled }));
     }
     showSubtitle(tt);
@@ -477,12 +464,14 @@
       return;
     }
     lastReportedWall = now;
+    sendUnsaved();
     void api.reportWatch(session.session_id, session.file_id, pos, dur, state).catch(() => {});
   }
 
   // sent once, its answer kept: a player left after the next episode failed still says what the last one wrote
   function sendStopOnce(): Promise<{ ticket?: number }> {
     if (stopped) return stopped;
+    sendUnsaved();
     const v = videoEl;
     const pos = v && v.readyState >= 1 ? v.currentTime : NaN;
     const dur =
@@ -640,9 +629,23 @@
     syncTracks();
   }
 
-  // a language chosen is the series' own, or the general one from a film: the host knows which
+  // a language chosen is the series' own, or the general one from a film: the host knows which.
+  // One it did not take waits here for the next report of the playback
+  let unsaved: { audio?: string; subtitle?: string } | null = null;
   function remember(choice: { audio?: string; subtitle?: string }) {
-    void api.setLanguage(session.title_id, choice).catch(() => {});
+    unsaved = { ...unsaved, ...choice };
+    sendUnsaved();
+  }
+
+  function sendUnsaved() {
+    const sent = unsaved;
+    if (!sent) return;
+    void api.setLanguage(session.title_id, sent).then(
+      () => {
+        if (unsaved === sent) unsaved = null;
+      },
+      () => {},
+    );
   }
 
   function openMenu(name: MenuName, from: HTMLElement) {
@@ -734,13 +737,11 @@
     ];
   });
 
-  // the subtitles chosen; none yet, the file's own default shows
-  let subtitleChosen: TextTrack | 'none' | null = null;
-
-  /** Shows the chosen subtitles alone, or without any the foreign passages. */
+  /** Shows the wanted subtitles alone, or without any the foreign passages. */
   function showSubtitle(tracks: TextTrackList) {
     const byDefault = textTracks.find((t) => t.showing && !isForced(t));
-    const on = subtitleChosen === 'none' ? forced : subtitleChosen ? textTracks.find((t) => tracks[t.index] === subtitleChosen) : (byDefault ?? forced);
+    const wanted = textTracks[matchPreferredTrack(textTracks, wantedSubtitle)];
+    const on = wantedSubtitle === 'off' ? forced : (wanted ?? byDefault ?? forced);
     for (const { index } of textTracks) {
       const mode = index === on?.index ? 'showing' : 'disabled';
       if (tracks[index].mode !== mode) tracks[index].mode = mode;
@@ -749,10 +750,8 @@
   }
 
   function selectSubtitle(index: number | null) {
-    const tracks = videoEl?.textTracks;
-    if (!tracks || (index !== null && !tracks[index])) return;
-    subtitleChosen = index === null ? 'none' : tracks[index];
-    remember({ subtitle: index === null ? 'off' : normalizeLangCode(tracks[index].language) });
+    wantedSubtitle = trackKeys(textTracks)[textTracks.findIndex((t) => t.index === index)] ?? 'off';
+    remember({ subtitle: wantedSubtitle });
     syncTracks();
   }
 
@@ -917,7 +916,6 @@
     barOnly = false;
     stopped = null;
     autoAudioApplied = false;
-    subtitleChosen = null;
     subtitleOffset = 0;
     playError = '';
     statusBanner = '';

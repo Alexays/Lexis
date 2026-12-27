@@ -12,6 +12,7 @@ export interface HostPrefs {
   language: LangChoice;
   subtitles_enabled: boolean;
   preferred_audio_lang: string;
+  /** A `trackKeys`, or `off`. */
   preferred_subtitle_lang: string;
   autoplay_next: boolean;
   skip_intro: boolean;
@@ -477,7 +478,7 @@ export interface PlayResponse {
   next_episode: EpisodeRef | null;
   subtitles?: SubtitleTrackInfo[];
   preferred_audio_lang?: string;
-  /** `off` when the user turned subtitles off. */
+  /** A `trackKeys`, `off` when the user turned subtitles off. */
   preferred_subtitle_lang?: string;
   media: TitleMedia | null;
 }

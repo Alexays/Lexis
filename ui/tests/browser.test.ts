@@ -666,7 +666,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('c');
     assert.deepEqual(await page.run('window.saved'), [
       { audio: 'fr' },
-      { subtitle: '' },
+      { subtitle: 'und' },
       { subtitle: 'off' },
     ]);
     await page.close();
@@ -771,6 +771,59 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   const add = (label: string, language: string) => `document.querySelector('video').addTextTrack('subtitles', '${label}', '${language}').mode = 'disabled'`;
+  const showing = `[...document.querySelector('video').textTracks].filter((t) => t.mode === 'showing').map((t) => t.label).join()`;
+  const loaded = `document.activeElement?.classList.contains('scrubber') && document.querySelector('video').readyState >= 2`;
+
+  for (const [label, language] of [['Full', 'fr'], ['Full SDH', 'fr'], ['Canadian', 'fr'], ['Styled', 'fr'], ['Unlabelled', '']]) {
+    it(`brings the ${label} subtitles chosen back on the next episode`, async () => {
+      const tracks = [['Full', 'fr'], ['Full SDH', 'fr'], ['Canadian', 'fr'], ['Styled', 'fr'], ['Unlabelled', '']];
+      const before = posted.length;
+      const page = await open('player&episode&read=off');
+      await page.until(loaded);
+      for (const track of tracks) await page.run(add(track[0], track[1]));
+      for (let i = 0; i < tracks.length && (await page.run(showing)) !== label; i++) await page.press('c');
+      assert.equal(await page.run(showing), label);
+      await page.close();
+      const kept = posted.slice(before).findLast((p) => p.path === '/api/language')?.body as { subtitle: string };
+      const next = await open(`player&episode&read=${encodeURIComponent(kept.subtitle)}`);
+      await next.until(loaded);
+      for (const track of tracks) await next.run(add(track[0], track[1]));
+      await sleep(200);
+      assert.equal(await next.run(showing), label, JSON.stringify(kept));
+      await next.close();
+    });
+  }
+
+  it('leaves the foreign passages for the full subtitles when these come later', async () => {
+    const page = await open('player&episode');
+    await page.until(loaded);
+    await page.run(add('Forced', 'fr'));
+    await page.until(`${showing} === 'Forced'`);
+    await page.run(add('Full', 'fr'));
+    await page.until(`${showing} === 'Full'`);
+    await page.close();
+  });
+
+  it('sends a language the host did not take again with the next report', async () => {
+    const page = await open('player&episode');
+    await page.until(loaded);
+    await page.run(add('English', 'en'));
+    const before = posted.length;
+    chunks['/api/language'] = true;
+    const asked = served['/api/language'] ?? 0;
+    await page.press('c');
+    for (let i = 0; i < 40 && (served['/api/language'] ?? 0) === asked; i++) await sleep(50);
+    delete chunks['/api/language'];
+    const saved = () => posted.slice(before).filter((p) => p.path === '/api/language').map((p) => p.body);
+    assert.deepEqual(saved(), []);
+    await page.run(`document.querySelector('video').pause()`);
+    for (let i = 0; i < 40 && saved().length === 0; i++) await sleep(50);
+    assert.deepEqual(saved(), [{ title_id: 1, subtitle: 'en' }]);
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('pause'))`);
+    await sleep(200);
+    assert.equal(saved().length, 1, 'once taken, no more');
+    await page.close();
+  });
 
   it('keeps how the subtitles look in the host, where a page has no storage of its own', async () => {
     queued = true;

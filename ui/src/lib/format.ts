@@ -1,5 +1,5 @@
 import { translate } from './i18n.ts';
-import { TRACK_KINDS, normalizeLangCode } from './prefs.ts';
+import { TRACK_KINDS, normalizeLangCode, numbered } from './prefs.ts';
 import type {
   EpisodeRef,
   HomeReason,
@@ -114,7 +114,7 @@ export function languageName(code: string, lang: Lang): string {
 
 /** What each track is in everyday words: its language and what sets it apart, its codec left out. */
 export function trackNames(tracks: ReadonlyArray<{ label: string; language: string }>, lang: Lang): string[] {
-  let names = tracks.map(({ label, language }, i) => {
+  const names = tracks.map(({ label, language }, i) => {
     const name = languageName(normalizeLangCode(language), lang);
     if (!name) return label || translate(lang, 'track.unnamed', { n: i + 1 });
     const kinds = TRACK_KINDS.filter(([said]) => said.test(label)).map(([, key]) => translate(lang, key));
@@ -122,14 +122,10 @@ export function trackNames(tracks: ReadonlyArray<{ label: string; language: stri
   });
   const alike = (all: string[], i: number) => all.indexOf(all[i]) !== all.lastIndexOf(all[i]);
   // two of a kind are told apart by their sound, else by their place
-  names = names.map((name, i) => {
+  return numbered(names.map((name, i) => {
     const sound = alike(names, i) && TRACK_SOUNDS.map((s) => s.exec(tracks[i].label)?.[0]).find(Boolean);
     return sound ? `${name}, ${sound}` : name;
-  });
-  return names.map((name, i) => {
-    const before = names.slice(0, i).filter((n) => n === name).length;
-    return before > 0 ? `${name} ${before + 1}` : name;
-  });
+  }));
 }
 
 const MONTHS_EN = [
