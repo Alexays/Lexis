@@ -20,12 +20,15 @@
   import DetailScreen from './screens/DetailScreen.svelte';
   import HomeScreen from './screens/HomeScreen.svelte';
   import Icon from './components/Icon.svelte';
+  import Trailer from './components/Trailer.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
   let activeTab = $state<TopTab>('home');
   let playSession = $state<PlayResponse | null>(null);
   let playErrorToast = $state('');
+  // the trailer over its title's page, from the press that asks the host for it
+  let trailer = $state.raw<ReturnType<typeof api.trailer> | null>(null);
   // a screen's chunk that did not load (a host updated under the page, a dropped link): said in words,
   // and asked for again on the next press
   let chunkFailed = $state(false);
@@ -87,7 +90,7 @@
 
   // a title pressed on the Top Shelf of an Apple TV takes the place of what was on the screen
   async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
-    playSession = null;
+    playSession = trailer = null;
     await selectTab('home');
     openTitle(title_id);
     if (play) await startPlayback(title_id);
@@ -300,6 +303,7 @@
             onPlay={startPlayback}
             onOpenTitle={openTitle}
             onOpenPerson={openPerson}
+            onTrailer={(id) => ((playErrorToast = ''), (trailer = api.trailer(id)))}
           />
         {:else if route.name === 'person'}
           {#await later.person() then { default: PersonScreen }}
@@ -316,6 +320,17 @@
 
   {#if TitleActions}
     <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={(n) => (changes = Math.max(changes, n))} />
+  {/if}
+
+  {#if trailer}
+    <Trailer
+      {lang}
+      session={trailer}
+      onClose={(failed) => {
+        trailer = null;
+        if (failed) playErrorToast = translate(lang, 'player.failed');
+      }}
+    />
   {/if}
 
   {#if playSession && PlayerScreen}

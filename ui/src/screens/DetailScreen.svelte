@@ -25,9 +25,10 @@
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personName: string) => void;
+    onTrailer: (titleId: number) => void;
   }
 
-  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson }: Props = $props();
+  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer }: Props = $props();
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
@@ -107,7 +108,7 @@
     if (!data || changes > data.changes) untrack(() => void loadDetail(titleId));
   });
 
-  // The trailer, the ratings and the faces are asked for on the first open: the title is read again as
+  // The ratings and the faces are asked for on the first open: the title is read again as
   // the host settles work, until nothing is out.
   $effect(() => {
     if (!data?.pending) return;
@@ -117,7 +118,6 @@
       live = false;
     };
   });
-  let trailerKey = $derived(data?.trailer?.state === 'ready' ? data.trailer.youtube_key : undefined);
 
   // The closest in kind first, then the same genre, then the same people, each once and none of the saga.
   let related = $derived.by(() => {
@@ -372,14 +372,13 @@
               {/if}
             </button>
           {/if}
-          {#if trailerKey}
-            {@const key = trailerKey}
+          {#if data.trailer}
             <button
               type="button"
               class="act lit"
               data-focus-key="detail:trailer"
               aria-label={translate(lang, 'detail.trailer')}
-              onclick={() => window.open(`https://www.youtube.com/watch?v=${key}`, '_blank', 'noopener')}
+              onclick={() => onTrailer(titleId)}
             >
               <Icon name="trailer" />
               <span class="name">{translate(lang, 'detail.trailer')}</span>

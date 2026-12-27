@@ -333,7 +333,8 @@ export interface DetailResponse {
   evidence: TitleEvidence | null;
   similar: TitleItem[];
   taste: TitleTasteInfo | null;
-  trailer: { state: string; youtube_key?: string } | null;
+  /** Whether its server lists a trailer of it. */
+  trailer: boolean;
   /** More of it is being asked for: `changes` moves once it lands. */
   pending: boolean;
 }

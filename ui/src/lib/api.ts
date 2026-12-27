@@ -344,6 +344,9 @@ export function createApiClient(config: ApiClientConfig) {
         file_id: params.fileId,
         media_part_index: params.mediaPartIndex,
       }),
+    /** A session nothing is reported on: it has no file. */
+    trailer: (titleId: number) =>
+      request<Pick<PlayResponse, 'url' | 'session_id' | 'is_stitch_source'>>('POST', `/api/trailer/${titleId}`),
     playStats: (sessionId: string) =>
       request<PlayStatsResponse>('GET', `/api/play/${encodeURIComponent(sessionId)}/stats`),
     stop: (params: {

@@ -37,7 +37,7 @@ if (screen === 'app') {
 } else if (screen === 'detail') {
   const qs = new URLSearchParams(location.search);
   spoilers.hide = !qs.has('spoilers');
-  const props = { lang: 'en' as const, titleId: Number(qs.get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {} };
+  const props = { lang: 'en' as const, titleId: Number(qs.get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {}, onTrailer: () => {} };
   mount(DetailScreen, { target: level(), props });
 } else if (screen === 'row') {
   const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');

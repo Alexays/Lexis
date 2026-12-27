@@ -65,7 +65,7 @@ const detail = {
     composers: [], critics: null, audience: null, scores: [], media: null, verdict: null, tones: ['gripping', 'mind'], versions: [],
   },
   episodes: [], up_next: null, after_this: null, evidence: null, similar: [films[5]], taste: null,
-  trailer: { state: 'ready', youtube_key: 'abc123' },
+  trailer: true,
 };
 // film 60 is a series left at its second season's third episode, a while ago
 let leftDays = 35;
@@ -107,6 +107,8 @@ let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number
 let playing = {};
 // what the next play answers: its stream and the host's resume point
 let stream = '';
+// the stream a trailer is played from; null has the host refuse it
+let trailer: string | null = null;
 let resumeMs = 0;
 // how long a title's page takes to read
 let detailMs = 0;
@@ -196,6 +198,11 @@ before(async () => {
                 setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: resumeMs, ...playing }), 200);
               });
             }
+            if (url.pathname.startsWith('/api/trailer/')) {
+              posted.push({ path: url.pathname, body: null });
+              if (trailer === null) res.statusCode = 502;
+              return void json(res, { url: trailer, session_id: 'trailer', is_stitch_source: false });
+            }
             if (url.pathname === '/api/stop') {
               let body = '';
               req.on('data', (c) => (body += c));
@@ -235,7 +242,7 @@ before(async () => {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
             }
-            // title 2's trailer is still being asked about: it lands once a held wait for changes is answered
+            // title 2's scores are still being asked for: they land once a held wait for changes is answered
             if (url.pathname === '/api/changes') {
               reads.changes++;
               if (scanning) return void indexed.promise.then(() => json(res, { changes: 1 }));
@@ -246,10 +253,10 @@ before(async () => {
               }, 300);
             }
             if (url.pathname.startsWith('/api/detail/2')) {
-              const trailer = landed ? detail.trailer : { state: 'fetching' };
+              const scores = landed ? [{ value: 7.5, source: 'imdb', kind: 'critic' }] : [];
               if (url.pathname === '/api/detail/2') reads.detail++;
               res.setHeader('content-type', 'application/json');
-              const body = { ...detail, item: films[2], changes: 0, trailer, pending: !landed };
+              const body = { ...detail, item: films[2], detail: { ...detail.detail, scores }, changes: 0, trailer: false, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
             if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
@@ -386,6 +393,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     seen = 4;
     leftDays = 35;
     stream = '';
+    trailer = null;
     resumeMs = detailMs = 0;
     eveningEnd = null;
     sources.sources = shownSources;
@@ -1042,18 +1050,76 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }, 'related leaves out the saga, each title once');
     const tone = `[...document.querySelectorAll('.facts div')].find((f) => f.querySelector('dt').textContent === 'Mood')?.querySelector('dd').textContent`;
     assert.equal(await page.run(tone), 'Gripping, Mind-bending');
-    assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer the core found has its button');
+    assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'a trailer its server lists has its button');
     await page.close();
   });
 
-  it('waits for a trailer being fetched and reads the title again then, never on a timer', async () => {
+  // a film opened from the home, the remote on its trailer's button
+  const openTrailer = async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="detail:trailer"]')`);
+    await page.run(`document.querySelector('[data-focus-key="detail:trailer"]').focus()`);
+    return page;
+  };
+  const trailerLeft = `!document.querySelector('dialog[open]') && document.activeElement.dataset.focusKey === 'detail:trailer'`;
+  const trailerVideo = `document.querySelector('dialog[open] video')`;
+
+  it('plays the trailer over its page, the remote on it, and comes back to its button', async () => {
+    trailer = '/tests/browser/long.webm';
+    const before = posted.length;
+    const page = await openTrailer();
+    await page.press('Enter');
+    await page.until(`${trailerVideo}?.currentTime > 0`);
+    assert.equal(await page.run(`${trailerVideo}.getBoundingClientRect().width === innerWidth && document.activeElement.tagName`), 'DIALOG');
+    await page.press(' ');
+    await page.until(`${trailerVideo}.paused`);
+    await page.press('ArrowRight');
+    await page.until(`${trailerVideo}.currentTime > 10`);
+    await page.press('ArrowLeft');
+    await page.until(`${trailerVideo}.currentTime < 10`);
+    await page.press('Enter');
+    await page.until(`!${trailerVideo}.paused`);
+    await page.run(`window.left = ${trailerVideo}; true`);
+    await page.press('Escape');
+    await page.until(trailerLeft);
+    // the decoder goes with it
+    await page.until(`!window.left.hasAttribute('src')`);
+    const sent = () => posted.slice(before).filter((p) => p.path !== '/api/stats/launch');
+    for (let i = 0; i < 40 && sent().length < 2; i++) await sleep(50);
+    assert.deepEqual(sent().map((p) => [p.path.replace(/\d+$/, ''), p.body]), [['/api/trailer/', null], ['/api/stop', { session_id: 'trailer' }]], 'nothing is written of it');
+
+    // at its end it leaves by itself
+    trailer = '/tests/browser/clip.webm';
+    await page.press('Enter');
+    await page.until(`${trailerVideo}?.src.includes('clip.webm')`);
+    await page.until(trailerLeft);
+    assert.equal(await page.run(`!!document.querySelector('[role="alert"]')`), false);
+    await page.close();
+  });
+
+  it('says a trailer cannot be played as it says it of a film, refused or unreadable', async () => {
+    for (const answer of [null, '/media/none.mkv']) {
+      trailer = answer;
+      const page = await openTrailer();
+      await page.press('Enter');
+      await page.until(`document.querySelector('[role="alert"] span')?.textContent === 'This title could not be played. Check that your server or folder is reachable.'`);
+      assert.ok(await page.run(trailerLeft));
+      await page.close();
+    }
+  });
+
+  it('waits for the scores being fetched and reads the title again then, never on a timer', async () => {
     landed = false;
     Object.assign(reads, { detail: 0, changes: 0 });
     const page = await open('detail&title=2');
-    await page.until(`!!document.querySelector('.actions [aria-label="Trailer"]')`);
+    const score = `document.querySelector('.detail-screen')?.textContent.includes('7.5')`;
+    await page.until(score);
     await sleep(2500);
     assert.deepEqual(reads, { detail: 2, changes: 1 }, 'read once more after one held wait, nothing at idle after');
-    assert.ok(await page.run(`!!document.querySelector('.actions [aria-label="Trailer"]')`), 'the trailer that landed has its button');
+    assert.ok(await page.run(score), 'the score that landed is drawn');
+    assert.ok(await page.run(`!document.querySelector('.actions [aria-label="Trailer"]')`), 'a title with no trailer has no button for one');
     await page.close();
   });
 
