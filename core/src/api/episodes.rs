@@ -1,5 +1,6 @@
-use super::{CoreError, LexisCore};
+use super::{CoreError, LexisCore, LANGUAGES_KEY};
 use crate::index::db::{in_progress, EpisodeRow};
+use crate::index::MediaKind;
 use crate::metadata::introdb;
 
 /// What a stretch of a file is, for the player to offer passing it.
@@ -81,21 +82,33 @@ fn to_episode(r: EpisodeRow) -> EpisodeRef {
     }
 }
 
-/// The languages chosen for one series, over the general ones: none until its viewer chose.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// What was chosen to hear and read for one series, over the general choice: none until its viewer
+/// chose.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SeriesLanguage {
     pub audio: Option<String>,
-    /// `off` for no subtitles.
+    /// The track as the player names it, its language first; `off` for no subtitles.
     pub subtitle: Option<String>,
 }
 
 impl LexisCore {
     pub fn series_language(&self, title_id: i64) -> Result<SeriesLanguage, CoreError> {
         let db = self.read_db.lock();
-        Ok(SeriesLanguage {
-            audio: db.setting(&format!("series.{title_id}.audio"))?,
-            subtitle: db.setting(&format!("series.{title_id}.subtitle"))?,
-        })
+        let Some((MediaKind::Show, name, _)) = db.title_key(title_id)? else {
+            return Ok(SeriesLanguage::default());
+        };
+        let mut chosen = (self.languages.lock().get(&name).cloned()).unwrap_or_default();
+        for (part, value) in [
+            ("audio", &mut chosen.audio),
+            ("subtitle", &mut chosen.subtitle),
+        ] {
+            // a choice older than the durable copy is in the index alone
+            if value.is_none() {
+                *value = db.setting(&format!("series.{title_id}.{part}"))?;
+            }
+        }
+        Ok(chosen)
     }
 
     /// Remembers what `choice` holds; what it leaves out stays as it was.
@@ -104,12 +117,25 @@ impl LexisCore {
         title_id: i64,
         choice: &SeriesLanguage,
     ) -> Result<(), CoreError> {
-        let db = self.db.lock();
-        for (part, value) in [("audio", &choice.audio), ("subtitle", &choice.subtitle)] {
-            if let Some(value) = value {
-                db.set_setting(&format!("series.{title_id}.{part}"), value)?;
+        let key = self.read_db.lock().title_key(title_id)?;
+        let Some((MediaKind::Show, name, _)) = key else {
+            return Err(CoreError::NotFound {
+                msg: format!("no series with id {title_id} in the index"),
+            });
+        };
+        let mut all = self.languages.lock();
+        let kept = all.entry(name).or_default();
+        for (kept, new) in [
+            (&mut kept.audio, &choice.audio),
+            (&mut kept.subtitle, &choice.subtitle),
+        ] {
+            if new.is_some() {
+                kept.clone_from(new);
             }
         }
+        let bytes =
+            serde_json::to_vec(&*all).map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        self.store.set(LANGUAGES_KEY.to_string(), bytes);
         Ok(())
     }
 }
@@ -451,6 +477,49 @@ mod tests {
             .find(|t| t.name == "Dune")
             .unwrap();
         assert_eq!(core.episodes(dune.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_languages_of_a_series_are_its_own_and_survive_a_purge() {
+        let media = show_dir();
+        std::fs::write(media.path().join("Berserk (1997).mkv"), b"x").unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, show) = scanned_show(&media, &cache);
+        let voice = |code: &str| SeriesLanguage {
+            audio: Some(code.into()),
+            subtitle: None,
+        };
+        let earlier = format!("series.{show}.audio");
+        core.db.lock().set_setting(&earlier, "en").unwrap();
+        assert_eq!(core.series_language(show).unwrap(), voice("en"));
+
+        core.set_series_language(show, &voice("ja")).unwrap();
+        let read = SeriesLanguage {
+            audio: None,
+            subtitle: Some("fr sdh".into()),
+        };
+        core.set_series_language(show, &read).unwrap();
+        let chosen = SeriesLanguage {
+            subtitle: read.subtitle,
+            ..voice("ja")
+        };
+        assert_eq!(core.series_language(show).unwrap(), chosen);
+        let film = &core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0];
+        assert_eq!(film.name, "Berserk");
+        assert_eq!(
+            core.series_language(film.id).unwrap(),
+            SeriesLanguage::default()
+        );
+
+        // a tvOS cache purge takes the index, not the store
+        let store = core.store.clone();
+        drop(core);
+        let purged = tempfile::tempdir().unwrap();
+        let relaunched =
+            LexisCore::new(purged.path().to_string_lossy().into_owned(), store).unwrap();
+        relaunched.scan_all(false).unwrap();
+        let show = relaunched.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        assert_eq!(relaunched.series_language(show).unwrap(), chosen);
     }
 
     #[test]

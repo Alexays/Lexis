@@ -5,7 +5,7 @@ use crate::source::{Source, SourceError};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock, Weak};
@@ -93,6 +93,9 @@ const VERDICTS_KEY: &str = "verdicts.v1";
 /// the oldest opinion goes, which is the one whose title the viewer is least
 /// likely to be shown again anyway.
 const MAX_VERDICTS: usize = 500;
+/// What was chosen to hear and read for each series, by its name, which one show alone has in the
+/// index. Some 60 bytes for each series a viewer ever chose for.
+const LANGUAGES_KEY: &str = "series.languages.v1";
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct SourceStatus {
@@ -228,6 +231,7 @@ pub struct LexisCore {
     /// What the viewer said about the titles they have an opinion about. No
     /// server owns this either, and this one is never sent anywhere at all.
     verdicts: Mutex<Vec<VerdictEntry>>,
+    languages: Mutex<BTreeMap<String, episodes::SeriesLanguage>>,
     /// The last scan's own answer for each source (spec: `SOURCE_STATUS_KEY`).
     status: Mutex<HashMap<String, SourceStatus>>,
     /// One built `Source` per configured source, kept for whatever connection
@@ -437,6 +441,7 @@ impl LexisCore {
         // every opinion the viewer ever stated. It still must not stop the app
         // starting, and the row it feeds works without it.
         let verdicts: Vec<VerdictEntry> = load_json(store.as_ref(), VERDICTS_KEY);
+        let languages = load_json(store.as_ref(), LANGUAGES_KEY);
         // same rule again: an unreadable status costs the status, never the launch
         let status: HashMap<String, SourceStatus> = load_json(store.as_ref(), SOURCE_STATUS_KEY);
         // generated once, ever: every later launch reads the same value back
@@ -464,6 +469,7 @@ impl LexisCore {
             queue: Mutex::new(queue),
             dismissed: Mutex::new(dismissed),
             verdicts: Mutex::new(verdicts),
+            languages: Mutex::new(languages),
             status: Mutex::new(status),
             built_sources: Mutex::new(HashMap::new()),
             artwork: ArtworkQueue::new(Path::new(&cache_dir).join("artwork")),
