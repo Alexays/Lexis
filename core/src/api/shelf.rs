@@ -27,7 +27,7 @@ use std::path::PathBuf;
 /// except across an update, where last version's file is still on disk until
 /// this one replaces it, and a shelf read from a shape this build did not
 /// write would be wrong rather than absent.
-const SNAPSHOT_VERSION: u32 = 3;
+const SNAPSHOT_VERSION: u32 = 4;
 
 /// How many titles one section carries. The shelf shows about six at a time
 /// and a viewer holding right past eight of them has stopped reading it.
@@ -101,12 +101,17 @@ impl LexisCore {
             // composed only: the shelf is not the viewer looking at the trio,
             // and this connection could not record it anyway
             let ambient = self.ambient_at(now);
+            let up = up_next(&db, SECTION_LIMIT as u32, now)?;
+            let queued: HashSet<i64> = up.iter().map(|q| q.title.id).collect();
             let trio = crate::index::tonight::compose_tonight(&db, now, tz_offset_secs, ambient)?
                 .map(|(t, _)| {
                     t.cards
                         .into_iter()
-                        .map(|c| QueueRow {
-                            title: c.title,
+                        .map(|c| c.title)
+                        .chain(t.more)
+                        .filter(|title| !queued.contains(&title.id))
+                        .map(|title| QueueRow {
+                            title,
                             resume_file_id: None,
                             position_secs: 0.0,
                             duration_secs: 0.0,
@@ -115,10 +120,7 @@ impl LexisCore {
                 })
                 .unwrap_or_default();
             vec![
-                (
-                    titles.up_next.as_str(),
-                    up_next(&db, SECTION_LIMIT as u32, now)?,
-                ),
+                (titles.up_next.as_str(), up),
                 (titles.tonight.as_str(), trio),
             ]
         };
@@ -142,7 +144,7 @@ impl LexisCore {
             let watch = self.heavy_db.lock().title_watch_many(&wanted)?;
             let mut items = Vec::new();
             for item in rows.into_iter().take(SECTION_LIMIT).map(|q| q.title) {
-                let Some(src) = self.artwork_on_disk(item.id, ArtKind::Thumb) else {
+                let Some(src) = self.artwork_on_disk(item.id, ArtKind::Poster) else {
                     continue;
                 };
                 let Some(name) = src.file_name().and_then(|n| n.to_str()) else {
@@ -280,16 +282,16 @@ mod tests {
         core
     }
 
-    /// Describes `title_id` from TMDB and puts the wide image the shelf asks
-    /// for on disk, which is what `artwork_on_disk` answers from.
-    /// The name the cache keeps the backdrop `with_artwork` stores under.
-    fn thumb_name(title_id: i64) -> String {
+    /// The name the cache keeps the poster `with_artwork` stores under.
+    fn poster_name(title_id: i64) -> String {
         format!(
-            "{title_id}-backdrop-{}.jpg",
-            super::super::artwork::sized("w780", "/b.jpg")
+            "{title_id}-poster-{}.jpg",
+            super::super::artwork::sized("w500", "/p.jpg")
         )
     }
 
+    /// Describes `title_id` from TMDB and puts the poster the shelf asks for
+    /// on disk, which is what `artwork_on_disk` answers from.
     fn with_artwork(core: &LexisCore, cache: &tempfile::TempDir, title_id: i64) {
         core.db
             .lock()
@@ -315,7 +317,7 @@ mod tests {
             .unwrap();
         let dir = cache.path().join("artwork");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(thumb_name(title_id)), b"jpegbytes").unwrap();
+        fs::write(dir.join(poster_name(title_id)), b"jpegbytes").unwrap();
     }
 
     /// Puts a title on the shelf the only way there is now: the queue. The
@@ -370,7 +372,7 @@ mod tests {
         assert!(count > 0);
 
         let shelf = read(&out);
-        assert_eq!(shelf["version"], 3);
+        assert_eq!(shelf["version"], 4);
         let sections = shelf["sections"].as_array().unwrap();
         assert_eq!(sections[0]["title"], "A suivre");
         let first = &sections[0]["items"].as_array().unwrap()[0];
@@ -380,12 +382,12 @@ mod tests {
         assert_eq!(first["progress"], 0.1);
         assert_eq!(
             first["image"],
-            format!("artwork/{}", thumb_name(running.id))
+            format!("artwork/{}", poster_name(running.id))
         );
 
         // the image the shelf names is beside it, readable without the cache
         // this process alone can open
-        let copied = out.path().join("artwork").join(thumb_name(running.id));
+        let copied = out.path().join("artwork").join(poster_name(running.id));
         assert_eq!(fs::read(&copied).unwrap(), b"jpegbytes");
 
         // and what is on the shelf is a title the app can open from the tile
@@ -504,7 +506,7 @@ mod tests {
         assert!(out
             .path()
             .join("artwork")
-            .join(thumb_name(films[0].id))
+            .join(poster_name(films[0].id))
             .exists());
     }
 }

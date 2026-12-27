@@ -14,7 +14,7 @@ use objc2_tv_services::{
 use serde::Deserialize;
 
 /// The `SNAPSHOT_VERSION` the app writes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -120,7 +120,7 @@ fn tile(item: &Item, section: &str, root: &Path) -> Retained<TVTopShelfSectioned
             &NSString::from_str(&format!("{section}/{}", item.url)),
         );
         tile.setTitle(Some(&NSString::from_str(&item.name)));
-        tile.setImageShape(TVTopShelfSectionedItemImageShape::HDTV);
+        tile.setImageShape(TVTopShelfSectionedItemImageShape::Poster);
         tile.setPlaybackProgress(item.progress);
         tile.setImageURL_forTraits(
             Some(&image),
