@@ -36,10 +36,12 @@
   const REST = 180;
   let wide = $state<string[]>([]);
   let resting = 0;
+  let open = $state(false);
 
-  function focused() {
+  function focused(e: FocusEvent) {
     onFocusItem?.(item);
-    if (!opens) return;
+    if (!opens || !(e.currentTarget as HTMLElement).matches(':focus-visible')) return;
+    open = true;
     const still = opens.still;
     resting = window.setTimeout(() => {
       wide = [...(still ? [api.artworkUrl('still', still)] : []), api.artworkUrl('thumb', item.id), api.artworkUrl('backdrop', item.id)];
@@ -48,6 +50,7 @@
 
   function blurred() {
     clearTimeout(resting);
+    open = false;
     wide = [];
   }
 </script>
@@ -56,6 +59,7 @@
   type="button"
   class="card"
   class:opens
+  class:open
   data-focusable="true"
   data-focus-key={focusKey}
   aria-label={[item.name, left].filter(Boolean).join(', ')}
@@ -72,32 +76,38 @@
     {#if !failed}
       <img src={api.artworkUrl('poster', item.id)} alt="" loading="lazy" decoding="async" onerror={() => (failed = true)} />
     {/if}
-    {#if wide.length > 0}
-      {#key wide[0]}
-        <img
-          class="wide"
-          src={wide[0]}
-          alt=""
-          onload={(e) => (e.currentTarget as HTMLElement).classList.add('in')}
-          onerror={() => (wide = wide.slice(1))}
-        />
-      {/key}
-    {/if}
-    {#if opens || progress > 0}
-      <span class="foot" class:part={progress > 0}>
-        {#if opens}
-          <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
-        {/if}
-        {#if progress > 0}
-          <span class="bar">
-            <span class="track"><span class="fill" style:width={`${Math.min(100, Math.max(4, progress * 100))}%`}></span></span>
-            {#if left}<span class="left t-tabular">{left}</span>{/if}
-          </span>
-        {/if}
-      </span>
+    {#if progress > 0 && !open}
+      <span class="foot part">{@render bar()}</span>
     {/if}
   </span>
+  {#if open && opens}
+    <!-- over the poster and the room its neighbours leave it: the rail itself never moves -->
+    <span class="scene highlight">
+      {#if wide.length > 0}
+        {#key wide[0]}
+          <img
+            class="wide"
+            src={wide[0]}
+            alt=""
+            onload={(e) => (e.currentTarget as HTMLElement).classList.add('in')}
+            onerror={() => (wide = wide.slice(1))}
+          />
+        {/key}
+      {/if}
+      <span class="foot">
+        <span class="words"><strong>{episode || item.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
+        {#if progress > 0}{@render bar()}{/if}
+      </span>
+    </span>
+  {/if}
 </button>
+
+{#snippet bar()}
+  <span class="bar">
+    <span class="track"><span class="fill" style:width={`${Math.min(100, Math.max(4, progress * 100))}%`}></span></span>
+    {#if open && left}<span class="left t-tabular">{left}</span>{/if}
+  </span>
+{/snippet}
 
 <style>
   .card {
@@ -120,31 +130,46 @@
     transition: transform var(--dur-focus) ease-out;
   }
 
-  .card:not(.opens):focus-visible .frame {
+  .card:not(.open):focus-visible .frame {
     transform: scale(var(--focus-lift));
   }
 
-  .card:hover .frame {
+  .card:not(.open):hover .frame {
     transform: scale(1.03);
   }
 
-  /* a rail's card keeps its height and opens to the shape of a scene */
+  /* a rail's card opens to the shape of a scene, those after it stepping aside */
   .opens {
+    position: relative;
     height: var(--poster-h);
-    transition: width var(--dur-open) var(--ease-calm);
+    transition: transform var(--dur-open) var(--ease-calm);
   }
 
-  .opens .frame {
-    height: 100%;
-    aspect-ratio: auto;
+  .open ~ :global(*) {
+    transform: translateX(calc(var(--open-w) - var(--poster-w)));
   }
 
-  .opens:focus-visible {
+  .open > .frame {
+    outline: none;
+    box-shadow: none;
+  }
+
+  .scene {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: var(--open-w);
+    height: 100%;
+    border-radius: var(--radius-poster);
+    overflow: hidden;
+    background: linear-gradient(90deg, transparent var(--poster-w), var(--bg-1) 0);
+    animation: appear 200ms ease-out;
   }
 
-  .opens:focus-visible .frame {
-    border-radius: var(--radius-card);
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
   }
 
   img {
@@ -206,20 +231,14 @@
     background: linear-gradient(0deg, rgb(0 0 0 / 0.6), transparent);
   }
 
-  .words,
-  .left {
-    display: none;
-  }
-
-  .opens:focus-visible .foot {
+  .scene .foot {
     padding: 5rem 1.625rem 1.5rem;
     background: linear-gradient(0deg, rgb(0 0 0 / 0.76), transparent);
   }
 
-  .opens:focus-visible .words {
+  .words {
     display: flex;
     flex-direction: column;
-    width: calc(var(--open-w) - 3.25rem);
     font-size: 1.375rem;
     color: var(--text-secondary);
     white-space: nowrap;
@@ -244,15 +263,10 @@
   }
 
   .words + .bar {
-    margin-top: 0;
-  }
-
-  .opens:focus-visible .bar {
     margin-top: 0.75rem;
   }
 
-  .opens:focus-visible .left {
-    display: block;
+  .left {
     font-size: 1.375rem;
     font-weight: 500;
     color: var(--text-secondary);

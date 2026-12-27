@@ -114,8 +114,11 @@ function firstIn(area: Element): HTMLElement | undefined {
   return [area, ...area.querySelectorAll(FOCUSABLE_SELECTOR)].find((el) => el.matches(FOCUSABLE_SELECTOR) && drawn(el)) as HTMLElement | undefined;
 }
 
-/** Where the remote starts on a level: its autofocus item (tvOS .defaultFocus), else its first. */
-const defaultFocus = (level: Element) => firstIn(level.querySelector('[autofocus]') ?? level) ?? firstIn(level);
+/** Where the remote starts on a level: its autofocus item (tvOS .defaultFocus), else its first, as its section is entered. */
+function defaultFocus(level: Element): HTMLElement | undefined {
+  const first = firstIn(level.querySelector('[autofocus]') ?? level) ?? firstIn(level);
+  return first && sectionEntry(first, document.body);
+}
 
 /** The item the remote was on last, and where it goes should that one be removed: its neighbours, then what held it. */
 let held: HTMLElement | null = null;
@@ -143,12 +146,6 @@ const ROW_GAP = 40;
 
 /** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
 const OVERSCAN = 60;
-
-/** A card's width in a rail while closed: the narrower of two neighbours, one of which may be open under the remote. */
-function closedWidth(rail: Element): number {
-  const [a, b = a] = rail.children;
-  return Math.min((a as HTMLElement).offsetWidth, (b as HTMLElement).offsetWidth);
-}
 
 export function moveSpatialFocus(
   direction: Direction,
@@ -201,10 +198,7 @@ export function moveSpatialFocus(
     return !!start;
   }
 
-  const { left, top, right, bottom, width, height } = active.getBoundingClientRect();
-  // a card open in its rail leaves for the column it stood in closed
-  const from = active.closest('[data-rail]');
-  const origin = { left, top, right: from && vertical ? left + closedWidth(from) : right, bottom, width, height };
+  const origin = active.getBoundingClientRect();
   const own = active.closest('[data-focus-section]')?.getBoundingClientRect();
   let picked: HTMLElement | null;
   // up and down never cross to a section standing to the side of this one
@@ -234,10 +228,10 @@ export function moveSpatialFocus(
   const tall = box.height > window.innerHeight - 2 * OVERSCAN;
   const block = tall ? (direction === 'up' ? 'end' : 'start') : box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
   next.scrollIntoView({ block, inline: 'nearest', behavior });
-  // a rail brings the card to its start, where it stands once the one left has closed
+  // a rail brings the card to its start, where it stands once those moved aside are back
   const into = next.closest<HTMLElement>('[data-rail]');
   if (into && next.parentElement === into) {
-    const pitch = closedWidth(into) + parseFloat(getComputedStyle(into).columnGap);
+    const pitch = next.offsetWidth + parseFloat(getComputedStyle(into).columnGap);
     into.scrollTo({ left: [...into.children].indexOf(next) * pitch, behavior });
   }
   return true;

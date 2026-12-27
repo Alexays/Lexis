@@ -108,6 +108,11 @@
     scrollbar-width: none;
   }
 
+  /* under the remote its last cards have the room to open too */
+  :global(.remote) [data-lane] .rail {
+    padding-right: calc(var(--gutter) + var(--open-w) - var(--poster-w));
+  }
+
   .see-all {
     flex: none;
     width: var(--poster-w);
@@ -117,6 +122,11 @@
     background: var(--glass-control);
     font-size: var(--type-caption);
     font-weight: 600;
+  }
+
+  [data-lane] .see-all {
+    transition-duration: var(--dur-open);
+    transition-timing-function: var(--ease-calm);
   }
 
   @media (max-width: 600px) {
