@@ -2259,6 +2259,7 @@ checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
 dependencies = [
  "bitflags",
  "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]
@@ -3869,6 +3870,7 @@ dependencies = [
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
+ "stitch-pool",
  "stitch-svg",
 ]
 
