@@ -326,9 +326,9 @@ impl LexisCore {
     /// is written: the position is not lost, and the caller may say that
     /// history is not syncing.
     ///
-    /// A position past the start of the credits, where `skip_marks` found them,
-    /// is written and sent as the end of the file: it is seen everywhere, and
-    /// no device resumes in its credits.
+    /// A position past the start of the end credits, where `skip_marks` found
+    /// them, is written and sent as the end of the file: it is seen everywhere,
+    /// and no device resumes in its credits.
     pub fn report_playback(
         &self,
         file_id: i64,
@@ -354,8 +354,10 @@ impl LexisCore {
                 msg: format!("no file with id {file_id} in the index"),
             });
         };
+        // credits marked before the last third are an opening's, or those of another cut
         let in_credits = self.skip_marks.lock().get(&file_id).is_some_and(|marks| {
-            (marks.iter()).any(|m| m.kind == SkipKind::Credits && position_secs >= m.start_secs)
+            (marks.iter().filter(|m| m.kind == SkipKind::Credits))
+                .any(|m| m.start_secs >= duration_secs * 2.0 / 3.0 && position_secs >= m.start_secs)
         });
         let position_secs = if in_credits {
             position_secs.max(duration_secs)
@@ -2540,11 +2542,13 @@ mod tests {
             if req.url.starts_with("/:/") {
                 return Reply::status(200);
             }
-            if req.url.starts_with("/library/metadata/201?") {
-                return Reply::json(
-                    r#"{"MediaContainer":{"Metadata":[{"type":"episode","Marker":[
-                        {"type":"credits","startTimeOffset":2400000,"endTimeOffset":3000000}]}]}}"#,
-                );
+            for (key, start, end) in [("201", 2_400_000, 3_000_000), ("202", 60_000, 120_000)] {
+                if req.url.starts_with(&format!("/library/metadata/{key}?")) {
+                    return Reply::json(&format!(
+                        r#"{{"MediaContainer":{{"Metadata":[{{"type":"episode","Marker":[
+                            {{"type":"credits","startTimeOffset":{start},"endTimeOffset":{end}}}]}}]}}}}"#
+                    ));
+                }
             }
             crate::plex::fake::library_reply(req, false)
         });
@@ -2565,10 +2569,11 @@ mod tests {
         .unwrap();
         core.scan_all(false).unwrap();
         let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
-        let episode = || {
+        let named = |title: &str| {
             let mut episodes = core.episodes(show).unwrap().into_iter();
-            episodes.find(|e| e.title == "Dulcinea").unwrap()
+            episodes.find(|e| e.title == title).unwrap()
         };
+        let episode = || named("Dulcinea");
         let file_id = episode().file_id;
         // the player asks for the marks as it opens the file
         core.skip_marks(file_id).unwrap();
@@ -2593,6 +2598,12 @@ mod tests {
         for at_its_end in [&sent[0], &sent[2]] {
             assert!(at_its_end.contains("time=3000000"), "{sent:?}");
         }
+
+        // credits over an opening end nothing
+        let opened = named("Home").file_id;
+        core.skip_marks(opened).unwrap();
+        settle_report(&core, opened, 300.0, 3000.0);
+        assert_eq!(named("Home").resume_position_secs, 300.0);
     }
 
     #[test]
