@@ -69,9 +69,9 @@ dependencies = [
 
 [[package]]
 name = "anstyle"
-version = "1.0.15"
+version = "1.0.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
+checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
 
 [[package]]
 name = "anyhow"
@@ -533,9 +533,9 @@ dependencies = [
 
 [[package]]
 name = "clap"
-version = "4.6.10"
+version = "4.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
+checksum = "473c7e07f409a8d772161724aa8db6a765a2532a70f9667eeb7b49d3d02fbdca"
 dependencies = [
  "clap_builder",
  "clap_derive",
@@ -543,9 +543,9 @@ dependencies = [
 
 [[package]]
 name = "clap_builder"
-version = "4.6.10"
+version = "4.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
+checksum = "7b48fea5a88e9ae728a2dcbedbfc0e730f7d60da42e1cb049a83c9fb8b789889"
 dependencies = [
  "anstyle",
  "clap_lex",
@@ -554,9 +554,9 @@ dependencies = [
 
 [[package]]
 name = "clap_derive"
-version = "4.6.9"
+version = "4.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7"
+checksum = "d012d2b9d65aca7f18f4d9878a045bc17899bba951561ba5ec3c2ba1eed9a061"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -566,9 +566,9 @@ dependencies = [
 
 [[package]]
 name = "clap_lex"
-version = "1.1.2"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "cmake"
@@ -2396,37 +2396,6 @@ name = "oxideav-av1"
 version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03232b53599e98a98170906920729e2527ceb9a91cfcad41bb141073e5a37232"
-dependencies = [
- "oxideav-core",
-]
-
-[[package]]
-name = "oxideav-avif"
-version = "0.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2f686dd07b127da34b88ab4bcbab8abf8ad000da8d32b7f5c35f246b0c0e38"
-dependencies = [
- "oxideav-av1",
- "oxideav-core",
- "oxideav-heif",
-]
-
-[[package]]
-name = "oxideav-core"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7b2a6947a75b82bf8acc0e04caf64d3a7d97a77475bc79f7ea58e810e4c10da"
-dependencies = [
- "bytemuck",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "oxideav-heif"
-version = "0.0.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47bc2393803f402963b2a28584b8fad2425307ccde3447408770c9b7b428968e"
 
 [[package]]
 name = "parking_lot"
@@ -2742,6 +2711,19 @@ name = "range-alloc"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
+
+[[package]]
+name = "rav1d"
+version = "1.1.0"
+dependencies = [
+ "bitflags",
+ "cc",
+ "cfg-if",
+ "libc",
+ "parking_lot",
+ "paste",
+ "zerocopy",
+]
 
 [[package]]
 name = "raw-cpuid"
@@ -3310,6 +3292,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-av1"
+version = "1.0.0"
+dependencies = [
+ "rav1d",
+]
+
+[[package]]
 name = "stitch-awake"
 version = "1.0.0"
 dependencies = [
@@ -3453,13 +3442,12 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "image-webp",
- "oxideav-av1",
- "oxideav-avif",
  "percent-encoding",
  "png",
  "rustc-hash 2.1.5",
  "sha2",
  "smallvec",
+ "stitch-av1",
  "stitch-cpu",
  "stitch-dom",
  "stitch-filter",
@@ -3572,7 +3560,6 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "once_cell",
- "oxideav-av1",
  "percent-encoding",
  "potential_utf",
  "proc-macro2",
@@ -3590,6 +3577,7 @@ dependencies = [
  "url",
  "writeable",
  "yoke",
+ "zerocopy",
  "zerofrom",
  "zerotrie",
  "zerovec",
