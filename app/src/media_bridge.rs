@@ -55,6 +55,10 @@ use std::collections::VecDeque;
 #[cfg(feature = "stitch")]
 use std::ffi::c_void;
 #[cfg(feature = "stitch")]
+use std::io::ErrorKind;
+#[cfg(feature = "stitch")]
+use std::time::{Duration, Instant};
+#[cfg(feature = "stitch")]
 use stitch_embed::{StitchMediaSource, StitchStatus, StitchText};
 #[cfg(feature = "stitch")]
 use stitch_sdk::window::WindowApp;
@@ -63,6 +67,9 @@ use stitch_sdk::window::WindowApp;
 /// write to Stitch; cancellation is checked between chunks.
 #[cfg(feature = "stitch")]
 const WRITE_CHUNK_BYTES: usize = 512 * 1024;
+/// How long a film waits for a source that stopped answering.
+#[cfg(feature = "stitch")]
+const OUTAGE: Duration = Duration::from_mins(1);
 
 /// Safe Rust wrapper around one open `LexisStream` backing a playback session.
 pub struct MediaSession {
@@ -594,6 +601,7 @@ fn register_stitch_media_source(host: &Host, session: Arc<MediaSession>) -> Resu
                         .front()
                         .is_some_and(|head| head.stream == job.stream)
                 };
+                let mut arrived = Instant::now();
                 while offset < end && current() {
                     let want = ((end - offset) as usize).min(io_buf.len());
                     match worker_session.read_into(offset, &mut io_buf[..want]) {
@@ -603,6 +611,16 @@ fn register_stitch_media_source(host: &Host, session: Arc<MediaSession>) -> Resu
                                 break;
                             }
                             offset += n as u64;
+                            arrived = Instant::now();
+                        }
+                        // What is buffered plays on while the network is away.
+                        Err(e)
+                            if !matches!(
+                                e.kind(),
+                                ErrorKind::NotFound | ErrorKind::PermissionDenied
+                            ) && arrived.elapsed() < OUTAGE =>
+                        {
+                            std::thread::sleep(Duration::from_millis(500));
                         }
                         Ok(_) | Err(_) => break,
                     }

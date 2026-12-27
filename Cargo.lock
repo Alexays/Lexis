@@ -872,21 +872,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtoa"
-version = "1.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c3cf4824e2d5f025c7b531afcb2325364084a16806f6d47fbc1f5fbd9960590"
-
-[[package]]
-name = "dtoa-short"
-version = "0.3.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87"
-dependencies = [
- "dtoa",
-]
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1900,12 +1885,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "linebender_resource_handle"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
-
-[[package]]
 name = "linux-raw-sys"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1981,12 +1960,6 @@ dependencies = [
  "libc",
  "stable_deref_trait",
 ]
-
-[[package]]
-name = "mime"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "minimal-lexical"
@@ -3429,6 +3402,7 @@ dependencies = [
  "stitch-link",
  "stitch-loader",
  "stitch-media",
+ "stitch-mpeg4",
  "stitch-net",
  "stitch-paint",
  "stitch-player",
@@ -3727,7 +3701,6 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "kurbo",
- "linebender_resource_handle",
  "memmap2",
  "miniz_oxide 0.9.1",
  "rustc-hash 2.1.5",
@@ -3768,12 +3741,17 @@ name = "stitch-media"
 version = "1.0.0"
 dependencies = [
  "libc",
+ "miniz_oxide 0.9.1",
  "stitch-ac3",
  "stitch-dts",
  "stitch-link",
  "stitch-sys",
  "truehd",
 ]
+
+[[package]]
+name = "stitch-mpeg4"
+version = "1.0.0"
 
 [[package]]
 name = "stitch-names"
@@ -3905,7 +3883,6 @@ name = "stitch-style"
 version = "1.0.0"
 dependencies = [
  "app_units",
- "dtoa-short",
  "euclid",
  "hashbrown 0.17.2",
  "icu_properties",
@@ -3985,7 +3962,6 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_segmenter",
  "indexmap",
- "mime",
  "percent-encoding",
  "rustc-hash 2.1.5",
  "ryu",
