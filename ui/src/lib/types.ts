@@ -12,7 +12,6 @@ export interface HostPrefs {
   language: LangChoice;
   subtitles_enabled: boolean;
   preferred_audio_lang: string;
-  /** A `trackKeys`, or `off`. */
   preferred_subtitle_lang: string;
   autoplay_next: boolean;
   skip_intro: boolean;

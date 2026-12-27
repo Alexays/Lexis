@@ -93,9 +93,9 @@ const VERDICTS_KEY: &str = "verdicts.v1";
 /// the oldest opinion goes, which is the one whose title the viewer is least
 /// likely to be shown again anyway.
 const MAX_VERDICTS: usize = 500;
-/// What was chosen to hear and read for each series, by its name, which one show alone has in the
-/// index. Some 60 bytes for each series a viewer ever chose for.
-const LANGUAGES_KEY: &str = "series.languages.v1";
+/// What was chosen to hear and read for each title (`language_key`). Some 60 bytes for each one a
+/// viewer ever chose for.
+const LANGUAGES_KEY: &str = "languages.v1";
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct SourceStatus {
@@ -231,7 +231,7 @@ pub struct LexisCore {
     /// What the viewer said about the titles they have an opinion about. No
     /// server owns this either, and this one is never sent anywhere at all.
     verdicts: Mutex<Vec<VerdictEntry>>,
-    languages: Mutex<BTreeMap<String, episodes::SeriesLanguage>>,
+    languages: Mutex<BTreeMap<String, episodes::TitleLanguage>>,
     /// The last scan's own answer for each source (spec: `SOURCE_STATUS_KEY`).
     status: Mutex<HashMap<String, SourceStatus>>,
     /// One built `Source` per configured source, kept for whatever connection

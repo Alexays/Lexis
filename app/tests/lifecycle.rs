@@ -726,7 +726,7 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         .unwrap_err();
     assert_eq!(gone_sub.into_response().unwrap().status(), 404);
 
-    // A language chosen on a series is that series' own; one chosen on a film is the general one.
+    // What is chosen on a title is its own, and the language chosen on a film the general one.
     let languages = |id: i64| {
         let play = h.post_json("/api/play", json!({ "item_id": id }));
         h.post_json(
@@ -739,6 +739,12 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
         ]
         .map(|l| l.as_str().unwrap().to_string())
     };
+    h.post_json(
+        "/api/language",
+        json!({ "title_id": movie_id, "subtitle": "fr sdh 2" }),
+    );
+    assert_eq!(languages(movie_id)[1], "fr sdh 2");
+    assert_eq!(languages(show_id)[1], "fr", "a film's track is its own");
     h.post_json(
         "/api/language",
         json!({ "title_id": movie_id, "audio": "fr", "subtitle": "off" }),

@@ -629,7 +629,7 @@
     syncTracks();
   }
 
-  // a language chosen is the series' own, or the general one from a film: the host knows which.
+  // what is chosen is the title's own, and from a film its language the general one: the host sees to it.
   // One it did not take waits here for the next report of the playback
   let unsaved: { audio?: string; subtitle?: string } | null = null;
   function remember(choice: { audio?: string; subtitle?: string }) {

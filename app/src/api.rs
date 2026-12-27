@@ -5,7 +5,7 @@ use crate::media_bridge::{self, MediaRegistry, SubtitleLoadError, discover_sidec
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::artwork::TrailerState;
 use lexis_core::api::ask::AskFilters;
-use lexis_core::api::episodes::{EpisodeRef, SeriesLanguage, SkipKind, SkipMark};
+use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark, TitleLanguage};
 use lexis_core::api::library::{ApiMediaKind, Find, LibraryFilter, initial};
 use lexis_core::api::passes::tmdb_attribution;
 use lexis_core::api::rows::HomeReason;
@@ -1079,7 +1079,7 @@ struct LanguageChoice {
     subtitle: Option<String>,
 }
 
-/// A language chosen in the player: a series keeps it for its own episodes, a film makes it the
+/// What is heard or read, chosen in the player: the title keeps it, and a film makes its language the
 /// general preference.
 fn handle_language(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let LanguageChoice {
@@ -1090,23 +1090,23 @@ fn handle_language(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(c) => c,
         Err(resp) => return resp,
     };
-    let series = match ctx.core.title_item(title_id) {
-        Ok(item) => item.is_some_and(|i| i.kind == ApiMediaKind::Show),
+    let film = match ctx.core.title_item(title_id) {
+        Ok(item) => item.is_some_and(|i| i.kind == ApiMediaKind::Movie),
         Err(e) => return ApiResponse::core_err(e),
     };
-    if series {
-        let choice = SeriesLanguage { audio, subtitle };
-        if let Err(e) = ctx.core.set_series_language(title_id, &choice) {
-            return ApiResponse::core_err(e);
-        }
-    } else {
+    let choice = TitleLanguage { audio, subtitle };
+    if let Err(e) = ctx.core.set_title_language(title_id, &choice) {
+        return ApiResponse::core_err(e);
+    }
+    if film {
         let mut prefs = ctx.store.load_prefs();
-        if let Some(v) = audio {
+        if let Some(v) = choice.audio {
             prefs.preferred_audio_lang = v;
         }
-        if let Some(v) = subtitle {
+        if let Some(v) = choice.subtitle {
             prefs.subtitles_enabled = v != "off";
-            prefs.preferred_subtitle_lang = v;
+            // which of a film's tracks it is says nothing of another title's
+            prefs.preferred_subtitle_lang = v.split(' ').next().unwrap_or_default().to_string();
         }
         ctx.store.save_prefs(&prefs);
     }
@@ -1310,7 +1310,7 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     } else {
         "off".to_string()
     };
-    let series = ctx.core.series_language(title_id).unwrap_or_default();
+    let chosen = ctx.core.title_language(title_id).unwrap_or_default();
 
     let subtitles = match ctx.core.local_file_location(file_id).ok().flatten() {
         Some((root, file_path)) => discover_sidecar_subtitles(&root, &file_path),
@@ -1404,8 +1404,8 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "skip_marks": skip_marks,
         "next_episode": next_episode,
         "subtitles": opened.subtitles,
-        "preferred_audio_lang": series.audio.unwrap_or(prefs.preferred_audio_lang),
-        "preferred_subtitle_lang": series.subtitle.unwrap_or(preferred_subtitle_lang),
+        "preferred_audio_lang": chosen.audio.unwrap_or(prefs.preferred_audio_lang),
+        "preferred_subtitle_lang": chosen.subtitle.unwrap_or(preferred_subtitle_lang),
         "media": detail.and_then(|d| d.media),
     }))
 }

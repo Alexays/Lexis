@@ -21,7 +21,7 @@ pub struct HostPrefs {
     pub language: String,
     pub subtitles_enabled: bool,
     pub preferred_audio_lang: String,
-    /// The track as the player names it, its language first; `off` for no subtitles.
+    /// A language; `off` for no subtitles.
     pub preferred_subtitle_lang: String,
     pub autoplay_next: bool,
     pub skip_intro: bool,
