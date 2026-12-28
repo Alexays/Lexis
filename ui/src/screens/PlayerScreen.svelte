@@ -345,9 +345,9 @@
 
   function commitScrub() {
     if (scrub === null) return;
-    const plays = sliding;
+    // before the seek: landing on its end, a film that plays ends, and a paused one starts over
+    if (sliding) void videoEl?.play().catch(() => {});
     seekTo(scrub);
-    if (plays) void videoEl?.play().catch(() => {});
   }
 
   function applyOffsetToTextTracks() {
