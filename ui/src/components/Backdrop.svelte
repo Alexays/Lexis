@@ -33,7 +33,7 @@
   {#each shown as picture (picture)}
     <div class="picture" class:in={ready === picture || picture !== shown.at(-1)} ontransitionend={(e) => e.target === e.currentTarget && (shown = shown.slice(shown.indexOf(picture)))}>
       <img src={picture.src} alt="" crossorigin="anonymous" onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)} onerror={() => (shown = [])} />
-      <canvas width="96" height="54"></canvas>
+      <canvas></canvas>
     </div>
   {/each}
   <div class="fall"></div>

@@ -21,13 +21,26 @@ function pixels(img: HTMLImageElement): Uint8ClampedArray | null {
   }
 }
 
+/** Fills a canvas with the picture last read, out of focus: a few pixels, rounder each time their number doubles. */
+function soften(to: CanvasRenderingContext2D) {
+  let from = canvas?.canvas;
+  for (const width of [12, 24, 48, 96]) {
+    const next = width < 96 ? document.createElement('canvas').getContext('2d') : to;
+    if (!from || !next) return;
+    const { height } = Object.assign(next.canvas, { width, height: (width * 7) / 12 });
+    next.drawImage(from, 0, 0, width, height);
+    from = next.canvas;
+  }
+}
+
 /**
  * The mean of the picture brought down to a near black, and its most vivid colour brought up to a light.
- * `blurred` is given the picture out of focus: the few pixels read, drawn large, where a filter would run on the screen.
+ * `blurred` is given the picture out of focus, where a filter would run on the screen.
  */
 export function lightOf(img: HTMLImageElement, blurred: HTMLCanvasElement): Light | null {
   const data = pixels(img);
-  if (canvas) blurred.getContext('2d')?.drawImage(canvas.canvas, 0, 0, blurred.width, blurred.height);
+  const to = blurred.getContext('2d');
+  if (to) soften(to);
   if (!data) return null;
   const mean = [0, 0, 0];
   let vivid = [255, 255, 255];
@@ -54,13 +67,12 @@ export function lightOf(img: HTMLImageElement, blurred: HTMLCanvasElement): Ligh
 
 /** The picture out of focus and darker, for what is not to be told yet; empty when its pixels cannot be read. */
 export function veiled(img: HTMLImageElement): string {
-  const veil = Object.assign(document.createElement('canvas'), { width: 96, height: 54 });
-  const to = veil.getContext('2d');
-  if (!pixels(img) || !canvas || !to) return '';
-  to.drawImage(canvas.canvas, 0, 0, veil.width, veil.height);
+  const to = document.createElement('canvas').getContext('2d');
+  if (!pixels(img) || !to) return '';
+  soften(to);
   to.fillStyle = 'rgb(0 0 0 / 0.32)';
-  to.fillRect(0, 0, veil.width, veil.height);
-  return veil.toDataURL();
+  to.fillRect(0, 0, to.canvas.width, to.canvas.height);
+  return to.canvas.toDataURL();
 }
 
 /** Whether a title's lettering is drawn in ink too dark for a dark screen. */
