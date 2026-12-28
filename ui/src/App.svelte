@@ -275,7 +275,7 @@
       <!-- what scrolls under the button goes dark first -->
       <div class="edge"></div>
       <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
-      <button type="button" class="back glass-panel" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
+      <button type="button" class="back glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
         <Icon name="back" />
       </button>
     {/if}

@@ -71,7 +71,7 @@
 <!-- a press beside the lines is a press outside: a touch screen has no back key -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <dialog
-  class="glass-panel"
+  class="glass-raised"
   bind:this={dialog}
   aria-label={label}
   onclick={(e) => e.target === dialog && dialog.close()}

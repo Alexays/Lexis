@@ -1231,7 +1231,7 @@
 {/snippet}
 
 {#snippet stats()}
-  <dl class="stats glass-panel t-tabular">
+  <dl class="stats glass-raised t-tabular">
     <div><dt>{translate(lang, 'player.resolution')}</dt><dd>{videoWidth} x {videoHeight}</dd></div>
     <div><dt>{translate(lang, 'player.frames')}</dt><dd>{totalFrames} ({translate(lang, 'player.dropped')} {droppedFrames})</dd></div>
     <div><dt>{translate(lang, 'player.buffer')}</dt><dd>{bufferAheadSecs.toFixed(1)}s</dd></div>
@@ -1298,7 +1298,7 @@
   {/if}
 
   {#if playError}
-    <div class="failure glass-panel" bind:this={failEl}>
+    <div class="failure glass-raised" bind:this={failEl}>
       <p class="message">{playError}</p>
       {#if playErrorDetail}<p class="why">{playErrorDetail}</p>{/if}
       <div class="failure-actions">
@@ -1429,7 +1429,7 @@
             </section>
           {/if}
           {#each [...actions].reverse() as a (a.icon)}
-            <button type="button" class="line glass-panel" data-opens={a.menu ?? a.icon} onclick={(e) => a.act(e.currentTarget)}>
+            <button type="button" class="line glass-raised" data-opens={a.menu ?? a.icon} onclick={(e) => a.act(e.currentTarget)}>
               <Icon name={a.icon} />
               {a.label}
               <span>{a.value}</span>
@@ -1462,7 +1462,7 @@
       onCredits={ended ? null : seeCredits}
     />
   {:else if asking && asking !== 'next'}
-    <div class="ask glass-panel">
+    <div class="ask glass-raised">
       <div class="ask-words">
         <span>{translate(lang, asking === 'verdict' ? 'player.verdictAsk' : 'player.afterThis')}</span>
         <strong>{asking === 'verdict' ? session.title : asking.name}</strong>

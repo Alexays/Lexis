@@ -2081,15 +2081,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('keeps white words readable on glass over a white picture, and every ink over the canvas', async () => {
     const page = await open('bar');
     await page.until(`!!document.querySelector('.glass-panel')`);
-    const [tint, filter, ...inks] = await page.run<string[]>(`(() => {
+    const [tint, ...inks] = await page.run<string[]>(`(() => {
       const s = getComputedStyle(document.querySelector('.glass-panel'));
       const root = getComputedStyle(document.documentElement);
-      return [s.backgroundColor, s.backdropFilter, ...['text', 'text-secondary', 'text-muted'].map((v) => root.getPropertyValue('--' + v).trim())];
+      return [s.backgroundColor, ...['text', 'text-secondary', 'text-muted'].map((v) => root.getPropertyValue('--' + v).trim())];
     })()`);
     const [r, g, b, a] = /\(([^)]+)\)/.exec(tint)![1].split(/[ ,/]+/).map(Number);
-    const behind = 255 * Number(/brightness\(([\d.]+)\)/.exec(filter)![1]);
     // the brightest of the sheen, at its top edge
-    const glass = [r, g, b].map((v) => v * a + behind * (1 - a)).map((v) => v + (255 - v) * 0.13);
+    const glass = [r, g, b].map((v) => v * a + 255 * (1 - a)).map((v) => v + (255 - v) * 0.13);
     const lum = (c: number[]) => {
       const [x, y, z] = c.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
       return 0.2126 * x + 0.7152 * y + 0.0722 * z;
