@@ -124,7 +124,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'mood.mind': 'Mind-bending',
     'mood.cosy': 'Comforting',
 
-    'review.line': 'You watched {title}. Did you like it?',
+    'review.line': 'Did you like {title}?',
     'review.later': 'Later',
 
     'library.emptyTitle': 'Your Library Is Empty',

@@ -408,8 +408,8 @@
         <aside class="review">
           <strong>{translate(lang, 'review.line', { title: rev.name })}</strong>
           <div class="verdicts" data-focus-section>
-            {#each [['up', 'detail.like', 'up'], ['down', 'detail.dislike', 'down'], [null, 'review.later', 'clock']] as const as [verdict, key, icon] (key)}
-              <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}><Icon name={icon} />{translate(lang, key)}</button>
+            {#each [['up', 'detail.like'], ['down', 'detail.dislike']] as const as [verdict, key] (key)}
+              <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}><Icon name={verdict} />{translate(lang, key)}</button>
             {/each}
           </div>
         </aside>
@@ -419,6 +419,7 @@
           {#key dealt}<span class="turn"><Icon name="again" /></span>{/key}
           {translate(lang, 'tonight.others')}
         </button>
+            <button type="button" class="chip" aria-label={translate(lang, 'review.later')} onclick={() => answerReview(rev.id, null)}><Icon name="close" /></button>
       {/if}
     </section>
 

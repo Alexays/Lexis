@@ -118,7 +118,7 @@ export default {
   'mood.mind': 'Cérébral',
   'mood.cosy': 'Réconfortant',
 
-  'review.line': 'Vous avez regardé {title}. Ça vous a plu ?',
+  'review.line': 'Vous avez aimé {title} ?',
   'review.later': 'Plus tard',
 
   'library.emptyTitle': 'Votre bibliothèque est vide',
