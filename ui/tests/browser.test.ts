@@ -1094,6 +1094,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('plays the trailer over its page, the remote on it, and comes back to its button', async () => {
     trailer = '/tests/browser/long.webm';
     const before = posted.length;
+    const asked = served['/api/sources/catch-up'] ?? 0;
     const page = await openTrailer();
     await page.press('Enter');
     await page.until(`${trailerVideo}?.currentTime > 0`);
@@ -1114,6 +1115,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const sent = () => posted.slice(before).filter((p) => p.path !== '/api/stats/launch');
     for (let i = 0; i < 40 && sent().length < 2; i++) await sleep(50);
     assert.deepEqual(sent().map((p) => [p.path.replace(/\d+$/, ''), p.body]), [['/api/trailer/', null], ['/api/stop', { session_id: 'trailer' }]], 'nothing is written of it');
+    await reached('/api/sources/catch-up', asked + 1);
 
     // at its end it leaves by itself
     trailer = '/tests/browser/clip.webm';

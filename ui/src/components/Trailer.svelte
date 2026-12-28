@@ -7,10 +7,12 @@
   interface Props {
     lang: Lang;
     session: ReturnType<typeof api.trailer>;
+    /** Called once its stop is answered, as the player's. */
+    onStopped: () => void;
     onClose: (failed: boolean) => void;
   }
 
-  let { lang, session, onClose }: Props = $props();
+  let { lang, session, onStopped, onClose }: Props = $props();
 
   const SKIP = 10;
 
@@ -28,7 +30,8 @@
     dialog?.showModal();
     asked.catch(fail);
     // left while it was still opening, the session is stopped once it has opened
-    return () => void asked.then((s) => api.stop({ sessionId: s.session_id })).catch(() => {});
+    const stopped = onStopped;
+    return () => void asked.then((s) => api.stop({ sessionId: s.session_id })).then(stopped, stopped);
   });
 
   // as the player does: the decoder goes even if the detached video survives

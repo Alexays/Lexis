@@ -58,11 +58,13 @@
     onPlayNext: (titleId: number, fileId: number) => void;
     /** A new session for the same file, from this position (ms): a failed one may be dead. */
     onRetry: (atMs: number | undefined) => void;
+    /** Called once a stop is answered: the host asks its sources nothing while a film plays. */
+    onStopped: () => void;
     /** Handed the stop's answer, whose ticket is the count the taste it kicked lands at. */
     onClose: (stopped: Promise<{ ticket?: number }>) => void;
   }
 
-  let { lang, session, jitless, onPlayNext, onRetry, onClose }: Props = $props();
+  let { lang, session, jitless, onPlayNext, onRetry, onStopped, onClose }: Props = $props();
 
   let videoEl = $state<VideoWithTracks | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
@@ -489,6 +491,7 @@
         durationSecs: dur > 0 ? dur : undefined,
       })
       .catch(() => ({}));
+    void stopped.then(onStopped);
     return stopped;
   }
 

@@ -211,6 +211,7 @@
     } catch (err) {
       if (PlayerScreen) playErrorToast = err instanceof Error ? err.message : String(err);
       else chunkFailed = true;
+      void catchUp();
     } finally {
       starting = false;
     }
@@ -221,11 +222,7 @@
     void land();
     // a stop that failed gave no ticket: what the film wrote before it is past the last count
     void stopped
-      .then((r) => {
-        // the host asks its sources nothing while a film plays
-        void catchUp();
-        return api.reach(r.ticket ?? changes + 1);
-      })
+      .then((r) => api.reach(r.ticket ?? changes + 1))
       .then(changed, () => {});
   }
 
@@ -374,6 +371,7 @@
     <Trailer
       {lang}
       session={trailer}
+      onStopped={catchUp}
       onClose={(failed) => {
         trailer = null;
         if (failed) playErrorToast = translate(lang, 'player.failed');
@@ -388,6 +386,7 @@
       jitless={bootstrap?.capabilities.jitless ?? false}
       onPlayNext={(tid, fid) => void startPlayback(tid, fid, { surface: 'queue' })}
       onRetry={(at) => playSession && void startPlayback(playSession.title_id, playSession.file_id, undefined, at)}
+      onStopped={catchUp}
       onClose={closePlayer}
     />
   {/if}

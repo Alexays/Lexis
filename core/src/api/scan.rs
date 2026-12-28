@@ -64,6 +64,12 @@ impl LexisCore {
     /// stood back down. Setting it with nothing running costs nothing; the
     /// next scan consults the same flag from its first source on.
     pub fn pause_scan(&self, value: bool) {
+        if !value {
+            // what it read before the brake may have moved since
+            if let Some(run) = self.running_scan.lock().as_mut() {
+                run.repeat = true;
+            }
+        }
         self.scan_paused.set(value);
     }
 
@@ -551,6 +557,8 @@ mod tests {
         assert_eq!(last.requests().len(), asked);
         assert_eq!(core.queued_writes(), 1, "the owed write waits too");
 
+        // the sweep asks its first source again, which no longer holds anything
+        drop(release);
         core.pause_scan(false);
         while core.current_scan().is_some() {
             let next = core.wait_changes(since, Duration::from_secs(5));
@@ -561,6 +569,50 @@ mod tests {
         let sent = &last.requests()[asked..];
         assert!(sent[0].url.starts_with("/:/timeline"), "before the mirror");
         assert!(sent.len() > 1);
+    }
+
+    #[test]
+    fn a_sweep_a_film_parked_asks_again_the_sources_it_had_read() {
+        use crate::plex::fake::{FakeServer, Reply, ShelfItem};
+        let (core, shelf, _server, _cache) = one_film();
+        core.scan_all(false).unwrap();
+        let (arrived, arrivals) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let slow = FakeServer::start(move |_| {
+            let _ = arrived.send(());
+            let _ = held.lock().recv();
+            Reply::status(401)
+        });
+        core.add_or_replace(
+            PlexModule.id(),
+            "last".into(),
+            std::collections::BTreeMap::from([
+                ("base_url".to_string(), slow.base_url.clone()),
+                ("token".to_string(), "tok".into()),
+            ]),
+        )
+        .unwrap();
+        let mut since = core.changes();
+        let _answer = page_back(&core);
+        arrivals.recv_timeout(Duration::from_secs(5)).unwrap();
+        core.pause_scan(true);
+        {
+            let mut shelf = shelf.lock();
+            shelf.movies.push(ShelfItem::film(2, 5500));
+            shelf.movie_stamp = 6000;
+        }
+        core.pause_scan(false);
+        drop(release);
+        while core.current_scan().is_some() {
+            let next = core.wait_changes(since, Duration::from_secs(5));
+            assert!(next > since, "the sweep never ended");
+            since = next;
+        }
+        assert_eq!(
+            core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap().len(),
+            2
+        );
     }
 
     #[test]
