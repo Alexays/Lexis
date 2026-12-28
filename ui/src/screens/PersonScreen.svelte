@@ -81,9 +81,6 @@
     <div class="words">
       <h1 class="t-display">{name}</h1>
       {#if !loading}
-        {#if jobs.length > 0}
-          <p class="jobs">{jobs.map(([key]) => translate(lang, key)).join('  ·  ')}</p>
-        {/if}
         <p class="count t-tabular">
           {total > 0 ? translate(lang, 'person.inLibrary', { count: total }) : translate(lang, 'person.nothingHere')}
         </p>
@@ -142,20 +139,9 @@
     max-width: var(--measure);
   }
 
-  .jobs,
   .count {
     margin: var(--s16) 0 0;
     font-size: var(--type-body);
-    white-space: pre-wrap;
-  }
-
-  .jobs {
-    font-weight: 550;
-    color: var(--text);
-  }
-
-  .count {
-    margin-top: var(--s8);
     color: var(--text-muted);
   }
 
