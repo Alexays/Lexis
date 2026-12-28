@@ -9,3 +9,10 @@ rustflags = ["-Clink-arg=-Wl,-fixup_chains", "-Cstrip=none"]
 # CSPRNG) instead of CPU jitter entropy, whose start-up sampling delays the first TLS connection.
 [env]
 AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
+# Its script engine needs guaranteed tail calls and `preserve_none`, which no stable toolchain offers.
+RUSTC_BOOTSTRAP = "1"
+
+# The script engine's repository is private: git reads the keys of ~/.ssh, cargo's own client an
+# agent's alone.
+[net]
+git-fetch-with-cli = true

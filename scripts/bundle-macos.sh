@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds Lexis.app in <out dir>: the release host (also the page helper), the other Stitch programs
-# and ICU data of the Stitch tree the host is built with, the built UI and the icon drawn from the
-# tvOS one, ad-hoc signed. Prints the
-# bundle's path and size. Ad-hoc: a local build, which a downloaded copy's Gatekeeper refuses.
+# of the Stitch tree the host is built with, the built UI and the icon drawn from the tvOS one,
+# ad-hoc signed. Prints the bundle's path and size. Ad-hoc: a local build, which a downloaded
+# copy's Gatekeeper refuses.
 # Usage: scripts/bundle-macos.sh <out dir> [cargo arguments for both builds: --target, --config, -j...]
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,7 +31,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 for program in $programs; do
   /bin/cp -f "$program" "$app/Contents/MacOS/"
 done
-/bin/cp -f "$STITCH_ICU_DATA" "$app/Contents/Resources/icudtl.dat"
 /bin/cp -R "$repo/ui/dist" "$app/Contents/Resources/ui"
 iconset=$(mktemp -d)/Lexis.iconset
 swift "$repo/scripts/app-icon.swift" \

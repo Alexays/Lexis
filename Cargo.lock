@@ -80,16 +80,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "app_units"
-version = "0.7.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "467b60e4ee6761cd6fd4e03ea58acefc8eec0d1b1def995c1b3b783fa7be8a60"
-dependencies = [
- "num-traits",
- "serde",
-]
-
-[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -190,7 +180,7 @@ version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
 dependencies = [
- "bindgen 0.73.2",
+ "bindgen",
  "cc",
  "cmake",
  "dunce",
@@ -220,26 +210,6 @@ dependencies = [
 
 [[package]]
 name = "bindgen"
-version = "0.72.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
-dependencies = [
- "bitflags",
- "cexpr",
- "clang-sys",
- "itertools 0.13.0",
- "log",
- "prettyplease",
- "proc-macro2",
- "quote",
- "regex",
- "rustc-hash 2.1.5",
- "shlex 1.3.0",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "bindgen"
 version = "0.73.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
@@ -253,7 +223,7 @@ dependencies = [
  "quote",
  "regex",
  "rustc-hash 2.1.5",
- "shlex 2.0.1",
+ "shlex",
  "syn 2.0.119",
 ]
 
@@ -378,16 +348,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "calendrical_calculations"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26"
-dependencies = [
- "core_maths",
- "displaydoc",
-]
-
-[[package]]
 name = "camino"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -479,7 +439,7 @@ dependencies = [
  "find-msvc-tools",
  "jobserver",
  "libc",
- "shlex 2.0.1",
+ "shlex",
 ]
 
 [[package]]
@@ -647,15 +607,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
-name = "core_maths"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
-dependencies = [
- "libm",
-]
-
-[[package]]
 name = "cpufeatures"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -797,38 +748,6 @@ dependencies = [
  "block-buffer",
  "const-oid",
  "crypto-common",
-]
-
-[[package]]
-name = "diplomat"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8b37a6cea72eb6df5143d3e091d4c34cb0cf4046dd1ddcc082988886fe1f809"
-dependencies = [
- "diplomat_core",
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "diplomat-runtime"
-version = "0.16.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d08cb8fd0996105e431abf959bccefc4d4c56626ccfcfb9f254f9e92dc10ebe6"
-
-[[package]]
-name = "diplomat_core"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73b18e806f9ecb92df828d080efe47984ae1193958295d4a84fb8b32c9a1aa1b"
-dependencies = [
- "proc-macro2",
- "quote",
- "serde",
- "smallvec",
- "strck",
- "syn 3.0.10",
 ]
 
 [[package]]
@@ -1097,16 +1016,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
-name = "fslock"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04412b8935272e3a9bae6f48c7bfff74c2911f60525404edfdd28e49884c3bfb"
-dependencies = [
- "libc",
- "winapi",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1350,15 +1259,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gzip-header"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86848f4fd157d91041a62c78046fb7b248bcc2dce78376d436a1756e9a038577"
-dependencies = [
- "crc32fast",
-]
-
-[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1440,15 +1340,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
-name = "home"
-version = "0.5.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
-dependencies = [
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "httpdate"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1462,28 +1353,6 @@ checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
 ]
-
-[[package]]
-name = "icu_calendar"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a68ffb801cc7acb8dcae62da7c692c47934698d2dd4f479ddee1eb442763dea1"
-dependencies = [
- "calendrical_calculations",
- "displaydoc",
- "icu_calendar_data",
- "icu_locale_core",
- "icu_locale_fallback",
- "icu_provider",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_calendar_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "514da54e79efa36b5976232d5b3d1d8ee1b47b19ab658f1b1ebe39221696c2d8"
 
 [[package]]
 name = "icu_casemap"
@@ -1688,15 +1557,6 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
@@ -1709,12 +1569,6 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
-
-[[package]]
-name = "ixdtf"
-version = "0.6.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
 
 [[package]]
 name = "jni"
@@ -1899,12 +1753,6 @@ dependencies = [
 
 [[package]]
 name = "linux-raw-sys"
-version = "0.4.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
-
-[[package]]
-name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
@@ -1957,6 +1805,104 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
+name = "meega"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "bumpalo",
+ "meega-bytes",
+ "meega-intl",
+ "meega-num",
+ "meega-regexp",
+ "meega-rows",
+ "meega-syntax",
+ "meega-temporal",
+ "meega-time",
+ "meega-unicode",
+ "meega-wasm",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "meega-bytes"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+
+[[package]]
+name = "meega-inspector"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "meega",
+ "meega-regexp",
+]
+
+[[package]]
+name = "meega-intl"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "meega-temporal",
+ "meega-time",
+ "meega-unicode",
+]
+
+[[package]]
+name = "meega-num"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+
+[[package]]
+name = "meega-regexp"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "meega-bytes",
+ "meega-unicode",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "meega-rows"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+
+[[package]]
+name = "meega-syntax"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "bumpalo",
+ "meega-bytes",
+ "meega-unicode",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
+name = "meega-temporal"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+dependencies = [
+ "meega-num",
+ "meega-time",
+]
+
+[[package]]
+name = "meega-time"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+
+[[package]]
+name = "meega-unicode"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+
+[[package]]
+name = "meega-wasm"
+version = "0.1.0"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
 
 [[package]]
 name = "memchr"
@@ -2392,12 +2338,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oxideav-av1"
-version = "0.1.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03232b53599e98a98170906920729e2527ceb9a91cfcad41bb141073e5a37232"
-
-[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2769,7 +2709,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2964d0cf57a3e7a06e8183d14a8b527195c706b7983549cd5462d5aa3747438f"
 dependencies = [
  "either",
- "itertools 0.14.0",
+ "itertools",
  "rayon",
 ]
 
@@ -2845,16 +2785,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
-name = "resb"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22d392791f3c6802a1905a509e9d1a6039cbbcb5e9e00e5a6d3661f7c874f390"
-dependencies = [
- "potential_utf",
- "serde_core",
-]
-
-[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2905,19 +2835,6 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "0.38.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
-dependencies = [
- "bitflags",
- "errno",
- "libc",
- "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "rustix"
 version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
@@ -2925,7 +2842,7 @@ dependencies = [
  "bitflags",
  "errno",
  "libc",
- "linux-raw-sys 0.12.1",
+ "linux-raw-sys",
  "windows-sys 0.61.2",
 ]
 
@@ -3178,12 +3095,6 @@ dependencies = [
 
 [[package]]
 name = "shlex"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
-
-[[package]]
-name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
@@ -3330,9 +3241,9 @@ dependencies = [
  "stitch-loader",
  "stitch-render",
  "stitch-sys",
+ "stitch-url",
  "stitch-webapi",
  "stitch-webgl",
- "url",
 ]
 
 [[package]]
@@ -3355,6 +3266,7 @@ dependencies = [
 name = "stitch-dom"
 version = "1.0.0"
 dependencies = [
+ "meega-rows",
  "rustc-hash 2.1.5",
  "smallvec",
  "stitch-bytes",
@@ -3373,11 +3285,9 @@ dependencies = [
 name = "stitch-embed"
 version = "1.0.0"
 dependencies = [
- "app_units",
  "aws-lc-rs",
  "block2",
  "dispatch2",
- "euclid",
  "indexmap",
  "jni-sys",
  "kurbo",
@@ -3407,6 +3317,7 @@ dependencies = [
  "stitch-engine",
  "stitch-extensions",
  "stitch-filter",
+ "stitch-geom",
  "stitch-gpu",
  "stitch-hack",
  "stitch-host",
@@ -3417,7 +3328,6 @@ dependencies = [
  "stitch-link",
  "stitch-loader",
  "stitch-media",
- "stitch-mpeg4",
  "stitch-net",
  "stitch-paint",
  "stitch-player",
@@ -3433,24 +3343,23 @@ dependencies = [
 name = "stitch-engine"
 version = "1.0.0"
 dependencies = [
- "app_units",
  "encoding_rs",
- "euclid",
  "flate2",
  "gif",
  "icu_casemap",
  "icu_normalizer",
  "icu_properties",
  "image-webp",
- "percent-encoding",
  "png",
  "rustc-hash 2.1.5",
  "sha2",
  "smallvec",
  "stitch-av1",
+ "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
  "stitch-filter",
+ "stitch-geom",
  "stitch-hack",
  "stitch-html",
  "stitch-jpeg",
@@ -3462,7 +3371,7 @@ dependencies = [
  "stitch-style",
  "stitch-svg",
  "stitch-sys",
- "url",
+ "stitch-url",
  "wuff",
  "xxhash-rust",
 ]
@@ -3477,8 +3386,9 @@ dependencies = [
  "stitch-filter",
  "stitch-hack",
  "stitch-json",
+ "stitch-loader",
  "stitch-sys",
- "url",
+ "stitch-url",
 ]
 
 [[package]]
@@ -3493,6 +3403,13 @@ dependencies = [
  "stitch-hack",
  "stitch-json",
  "yoke",
+]
+
+[[package]]
+name = "stitch-geom"
+version = "1.0.0"
+dependencies = [
+ "stitch-hack",
 ]
 
 [[package]]
@@ -3532,21 +3449,15 @@ dependencies = [
  "dispatch2",
  "flate2",
  "foldhash",
- "form_urlencoded",
  "getrandom 0.4.4",
  "gif",
  "hashbrown 0.17.2",
  "icu_collections",
- "icu_locale_core",
- "icu_provider",
  "indexmap",
  "libc",
- "litemap",
  "log",
  "memchr",
- "miniz_oxide 0.8.9",
  "miniz_oxide 0.9.1",
- "num-traits",
  "objc2",
  "objc2-app-kit",
  "objc2-core-audio-types",
@@ -3560,27 +3471,16 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "once_cell",
- "percent-encoding",
  "potential_utf",
  "proc-macro2",
- "regex",
- "regex-automata",
- "regex-syntax",
+ "quote",
  "serde",
  "serde_core",
  "simd-adler32",
  "smallvec",
- "stable_deref_trait",
- "syn 2.0.119",
  "syn 3.0.10",
- "tinystr",
- "url",
- "writeable",
  "yoke",
  "zerocopy",
- "zerofrom",
- "zerotrie",
- "zerovec",
 ]
 
 [[package]]
@@ -3588,7 +3488,6 @@ name = "stitch-helper"
 version = "1.0.0"
 dependencies = [
  "libc",
- "percent-encoding",
  "stitch-bindings",
  "stitch-cpu",
  "stitch-dom",
@@ -3606,6 +3505,7 @@ dependencies = [
  "stitch-paint",
  "stitch-pool",
  "stitch-sys",
+ "stitch-url",
  "stitch-webapi",
 ]
 
@@ -3613,11 +3513,8 @@ dependencies = [
 name = "stitch-host"
 version = "1.0.0"
 dependencies = [
- "aws-lc-rs",
- "getrandom 0.4.4",
  "icu_properties",
  "libc",
- "percent-encoding",
  "rustls",
  "smallvec",
  "stitch-bytes",
@@ -3634,6 +3531,7 @@ dependencies = [
  "stitch-render",
  "stitch-surface",
  "stitch-sys",
+ "stitch-url",
  "xxhash-rust",
 ]
 
@@ -3653,28 +3551,28 @@ dependencies = [
 name = "stitch-inspect"
 version = "1.0.0"
 dependencies = [
- "euclid",
  "png",
  "sha1",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
  "stitch-engine",
+ "stitch-geom",
  "stitch-hack",
  "stitch-html",
  "stitch-json",
  "stitch-loader",
- "url",
+ "stitch-url",
 ]
 
 [[package]]
 name = "stitch-ipc"
 version = "1.0.0"
 dependencies = [
- "euclid",
  "libc",
  "stitch-bytes",
  "stitch-engine",
+ "stitch-geom",
  "stitch-hack",
  "stitch-json",
  "stitch-link",
@@ -3696,12 +3594,11 @@ dependencies = [
 name = "stitch-js"
 version = "1.0.0"
 dependencies = [
- "libc",
+ "meega",
+ "meega-inspector",
  "rustc-hash 2.1.5",
  "stitch-hack",
  "stitch-sys",
- "v8",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -3712,9 +3609,7 @@ version = "1.0.0"
 name = "stitch-layout"
 version = "1.0.0"
 dependencies = [
- "app_units",
  "bytemuck",
- "euclid",
  "fdeflate",
  "harfrust",
  "icu_casemap",
@@ -3730,6 +3625,7 @@ dependencies = [
  "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-style",
  "stitch-sys",
@@ -3749,13 +3645,12 @@ name = "stitch-loader"
 version = "1.0.0"
 dependencies = [
  "libc",
- "percent-encoding",
  "sha2",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-hack",
  "stitch-sys",
- "url",
+ "stitch-url",
 ]
 
 [[package]]
@@ -3767,6 +3662,8 @@ dependencies = [
  "stitch-ac3",
  "stitch-dts",
  "stitch-link",
+ "stitch-mpeg4",
+ "stitch-player",
  "stitch-sys",
  "truehd",
 ]
@@ -3806,7 +3703,7 @@ dependencies = [
  "stitch-hack",
  "stitch-loader",
  "stitch-sys",
- "url",
+ "stitch-url",
  "xxhash-rust",
 ]
 
@@ -3814,16 +3711,16 @@ dependencies = [
 name = "stitch-paint"
 version = "1.0.0"
 dependencies = [
- "app_units",
- "euclid",
  "kurbo",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-layout",
  "stitch-style",
  "stitch-svg",
+ "stitch-sys",
 ]
 
 [[package]]
@@ -3831,7 +3728,8 @@ name = "stitch-player"
 version = "1.0.0"
 dependencies = [
  "fearless_simd",
- "oxideav-av1",
+ "stitch-av1",
+ "stitch-bytes",
 ]
 
 [[package]]
@@ -3846,8 +3744,6 @@ dependencies = [
 name = "stitch-raster"
 version = "1.0.0"
 dependencies = [
- "app_units",
- "euclid",
  "fearless_simd",
  "kurbo",
  "png",
@@ -3855,10 +3751,10 @@ dependencies = [
  "skrifa",
  "stitch-bytes",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
- "stitch-pool",
  "stitch-svg",
 ]
 
@@ -3866,8 +3762,6 @@ dependencies = [
 name = "stitch-render"
 version = "1.0.0"
 dependencies = [
- "app_units",
- "euclid",
  "fearless_simd",
  "image-webp",
  "kurbo",
@@ -3880,6 +3774,7 @@ dependencies = [
  "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
@@ -3905,17 +3800,16 @@ dependencies = [
 name = "stitch-style"
 version = "1.0.0"
 dependencies = [
- "app_units",
- "euclid",
  "hashbrown 0.17.2",
  "icu_properties",
  "icu_segmenter",
  "rustc-hash 2.1.5",
  "smallvec",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-loader",
- "url",
+ "stitch-url",
 ]
 
 [[package]]
@@ -3972,25 +3866,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-url"
+version = "1.0.0"
+dependencies = [
+ "icu_normalizer",
+ "icu_properties",
+]
+
+[[package]]
 name = "stitch-webapi"
 version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "aws-lc-sys 0.48.0",
  "encoding_rs",
- "euclid",
  "fearless_simd",
  "flate2",
- "form_urlencoded",
  "getrandom 0.4.4",
  "icu_segmenter",
  "indexmap",
- "percent-encoding",
  "rustc-hash 2.1.5",
  "ryu",
  "stitch-bytes",
  "stitch-dom",
  "stitch-engine",
+ "stitch-geom",
  "stitch-gpu",
  "stitch-hack",
  "stitch-html",
@@ -3998,8 +3898,8 @@ dependencies = [
  "stitch-media",
  "stitch-style",
  "stitch-sys",
+ "stitch-url",
  "stitch-webgl",
- "url",
 ]
 
 [[package]]
@@ -4007,15 +3907,6 @@ name = "stitch-webgl"
 version = "1.0.0"
 dependencies = [
  "stitch-hack",
-]
-
-[[package]]
-name = "strck"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42316e70da376f3d113a68d138a60d8a9883c604fe97942721ec2068dab13a9f"
-dependencies = [
- "unicode-ident",
 ]
 
 [[package]]
@@ -4086,42 +3977,8 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.4",
  "once_cell",
- "rustix 1.1.6",
+ "rustix",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "temporal_capi"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f48eb9ca4ca22caaa48d1e7a534ad3fd598a23d1a71945e8ad5ac0be501fa5f2"
-dependencies = [
- "diplomat",
- "diplomat-runtime",
- "icu_calendar",
- "icu_locale_core",
- "num-traits",
- "temporal_rs",
- "timezone_provider",
- "writeable",
- "zoneinfo64",
-]
-
-[[package]]
-name = "temporal_rs"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a978fef907a27736827d336c0bfaab14fb8a7509dd6dc2b43c44e51d59aca5b"
-dependencies = [
- "calendrical_calculations",
- "core_maths",
- "icu_calendar",
- "icu_locale_core",
- "ixdtf",
- "num-traits",
- "timezone_provider",
- "tinystr",
- "writeable",
 ]
 
 [[package]]
@@ -4175,18 +4032,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "timezone_provider"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89ec4f4eebb4817fde02a411aedc7ac5f66c89c68c49e5d4b17a8139f077af52"
-dependencies = [
- "tinystr",
- "zerotrie",
- "zerovec",
- "zoneinfo64",
-]
-
-[[package]]
 name = "tiny_http"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4229,7 +4074,7 @@ dependencies = [
  "esaxx-rs",
  "fancy-regex",
  "getrandom 0.3.4",
- "itertools 0.14.0",
+ "itertools",
  "log",
  "macro_rules_attribute",
  "monostate",
@@ -4495,13 +4340,14 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",
  "percent-encoding",
  "serde",
- "serde_derive",
 ]
 
 [[package]]
@@ -4518,23 +4364,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "v8"
-version = "152.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a10fe1a92da5c32c7c7f838ce36c0ccfcfd5edf0865b58bdde820aa64cea9888"
-dependencies = [
- "bindgen 0.72.1",
- "bitflags",
- "fslock",
- "gzip-header",
- "home",
- "miniz_oxide 0.8.9",
- "paste",
- "temporal_capi",
- "which",
-]
 
 [[package]]
 name = "vcpkg"
@@ -4844,34 +4673,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "which"
-version = "6.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4ee928febd44d98f2f459a4a79bd4d928591333a494a10a868418ac1b39cf1f"
-dependencies = [
- "either",
- "home",
- "rustix 0.38.44",
- "winsafe",
-]
-
-[[package]]
-name = "winapi"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
-dependencies = [
- "winapi-i686-pc-windows-gnu",
- "winapi-x86_64-pc-windows-gnu",
-]
-
-[[package]]
-name = "winapi-i686-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
-
-[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4879,12 +4680,6 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "winapi-x86_64-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows"
@@ -5004,15 +4799,6 @@ dependencies = [
 
 [[package]]
 name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
-dependencies = [
- "windows-targets",
-]
-
-[[package]]
-name = "windows-sys"
 version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
@@ -5101,12 +4887,6 @@ checksum = "df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945"
 dependencies = [
  "memchr",
 ]
-
-[[package]]
-name = "winsafe"
-version = "0.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d135d17ab770252ad95e9a872d365cf3090e3be864a34ab46f48555993efc904"
 
 [[package]]
 name = "wit-bindgen"
@@ -5276,16 +5056,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zoneinfo64"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed6eb2607e906160c457fd573e9297e65029669906b9ac8fb1b5cd5e055f0705"
-dependencies = [
- "calendrical_calculations",
- "icu_locale_core",
- "potential_utf",
- "resb",
- "serde",
-]

@@ -1,9 +1,8 @@
 #!/bin/bash
-# Builds Lexis.apk for Android (arm64) in <out dir>: the release library, its ICU data and the
-# built UI, signed with the machine's debug key. Installs nothing.
+# Builds Lexis.apk for Android (arm64) in <out dir>: the release library and the built UI,
+# signed with the machine's debug key. Installs nothing.
 # Usage: scripts/bundle-android.sh <out dir> [cargo arguments]
-# ANDROID_HOME and ANDROID_NDK_HOME name the SDK and the NDK, RUSTY_V8_ARCHIVE and STITCH_ICU_DATA
-# a V8 built for Android and its data.
+# ANDROID_HOME and ANDROID_NDK_HOME name the SDK and the NDK.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
@@ -25,7 +24,6 @@ library=$(cd "$repo" && cargo build --release --locked -p lexis-android \
 
 mkdir -p "$work/assets" "$work/lib/arm64-v8a"
 "$clang/llvm-strip" --strip-all -o "$work/lib/arm64-v8a/liblexis.so" "$library"
-/bin/cp -f "$STITCH_ICU_DATA" "$work/assets/icudtl.dat"
 /bin/cp -R "$repo/ui/dist" "$work/assets/ui"
 (cd "$work/assets" && find . -type f | sed 's|^\./||' | sort >"$work/list" &&
   { xargs shasum -a 256 <"$work/list" | shasum -a 256 | cut -c1-64; cat "$work/list"; } >files)

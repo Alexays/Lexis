@@ -365,7 +365,7 @@ fn loopback_response(st: &SharedState, req: &mut Request) -> ApiResponse {
     {
         // the page has its document once the request following the launch's redirect asks for
         // it: that one carries the cookie
-        let asked = (st.settings.0).fetch_update(Ordering::AcqRel, Ordering::Acquire, |s| {
+        let asked = (st.settings.0).try_update(Ordering::AcqRel, Ordering::Acquire, |s| {
             Some(match s {
                 SETTINGS_ASKED => DOCUMENT_PENDING,
                 _ if launch => s,

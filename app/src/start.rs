@@ -95,7 +95,7 @@ fn parse_args() -> Result<CliArgs, String> {
                        --stitch-bin-dir <dir>  Directory holding stitch-{{media,rtc,gpu}}\n\
                        --port <port>           Use loopback HTTP on this port (0 = ephemeral)\n\
                        --dev-origin <origin>   Extra allowed CORS origin for UI dev server\n\
-                       --jitless               Run Stitch V8 in interpreter-only mode\n\
+                       --jitless               Interpret the page's scripts only, making no machine code\n\
                        --headless-api          Run loopback API only without opening a window\n\
                        --devtools              Serve the page to a DevTools client (URL on stdout), window taken as key\n\
                        --in-process            Run the page in this process, as on tvOS\n"

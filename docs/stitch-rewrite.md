@@ -61,7 +61,7 @@ cargo test --workspace
 cargo build --locked -p lexis-app --bin lexis
 (cd ../stitch-engine-ref && cargo build --locked -p stitch-media -p stitch-rtc -p stitch-gpu)
 
-# 3. Launch native Stitch window (supports --jitless for V8 interpreter-only mode).
+# 3. Launch native Stitch window (supports --jitless, which interprets the page's scripts only).
 # Note: keep the default system TMPDIR at runtime so macOS Seatbelt allows Stitch helper IPC;
 # keep --data-dir, --media-dir, --ui-dir, and CARGO_TARGET_DIR on your build volume.
 TMPDIR="$runtime_tmp" "$CARGO_TARGET_DIR/debug/lexis" \

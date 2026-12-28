@@ -1,10 +1,9 @@
 #!/bin/bash
-# Builds Lexis.app for the Apple TV in <out dir>: the release host, its ICU data, the built UI and
-# the tvOS icon, signed for development with the team's profile. Installs nothing.
+# Builds Lexis.app for the Apple TV in <out dir>: the release host, the built UI and the
+# tvOS icon, signed for development with the team's profile. Installs nothing.
 # Its Top Shelf extension is signed with a profile of its own, for <bundle id>.topshelf; both
 # profiles hold the app group the two share.
 # Usage: scripts/bundle-tvos.sh <out dir> <profile> <Top Shelf profile> <bundle id> [cargo arguments]
-# RUSTY_V8_ARCHIVE names a V8 built for tvOS, which rusty_v8 does not publish.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$(mkdir -p "${1:?out dir}" && cd "$1" && pwd)
@@ -25,7 +24,6 @@ shelf=$app/PlugIns/LexisShelf.appex
 mkdir -p "$shelf"
 strip -S -x -o "$app/Lexis" "$(built lexis)"
 strip -S -x -o "$shelf/LexisShelf" "$(built lexis-shelf)"
-/bin/cp -f "$STITCH_ICU_DATA" "$app/icudtl.dat"
 /bin/cp -R "$repo/ui/dist" "$app/ui"
 xcrun actool --compile "$app" --platform appletvos --minimum-deployment-target 17.0 \
   --target-device tv --app-icon AppIcon --output-partial-info-plist "$work/icon.plist" \
