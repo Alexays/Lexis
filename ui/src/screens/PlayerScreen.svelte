@@ -2291,6 +2291,19 @@
       aspect-ratio: 16 / 9;
     }
 
+    /* over the film, its line above the ring and between the two buttons: the foot is a skip's */
+    .player-root > :global(:is(.wait, .goes-on)) {
+      position: fixed;
+      z-index: 2;
+      top: calc(var(--top) + 28.125vw - 2.5rem);
+    }
+
+    .player-root > :global(.goes-on) {
+      translate: 0 calc(-100% - 0.7rem);
+      padding: 0 6.4rem;
+      text-wrap: balance;
+    }
+
     /* the title's own picture, drawn small and blown up: a soft light behind the words for little work */
     .glow {
       position: fixed;

@@ -1795,6 +1795,27 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('says that a film goes on by itself in a place that is free, on an upright phone', async () => {
+    const media = Promise.withResolvers<void>();
+    chunks['/tests/browser/clip.webm'] = media.promise;
+    const page = await open('player&clip&intro');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false });
+    await page.until(`innerWidth === 375 && !!document.querySelector('.goes-on') && !!document.querySelector('.skip-pill') && !!document.querySelector('.expand')`);
+    const place = await page.run(`(() => {
+      const words = document.createRange();
+      document.querySelector('.goes-on').textContent = 'Playback will go on by itself as soon as it can.';
+      words.selectNodeContents(document.querySelector('.goes-on'));
+      const line = words.getBoundingClientRect();
+      const meets = (box) => box.left < line.right && line.left < box.right && box.top < line.bottom && line.top < box.bottom;
+      const film = document.querySelector('video').getBoundingClientRect();
+      return { over: ['.wait', '.exit', '.expand', '.skip-pill'].filter((c) => meets(document.querySelector(c).getBoundingClientRect())),
+        within: line.top >= film.top && line.bottom <= film.bottom && line.left >= film.left && line.right <= film.right };
+    })()`);
+    assert.deepEqual(place, { over: [], within: true });
+    media.resolve();
+    await page.close();
+  });
+
   it('sets the light on the left, the sound on the right and the place across, under a finger', async () => {
     const page = await open('player&clip');
     const video = `document.querySelector('video')`;
