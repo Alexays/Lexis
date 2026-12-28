@@ -1702,7 +1702,7 @@
     grid-template:
       'head play icons' auto
       'bar bar bar' auto
-      'now . left' auto / minmax(0, 1fr) auto minmax(0, 1fr);
+      'now . left' auto / minmax(0, 1fr) auto auto;
     align-items: end;
   }
 
@@ -1898,10 +1898,20 @@
   .transport {
     grid-area: play;
     visibility: hidden;
-    display: flex;
+    display: none;
     align-items: center;
     gap: 1.25rem;
     margin-bottom: 2.25rem;
+  }
+
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .panel {
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+
+    .transport {
+      display: flex;
+    }
   }
 
   .pointed .transport {
