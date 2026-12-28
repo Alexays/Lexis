@@ -294,18 +294,14 @@ img {
   box-shadow: 0 1.875rem 4.375rem rgb(0 0 0 / 0.6), 0 0 5.625rem rgb(var(--light) / 0.32);
 }
 
-/* a control that turns white and grows a little under the focus; the id in :not() outweighs
-   any component's resting or current look */
+/* a control that turns white at once and grows a little under the focus: its growth alone moves, over its neighbours,
+   and is drawn once */
 .lit,
 .btn,
 .chip {
   outline: none;
-  transition:
-    transform var(--dur-focus) ease-out,
-    background-color var(--dur-focus) ease-out,
-    color var(--dur-focus) ease-out,
-    border-color var(--dur-focus) ease-out,
-    box-shadow var(--dur-focus) ease-out;
+  z-index: 0;
+  transition: transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus);
 }
 
 :is(.lit, .btn, .chip):focus-visible:not(#_) {
@@ -313,11 +309,15 @@ img {
   color: var(--on-white);
   box-shadow: 0 1.25rem 3.125rem rgb(0 0 0 / 0.42), 0 0 3.75rem rgb(var(--light) / 0.2);
   transform: scale(var(--focus-wide));
+/* the id in :not() outweighs any component's resting or current look */
+
 }
 
 /* a finger leaves its hover behind on what it tapped */
 @media (hover: hover) {
   :is(.lit, .btn, .chip):hover:not(#_) {
+  z-index: 1;
+  transition-delay: 0s;
     background: var(--lit);
     color: var(--on-white);
     box-shadow: 0 1.25rem 3.125rem rgb(0 0 0 / 0.42), 0 0 3.75rem rgb(var(--light) / 0.2);
@@ -329,10 +329,7 @@ img {
    component's own border */
 .ringed {
   outline: none;
-  transition:
-    transform var(--dur-focus) ease-out,
-    border-color var(--dur-focus) ease-out,
-    box-shadow var(--dur-focus) ease-out;
+  transition: transform var(--dur-focus) ease-out;
 }
 
 .ringed:is(:focus-visible, :hover):not(#_) {
