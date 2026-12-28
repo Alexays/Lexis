@@ -1547,6 +1547,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`import('/src/lib/api.ts').then(({ api }) => {
       const v = document.querySelector('video');
       v.pause();
+      await held;
       v.play = async () => {};
       window.quality = window.reads = 0;
       v.getVideoPlaybackQuality = () => ({totalVideoFrames: ++quality, droppedVideoFrames: 0});
