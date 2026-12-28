@@ -11,6 +11,7 @@ pub mod fake;
 pub(crate) fn identify(request: ureq::Request, client_id: &str) -> ureq::Request {
     let platform = match std::env::consts::OS {
         "macos" => "macOS",
+        "ios" => "iOS",
         "tvos" => "tvOS",
         other => other,
     };

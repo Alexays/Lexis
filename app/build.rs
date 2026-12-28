@@ -28,7 +28,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(one_process)");
     if matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
-        Ok("tvos" | "android")
+        Ok("ios" | "tvos" | "android")
     ) {
         println!("cargo:rustc-cfg=one_process");
     }

@@ -253,6 +253,82 @@
     if (!touch || hudVisible) bumpHud();
   }
 
+  // how far a finger moves on the picture before it slides rather than taps
+  const SLIDES = 12;
+  // the share of the picture's height that goes from none to all of the sound, or of the light
+  const REACH = 0.6;
+  // a finger sliding on the picture: across moves in the film, up and down the light on the left, the sound on the right
+  let grip: { x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | null; level: number } | null = null;
+
+  function press(e: PointerEvent) {
+    onPointer(e);
+    grip = null;
+    if (!touch || !e.isPrimary || e.target !== videoEl || upright.current || asking || playError) return;
+    grip = { x: e.clientX, y: e.clientY, at: e.timeStamp, way: null, level: muted ? 0 : volume };
+  }
+
+  function drag(e: PointerEvent) {
+    onPointer(e);
+    if (!grip || !e.isPrimary) return;
+    const [dx, dy, ms] = [e.clientX - grip.x, e.clientY - grip.y, e.timeStamp - grip.at];
+    if (!grip.way) {
+      if (Math.hypot(dx, dy) < SLIDES) return;
+      grip.way = Math.abs(dx) > Math.abs(dy) ? 'film' : grip.x < window.innerWidth / 2 ? 'light' : 'sound';
+      if (grip.way === 'film' && duration > 0) holdFilm();
+    }
+    Object.assign(grip, { x: e.clientX, y: e.clientY, at: e.timeStamp });
+    const up = -dy / (window.innerHeight * REACH);
+    if (grip.way === 'light') void lighten(up);
+    else if (grip.way === 'sound') setVolume((grip.level = Math.max(0, Math.min(1, grip.level + up))));
+    else if (sliding) {
+      if (!hudVisible) barOnly = true;
+      bumpHud();
+      slideBy(dx, ms);
+    }
+  }
+
+  function release(lands: boolean) {
+    if (grip?.way === 'film' && sliding) {
+      if (lands) commitScrub(resumes);
+      else dropScrub();
+    }
+    grip = null;
+  }
+
+  // the light asked for while the host still sets the last
+  let lightBy = 0;
+  let lighting = false;
+  let lit = false;
+
+  async function lighten(by: number) {
+    lightBy += by;
+    if (lighting) return;
+    lighting = true;
+    try {
+      while (lightBy !== 0) {
+        const step = lightBy;
+        lightBy = 0;
+        const { level } = await api.brightness(step);
+        lit = true;
+        showStatus(translate(lang, 'player.brightness', { pct: Math.round(level * 100) }));
+      }
+    } catch {
+      // a host with no screen of its own to light
+      lightBy = 0;
+    }
+    lighting = false;
+  }
+
+  let pinch = { at: -Infinity, by: 0 };
+
+  function wheel(e: WheelEvent) {
+    if (!e.ctrlKey) return slide(e);
+    e.preventDefault();
+    pinch = { at: e.timeStamp, by: e.deltaY + (e.timeStamp - pinch.at > 200 ? 0 : pinch.by) };
+    const mode = pinch.by < 0 ? 'fill' : 'fit';
+    if (Math.abs(pinch.by) > 15 && zoomMode !== mode) setZoomMode(mode);
+  }
+
   function clickPicture(e: MouseEvent) {
     if (asking === 'next') return seeCredits();
     if (!touch) return togglePlay();
@@ -285,7 +361,7 @@
     mark = { back, speed: 0 };
     moveScrub(back ? -10 : 10);
     if (settleTimer !== null) window.clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(commitScrub, 300);
+    settleTimer = window.setTimeout(() => commitScrub(), 300);
   }
 
   function hold(back: boolean) {
@@ -317,7 +393,8 @@
   function slide(e: WheelEvent) {
     const active = document.activeElement;
     const onBar = active === barEl || !containerEl?.contains(active);
-    if (!onBar || asking || playError || duration <= 0) return;
+    // upright the page scrolls, and no remote is there to land the film
+    if (upright.current || !onBar || asking || playError || duration <= 0) return;
     if (!sliding && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
     const since = e.timeStamp - slidAt;
@@ -326,16 +403,22 @@
     if (since > 200) slideShows = !hudVisible;
     bumpHud();
     if (slideShows) return;
-    if (!sliding) {
-      cancelScrub();
-      mark = null;
-      sliding = true;
-      resumes = playing;
-      videoEl?.pause();
-    }
-    // a slow finger is precise, a quick one crosses the film
-    const speed = Math.min(1, Math.abs(e.deltaX) / Math.max(8, since) / 4);
-    moveScrub(-e.deltaX * (0.1 + (speed * speed * duration) / 3000));
+    if (!sliding) holdFilm();
+    slideBy(-e.deltaX, since);
+  }
+
+  function holdFilm() {
+    cancelScrub();
+    mark = null;
+    sliding = true;
+    resumes = playing;
+    videoEl?.pause();
+  }
+
+  // a slow finger is precise, a quick one crosses the film
+  function slideBy(by: number, ms: number) {
+    const speed = Math.min(1, Math.abs(by) / Math.max(8, ms) / 4);
+    moveScrub(by * (0.1 + (speed * speed * duration) / 3000));
   }
 
   function moveScrub(delta: number) {
@@ -343,10 +426,17 @@
     scrub = Math.max(0, Math.min(max, (scrub ?? currentTime) + delta));
   }
 
-  function commitScrub() {
-    if (scrub === null) return;
+  // nothing was sought yet: the film goes on where it was
+  function dropScrub() {
+    if (sliding && resumes) void videoEl?.play().catch(() => {});
+    cancelScrub();
+    mark = null;
+  }
+
+  function commitScrub(plays = sliding) {
+    if (scrub === null) return dropScrub();
     // before the seek: landing on its end, a film that plays ends, and a paused one starts over
-    if (sliding) void videoEl?.play().catch(() => {});
+    if (plays) void videoEl?.play().catch(() => {});
     seekTo(scrub);
   }
 
@@ -564,10 +654,14 @@
   }
 
   function adjustVolume(delta: number) {
+    const base = muted ? 0 : volume;
+    setVolume(Math.max(0, Math.min(1, Math.round((base + delta) * 20) / 20)));
+    bumpHud();
+  }
+
+  function setVolume(next: number) {
     const v = videoEl;
     if (!v) return;
-    const base = v.muted ? 0 : v.volume;
-    const next = Math.max(0, Math.min(1, Math.round((base + delta) * 20) / 20));
     volume = next;
     v.volume = next;
     v.muted = next === 0;
@@ -577,7 +671,6 @@
         ? translate(lang, 'player.muted')
         : translate(lang, 'player.volume', { pct: Math.round(next * 100) }),
     );
-    bumpHud();
   }
 
   function cycleSubtitles() {
@@ -1022,10 +1115,7 @@
           e.preventDefault();
           barOnly = false;
           if (scrub !== null) {
-            // nothing was sought yet: the film goes on where it was
-            if (sliding && resumes) void videoEl?.play().catch(() => {});
-            cancelScrub();
-            mark = null;
+            dropScrub();
           } else if (asking && !ended) {
             // the question over the credits goes and the credits go on; at the end it stays
             void setAsking(null);
@@ -1167,6 +1257,7 @@
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
       if (tapTimer !== null) window.clearTimeout(tapTimer);
       cancelScrub();
+      if (lit) void api.ownBrightness().catch(() => {});
       sendStopOnce();
       // Release the decoder after reading the position, even if the detached video survives.
       videoEl?.removeAttribute('src');
@@ -1257,9 +1348,11 @@
   class:asking={!!asking && asking !== 'next'}
   class:offering={asking === 'next'}
   bind:this={containerEl}
-  onpointermove={onPointer}
-  onpointerdown={onPointer}
-  onwheel={slide}
+  onpointermove={drag}
+  onpointerdown={press}
+  onpointerup={() => release(true)}
+  onpointercancel={() => release(false)}
+  onwheel={wheel}
 >
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
@@ -1406,7 +1499,7 @@
               scrub = Number(e.currentTarget.value);
               bumpHud();
             }}
-            onchange={commitScrub}
+            onchange={() => commitScrub()}
           />
           {#if previewing}<ScrubPreview src={mediaSrc} at={shownTime} />{/if}
         </div>
@@ -1504,7 +1597,7 @@
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    touch-action: manipulation;
+    touch-action: none;
     /* clear of the screen's foot, and what an open tab or the question takes there */
     --foot: 4rem;
     --under: 15.625rem;
@@ -2139,6 +2232,7 @@
       --top: env(safe-area-inset-top);
       display: block;
       overflow: hidden auto;
+      touch-action: manipulation;
       padding-top: var(--top);
       background: rgb(var(--ink));
       scrollbar-width: none;
@@ -2146,6 +2240,10 @@
 
     .player-root.offering {
       overflow: hidden;
+    }
+
+    .scrubber {
+      touch-action: none;
     }
 
     .video-el {

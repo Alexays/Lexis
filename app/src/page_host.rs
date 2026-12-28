@@ -1,5 +1,5 @@
 //! Lexis in one Stitch page of this process, full window: the host of a system that lets an
-//! application start no other, as tvOS.
+//! application start no other, as iOS and tvOS.
 
 use crate::api::AppContext;
 use crate::media_bridge::Host;
@@ -65,7 +65,7 @@ pub(crate) fn serve_devtools(page: u64) -> Result<(), String> {
     }
     // SAFETY: Stitch filled `url` with a readable UTF-8 text.
     let url = unsafe { std::slice::from_raw_parts(url.text, url.length) };
-    #[cfg(target_os = "tvos")]
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
     relay_devtools(&String::from_utf8_lossy(url))?;
     println!(
         "{}",
@@ -74,9 +74,9 @@ pub(crate) fn serve_devtools(page: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Lets the Mac that launched the app with `--devtools` in: the endpoint of a television is on its
-/// own loopback. Its path still holds a random token.
-#[cfg(target_os = "tvos")]
+/// Lets the Mac that launched the app with `--devtools` in: the endpoint is on the device's own
+/// loopback. Its path still holds a random token.
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
 fn relay_devtools(url: &str) -> Result<(), String> {
     use std::net::{TcpListener, TcpStream};
     let endpoint = (url

@@ -421,6 +421,7 @@ export default {
   'player.back': 'Quitter le lecteur',
   'player.fullscreen': 'Plein écran',
   'player.volume': 'Volume {pct} %',
+  'player.brightness': 'Luminosité {pct} %',
   'player.muted': 'Son coupé',
   'player.subtitleSyncToast': 'Sous-titres {offset}',
   'player.subtitleSize': 'Taille des sous-titres',

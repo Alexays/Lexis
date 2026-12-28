@@ -259,6 +259,14 @@ before(async () => {
               const body = { ...detail, item: films[2], detail: { ...detail.detail, scores }, changes: 0, trailer: false, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
+            if (url.pathname === '/api/brightness') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                json(res, { level: 0.4 });
+              });
+            }
             if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
@@ -370,13 +378,22 @@ async function open(screen: string) {
     if (held) await sleep(held);
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
+  // a finger that goes from one point to another and leaves the screen, or that the system takes
+  const swipe = async ([x, y]: number[], [toX, toY]: number[], end: 'touchEnd' | 'touchCancel' = 'touchEnd') => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i++) {
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + ((toX - x) * i) / 10, y: y + ((toY - y) * i) / 10 }] });
+      await run(`new Promise(requestAnimationFrame)`);
+    }
+    await send('Input.dispatchTouchEvent', { type: end, touchPoints: [] });
+  };
   const close = async () => {
     ws.close();
     await fetch(`http://${devtools}/json/close/${tab.id}`);
   };
   // The first import compiles the fixture and its dependencies. Start focus deadlines once it is mounted.
   await until(`location.pathname === '/test.html' && document.body && import('/tests/browser/page.ts').then(() => true)`);
-  return { run, until, press, close };
+  return { run, until, press, swipe, close };
 }
 
 const cards = `[...document.querySelectorAll('.title-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
@@ -1665,6 +1682,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`slide(-1)`);
     await page.press('Enter');
     await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    await page.close();
+  });
+
+  it('sets the light on the left, the sound on the right and the place across, under a finger', async () => {
+    const page = await open('player&clip');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
+      window.sought = 0; ${video}.addEventListener('seeking', () => sought++)`);
+    const before = posted.length;
+    const sound = () => page.run<number>(`Math.round(${video}.volume * 100) / 100`);
+    await page.swipe([1500, 300], [1500, 624]);
+    assert.equal(await sound(), 0.5, 'half of the reach is half of the sound');
+    await page.swipe([1500, 624], [1500, 300]);
+    assert.equal(await sound(), 1);
+    assert.equal(posted.length, before, 'the light stays');
+    await page.swipe([400, 300], [400, 624]);
+    await page.until(`document.querySelector('.status-pill')?.innerText.includes('40')`);
+    const light = posted.slice(before).map((p) => (p.body as { by: number }).by);
+    assert.ok(Math.abs(light.reduce((a, b) => a + b, 0) + 0.5) < 0.001, `all of the way is asked for: ${light}`);
+    assert.equal(await sound(), 1, 'the sound stays');
+    assert.ok(await page.run(`!${video}.paused && sought === 0`), 'the film goes on');
+    await page.swipe([900, 400], [600, 400], 'touchCancel');
+    await page.until(`!${video}.paused && !document.querySelector('.preview')`);
+    assert.equal(await page.run(`sought`), 0, 'a slide the system takes leaves the film where it was');
+    await page.swipe([900, 400], [600, 400]);
+    await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    await page.run(`window.ended = 0; ${video}.addEventListener('ended', () => ended++)`);
+    await page.swipe([400, 400], [1400, 400]);
+    await page.until(`ended === 1 && ${video}.ended`);
     await page.close();
   });
 

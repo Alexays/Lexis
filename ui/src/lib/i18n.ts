@@ -427,6 +427,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.back': 'Exit Player',
     'player.fullscreen': 'Fullscreen',
     'player.volume': 'Volume {pct}%',
+    'player.brightness': 'Brightness {pct}%',
     'player.muted': 'Muted',
     'player.subtitleSyncToast': 'Subtitles {offset}',
     'player.subtitleSize': 'Subtitle Size',

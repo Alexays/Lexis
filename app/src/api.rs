@@ -211,6 +211,8 @@ pub fn dispatch(
         ("POST", ["api", "play"]) => handle_play(ctx, body),
         ("POST", ["api", "trailer", id]) => handle_trailer(ctx, id),
         ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
+        #[cfg(target_os = "ios")]
+        ("POST", ["api", "brightness"]) => handle_brightness(body),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
         ("GET", ["api", "subtitles", session_id, idx_str]) => {
@@ -1456,6 +1458,24 @@ struct StopRequest {
     position_secs: Option<f64>,
     #[serde(default)]
     duration_secs: Option<f64>,
+}
+
+#[cfg(target_os = "ios")]
+fn handle_brightness(body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Change {
+        by: Option<f64>,
+    }
+    match parse_body(body) {
+        Ok(Change { by: Some(by) }) => {
+            ApiResponse::ok(&json!({ "level": crate::brightness::change(by) }))
+        }
+        Ok(Change { by: None }) => {
+            crate::brightness::restore();
+            ApiResponse::ok(&json!({}))
+        }
+        Err(resp) => resp,
+    }
 }
 
 fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
