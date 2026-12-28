@@ -17,6 +17,7 @@ export default {
   'common.notLoaded': "Cet écran n'a pas pu s'afficher.",
   'common.cancel': 'Annuler',
   'common.loading': 'Chargement',
+  'common.goesOn': 'La lecture reprendra toute seule.',
   'common.empty': "Rien ici pour l'instant.",
 
   'home.welcomeTitle': 'Bienvenue dans Lexis',

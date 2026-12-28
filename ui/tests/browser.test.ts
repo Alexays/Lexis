@@ -1354,6 +1354,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`), 'the player covers the viewport');
     await page.until(`document.querySelector('main').getClientRects().length === 0`);
     assert.ok(await page.run(`!!document.querySelector('.wait')`), 'a film that has not come says so');
+    const line = await page.run<{ said: string; before: string; after: string; moved: boolean }>(`(() => {
+      const el = document.querySelector('.goes-on');
+      const [show] = el.getAnimations();
+      const seen = (ms) => ((show.currentTime = ms), getComputedStyle(el).opacity);
+      const ring = () => { const { offsetLeft, offsetTop } = document.querySelector('.wait'); return offsetLeft + ' ' + offsetTop; };
+      const [at, before, after] = [ring(), seen(9_990), seen(10_500)];
+      return { said: el.textContent, before, after, moved: ring() !== at };
+    })()`);
+    assert.deepEqual(line, { said: 'Playback will go on by itself.', before: '0', after: '1', moved: false });
     await page.press('Escape');
     await page.until(`!!document.querySelector('.hud.hidden')`);
     media.resolve();
