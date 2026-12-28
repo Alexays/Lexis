@@ -36,7 +36,7 @@
   // a screen's chunk that did not load (a host updated under the page, a dropped link): said in words,
   // and asked for again on the next press
   let chunkFailed = $state(false);
-  // the newest count of host changes a write answered: screens holding older data read it again
+  // the newest count of host changes a write or a scan answered: screens holding older data read it again
   let changes = $state(0);
 
   // What the first screen does not draw comes when asked: Settings with its Stats as they open, the
@@ -94,6 +94,9 @@
       await loadCatalog(next);
       lang = next;
       document.documentElement.lang = lang;
+      changed(data.library);
+      // answered once the scan under way ends
+      if (data.scan_progress) void catchUp();
       if (data.asked) await openAsked(data.asked);
     } catch {
       // Keep running with defaults if bootstrap fails transiently
@@ -218,13 +221,32 @@
     void land();
     // a stop that failed gave no ticket: what the film wrote before it is past the last count
     void stopped
-      .then((r) => api.reach(r.ticket ?? changes + 1))
+      .then((r) => {
+        // the host asks its sources nothing while a film plays
+        void catchUp();
+        return api.reach(r.ticket ?? changes + 1);
+      })
       .then(changed, () => {});
   }
 
   function changed(count: number) {
-    changes = Math.max(changes, count);
+    if (count <= changes) return;
+    changes = count;
     queue.read();
+  }
+
+  // One request out at a time, and one more for the returns meanwhile.
+  let wanted = false;
+  let asking = false;
+  async function catchUp() {
+    wanted = true;
+    if (asking) return;
+    asking = true;
+    while (wanted) {
+      wanted = false;
+      changed(await api.catchUp().then((r) => r.library, () => 0));
+    }
+    asking = false;
   }
 
   $effect(() => {
@@ -254,6 +276,7 @@
 </script>
 
 <svelte:window
+  onfocus={catchUp}
   onhashchange={onHashChange}
   onfocusin={(e) => document.documentElement.classList.toggle('remote', (e.target as Element).matches(':focus-visible'))}
   onpointerdown={() => document.documentElement.classList.remove('remote')}

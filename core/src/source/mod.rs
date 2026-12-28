@@ -16,6 +16,8 @@ use module::SourceModule;
 pub struct Pause {
     paused: parking_lot::Mutex<bool>,
     released: parking_lot::Condvar,
+    /// Who waits for the brake to come on.
+    watching: parking_lot::Mutex<Vec<std::task::Waker>>,
 }
 
 impl Pause {
@@ -23,18 +25,38 @@ impl Pause {
         Pause {
             paused: parking_lot::Mutex::new(false),
             released: parking_lot::Condvar::new(),
+            watching: parking_lot::Mutex::new(Vec::new()),
         }
     }
 
     pub fn set(&self, paused: bool) {
         *self.paused.lock() = paused;
         self.released.notify_all();
+        if paused {
+            for waker in std::mem::take(&mut *self.watching.lock()) {
+                waker.wake();
+            }
+        }
     }
 
     /// Returns once the brake is off: at once when it already is.
     pub fn wait(&self) {
         let mut paused = self.paused.lock();
         self.released.wait_while(&mut paused, |paused| *paused);
+    }
+
+    /// Ready while the brake is on, and wakes the task once it comes on.
+    pub fn poll_paused(&self, cx: &std::task::Context) -> std::task::Poll<()> {
+        let paused = self.paused.lock();
+        if *paused {
+            return std::task::Poll::Ready(());
+        }
+        // a host thread asks again and again with the one waker it has
+        let mut watching = self.watching.lock();
+        if !watching.iter().any(|w| w.will_wake(cx.waker())) {
+            watching.push(cx.waker().clone());
+        }
+        std::task::Poll::Pending
     }
 }
 

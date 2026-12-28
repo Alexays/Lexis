@@ -196,6 +196,9 @@ pub fn dispatch(
         ("POST", ["api", "sources", "plex", "choose"]) => handle_plex_choose(ctx, body),
         ("POST", ["api", "sources", "plex", "cancel"]) => handle_plex_cancel(ctx, body),
         ("POST", ["api", "sources", "scan"]) => handle_sources_scan(ctx, body),
+        ("POST", ["api", "sources", "catch-up"]) => {
+            ApiResponse::ok(&json!({ "library": ctx.core.catch_up() }))
+        }
         ("DELETE", ["api", "sources", id]) => handle_sources_delete(ctx, id),
 
         ("POST", ["api", "tmdb-key"]) => handle_tmdb_key(ctx, body),
@@ -301,6 +304,7 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
         "pass_progress": pass_progress,
         "pass_run": pass_run,
         "scan_progress": scan_progress,
+        "library": ctx.core.library_at(),
         "queued_writes": ctx.core.queued_writes(),
         "counts": {
             "movies": movies_count,
@@ -340,7 +344,6 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "tonight": tonight,
         "queue": queue,
         "review": review,
-        "library_changed": ctx.core.take_library_changed(),
         "artwork_settled": ctx.core.artwork_settled(),
     }))
 }
@@ -907,8 +910,6 @@ fn handle_sources_delete(ctx: &Arc<AppContext>, id: &str) -> ApiResponse {
 struct ScanRequest {
     #[serde(default)]
     full: bool,
-    #[serde(default)]
-    sync: bool,
 }
 
 fn handle_sources_scan(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
@@ -916,24 +917,11 @@ fn handle_sources_scan(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(r) => r,
         Err(resp) => return resp,
     };
-    if req.sync {
-        match ctx.core.scan_all(req.full) {
-            Ok(report) => {
-                ctx.core.start_pass();
-                ApiResponse::ok(&json!({
-                    "started": false,
-                    "report": report,
-                }))
-            }
-            Err(e) => ApiResponse::core_err(e),
-        }
-    } else {
-        ctx.core.scan_and_start_pass(req.full);
-        ApiResponse::ok(&json!({
-            "started": true,
-            "scan_progress": ctx.core.current_scan(),
-        }))
-    }
+    ctx.core.scan_and_start_pass(req.full);
+    ApiResponse::ok(&json!({
+        "started": true,
+        "scan_progress": ctx.core.current_scan(),
+    }))
 }
 
 #[derive(Deserialize)]

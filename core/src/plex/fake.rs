@@ -489,6 +489,8 @@ pub struct Shelf {
     pub movies: Vec<ShelfItem>,
     pub shows: Vec<ShelfItem>,
     pub episodes: Vec<ShelfItem>,
+    /// The show section answers 500.
+    pub shows_fail: bool,
 }
 
 /// A movie section ("1") and a show section ("2") that sort and page the way a
@@ -512,6 +514,8 @@ pub fn shelf_library(shelf: Arc<Mutex<Shelf>>) -> FakeServer {
             &shelf.movies
         } else if !req.url.starts_with("/library/sections/2/all") {
             return Reply::status(404);
+        } else if shelf.shows_fail {
+            return Reply::status(500);
         } else if kind.as_deref() == Some("2") {
             &shelf.shows
         } else {

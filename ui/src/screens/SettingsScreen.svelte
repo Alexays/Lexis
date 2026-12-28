@@ -128,7 +128,7 @@
     busy = true;
     actionError = '';
     try {
-      await api.scanSources(full, false);
+      await api.scanSources(full);
       await loadSources();
       await onRefreshBootstrap();
     } catch (err) {

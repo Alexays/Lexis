@@ -318,8 +318,9 @@ export function createApiClient(config: ApiClientConfig) {
         'DELETE',
         `/api/sources/${encodeURIComponent(id)}`,
       ),
-    scanSources: (full = false, sync = false) =>
-      request<{ started: boolean }>('POST', '/api/sources/scan', { full, sync }),
+    scanSources: (full = false) => request<{ started: boolean }>('POST', '/api/sources/scan', { full }),
+    /** Asks every source what is new, and answers the count the library last moved at. */
+    catchUp: () => request<{ library: number }>('POST', '/api/sources/catch-up'),
 
     plexPin: () => request<{ code: string; handle: string }>('POST', '/api/sources/plex/pin', {}),
     plexPoll: (handle: string) =>

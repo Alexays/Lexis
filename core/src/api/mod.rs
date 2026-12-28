@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, OnceLock, Weak};
 
 #[cfg(test)]
@@ -316,9 +316,10 @@ pub struct LexisCore {
     /// rows at once, so at most one ever runs: a caller of `scan` while one
     /// is going waits on that one. `current_scan` reads its progress here.
     running_scan: Mutex<Option<RunningScan>>,
-    /// Whether a scan has changed the library since `take_library_changed`
-    /// last read it.
-    library_changed: AtomicBool,
+    /// The changes count once a scan last added, rewrote or removed a file, a
+    /// watch another client made included, or a pass described a title. Zero
+    /// before the first.
+    library_at: AtomicU64,
     /// One pending notification covers any number of changes to the source list.
     warming: OnceLock<std::sync::mpsc::SyncSender<()>>,
     /// Whether the week's trending is being asked TMDB about, so a second
@@ -496,7 +497,7 @@ impl LexisCore {
             link_seq: Mutex::new(0),
             scan_paused: crate::source::Pause::new(),
             running_scan: Mutex::new(None),
-            library_changed: AtomicBool::new(false),
+            library_at: AtomicU64::new(0),
             warming: OnceLock::new(),
             trending: AtomicBool::new(false),
             writeback: watch::WritebackMailbox::default(),

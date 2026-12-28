@@ -6,6 +6,7 @@ use crate::index::scan::scan;
 use crate::source::Source;
 use futures_channel::oneshot;
 use parking_lot::Mutex;
+use std::future::Future;
 use std::sync::Arc;
 
 /// What one source contributed to a scan. `error` is the display form of the
@@ -90,12 +91,12 @@ impl LexisCore {
         Some(progress)
     }
 
-    /// Whether any scan since the last call added, rewrote or removed a file,
-    /// a watch another client made included, and clears it. One reader: the
-    /// app, which redraws and restarts the pass on it.
+    /// Whether `library_at` moved since the last call, and clears it. One
+    /// reader: the Swift app, which redraws and restarts the pass on it.
     pub fn take_library_changed(&self) -> bool {
-        self.library_changed
-            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        self.library_at
+            .swap(0, std::sync::atomic::Ordering::Relaxed)
+            != 0
     }
 }
 
@@ -103,6 +104,27 @@ impl LexisCore {
     /// Publish the scan before the host answers an add-source or refresh request.
     pub fn scan_and_start_pass(self: &Arc<Self>, full: bool) {
         self.begin_scan(full, None);
+    }
+
+    /// The changes count a scan or a pass last moved the library at: a screen
+    /// read before it is out of date.
+    pub fn library_at(&self) -> u64 {
+        self.library_at.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Asks the sources what is new, or waits on the scan already asking, and
+    /// answers `library_at`. Never held by a film: while one plays nothing is
+    /// asked, and one that starts meanwhile lets the caller go.
+    pub fn catch_up(self: &Arc<Self>) -> u64 {
+        let mut scan = std::pin::pin!(self.clone().scan(false));
+        futures_executor::block_on(std::future::poll_fn(|cx| {
+            // the brake first: a scan begins at its first poll
+            if self.scan_paused.poll_paused(cx).is_ready() {
+                return std::task::Poll::Ready(());
+            }
+            scan.as_mut().poll(cx).map(drop)
+        }));
+        self.library_at()
     }
 
     fn begin_scan(
@@ -137,6 +159,7 @@ impl LexisCore {
                 .name("lexis.scan".into())
                 .spawn(move || {
                     crate::lower_thread_qos();
+                    let before = this.library_at();
                     let mut result = this.do_scan(&progress, full);
                     loop {
                         // read under the guard a waiter joins under, so a full
@@ -158,7 +181,7 @@ impl LexisCore {
                         } = running.take().expect("checked above");
                         drop(running);
                         this.db.settled();
-                        if start_pass {
+                        if start_pass || this.library_at() != before {
                             this.start_pass();
                         }
                         let last = waiters.pop();
@@ -193,28 +216,19 @@ impl LexisCore {
     /// thread.
     fn do_scan(&self, progress: &Mutex<ScanProgress>, full: bool) -> Result<ScanReport, CoreError> {
         let configs: Vec<SourceConfig> = self.configs.lock().clone();
-        // the sources and the drains come first, before the index guard below:
-        // building a source takes the source list, and every mutator takes the
-        // source list before the index. A scan that took them the other way
-        // round would deadlock against a source edited while it runs, for as
-        // long as a server that is away takes to time out.
-        //
-        // Draining here also keeps every write this device owes ahead of every
-        // mirror: the server hears us before it answers for the same items.
+        // the sources come first, and each drain outside the index guard below:
+        // both take the source list, and every mutator takes the source list
+        // before the index. A scan that took them the other way round would
+        // deadlock against a source edited while it runs, for as long as a
+        // server that is away takes to time out.
         let now = unix_now();
-        let built: Vec<(String, Option<Arc<dyn Source>>)> = configs
-            .iter()
-            .map(|c| (c.id.clone(), self.built_source(&c.id)))
-            .collect();
+        let built: Vec<Option<Arc<dyn Source>>> =
+            configs.iter().map(|c| self.built_source(&c.id)).collect();
         progress.lock().sources_total = configs.len() as u32;
         // what the drains below got through: the sync that follows answers for
         // the same items, with whatever the server has made of them
         let mut settled: Vec<QueuedWrite> = Vec::new();
-        for (id, source) in &built {
-            if source.as_ref().is_some_and(|s| s.watch_sync().is_some()) {
-                settled.extend(self.drain_queue(id, now));
-            }
-        }
+        let mut moved = false;
         let mut report = ScanReport {
             files_seen: 0,
             files_upserted: 0,
@@ -223,7 +237,7 @@ impl LexisCore {
             per_source: Vec::with_capacity(configs.len()),
             queued_writes: 0,
         };
-        for (config, (_, source)) in configs.iter().zip(&built) {
+        for (config, source) in configs.iter().zip(&built) {
             // a source removed since the snapshot built no source above, and
             // is not scanned at all rather than reported as one that scanned
             // nothing
@@ -233,8 +247,17 @@ impl LexisCore {
             };
             progress.lock().current_source = config.id().to_string();
             self.db.settled();
-            // playback above all: parked here between sources, holding nothing
+            // playback above all: parked here before anything of a source goes
+            // out, holding nothing
             self.scan_paused.wait();
+            // every write this device owes goes ahead of its mirror: the server
+            // hears us before it answers for the same items
+            if source.watch_sync().is_some() {
+                settled.extend(self.drain_queue(&config.id, now));
+            }
+            // raised by the rows this source commits and by no other writer
+            let gen = || self.read_db.lock().next_scan_gen(&config.id).ok();
+            let before = gen();
             let result = match source.catalogue() {
                 // a catalogue source enumerates its own items: its server's
                 // own API is authoritative for them (spec: Storage model).
@@ -253,6 +276,7 @@ impl LexisCore {
             .map_err(|e| scan_error(&config.id, e));
             match result {
                 Ok(stats) => {
+                    moved |= stats.files_upserted > 0 || stats.files_removed > 0;
                     report.files_seen += stats.files_seen;
                     report.files_upserted += stats.files_upserted;
                     report.files_removed += stats.files_removed;
@@ -266,6 +290,9 @@ impl LexisCore {
                     });
                 }
                 Err(e) => {
+                    // the pages committed before it failed stand, and the next
+                    // sweep finds them already read
+                    moved |= gen() > before;
                     report.sources_failed += 1;
                     report.per_source.push(SourceScanResult {
                         id: config.id().to_string(),
@@ -286,21 +313,21 @@ impl LexisCore {
         // the resume row, the opinions and the watchlist, none of which a
         // server holds. A scan that changed no file rebuilt nothing, and has
         // nothing to undo.
-        if report.files_upserted > 0 || report.files_removed > 0 {
-            let db = self.db.lock();
-            let tx = db
-                .conn()
-                .unchecked_transaction()
-                .map_err(crate::index::db::IndexError::from)?;
-            self.restore_watch_state(&db, &settled)?;
-            self.restore_lists(&db)?;
-            tx.commit().map_err(crate::index::db::IndexError::from)?;
+        if moved {
+            {
+                let db = self.db.lock();
+                let tx = db
+                    .conn()
+                    .unchecked_transaction()
+                    .map_err(crate::index::db::IndexError::from)?;
+                self.restore_watch_state(&db, &settled)?;
+                self.restore_lists(&db)?;
+                tx.commit().map_err(crate::index::db::IndexError::from)?;
+            }
+            self.library_at
+                .fetch_max(self.db.changes(), std::sync::atomic::Ordering::Relaxed);
         }
         report.queued_writes = self.queued_writes();
-        if report.files_upserted > 0 || report.files_removed > 0 {
-            self.library_changed
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
         {
             let mut status = self.status.lock();
             for row in &report.per_source {
@@ -385,22 +412,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_scan_that_changed_the_library_says_so() {
-        use crate::plex::fake::{shelf_library, Shelf, ShelfItem};
-        let shelf = Arc::new(Mutex::new(Shelf {
-            movie_stamp: 5000,
-            show_stamp: 5000,
-            movies: vec![ShelfItem::film(1, 4000)],
-            ..Shelf::default()
-        }));
-        let server = shelf_library(shelf.clone());
-        let cache = tempfile::tempdir().unwrap();
-        let core = LexisCore::new(
-            cache.path().to_string_lossy().into_owned(),
-            Arc::new(MemStore::default()),
-        )
-        .unwrap();
+    fn plex_core(
+        server: &crate::plex::fake::FakeServer,
+        cache: &tempfile::TempDir,
+        store: &Arc<MemStore>,
+    ) -> Arc<LexisCore> {
+        let core =
+            LexisCore::new(cache.path().to_string_lossy().into_owned(), store.clone()).unwrap();
         core.add_or_replace(
             PlexModule.id(),
             "plex1".into(),
@@ -410,7 +428,212 @@ mod tests {
             ]),
         )
         .unwrap();
+        core
+    }
 
+    /// A core over a server holding one film, not scanned yet.
+    fn one_film() -> (
+        Arc<LexisCore>,
+        Arc<Mutex<crate::plex::fake::Shelf>>,
+        crate::plex::fake::FakeServer,
+        tempfile::TempDir,
+    ) {
+        use crate::plex::fake::{shelf_library, Shelf, ShelfItem};
+        let shelf = Arc::new(Mutex::new(Shelf {
+            movie_stamp: 5000,
+            show_stamp: 5000,
+            movies: vec![ShelfItem::film(1, 4000)],
+            ..Shelf::default()
+        }));
+        let server = shelf_library(shelf.clone());
+        let cache = tempfile::tempdir().unwrap();
+        let core = plex_core(&server, &cache, &Arc::new(MemStore::default()));
+        (core, shelf, server, cache)
+    }
+
+    /// What a catch-up answers, asked on a thread of its own: one a film holds
+    /// fails its test instead of hanging the suite.
+    fn page_back(core: &Arc<LexisCore>) -> std::sync::mpsc::Receiver<u64> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let core = core.clone();
+        std::thread::spawn(move || tx.send(core.catch_up()));
+        rx
+    }
+
+    #[test]
+    fn a_catch_up_answers_a_new_count_only_when_the_library_moved() {
+        let (core, shelf, server, _cache) = one_film();
+        let first = core.catch_up();
+        assert!(first > 0);
+
+        {
+            let film = &mut shelf.lock().movies[0];
+            film.viewed = Some(7000);
+            film.offset_ms = Some(3_000_000);
+        }
+        let watched = core.catch_up();
+        assert!(watched > first, "a watch on another client is a change");
+        let film = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].id;
+        let resume = core.title_detail(film).unwrap().resume_position_secs;
+        assert_eq!(resume, 3000.0);
+
+        let asked = server.requests().len();
+        assert_eq!(core.catch_up(), watched);
+        assert_eq!(server.requests().len(), asked + 3);
+    }
+
+    #[test]
+    fn a_catch_up_answers_at_once_and_starts_nothing_while_a_film_plays() {
+        let (core, _shelf, server, _cache) = one_film();
+        let first = core.catch_up();
+        let asked = server.requests().len();
+        core.pause_scan(true);
+        let answer = page_back(&core).recv_timeout(Duration::from_secs(5));
+        assert_eq!(answer, Ok(first));
+        assert!(core.current_scan().is_none(), "nothing waits for the end");
+        core.pause_scan(false);
+        assert_eq!(server.requests().len(), asked);
+    }
+
+    #[test]
+    fn a_film_that_starts_lets_a_return_go_and_stops_the_sweep_before_its_next_source() {
+        use crate::plex::fake::{refusing_library, FakeServer, Reply};
+        // each request of the first source is announced, then held for a word
+        let (arrived, arrivals) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let slow = FakeServer::start(move |_| {
+            let _ = arrived.send(());
+            let _ = held.lock().recv();
+            Reply::status(401)
+        });
+        let refusing = Arc::new(AtomicBool::new(false));
+        let last = refusing_library(refusing.clone(), 503, true);
+        let cache = tempfile::tempdir().unwrap();
+        let core = plex_core(&slow, &cache, &Arc::new(MemStore::default()));
+        core.add_or_replace(
+            PlexModule.id(),
+            "last".into(),
+            std::collections::BTreeMap::from([
+                ("base_url".to_string(), last.base_url.clone()),
+                ("token".to_string(), "tok".into()),
+            ]),
+        )
+        .unwrap();
+        release.send(()).unwrap();
+        core.scan_all(false).unwrap();
+        arrivals.recv().unwrap();
+
+        // the last source's server is owed a position it refused
+        let file = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].first_file_id;
+        refusing.store(true, Ordering::SeqCst);
+        core.report_playback(file.unwrap(), 3000.0, 9000.0, PlaybackState::Stopped)
+            .unwrap();
+        assert!(core.wait_for_writeback_idle(Duration::from_secs(10)));
+        refusing.store(false, Ordering::SeqCst);
+        assert_eq!(core.queued_writes(), 1);
+        let asked = last.requests().len();
+
+        let answer = page_back(&core);
+        arrivals.recv_timeout(Duration::from_secs(5)).unwrap();
+        core.pause_scan(true);
+        let answer = answer.recv_timeout(Duration::from_secs(5));
+        assert_eq!(answer, Ok(core.library_at()), "a film never holds a return");
+
+        // the count moves once the scan is at a source
+        let mut since = core.changes();
+        release.send(()).unwrap();
+        while core.current_scan().unwrap().current_source != "last" {
+            let next = core.wait_changes(since, Duration::from_secs(5));
+            assert!(next > since, "the sweep never came to its last source");
+            since = next;
+        }
+        assert_eq!(last.requests().len(), asked);
+        assert_eq!(core.queued_writes(), 1, "the owed write waits too");
+
+        core.pause_scan(false);
+        while core.current_scan().is_some() {
+            let next = core.wait_changes(since, Duration::from_secs(5));
+            assert!(next > since, "the sweep never ended");
+            since = next;
+        }
+        assert_eq!(core.queued_writes(), 0);
+        let sent = &last.requests()[asked..];
+        assert!(sent[0].url.starts_with("/:/timeline"), "before the mirror");
+        assert!(sent.len() > 1);
+    }
+
+    #[test]
+    fn what_a_source_committed_before_it_failed_moves_the_library() {
+        use crate::plex::fake::ShelfItem;
+        let (core, shelf, _server, _cache) = one_film();
+        let first = core.catch_up();
+        {
+            let mut shelf = shelf.lock();
+            shelf.movies.push(ShelfItem::film(2, 5500));
+            shelf.movie_stamp = 6000;
+            shelf.shows_fail = true;
+        }
+        let moved = core.catch_up();
+        assert_eq!(
+            core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap().len(),
+            2
+        );
+        assert!(moved > first, "{first} -> {moved}");
+        assert_eq!(core.catch_up(), moved, "a failure alone moves nothing");
+        shelf.lock().shows_fail = false;
+        assert_eq!(core.catch_up(), moved);
+    }
+
+    #[test]
+    fn a_source_that_only_fails_moves_nothing_while_a_pass_writes() {
+        use crate::plex::fake::{FakeServer, Reply};
+        let pass: Arc<std::sync::OnceLock<Arc<LexisCore>>> = Arc::default();
+        let writing = pass.clone();
+        let server = FakeServer::start(move |_| {
+            writing.get().unwrap().db.settled();
+            Reply::status(401)
+        });
+        let cache = tempfile::tempdir().unwrap();
+        let core = plex_core(&server, &cache, &Arc::new(MemStore::default()));
+        assert!(pass.set(core.clone()).is_ok());
+        assert_eq!(core.scan_all(false).unwrap().sources_failed, 1);
+        assert_eq!(core.library_at(), 0);
+    }
+
+    #[test]
+    fn a_purge_gives_the_lists_back_while_a_section_fails() {
+        use crate::api::verdicts::ApiVerdict;
+        use crate::plex::fake::{shelf_library, Shelf, ShelfItem};
+        let shelf = Arc::new(Mutex::new(Shelf {
+            movie_stamp: 5000,
+            show_stamp: 5000,
+            movies: vec![ShelfItem::film(1, 4000)],
+            ..Shelf::default()
+        }));
+        let server = shelf_library(shelf.clone());
+        let store = Arc::new(MemStore::default());
+        let film = |core: &LexisCore| core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].id;
+        {
+            let cache = tempfile::tempdir().unwrap();
+            let core = plex_core(&server, &cache, &store);
+            core.scan_all(false).unwrap();
+            core.set_watchlist(film(&core), true).unwrap();
+            core.set_verdict(film(&core), Some(ApiVerdict::Up)).unwrap();
+        }
+        shelf.lock().shows_fail = true;
+        let purged = tempfile::tempdir().unwrap();
+        let core = plex_core(&server, &purged, &store);
+        assert_eq!(core.scan_all(false).unwrap().sources_failed, 1);
+        let detail = core.title_detail(film(&core)).unwrap();
+        assert!(detail.in_watchlist);
+        assert_eq!(detail.verdict, Some(ApiVerdict::Up));
+        assert!(core.library_at() > 0);
+    }
+
+    #[test]
+    fn only_a_scan_that_changed_the_library_says_so() {
+        let (core, shelf, _server, _cache) = one_film();
         core.scan_all(false).unwrap();
         assert!(
             core.take_library_changed(),

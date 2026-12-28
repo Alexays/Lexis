@@ -189,6 +189,65 @@ fn the_first_page_can_wait_for_a_background_scan_started_by_adding_a_source() {
 }
 
 #[test]
+fn a_catch_up_answers_a_newer_count_than_the_home_only_when_the_library_moved() {
+    let h = TestHarness::new();
+    // a folder written to in the last two seconds is read again whatever it holds
+    let date = |dir: &str, secs| {
+        let dir = fs::File::open(h.media_dir.path().join(dir)).unwrap();
+        dir.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
+    };
+    for dir in ["Movies", "Shows", "Shows/Signal Line/Season 01"] {
+        date(dir, 1000);
+    }
+    h.post_json("/api/sources/local", json!({ "root": h.media_dir.path() }));
+    let catch_up = || {
+        let answer = h.post_json("/api/sources/catch-up", json!({}));
+        answer["library"].as_u64().unwrap()
+    };
+    let read = |path| h.get_json(path);
+    let first = catch_up();
+    let home = read("/api/home")["changes"].as_u64().unwrap();
+    assert!(first > 0 && home >= first, "{first} {home}");
+    assert_eq!(catch_up(), first);
+
+    fs::write(
+        h.media_dir.path().join("Movies/Solar Tide (2023).mkv"),
+        b"x",
+    )
+    .unwrap();
+    date("Movies", 2000);
+    let moved = catch_up();
+    assert!(moved > home, "{home} -> {moved}");
+    assert_eq!(read("/api/bootstrap")["library"], json!(moved));
+    assert!(read("/api/home")["changes"].as_u64().unwrap() >= moved);
+}
+
+#[test]
+fn a_page_that_left_a_film_open_never_holds_the_host() {
+    let h = TestHarness::new();
+    h.post_json("/api/sources/local", json!({ "root": h.media_dir.path() }));
+    let first = h.post_json("/api/sources/catch-up", json!({}));
+    let film = h.get_json("/api/library?kind=movie")["items"][0]["id"].clone();
+    h.post_json("/api/play", json!({ "item_id": film }));
+    // one return more than the host has threads
+    for _ in 0..9 {
+        let again: Value = h
+            .agent
+            .post(&h.url("/api/sources/catch-up"))
+            .set("X-Lexis-Token", &h.server.token)
+            .timeout(std::time::Duration::from_secs(10))
+            .send_json(json!({}))
+            .expect("a film held a return")
+            .into_json()
+            .unwrap();
+        assert_eq!(again, first);
+    }
+    assert!(h.get_json("/api/home")["changes"].is_u64());
+    assert!(h.core.current_scan().is_none());
+}
+
+#[test]
 fn a_link_of_the_top_shelf_opens_its_title_once() {
     let h = TestHarness::new();
     let root = h.media_dir.path().to_string_lossy().into_owned();
@@ -442,10 +501,10 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
             )
         });
         std::thread::sleep(std::time::Duration::from_millis(100));
-        let scan = h.post_json("/api/sources/scan", json!({ "full": true, "sync": true }));
+        let scan = h.post_json("/api/sources/catch-up", json!({}));
         (scan, wait.join().unwrap())
     });
-    assert_eq!(scan["report"]["files_seen"], json!(3));
+    assert!(scan["library"].as_u64().unwrap() > since);
     assert!(waited["changes"].as_u64().unwrap() > since);
     assert!(held < std::time::Duration::from_secs(10), "held {held:?}");
     assert!(h.get_json("/api/queue")["queue"].is_array());

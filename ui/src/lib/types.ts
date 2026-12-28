@@ -93,6 +93,8 @@ export interface BootstrapResponse {
   pass_progress: PassProgress;
   pass_run: PassRun;
   scan_progress: ScanProgress | null;
+  /** The host's changes count a scan or a pass last moved the library at. */
+  library: number;
   queued_writes: number;
   counts: { movies: number; shows: number };
   tmdb_attribution: string;
@@ -206,7 +208,6 @@ export interface HomeResponse {
   tonight: TonightTrio | null;
   queue: QueueItem[];
   review: TitleItem[];
-  library_changed: boolean;
   artwork_settled: number;
   /** The host's changes count this home was read at. */
   changes: number;

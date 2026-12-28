@@ -35,7 +35,7 @@
     lang: Lang;
     hasSources: boolean;
     scanning: boolean;
-    /** The host's changes count a write answered: a home read before it is read again. */
+    /** The host's changes count a write or a scan answered: a home read before it is read again. */
     changes?: number;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, reason: HomeReason) => void;
@@ -96,7 +96,6 @@
       home = data;
       queue.items = data.queue;
       kept = data.rows.length || data.queue.length ? data : null;
-      details = new Map();
       asked.clear();
       if (heroItem) void read(heroItem.id);
       if (!opened) {

@@ -362,6 +362,10 @@ impl LexisCore {
                         }
                         if describing {
                             work.run.described += done;
+                            if done > 0 {
+                                // what a screen drew before it has no poster
+                                (self.library_at).fetch_max(self.db.changes(), Ordering::Relaxed);
+                            }
                         } else {
                             work.run.linked += done;
                         }
@@ -1304,6 +1308,23 @@ mod tests {
             core.wait_changes(seen, Duration::from_millis(600)) >= done,
             "the pass's last raise never reached the screen"
         );
+    }
+
+    #[test]
+    fn a_pass_that_described_a_title_moves_the_library() {
+        let server = matching_tmdb(0, 0);
+        let (core, _media, _cache) = library_of(1, &server.base_url);
+        let pass = || {
+            core.start_pass();
+            until(20, "the pass ends", || {
+                core.pass_now().phase == PassPhase::Done
+            });
+            core.library_at()
+        };
+        let home = core.changes();
+        let described = pass();
+        assert!(described > home, "{home} -> {described}");
+        assert_eq!(pass(), described, "with nothing left to describe");
     }
 
     #[test]

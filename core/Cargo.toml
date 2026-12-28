@@ -25,6 +25,8 @@ candle-nn = { version = "0.9", default-features = false }
 # the oneshot an async export awaits its worker thread through: the foreign
 # side polls the future itself, so no async runtime is linked
 futures-channel = { version = "0.3", default-features = false, features = ["std"] }
+# holds a host's own thread on such a oneshot
+futures-executor = { version = "0.3", default-features = false, features = ["std"] }
 libc = "0.2"
 memmap2 = "0.9"
 parking_lot = "0.12"
@@ -59,6 +61,5 @@ cli = ["uniffi/cli"]
 
 [dev-dependencies]
 filetime = "0.2"
-futures-executor = { version = "0.3", default-features = false, features = ["std"] }
 tempfile = "3"
 tiny_http = "0.12"

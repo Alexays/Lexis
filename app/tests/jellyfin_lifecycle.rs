@@ -356,14 +356,13 @@ fn jellyfin_end_to_end_connect_scan_library_artwork_play_and_watch_sync() {
 
     // 4. Synchronous scan
     let scan: Value = agent
-        .post(&format!("{}/api/sources/scan", server.origin))
+        .post(&format!("{}/api/sources/catch-up", server.origin))
         .set("X-Lexis-Token", &server.token)
-        .send_json(json!({ "full": true, "sync": true }))
+        .send_json(json!({}))
         .unwrap()
         .into_json()
         .unwrap();
-    assert_eq!(scan["report"]["files_seen"], json!(2));
-    assert_eq!(scan["report"]["sources_failed"], json!(0));
+    assert!(scan["library"].as_u64().unwrap() > 0);
 
     // 5. Verify library & detail metadata
     let library: Value = agent

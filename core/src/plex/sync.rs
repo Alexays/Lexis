@@ -2780,6 +2780,7 @@ mod tests {
                 ShelfItem::of("Andor", 11, 4000),
                 ShelfItem::of("Andor", 12, 4000),
             ],
+            ..Shelf::default()
         }))
     }
 

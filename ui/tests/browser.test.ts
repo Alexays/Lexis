@@ -121,6 +121,11 @@ let longName = false;
 let playerPrefs: unknown = null;
 // held while a test looks at the app before its home is read
 let homeRead = Promise.resolve();
+// the count the host says its library last moved at, and what holds that answer
+let libraryAt = 0;
+let caughtUp = Promise.resolve();
+// the scan the bootstrap says is under way
+let scanProgress: unknown = null;
 // the titles a pushed row reads, none by default
 let rowFilms: unknown[] = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
@@ -175,15 +180,15 @@ before(async () => {
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
             if (playerPrefs && url.pathname === '/api/bootstrap')
-              return void json(res, { language: 'en', sources: shownSources, prefs: { player: playerPrefs }, capabilities: { jitless: false } });
+              return void json(res, { language: 'en', sources: shownSources, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false } });
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
-              return void json(res, { language: 'en', sources: shownSources });
+              return void json(res, { language: 'en', sources: shownSources, library: libraryAt });
             if (url.pathname === '/api/home') {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
                 rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
               const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
-              return void homeRead.then(() => json(res, { ...home, library_changed: false, artwork_settled: 0 }));
+              return void homeRead.then(() => json(res, { ...home, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
@@ -242,6 +247,7 @@ before(async () => {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
             }
+            if (url.pathname === '/api/sources/catch-up') return void caughtUp.then(() => json(res, { library: libraryAt }));
             // title 2's scores are still being asked for: they land once a held wait for changes is answered
             if (url.pathname === '/api/changes') {
               reads.changes++;
@@ -388,13 +394,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = false;
     rowFilms = [];
-    queuedEpisode = tonight = playerPrefs = null;
+    queuedEpisode = tonight = playerPrefs = scanProgress = null;
     playing = {};
     seen = 4;
     leftDays = 35;
     stream = '';
     trailer = null;
-    resumeMs = detailMs = 0;
+    resumeMs = detailMs = libraryAt = 0;
+    caughtUp = Promise.resolve();
     eveningEnd = null;
     sources.sources = shownSources;
     for (const k of Object.keys(chunks)) delete chunks[k];
@@ -1168,6 +1175,102 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
     assert.equal(served['/api/home'], empty + 1);
     assert.equal(requests, 1, 'a scan refresh is not another Home visit');
+  });
+
+  // An answer the page has had, whatever was sent before it included.
+  const answered = `fetch('/api/queue').then((r) => r.text())`;
+  const comeBack = `window.dispatchEvent(new Event('focus'))`;
+  const reached = async (path: string, n: number) => {
+    for (let i = 0; i < 100 && (served[path] ?? 0) < n; i++) await sleep(50);
+    assert.equal(served[path], n, path);
+  };
+
+  it('asks the host what is new once at a time, and once more for the returns meanwhile', async () => {
+    const held = Promise.withResolvers<void>();
+    caughtUp = held.promise;
+    const before = served['/api/sources/catch-up'] ?? 0;
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(comeBack);
+    await reached('/api/sources/catch-up', before + 1);
+    for (let i = 0; i < 3; i++) await page.run(comeBack);
+    await page.run(answered);
+    await reached('/api/sources/catch-up', before + 1);
+    held.resolve();
+    await reached('/api/sources/catch-up', before + 2);
+    await page.run(answered);
+    await reached('/api/sources/catch-up', before + 2);
+    await page.close();
+  });
+
+  it('asks nothing of its own at launch, and waits there for the scan under way alone', async () => {
+    playerPrefs = {};
+    let asked = served['/api/sources/catch-up'] ?? 0;
+    const quiet = await open('app');
+    await quiet.until(`!!document.querySelector('.row-band .card')`);
+    await quiet.run(`lexisAsked().then(() => ${answered})`);
+    assert.equal(served['/api/sources/catch-up'] ?? 0, asked, 'the host has scanned already');
+    await quiet.close();
+
+    scanProgress = { sources_total: 1, sources_done: 0, current_source: 'a' };
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await reached('/api/sources/catch-up', ++asked);
+    await page.close();
+  });
+
+  it('asks the host what is new after a film, once its stop is answered', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    const play = `document.querySelector('main > div:not([hidden]) .detail-screen .actions button')`;
+    await page.until(`!!${play}`);
+    await page.run(`${play}.click()`);
+    // a film that cannot be read is left on the first back
+    await page.until(`!!document.querySelector('.failure')`);
+    const held = Promise.withResolvers<void>();
+    chunks['/api/stop'] = held.promise;
+    const stops = served['/api/stop'] ?? 0;
+    const asked = served['/api/sources/catch-up'] ?? 0;
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.scrubber')`);
+    await reached('/api/stop', stops + 1);
+    await page.run(answered);
+    assert.equal(served['/api/sources/catch-up'] ?? 0, asked, 'the film still holds the sources');
+    held.resolve();
+    await reached('/api/sources/catch-up', asked + 1);
+    await page.close();
+  });
+
+  it('draws the home again on a return only if the library moved, with no blank and the remote on its card', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').focus(); window.card = document.activeElement`);
+    await page.until(`document.querySelectorAll('.hero .facts > span').length === 2 && [...document.querySelectorAll('.choice .line')].every((l) => l.textContent)`);
+    const home = served['/api/home'];
+    let asked = served['/api/sources/catch-up'] ?? 0;
+    await page.run(comeBack);
+    await reached('/api/sources/catch-up', ++asked);
+    await page.run(answered);
+    assert.equal(served['/api/home'], home, 'the same library is not read again');
+
+    detailMs = 200;
+    const title = served['/api/detail/10'];
+    const poster = served['/api/artwork/poster/10'];
+    await page.run(`window.blanks = 0; new MutationObserver(() => {
+      const whole = document.querySelectorAll('.hero .facts > span').length === 2 && [...document.querySelectorAll('.choice .line')].every((l) => l.textContent);
+      if (!whole) window.blanks++;
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })`);
+    libraryAt = ++hostChanges;
+    await page.run(comeBack);
+    await reached('/api/home', home + 1);
+    await reached('/api/detail/10', title + 1);
+    await page.run(`fetch('/api/detail/10').then((r) => r.text())`);
+    assert.equal(served['/api/home'], home + 1, 'read once');
+    assert.ok(served['/api/artwork/poster/10'] > poster, 'a poster not there yet is asked for again');
+    assert.equal(await page.run(`window.blanks`), 0);
+    assert.ok(await page.run(`document.activeElement === card`));
+    await page.close();
   });
 
   it('fills Find after a scan without opening the tab again or reading at idle', async () => {
