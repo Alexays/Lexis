@@ -347,7 +347,7 @@
 <div class="home-screen" bind:this={root} use:screenRead={loading}>
   {#if loading && !home}
     <div class="empty-state">
-      <p class="t-label">{translate(lang, 'common.loading')}</p>
+      <p class="t-label late">{translate(lang, 'common.loading')}</p>
     </div>
   {:else if error}
     <div class="empty-state">
@@ -576,7 +576,7 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    animation: rise var(--dur-overlay-out) ease-out;
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .name {
@@ -676,19 +676,13 @@
     pointer-events: none;
     will-change: opacity;
     transition: opacity var(--dur-overlay-out) ease-out;
-    animation: rise 300ms 250ms var(--ease-calm) backwards;
+    animation: appear 300ms 250ms var(--ease-calm) backwards;
   }
 
   /* what is said of a title goes as the remote leaves it */
   .away {
     opacity: 0;
     transition-duration: var(--dur-focus);
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-    }
   }
 
   .overview {

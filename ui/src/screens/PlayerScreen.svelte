@@ -33,6 +33,7 @@
   import ScrubPreview from '../components/ScrubPreview.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
+  import Wait from '../components/Wait.svelte';
 
   interface AudioTrackLike {
     id: string;
@@ -70,6 +71,8 @@
   let playing = $state(false);
   // a pause the viewer made, marked beside the time played as tvOS does; not a film still loading or ended
   let paused = $state(false);
+  // the film has no picture to go on with: as it opens, after a seek, or a source too slow
+  let waiting = $state(true);
   let currentTime = $state(0);
   let duration = $state(0);
   let muted = $state(false);
@@ -921,6 +924,7 @@
     statusBanner = '';
     asking = null;
     asked = ended = nextWaits = false;
+    waiting = true;
     lastReportedWall = 0;
     // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
     queueMicrotask(() => barEl?.focus());
@@ -1269,6 +1273,8 @@
     ontimeupdate={handleTimeUpdate}
     onplay={handlePlay}
     onpause={handlePause}
+    onwaiting={() => (waiting = true)}
+    oncanplay={() => (waiting = false)}
     onended={handleEnded}
     onseeked={() => {
       if (holdTimer === null && settleTimer === null) mark = null;
@@ -1290,6 +1296,8 @@
   {#if upright.current}
     <img class="glow" use:picture={[api.artworkUrl('backdrop', session.title_id)]} alt="" />
   {/if}
+
+  {#if waiting && !paused && !playError && asking !== 'next'}<Wait {lang} />{/if}
 
   {#if statusBanner}
     <div class="status-pill glass-raised" role="status" aria-live="polite">
@@ -1491,6 +1499,7 @@
     inset: 0;
     z-index: 100;
     background: #000;
+    animation: appear var(--dur-overlay-out) ease-out;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1921,14 +1930,7 @@
     min-height: var(--under);
     display: flex;
     border-radius: 2.75rem;
-    animation: ask-in 350ms var(--ease-calm);
-  }
-
-  @keyframes ask-in {
-    from {
-      opacity: 0;
-      translate: 0 1.5rem;
-    }
+    animation: rise 350ms var(--ease-calm);
   }
 
   .stats {

@@ -108,7 +108,7 @@
     left: var(--gutter);
     right: var(--gutter);
     bottom: 5.25rem;
-    animation: next-in 400ms var(--ease-calm);
+    animation: rise 400ms var(--ease-calm);
   }
 
   .credits {
@@ -122,18 +122,11 @@
     font-size: 1.375rem;
     font-weight: 500;
     color: var(--text-secondary);
-    animation: next-in 400ms var(--ease-calm);
+    animation: rise 400ms var(--ease-calm);
   }
 
   .credits:disabled {
     cursor: default;
-  }
-
-  @keyframes next-in {
-    from {
-      opacity: 0;
-      transform: translateY(1.5rem);
-    }
   }
 
   h2 {

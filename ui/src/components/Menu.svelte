@@ -115,13 +115,6 @@
     animation: appear var(--dur-focus) ease-out;
   }
 
-  @keyframes appear {
-    from {
-      opacity: 0;
-      translate: 0 var(--rise, 0);
-    }
-  }
-
   dialog::backdrop {
     background: transparent;
   }
@@ -169,12 +162,10 @@
 
   @media (max-width: 600px) {
     dialog {
-      --rise: 2rem;
       inset: auto 1.25rem max(1.25rem, env(safe-area-inset-bottom));
       width: auto;
       max-height: 70vh;
-      animation-duration: var(--dur-overlay-out);
-      animation-timing-function: var(--ease-calm);
+      animation: rise var(--dur-overlay-out) var(--ease-calm);
     }
 
     dialog::backdrop {

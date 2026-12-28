@@ -51,7 +51,7 @@
   <p class="note">{note}</p>
 
   {#if loading}
-    <p class="t-label">{translate(lang, 'common.loading')}</p>
+    <p class="t-label late">{translate(lang, 'common.loading')}</p>
   {:else if items.length === 0}
     <div class="empty">
       <svg viewBox="0 0 30 46" aria-hidden="true"><path d="M3 4a3 3 0 0 1 3-3h18a3 3 0 0 1 3 3v40l-12-10-12 10z" /></svg>

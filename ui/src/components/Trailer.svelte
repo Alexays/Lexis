@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang } from '../lib/types.ts';
+  import Wait from './Wait.svelte';
 
   interface Props {
     lang: Lang;
@@ -61,7 +62,7 @@
   onclose={() => onClose(failed)}
 >
   {#await session}
-    <p role="status">{translate(lang, 'common.loading')}</p>
+    <Wait {lang} />
   {:then played}
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
@@ -86,8 +87,7 @@
     padding: 0;
     border: none;
     background: #000;
-    color: var(--text);
-    font-size: var(--type-body);
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   dialog[open] {

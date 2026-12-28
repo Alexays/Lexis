@@ -61,7 +61,7 @@
     font-weight: 600;
     color: var(--white);
     pointer-events: none;
-    animation: rise 180ms var(--ease-out, ease-out);
+    animation: appear var(--dur-focus) ease-out;
   }
 
   canvas {
@@ -77,11 +77,5 @@
 
   canvas:not(.drawn) {
     visibility: hidden;
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-    }
   }
 </style>

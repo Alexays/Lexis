@@ -1309,12 +1309,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       return r.left === 0 && r.top === 0 && r.right === innerWidth && r.bottom === innerHeight &&
         getComputedStyle(player).backgroundColor === 'rgb(0, 0, 0)';
     })()`), 'the player covers the viewport');
-    assert.equal(await page.run(`document.querySelector('main').getClientRects().length`), 0, 'no layout under the film');
+    await page.until(`document.querySelector('main').getClientRects().length === 0`);
+    assert.ok(await page.run(`!!document.querySelector('.wait')`), 'a film that has not come says so');
     await page.press('Escape');
     await page.until(`!!document.querySelector('.hud.hidden')`);
     media.resolve();
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     assert.ok(await page.run(`!!document.querySelector('.hud.hidden .scrubber')`), 'playback starting keeps the controls hidden');
+    assert.ok(await page.run(`!document.querySelector('.wait')`));
     await page.press('Escape');
     await page.until(`!document.querySelector('.scrubber') && document.activeElement === ${play}`);
     assert.equal(await page.run(`window.scrollY`), y, 'back at the same position');

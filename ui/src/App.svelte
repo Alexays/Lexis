@@ -372,17 +372,13 @@
   .stage {
     position: relative;
     min-height: 100vh;
+    /* stays under the player while that one fades in */
+    transition: display var(--dur-overlay-out) allow-discrete;
   }
 
   /* over the picture two screens share, the words of one give way to the other's */
   .level {
-    animation: arrive var(--dur-overlay-out) ease-out;
-  }
-
-  @keyframes arrive {
-    from {
-      opacity: 0;
-    }
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .edge {

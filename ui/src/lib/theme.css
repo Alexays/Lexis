@@ -169,6 +169,25 @@ img {
   max-width: 100%;
 }
 
+/* the two ways anything shows up: in its place, or rising to it */
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem);
+  }
+}
+
+/* words for a wait, said only of one that lasts */
+.late {
+  animation: appear var(--dur-overlay-out) 400ms backwards;
+}
+
 /* Typography utilities */
 .t-display {
   font-family: var(--font-display);

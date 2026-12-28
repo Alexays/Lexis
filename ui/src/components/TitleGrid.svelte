@@ -108,7 +108,7 @@
 </script>
 
 {#if total === null}
-  <p class="t-label">{translate(lang, 'common.loading')}</p>
+  <p class="t-label late">{translate(lang, 'common.loading')}</p>
 {:else if total === 0}
   {@render empty()}
 {:else}
