@@ -344,7 +344,7 @@ pub fn parse(
         } else if let Some((n, year)) = decade(rest) {
             f.decade = Some(year);
             n
-        } else if matches!(rest, [not, w, ..] if matches!(*not, "pas" | "jamais" | "not" | "never") && seen_word(w))
+        } else if matches!(rest, [not, w, ..] if matches!(*not, "pas" | "non" | "jamais" | "not" | "never") && seen_word(w))
         {
             f.unseen = true;
             2
@@ -731,6 +731,25 @@ mod tests {
         assert_eq!(f.mood.as_deref(), Some("light"));
         assert!(f.people.is_empty());
         assert_eq!(f.text, "");
+    }
+
+    #[test]
+    fn an_idea_the_search_offers_is_read_whole() {
+        let db = Db::open_in_memory().unwrap();
+        for idea in [
+            "Unseen film under 100 min",
+            "Gripping 90s thriller",
+            "Light comedy for tonight",
+            "Comforting rewatch",
+            "Film non vu de moins de 100 min",
+            "Thriller haletant des années 90",
+            "Comédie légère pour ce soir",
+            "Déjà vu réconfortant",
+        ] {
+            assert_eq!(parse(&db, idea, NOON, 0).unwrap().text, "", "{idea}");
+        }
+        let f = parse(&db, "Film non vu de moins de 100 min", NOON, 0).unwrap();
+        assert!(f.unseen);
     }
 
     #[test]
