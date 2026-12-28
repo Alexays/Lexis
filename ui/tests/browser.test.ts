@@ -1466,6 +1466,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
+  it('goes to the first card an idea finds', async () => {
+    const page = await open('search&remote');
+    await page.until(`!!document.querySelector('.found .chip')`);
+    await page.run(`document.querySelector('.found .chip').focus()`);
+    await page.press('Enter');
+    await page.until(`document.activeElement === document.querySelector('.found .card')`);
+    await page.close();
+  });
+
   it('stays beside an item removed under the remote', async () => {
     const page = await open('search&remote');
     await page.until(`!!document.querySelector('.found .chip')`);

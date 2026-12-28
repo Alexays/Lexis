@@ -55,7 +55,7 @@
   let ask = $state<AskResult | null>(null);
   let askPending = $state(false);
   let recent = $state<string[]>(loadRecent());
-  // a recent query was picked, or Enter pressed: the focus goes to the first card it finds
+  // an idea or a recent query was picked, or Enter pressed: the focus goes to the first card it finds
   let picked = false;
   // the query on screen matched whole and found something: worth offering again
   let keepable = false;
@@ -154,6 +154,11 @@
     ask = answer;
     askPending = false;
     void land();
+  }
+
+  function pick(text: string) {
+    picked = true;
+    query = text;
   }
 
   function type(text: string) {
@@ -312,21 +317,14 @@
       <h2 class="t-title group-head">{translate(lang, 'search.tonight')}</h2>
       <div class="chip-row" data-focus-section>
         {#each ASK_CHIPS[lang] as idea (idea)}
-          <button type="button" class="chip" onclick={() => (query = idea)}>{idea}</button>
+          <button type="button" class="chip" onclick={() => pick(idea)}>{idea}</button>
         {/each}
       </div>
       {#if recent.length}
         <h2 class="t-row-title group-head">{translate(lang, 'search.recent')}</h2>
         <div class="chip-row" data-focus-section>
           {#each recent as r (r)}
-            <button
-              type="button"
-              class="chip"
-              onclick={() => {
-                picked = true;
-                query = r;
-              }}>{r}</button
-            >
+            <button type="button" class="chip" onclick={() => pick(r)}>{r}</button>
           {/each}
           <button
             type="button"
@@ -505,7 +503,7 @@
   }
 
   .chip-row + .grid {
-    margin-top: var(--s24);
+    margin-top: var(--s40);
   }
 
   .chip {
