@@ -541,7 +541,9 @@
     gap: 1.75rem;
   }
 
+  /* over the glow of the one under the remote, whose lean stays within the gap */
   .choice {
+    z-index: 1;
     min-width: 0;
     display: grid;
     align-content: start;
@@ -550,6 +552,10 @@
     font-size: 1.5rem;
     font-weight: 500;
     color: var(--text-muted);
+  }
+
+  .choice:focus-visible {
+    z-index: 0;
   }
 
   /* the three are dealt one after the other */

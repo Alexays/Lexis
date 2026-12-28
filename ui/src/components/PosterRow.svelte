@@ -105,7 +105,9 @@
     display: flex;
     gap: 1.375rem;
     overflow-x: auto;
-    padding: 1.5rem var(--gutter);
+    /* it cuts what leaves it: room for a card grown, ringed and leaning */
+    margin-block: -0.75rem;
+    padding: 2.25rem var(--gutter);
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }

@@ -862,12 +862,6 @@
     scroll-margin: var(--cards-top) 0 calc(100vh - var(--cards-top) - var(--poster-h));
   }
 
-  /* a rail cuts what leaves it: room for a card grown, ringed and leaning */
-  .below :global(.rail) {
-    margin-block: -0.75rem;
-    padding-block: 2.25rem;
-  }
-
   .below h2 {
     height: 2.25rem;
     margin: 0;

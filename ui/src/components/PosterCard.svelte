@@ -170,8 +170,9 @@
     transition: transform var(--dur-open) var(--ease-calm);
   }
 
-  /* each card of the rail stacks by itself: the ring stays over the next one's shadow */
-  .opens:focus-visible {
+  /* each card of the rail stacks by itself: the ring stays over the shadow of the next one, which lies over the glow
+     until it steps aside */
+  .open {
     z-index: 1;
   }
 

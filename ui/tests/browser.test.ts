@@ -1865,6 +1865,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
     await page.run(`thumb('touchstart'); thumb('touchmove', 80, -130)`);
     assert.deepEqual(await lean(), [3, -6], 'a choice of the evening');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.choice')].map((c) => getComputedStyle(c).zIndex)`), ['0', '1', '1'], 'its glow under the others');
     // on past the end of the row, whose arrows move nothing, then back
     for (const [x, leans] of [[-320, -12], [-640, -12], [-480, -6], [-320, 0], [-240, 3]]) {
       await page.run(`thumb('touchmove', ${x})`);
@@ -1900,7 +1901,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('keeps the ring of a leaning picture whole in its rail, over the one beside it', async () => {
     leftDays = 1;
-    for (const [screen, item, picture] of [['detail&title=60', '.episode', '.still'], ['detail', '.below .row-band .card', '.frame']]) {
+    for (const [screen, item, picture] of [['detail&title=60', '.episode', '.still'], ['person', '.row-band .card', '.frame']]) {
       const page = await open(screen);
       await page.until(`document.querySelectorAll('${item}').length > 1`);
       await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
