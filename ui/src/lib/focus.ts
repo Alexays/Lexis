@@ -150,8 +150,8 @@ const OVERSCAN = 60;
 /** How far the picture under the remote leans after the finger, in rem: 12 points on a television. */
 const LEAN = 0.75;
 
-/** The slide that leans it that far, in points: the one that moves the focus on. */
-const SLIDE = 320;
+/** The slide that leans it that far, in points across and down: the engine's step from one arrow to the next. */
+const STEP = [320, 260];
 
 export function moveSpatialFocus(
   direction: Direction,
@@ -335,16 +335,16 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
   }
 
-  // the finger on the remote, where it was as this item took the focus, and the picture in it that follows
+  // the finger on the remote, where this item's lean counts from, and the picture in it that follows
   let finger: Touch | undefined;
-  let from: Touch | undefined;
+  let from: number[] | undefined;
   let leaning: HTMLElement | null = null;
 
   function letGo(): void {
     leaning?.style.removeProperty('transition');
     leaning?.style.removeProperty('transform');
     leaning = null;
-    from = finger;
+    from = finger && [finger.clientX, finger.clientY];
   }
 
   function onTouch(e: TouchEvent): void {
@@ -357,8 +357,11 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
       if (!leaning) return;
       leaning.style.transition = 'none';
     }
-    const lean = (by: number) => `${LEAN * Math.max(-1, Math.min(1, by / SLIDE))}rem`;
-    leaning.style.transform = `translate(${lean(finger.clientX - from.clientX)}, ${lean(finger.clientY - from.clientY)})`;
+    const at = [finger.clientX, finger.clientY];
+    // never more than a step behind the finger, so that the lean turns back with it
+    from = from.map((start, i) => Math.max(at[i] - STEP[i], Math.min(at[i] + STEP[i], start)));
+    const [x, y] = from.map((start, i) => (LEAN * (at[i] - start)) / STEP[i]);
+    leaning.style.transform = `translate(${x}rem, ${y}rem)`;
   }
 
   const onFocusIn = (e: FocusEvent) => {

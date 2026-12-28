@@ -1863,8 +1863,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f]; }`);
     const lean = () => page.run<number[]>(`lean(document.activeElement)`);
     const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
-    await page.run(`thumb('touchstart'); thumb('touchmove', 80, -160)`);
+    await page.run(`thumb('touchstart'); thumb('touchmove', 80, -130)`);
     assert.deepEqual(await lean(), [3, -6], 'a choice of the evening');
+    // on past the end of the row, whose arrows move nothing, then back
+    for (const [x, leans] of [[-320, -12], [-640, -12], [-480, -6], [-320, 0], [-240, 3]]) {
+      await page.run(`thumb('touchmove', ${x})`);
+      if (x === -320 || x === -640) await page.press('ArrowLeft');
+      assert.deepEqual(await lean(), [leans, 0], `the finger at ${x}`);
+    }
     await page.run(`thumb('touchcancel')`);
     assert.equal(await page.run(back), 1, 'it comes back by a transition of its own');
     assert.deepEqual(await lean(), [0, 0]);
@@ -1876,7 +1882,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowRight');
     assert.ok(await page.run(`document.activeElement !== left`));
     assert.deepEqual(await lean(), [0, 0], 'the next card starts from where the finger is');
-    await page.run(`thumb('touchmove', 980, 80)`);
+    await page.run(`thumb('touchmove', 980, 65)`);
     assert.deepEqual(await lean(), [3, 3]);
     await page.until(`lean(left).join() === '0,0'`);
     await page.run(`thumb('touchend')`);
