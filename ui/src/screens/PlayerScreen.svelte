@@ -104,9 +104,9 @@
   let sliding = false;
   let resumes = false;
   let slidAt = -Infinity;
-  // who scrubs, one at a time: an arrow until its run lands, or a slide until a press lands it. A slide begun on a
-  // hidden overlay only shows it: a brush of the remote moves nothing.
-  let scrubs: 'arrow' | 'slide' | 'show' | null = null;
+  // what the slide under the thumb does, until a press ends it: it moves the needle, or one begun on a hidden overlay
+  // only shows it (a brush of the remote moves nothing)
+  let slides: 'film' | 'overlay' | null = null;
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
@@ -238,7 +238,7 @@
         hudVisible = false;
         hideHudTimer = null;
         barOnly = false;
-        if (scrubs !== 'arrow') mark = null;
+        if (scrub === null) mark = null;
       }, 3200);
     }
   }
@@ -328,7 +328,7 @@
   function wheel(e: WheelEvent) {
     if (!e.ctrlKey) {
       // a wheel says no beginning: a pause between two events is one
-      if (e.timeStamp - slidAt > 200) startSlide();
+      if (e.timeStamp - slidAt > 200) startSlide(holdTimer !== null);
       return slide(e, -e.deltaX, -e.deltaY);
     }
     e.preventDefault();
@@ -363,10 +363,10 @@
   function tap(back: boolean) {
     if (holdTimer !== null) return;
     if (sliding) return moveScrub(back ? -10 : 10);
+    slides = null;
     if (!playing) return seekBy(back ? -10 : 10);
     if (!hudVisible) barOnly = true;
     bumpHud();
-    scrubs = 'arrow';
     mark = { back, speed: 0 };
     moveScrub(back ? -10 : 10);
     if (settleTimer !== null) window.clearTimeout(settleTimer);
@@ -377,7 +377,7 @@
     if (holdTimer !== null) return;
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     settleTimer = null;
-    scrubs = 'arrow';
+    slides = null;
     let ticks = 0;
     const tick = () => {
       const rung = Math.min(Math.floor(ticks++ / 8), SCAN_STEPS.length - 1);
@@ -390,19 +390,21 @@
   }
 
   function cancelScrub() {
-    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    if (settleTimer === null) slides = null;
+    // a slide begun since the press outlives the landing of its skip
+    else window.clearTimeout(settleTimer);
     if (holdTimer !== null) {
       window.clearInterval(holdTimer);
       mark = null;
     }
     settleTimer = holdTimer = null;
-    scrub = scrubs = null;
+    scrub = null;
     sliding = false;
   }
 
   // one that starts under a press is the thumb's drift
-  function startSlide(pressed = false) {
-    if (scrubs !== 'arrow') scrubs = pressed ? null : hudVisible ? 'slide' : 'show';
+  function startSlide(pressed: boolean) {
+    slides = pressed ? null : hudVisible ? 'film' : 'overlay';
   }
 
   function slide(e: Event, dx: number, dy: number) {
@@ -414,16 +416,17 @@
     e.preventDefault();
     const since = e.timeStamp - slidAt;
     slidAt = e.timeStamp;
-    if (scrubs === 'slide' || scrubs === 'show') bumpHud();
-    if (scrubs !== 'slide') return;
+    if (slides) bumpHud();
+    if (slides !== 'film') return;
     if (!sliding) holdFilm();
     slideBy(dx, since);
   }
 
   function holdFilm() {
-    cancelScrub();
+    // a skip that settles lands first
+    commitScrub();
     mark = null;
-    scrubs = 'slide';
+    slides = 'film';
     sliding = true;
     resumes = playing;
     videoEl?.pause();
@@ -1409,7 +1412,7 @@
     oncanplay={() => (waiting = false)}
     onended={handleEnded}
     onseeked={() => {
-      if (scrubs !== 'arrow') mark = null;
+      if (scrub === null) mark = null;
     }}
     onerror={handleError}
     onclick={clickPicture}

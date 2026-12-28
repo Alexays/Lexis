@@ -1951,6 +1951,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('gives the needle to a slide begun while a skip settles, its key up, once the skip has landed', async () => {
+    const page = await filmUnderThumb();
+    const skip = `key('keydown'); key('keyup'); thumb('touchstart')`;
+    const slide = `thumb('touchmove', 12); thumb('touchmove', 24); needle()`;
+    const lands = async () => {
+      await page.press('Enter');
+      await page.until(`sought.length === 2 && !document.querySelector('video').paused`);
+      const [skipped, slid] = await page.run<number[]>(`sought.splice(0)`);
+      assert.ok(slid > skipped, `the slide goes on from the skip: ${skipped}, ${slid}`);
+      return skipped;
+    };
+    assert.deepEqual(await page.run(`${skip}; ${slide}`), [true, true]);
+    assert.ok((await lands()) >= 10);
+    await page.run(`${skip}; thumb('touchend'); ${skip}`);
+    await page.until(`sought.length > 0`);
+    assert.deepEqual(await page.run(slide), [true, true], 'the thumb rested until the skip had landed');
+    assert.ok((await lands()) >= 30, 'a thumb that comes down for the next press leaves the run one seek');
+    await page.close();
+  });
+
   it('ends a slide with the press that lands or drops it, until the thumb comes down again', async () => {
     const page = await filmUnderThumb();
     const slide = `thumb('touchstart'); thumb('touchmove', 20); needle()`;
