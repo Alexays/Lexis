@@ -245,6 +245,7 @@ impl MediaSession {
     #[cfg(any(feature = "stitch", test))]
     fn serve(&self, write: impl Fn(u64, &[u8]) -> bool, end: impl Fn(u64)) {
         let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
+        let mut served = None;
         'reads: while let Some(mut job) = self.next_read() {
             let stream = job.stream;
             let current = || self.reads.lock().iter().any(|read| read.stream == stream);
@@ -252,10 +253,13 @@ impl MediaSession {
                 let want = ((job.end - job.offset) as usize).min(io_buf.len());
                 match self.read_into(job.offset, &mut io_buf[..want]) {
                     Ok(n) if n > 0 && current() => {
-                        // the source serves again: no other read sleeps its pause out
+                        // the server is back: what waited for it, and that alone, is asked at once
                         let now = Instant::now();
+                        served = Some(now);
                         for read in self.reads.lock().iter_mut() {
-                            read.due = read.due.min(now);
+                            if read.failing.is_none() {
+                                read.due = read.due.min(now);
+                            }
                         }
                         if !write(stream, &io_buf[..n]) {
                             break;
@@ -269,7 +273,8 @@ impl MediaSession {
                     Err(e) => {
                         let now = Instant::now();
                         job.failing = match Outlook::of(&e) {
-                            Outlook::Away => None,
+                            // away for it alone once others were served since it was due
+                            Outlook::Away => (served >= Some(job.due)).then_some(now),
                             Outlook::Passing => job.failing.or(Some(now)),
                             Outlook::Definite => break,
                         };
@@ -631,7 +636,8 @@ struct ReadJob {
     due: Instant,
     /// The pause the next failure takes.
     pause: Duration,
-    /// Since when the source, within reach, has given nothing but failures.
+    /// Since when the source, within reach, has given it nothing but failures: None has it
+    /// asked again as soon as the server is back.
     failing: Option<Instant>,
 }
 
@@ -1589,7 +1595,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_that_gets_bytes_has_the_waiting_ones_asked_again_at_once() {
+    fn a_server_that_is_back_has_what_waited_for_it_asked_again_at_once() {
         let mut away = true;
         let session =
             faulty(move |at| (at == 0 && std::mem::take(&mut away)).then_some(Outlook::Away));
@@ -1602,6 +1608,30 @@ mod tests {
         assert_eq!(told.recv_timeout(SOON), Ok((2, None)));
         assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![0, 1]))));
         session.close();
+    }
+
+    #[test]
+    fn a_read_that_always_fails_is_not_asked_again_after_every_block_of_the_film() {
+        // the first block tells that the server is back, so the one away is asked once more
+        for (outlook, asks) in [(Outlook::Passing, 1), (Outlook::Away, 2)] {
+            let (ask, asked) = std::sync::mpsc::channel();
+            let session = faulty(move |at| {
+                ask.send(at).unwrap();
+                (at == 0).then_some(outlook)
+            });
+            session.queue_read(0, 0, 2);
+            session.reads.lock()[0].pause = Duration::from_hours(1);
+            let told = serve(&session);
+            asleep(&session);
+            for block in 1..=20 {
+                session.queue_read(block, 4, 2);
+                assert_eq!(told.recv_timeout(SOON), Ok((block, Some(vec![4, 5]))));
+                assert_eq!(told.recv_timeout(SOON), Ok((block, None)));
+            }
+            session.close();
+            let failed = asked.try_iter().filter(|at| *at == 0).count();
+            assert_eq!(failed, asks, "{outlook:?}");
+        }
     }
 
     #[test]
