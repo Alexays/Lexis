@@ -150,7 +150,7 @@
   </div>
 {:else}
   <div class="find-screen">
-    <div class="words" data-focus-section>
+    <div class="words" data-focus-section="head">
       {#each parts as part, i (i)}
         <Menu label={part.label} trigger="word lit" items={part.items}>
           {part.label}

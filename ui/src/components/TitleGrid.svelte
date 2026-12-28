@@ -112,7 +112,7 @@
 {:else if total === 0}
   {@render empty()}
 {:else}
-  <div class="title-grid" data-focus-section bind:this={grid} bind:clientWidth={width} style:--columns={columns}>
+  <div class="title-grid" data-focus-section="head" bind:this={grid} bind:clientWidth={width} style:--columns={columns}>
     {#each pages as page, p}
       {#if page}
         {#each page as item (item.id)}
