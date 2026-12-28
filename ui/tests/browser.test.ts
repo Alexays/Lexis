@@ -413,7 +413,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('heads a person with their face, name and jobs, one rail per full job and the rest shared', async () => {
+  it('heads a person with their face and name, one rail per full job and the rest shared', async () => {
     const page = await open('person');
     await page.until(`!!document.querySelector('.row-band')`);
     const head = await page.run<{ name: number; face: number; lines: string[] }>(`({
@@ -421,7 +421,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       face: document.querySelector('.person-head .disc').getBoundingClientRect().width,
       lines: [...document.querySelectorAll('.person-head p')].map((p) => p.textContent.trim()),
     })`);
-    assert.deepEqual(head, { name: 80, face: 160, lines: ['Acting  ·  Directing  ·  Writing', '7 in your library'] });
+    assert.deepEqual(head, { name: 80, face: 160, lines: ['7 in your library'] });
     const rails = await page.run(`[...document.querySelectorAll('.row-band')].map((r) => r.querySelector('h2').textContent + ' ' + r.querySelectorAll('.card').length)`);
     assert.deepEqual(rails, ['Directing  ·  5 5', 'Writing 2']);
     // the remote lands on the first poster, as tvOS's default focus
