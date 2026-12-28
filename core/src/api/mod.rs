@@ -34,7 +34,7 @@ use artwork::ArtworkQueue;
 use passes::{ModelState, PassQueue};
 use scan::RunningScan;
 use sources::{LegacySourceConfig, LinkSession, SourceConfig};
-use verdicts::{DismissEntry, VerdictEntry};
+use verdicts::TitleList;
 use watch::{QueuedWrite, WatchEntry};
 
 const SOURCES_KEY: &str = "sources.v1";
@@ -93,6 +93,10 @@ const VERDICTS_KEY: &str = "verdicts.v1";
 /// the oldest opinion goes, which is the one whose title the viewer is least
 /// likely to be shown again anyway.
 const MAX_VERDICTS: usize = 500;
+/// The titles put aside to watch later, local to this device like the two
+/// lists above. Some 90 bytes each: 45 KB of the store's budget when full.
+const WATCHLIST_KEY: &str = "watchlist.v1";
+const MAX_WATCHLIST: usize = 500;
 /// What was chosen to hear and read for each title (`language_key`). Some 60 bytes for each one a
 /// viewer ever chose for.
 const LANGUAGES_KEY: &str = "languages.v1";
@@ -227,10 +231,12 @@ pub struct LexisCore {
     queue: Mutex<Vec<QueuedWrite>>,
     /// The titles taken out of the continue-watching row. No server owns this,
     /// so the copy here is the original and the index table is the mirror.
-    dismissed: Mutex<Vec<DismissEntry>>,
+    dismissed: Mutex<TitleList>,
     /// What the viewer said about the titles they have an opinion about. No
     /// server owns this either, and this one is never sent anywhere at all.
-    verdicts: Mutex<Vec<VerdictEntry>>,
+    verdicts: Mutex<TitleList>,
+    /// What the viewer put aside to watch later, kept the same way.
+    watchlist: Mutex<TitleList>,
     languages: Mutex<BTreeMap<String, episodes::TitleLanguage>>,
     /// The last scan's own answer for each source (spec: `SOURCE_STATUS_KEY`).
     status: Mutex<HashMap<String, SourceStatus>>,
@@ -433,14 +439,9 @@ impl LexisCore {
         // same rule as the watch state: a payload nothing can read costs the
         // writes it held, never the launch
         let queue: Vec<QueuedWrite> = load_json(store.as_ref(), QUEUE_KEY);
-        // same rule again: an unreadable list costs the presses it held, and
-        // the row offers those titles once more rather than the app refusing
-        // to start
-        let dismissed: Vec<DismissEntry> = load_json(store.as_ref(), DISMISSED_KEY);
-        // same rule again, and here it costs the most: an unreadable list is
-        // every opinion the viewer ever stated. It still must not stop the app
-        // starting, and the row it feeds works without it.
-        let verdicts: Vec<VerdictEntry> = load_json(store.as_ref(), VERDICTS_KEY);
+        let dismissed = TitleList::load(store.as_ref(), DISMISSED_KEY, MAX_DISMISSED);
+        let verdicts = TitleList::load(store.as_ref(), VERDICTS_KEY, MAX_VERDICTS);
+        let watchlist = TitleList::watchlist(store.as_ref(), &db)?;
         let languages = load_json(store.as_ref(), LANGUAGES_KEY);
         // same rule again: an unreadable status costs the status, never the launch
         let status: HashMap<String, SourceStatus> = load_json(store.as_ref(), SOURCE_STATUS_KEY);
@@ -469,6 +470,7 @@ impl LexisCore {
             queue: Mutex::new(queue),
             dismissed: Mutex::new(dismissed),
             verdicts: Mutex::new(verdicts),
+            watchlist: Mutex::new(watchlist),
             languages: Mutex::new(languages),
             status: Mutex::new(status),
             built_sources: Mutex::new(HashMap::new()),

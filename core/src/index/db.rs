@@ -4612,28 +4612,27 @@ impl Db {
     /// already there leaves the date it was added alone: the rail is ordered
     /// by it, and a second press on a title already on the list would
     /// otherwise walk it back to the front for nothing.
-    pub fn set_watchlisted(&self, title_id: i64, on: bool, now: i64) -> Result<(), IndexError> {
-        if on {
-            // as in the table below, a title already on the list is not being
-            // put on it again
-            self.conn.execute(
-                "INSERT INTO taste_event (at, kind, title_id)
-                 SELECT ?2, ?3, ?1
-                 WHERE NOT EXISTS (SELECT 1 FROM watchlist WHERE title_id = ?1)",
-                params![title_id, now, TASTE_QUEUED],
-            )?;
-            self.conn.execute(
-                "INSERT INTO watchlist (title_id, added_at) VALUES (?1, ?2)
-                 ON CONFLICT(title_id) DO NOTHING",
-                params![title_id, now],
-            )?;
-        } else {
-            self.conn.execute(
+    /// Answers whether the list changed.
+    pub fn set_watchlisted(&self, title_id: i64, on: bool, now: i64) -> Result<bool, IndexError> {
+        if !on {
+            let gone = self.conn.execute(
                 "DELETE FROM watchlist WHERE title_id = ?1",
                 params![title_id],
             )?;
+            return Ok(gone > 0);
         }
-        Ok(())
+        let added = self.conn.execute(
+            "INSERT INTO watchlist (title_id, added_at) VALUES (?1, ?2)
+             ON CONFLICT(title_id) DO NOTHING",
+            params![title_id, now],
+        )?;
+        if added > 0 {
+            self.conn.execute(
+                "INSERT INTO taste_event (at, kind, title_id) VALUES (?1, ?2, ?3)",
+                params![now, TASTE_QUEUED, title_id],
+            )?;
+        }
+        Ok(added > 0)
     }
 
     /// Replaces the week's trending of one kind, in TMDB's order.

@@ -110,3 +110,41 @@ pub(super) fn scanned_show(
     let id = shows[0].id;
     (core, id)
 }
+
+pub(super) fn films_dir() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::create_dir_all(tmp.path().join("Movies")).unwrap();
+    for name in [
+        "Orbit Drift (2024).mkv",
+        "Signal Line (2022).mkv",
+        "Solar Tide (2023).mkv",
+    ] {
+        fs::write(tmp.path().join("Movies").join(name), b"x").unwrap();
+    }
+    tmp
+}
+
+/// A core over the films of `media`, scanned into the index in `cache`.
+pub(super) fn scanned_films(
+    media: &tempfile::TempDir,
+    cache: &tempfile::TempDir,
+    store: &Arc<MemStore>,
+) -> Arc<LexisCore> {
+    let core = LexisCore::new(cache.path().to_string_lossy().into_owned(), store.clone()).unwrap();
+    core.add_or_replace(
+        LocalModule.id(),
+        "local1".into(),
+        std::collections::BTreeMap::from([(
+            "root".to_string(),
+            media.path().to_string_lossy().into_owned(),
+        )]),
+    )
+    .unwrap();
+    core.scan_all(false).unwrap();
+    core
+}
+
+pub(super) fn film_id(core: &LexisCore, name: &str) -> i64 {
+    let films = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap();
+    films.iter().find(|t| t.name == name).unwrap().id
+}

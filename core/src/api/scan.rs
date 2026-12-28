@@ -283,8 +283,9 @@ impl LexisCore {
         }
         // a purge rebuilt the file rows this state points at, so the durable
         // copies are what put back the watch state, the titles taken out of
-        // the resume row and the opinions, none of which a server holds. A
-        // scan that changed no file rebuilt nothing, and has nothing to undo.
+        // the resume row, the opinions and the watchlist, none of which a
+        // server holds. A scan that changed no file rebuilt nothing, and has
+        // nothing to undo.
         if report.files_upserted > 0 || report.files_removed > 0 {
             let db = self.db.lock();
             let tx = db
@@ -292,8 +293,7 @@ impl LexisCore {
                 .unchecked_transaction()
                 .map_err(crate::index::db::IndexError::from)?;
             self.restore_watch_state(&db, &settled)?;
-            self.restore_dismissals(&db)?;
-            self.restore_verdicts(&db)?;
+            self.restore_lists(&db)?;
             tx.commit().map_err(crate::index::db::IndexError::from)?;
         }
         report.queued_writes = self.queued_writes();

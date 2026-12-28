@@ -354,8 +354,11 @@ impl LexisCore {
     /// of its own, about its own catalogue rather than about this library, and
     /// the two answer different questions.
     pub fn set_watchlist(&self, title_id: i64, on: bool) -> Result<(), CoreError> {
+        let entry = self.title_entry(title_id)?;
         let db = self.db.lock();
-        db.set_watchlisted(title_id, on, unix_now())?;
+        if db.set_watchlisted(title_id, on, entry.t)? {
+            self.watchlist.lock().set(self.store.as_ref(), entry, on)?;
+        }
         Ok(())
     }
 
@@ -538,6 +541,78 @@ mod tests {
             .collect();
         assert_eq!(names, ["Le Convoi"]);
         assert!(!core.title_detail(second).unwrap().in_watchlist);
+    }
+
+    /// The list as the index holds it, each title with the date it was added.
+    fn listed(core: &LexisCore) -> Vec<(String, i64)> {
+        let db = core.read_db.lock();
+        let mut stmt = db
+            .conn()
+            .prepare(
+                "SELECT t.name, w.added_at FROM watchlist w JOIN titles t ON t.id = w.title_id
+                 ORDER BY w.added_at DESC, t.name",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows
+    }
+
+    #[test]
+    fn the_watchlist_survives_a_purge() {
+        let media = films_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemStore::default());
+        let core = scanned_films(&media, &cache, &store);
+        for name in ["Orbit Drift", "Solar Tide", "Signal Line"] {
+            core.set_watchlist(film_id(&core, name), true).unwrap();
+        }
+        core.set_watchlist(film_id(&core, "Signal Line"), false)
+            .unwrap();
+        let before = listed(&core);
+        assert_eq!(before.len(), 2);
+
+        let writes = store.writes.load(std::sync::atomic::Ordering::Relaxed);
+        core.set_watchlist(film_id(&core, "Solar Tide"), true)
+            .unwrap();
+        assert_eq!(
+            store.writes.load(std::sync::atomic::Ordering::Relaxed),
+            writes,
+            "a second press keeps the first date"
+        );
+        drop(core);
+
+        let purged = tempfile::tempdir().unwrap();
+        assert_eq!(listed(&scanned_films(&media, &purged, &store)), before);
+    }
+
+    #[test]
+    fn a_list_with_no_durable_copy_gains_one_at_launch() {
+        let media = films_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemStore::default());
+        let core = scanned_films(&media, &cache, &store);
+        {
+            let db = core.db.lock();
+            db.set_watchlisted(film_id(&core, "Solar Tide"), true, 100)
+                .unwrap();
+            db.set_watchlisted(film_id(&core, "Orbit Drift"), true, 200)
+                .unwrap();
+        }
+        drop(core);
+        drop(LexisCore::new(cache.path().to_string_lossy().into_owned(), store.clone()).unwrap());
+
+        let purged = tempfile::tempdir().unwrap();
+        assert_eq!(
+            listed(&scanned_films(&media, &purged, &store)),
+            [
+                ("Orbit Drift".to_string(), 200),
+                ("Solar Tide".to_string(), 100)
+            ]
+        );
     }
 
     /// Counting what the taste rows showed is bookkeeping: when the write

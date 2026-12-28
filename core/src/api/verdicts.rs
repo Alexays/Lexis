@@ -1,35 +1,118 @@
-use super::{
-    unix_now, CoreError, LexisCore, DISMISSED_KEY, MAX_DISMISSED, MAX_VERDICTS, VERDICTS_KEY,
-};
+use super::{load_json, unix_now, CoreError, HostStore, LexisCore, MAX_WATCHLIST, WATCHLIST_KEY};
+use crate::index::db::{Db, IndexError};
 use crate::index::queries::title_by_key;
 use crate::index::{MediaKind, Verdict};
 use serde::{Deserialize, Serialize};
 
-/// One title the viewer took out of the continue-watching row, as the durable
-/// copy stores it. Keyed by the three columns that name a title rather than by
-/// its id: a purge rebuilds the index and hands the same ids to other films,
-/// while the same scan finds the same title (see `Db::title_key`). The field
-/// names are short because every byte counts against the store's budget.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub(super) struct DismissEntry {
+/// One title of a `TitleList`, named by its columns (see `Db::title_key`): a
+/// purge hands the same ids to other films. `v` is the number of a verdict,
+/// `t` the date of the press. Every byte counts against the store's budget.
+#[derive(Serialize, Deserialize)]
+pub(super) struct TitleEntry {
     k: String,
     n: String,
     y: u16,
-    t: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    v: Option<i64>,
+    pub(super) t: i64,
 }
 
-/// One title the viewer stated an opinion about, as the durable copy stores
-/// it. Keyed by the same three columns as a dismissal and for the same reason:
-/// a purge hands the ids to other films, and this is the one piece of state
-/// here that is meant to outlive several of them. `v` is the stored verdict
-/// number, `t` is when it was said.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub(super) struct VerdictEntry {
-    k: String,
-    n: String,
-    y: u16,
-    v: i64,
-    t: i64,
+/// Titles the viewer singled out, which no server knows: the store holds the
+/// original, and the index table is the mirror a purge may take.
+pub(super) struct TitleList {
+    key: &'static str,
+    max: usize,
+    entries: Vec<TitleEntry>,
+}
+
+impl TitleList {
+    /// An unreadable list costs the presses it held, never the launch.
+    pub(super) fn load(store: &dyn HostStore, key: &'static str, max: usize) -> Self {
+        Self {
+            key,
+            max,
+            entries: load_json(store, key),
+        }
+    }
+
+    /// The watchlist, copied from the index while the store holds none.
+    pub(super) fn watchlist(store: &dyn HostStore, db: &Db) -> Result<Self, CoreError> {
+        let mut list = Self::load(store, WATCHLIST_KEY, MAX_WATCHLIST);
+        if list.entries.is_empty() {
+            list.entries = db
+                .conn()
+                .prepare(
+                    "SELECT t.kind, t.name, t.year, w.added_at
+                     FROM watchlist w JOIN titles t ON t.id = w.title_id
+                     ORDER BY w.added_at DESC LIMIT ?1",
+                )
+                .and_then(|mut stmt| {
+                    stmt.query_map([MAX_WATCHLIST as i64], |r| {
+                        Ok(TitleEntry {
+                            k: r.get(0)?,
+                            n: r.get(1)?,
+                            y: r.get(2)?,
+                            v: None,
+                            t: r.get(3)?,
+                        })
+                    })?
+                    .collect()
+                })
+                .map_err(IndexError::from)?;
+            if !list.entries.is_empty() {
+                list.save(store)?;
+            }
+        }
+        Ok(list)
+    }
+
+    /// Merges one press and writes the whole list back. Called under the index
+    /// lock: a restore never lands between the two halves of a press.
+    pub(super) fn set(
+        &mut self,
+        store: &dyn HostStore,
+        entry: TitleEntry,
+        on: bool,
+    ) -> Result<(), CoreError> {
+        let before = self.entries.len();
+        self.entries
+            .retain(|e| (&e.k, &e.n, e.y) != (&entry.k, &entry.n, entry.y));
+        if on {
+            self.entries.push(entry);
+        } else if self.entries.len() == before {
+            return Ok(());
+        }
+        if self.entries.len() > self.max {
+            self.entries.sort_by_key(|e| std::cmp::Reverse(e.t));
+            self.entries.truncate(self.max);
+        }
+        self.save(store)
+    }
+
+    fn save(&self, store: &dyn HostStore) -> Result<(), CoreError> {
+        let bytes = serde_json::to_vec(&self.entries)
+            .map_err(|e| CoreError::Storage { msg: e.to_string() })?;
+        store.set(self.key.to_string(), bytes);
+        Ok(())
+    }
+
+    /// Hands `each` the id every title has in the index now. A title not found
+    /// keeps its entry: the source holding it may simply be away.
+    fn restore(
+        &self,
+        db: &Db,
+        each: impl Fn(i64, &TitleEntry) -> Result<(), IndexError>,
+    ) -> Result<(), IndexError> {
+        for entry in &self.entries {
+            let Some(kind) = MediaKind::from_str(&entry.k) else {
+                continue;
+            };
+            if let Some(title) = title_by_key(db, kind, &entry.n, entry.y)? {
+                each(title.id, entry)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What the viewer said about a title. Three levels and no scale: see
@@ -79,33 +162,16 @@ impl LexisCore {
     /// is what offers it back. That is also what makes a stray press cheap:
     /// one press undoes it, and nothing outlives the next time it is watched.
     pub fn dismiss_resume(&self, title_id: i64, dismissed: bool) -> Result<(), CoreError> {
-        let key = {
-            let db = self.read_db.lock();
-            db.title_key(title_id)?
-        };
-        let Some((kind, name, year)) = key else {
-            return Err(CoreError::NotFound {
-                msg: format!("no title with id {title_id} in the index"),
-            });
-        };
-        let now = unix_now();
-        {
-            let db = self.db.lock();
-            if dismissed {
-                db.dismiss_resume(title_id, now)?;
-            } else {
-                db.restore_resume(title_id)?;
-            }
+        let entry = self.title_entry(title_id)?;
+        let db = self.db.lock();
+        if dismissed {
+            db.dismiss_resume(title_id, entry.t)?;
+        } else {
+            db.restore_resume(title_id)?;
         }
-        self.store_dismissed(
-            DismissEntry {
-                k: kind.as_str().to_string(),
-                n: name,
-                y: year,
-                t: now,
-            },
-            dismissed,
-        )
+        self.dismissed
+            .lock()
+            .set(self.store.as_ref(), entry, dismissed)
     }
 
     /// Records what the viewer thinks of a title, or clears it with `None`.
@@ -127,143 +193,57 @@ impl LexisCore {
     /// weight, and walks the vectors once per facet. What the viewer gets for
     /// it is a home screen that has already moved when they walk back to it.
     pub fn set_verdict(&self, title_id: i64, verdict: Option<ApiVerdict>) -> Result<(), CoreError> {
-        let key = {
-            let db = self.read_db.lock();
-            db.title_key(title_id)?
-        };
-        let Some((kind, name, year)) = key else {
-            return Err(CoreError::NotFound {
-                msg: format!("no title with id {title_id} in the index"),
-            });
-        };
-        let now = unix_now();
+        let mut entry = self.title_entry(title_id)?;
+        let verdict = verdict.map(Verdict::from);
+        entry.v = verdict.map(Verdict::as_i64);
         {
             let db = self.db.lock();
-            db.set_verdict(title_id, verdict.map(Verdict::from), now)?;
+            db.set_verdict(title_id, verdict, entry.t)?;
+            self.verdicts
+                .lock()
+                .set(self.store.as_ref(), entry, verdict.is_some())?;
         }
         // The visible row is already correct: PICKED applies the verdict
         // filters at read time. The taste recompute rides the worker instead
         // of holding this caller - and every writer queued behind it - for
         // its few milliseconds under the write lock.
         self.kick_taste_refresh();
-        self.store_verdict(
-            VerdictEntry {
-                k: kind.as_str().to_string(),
-                n: name,
-                y: year,
-                v: verdict.map_or(0, |v| Verdict::from(v).as_i64()),
-                t: now,
-            },
-            verdict.is_some(),
-        )
+        Ok(())
     }
 }
 
 impl LexisCore {
-    /// Merges one press into the durable copy and writes the whole value back.
-    /// One title at a time: this runs on a press, not on a loop.
-    fn store_dismissed(&self, entry: DismissEntry, dismissed: bool) -> Result<(), CoreError> {
-        let bytes = {
-            let mut all = self.dismissed.lock();
-            let found = all
-                .iter()
-                .position(|e| e.k == entry.k && e.n == entry.n && e.y == entry.y);
-            match (dismissed, found) {
-                (true, Some(i)) => all[i].t = entry.t,
-                (true, None) => all.push(entry),
-                (false, Some(i)) => {
-                    all.remove(i);
-                }
-                // putting back what was never taken out: the copy already agrees
-                (false, None) => return Ok(()),
-            }
-            if all.len() > MAX_DISMISSED {
-                // newest first, and the tail goes: the oldest press is the one
-                // whose title the viewer is least likely to still be avoiding
-                all.sort_by_key(|e| std::cmp::Reverse(e.t));
-                all.truncate(MAX_DISMISSED);
-            }
-            serde_json::to_vec(&*all).map_err(|e| CoreError::Storage { msg: e.to_string() })?
+    /// `title_id` as a durable list names it, dated now.
+    pub(super) fn title_entry(&self, title_id: i64) -> Result<TitleEntry, CoreError> {
+        let key = self.read_db.lock().title_key(title_id)?;
+        let Some((kind, name, year)) = key else {
+            return Err(CoreError::NotFound {
+                msg: format!("no title with id {title_id} in the index"),
+            });
         };
-        self.store.set(DISMISSED_KEY.to_string(), bytes);
-        Ok(())
+        Ok(TitleEntry {
+            k: kind.as_str().to_string(),
+            n: name,
+            y: year,
+            v: None,
+            t: unix_now(),
+        })
     }
 
-    /// Merges one verdict into the durable copy and writes the whole value
-    /// back, the same way `store_dismissed` does and for the same reason: this
-    /// runs on a press, not on a loop.
-    fn store_verdict(&self, entry: VerdictEntry, stated: bool) -> Result<(), CoreError> {
-        let bytes = {
-            let mut all = self.verdicts.lock();
-            let found = all
-                .iter()
-                .position(|e| e.k == entry.k && e.n == entry.n && e.y == entry.y);
-            match (stated, found) {
-                // the viewer holds one opinion of a title at a time: the new
-                // one replaces the old outright rather than joining it
-                (true, Some(i)) => all[i] = entry,
-                (true, None) => all.push(entry),
-                (false, Some(i)) => {
-                    all.remove(i);
-                }
-                // clearing an opinion never stated: the copy already agrees
-                (false, None) => return Ok(()),
-            }
-            if all.len() > MAX_VERDICTS {
-                all.sort_by_key(|e| std::cmp::Reverse(e.t));
-                all.truncate(MAX_VERDICTS);
-            }
-            serde_json::to_vec(&*all).map_err(|e| CoreError::Storage { msg: e.to_string() })?
-        };
-        self.store.set(VERDICTS_KEY.to_string(), bytes);
-        Ok(())
-    }
-
-    /// Mirrors the durable copy back into the index, the same way the watch
-    /// state comes back after a purge rebuilt the rows it points at.
-    ///
-    /// A title this scan did not find keeps its entry: the source holding it
-    /// may simply have been away, and dropping the press would put the title
-    /// back in the row on the scan that finds it again.
-    pub(super) fn restore_dismissals(&self, db: &crate::index::db::Db) -> Result<(), CoreError> {
-        let entries: Vec<DismissEntry> = self.dismissed.lock().clone();
-        if entries.is_empty() {
-            return Ok(());
-        }
-        for entry in &entries {
-            let Some(kind) = MediaKind::from_str(&entry.k) else {
-                continue;
-            };
-            let Some(title) = title_by_key(db, kind, &entry.n, entry.y)? else {
-                continue;
-            };
-            db.dismiss_resume(title.id, entry.t)?;
-        }
-        Ok(())
-    }
-
-    /// Mirrors the stated opinions back into the index, exactly as
-    /// `restore_dismissals` does. Called on the same scan, and it matters more
-    /// here: a dismissal is undone by playing the title again, while a verdict
-    /// is meant to hold for years, so this is what makes it survive the purge
-    /// that reissues every id it could have been stored under.
-    pub(super) fn restore_verdicts(&self, db: &crate::index::db::Db) -> Result<(), CoreError> {
-        let entries: Vec<VerdictEntry> = self.verdicts.lock().clone();
-        if entries.is_empty() {
-            return Ok(());
-        }
-        for entry in &entries {
-            let (Some(kind), Some(verdict)) =
-                (MediaKind::from_str(&entry.k), Verdict::from_i64(entry.v))
-            else {
-                continue;
-            };
-            let Some(title) = title_by_key(db, kind, &entry.n, entry.y)? else {
-                continue;
-            };
-            db.set_verdict(title.id, Some(verdict), entry.t)?;
-        }
-        Ok(())
+    /// Mirrors the durable lists back into an index a purge emptied.
+    pub(super) fn restore_lists(&self, db: &Db) -> Result<(), IndexError> {
+        self.dismissed
+            .lock()
+            .restore(db, |id, e| db.dismiss_resume(id, e.t))?;
+        self.verdicts
+            .lock()
+            .restore(db, |id, e| match e.v.and_then(Verdict::from_i64) {
+                Some(verdict) => db.set_verdict(id, Some(verdict), e.t),
+                None => Ok(()),
+            })?;
+        self.watchlist
+            .lock()
+            .restore(db, |id, e| db.set_watchlisted(id, true, e.t).map(drop))
     }
 }
 
@@ -272,6 +252,7 @@ mod tests {
     use super::*;
     use crate::api::library::ApiMediaKind;
     use crate::api::testing::*;
+    use crate::api::{DISMISSED_KEY, VERDICTS_KEY};
     use crate::source::local::LocalModule;
     use crate::source::module::SourceModule;
     use crate::source::plex::PlexModule;
@@ -357,6 +338,43 @@ mod tests {
             LexisCore::new(purged.path().to_string_lossy().into_owned(), store).unwrap();
         relaunched.scan_all(false).unwrap();
         assert!(!resume_row(&relaunched), "a purge must not undo the press");
+    }
+
+    #[test]
+    fn the_stored_lists_load_and_are_written_back_in_the_same_shape() {
+        let media = films_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemStore::default());
+        let dismissed = r#"[{"k":"movie","n":"Solar Tide","y":2023,"t":100}"#;
+        let verdicts = r#"[{"k":"movie","n":"Solar Tide","y":2023,"v":-1,"t":100}"#;
+        for (key, entry) in [(DISMISSED_KEY, dismissed), (VERDICTS_KEY, verdicts)] {
+            store.set(key.into(), format!("{entry}]").into_bytes());
+        }
+        let core = scanned_films(&media, &cache, &store);
+        let judged = film_id(&core, "Solar Tide");
+        assert_eq!(
+            core.title_detail(judged).unwrap().verdict,
+            Some(ApiVerdict::Down)
+        );
+        let at: i64 = core
+            .read_db
+            .lock()
+            .conn()
+            .query_row(
+                "SELECT dismissed_at FROM resume_dismissed WHERE title_id = ?1",
+                [judged],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(at, 100);
+
+        let other = film_id(&core, "Orbit Drift");
+        core.dismiss_resume(other, true).unwrap();
+        core.set_verdict(other, Some(ApiVerdict::Up)).unwrap();
+        for (key, entry) in [(DISMISSED_KEY, dismissed), (VERDICTS_KEY, verdicts)] {
+            let stored = String::from_utf8(store.get(key.into()).unwrap()).unwrap();
+            assert!(stored.starts_with(&format!("{entry},")), "{stored}");
+        }
     }
 
     #[test]
@@ -470,6 +488,6 @@ mod tests {
         // and clearing it clears it everywhere, the store included
         relaunched.set_verdict(film, None).unwrap();
         assert_eq!(relaunched.title_detail(film).unwrap().verdict, None);
-        assert_eq!(relaunched.verdicts.lock().len(), 0);
+        assert_eq!(relaunched.verdicts.lock().entries.len(), 0);
     }
 }
