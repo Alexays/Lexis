@@ -56,7 +56,7 @@ if (screen === 'app') {
   const system = new URLSearchParams(location.search).has('system');
   // no source yet, the first one added counted in window.first
   const empty = new URLSearchParams(location.search).has('empty');
-  const bootstrap = system || empty ? ({ language: 'system', prefs: { language: 'system', dolby_vision: true, hide_spoilers: true }, sources: empty ? [] : [{}] } as never) : null;
+  const bootstrap = system || empty ? ({ language: 'system', step_aside_reach: 'default', prefs: { language: 'system', dolby_vision: true, hide_spoilers: true }, sources: empty ? [] : [{}] } as never) : null;
   const onFirstSource = () => ((window as unknown as { first?: boolean }).first = true);
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
   const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats, onFirstSource };

@@ -1014,8 +1014,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Yes', 'on by default');
     await page.press('ArrowRight');
     await page.press('Enter');
-    for (let i = 0; i < 40 && posted.at(-1)?.path !== '/api/prefs'; i++) await sleep(50);
-    assert.deepEqual(posted.at(-1), { path: '/api/prefs', body: { hide_spoilers: false } });
+    const spoilers = () => posted.findLast((p) => p.path === '/api/prefs' && 'hide_spoilers' in (p.body as object));
+    for (let i = 0; i < 40 && !spoilers(); i++) await sleep(50);
+    assert.deepEqual(spoilers()?.body, { hide_spoilers: false });
+    await page.run(`document.querySelector('.door').click()`);
+    await page.until(`document.querySelector('h1').textContent === 'Advanced' && document.activeElement.matches('.segmented [aria-current]')`);
     await page.close();
   });
 

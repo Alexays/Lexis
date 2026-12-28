@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { sectionEntry } from '../lib/focus.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { playerPrefs, savePlayerPrefs } from '../lib/playerPrefs.svelte.ts';
@@ -272,7 +273,8 @@
     await tick();
     const controls = [...(pageEl?.querySelectorAll<HTMLElement>(':is(button, input):not(.back, :disabled)') ?? [])];
     window.scrollTo({ top: 0, behavior: 'instant' });
-    (controls.find((c) => to === null && c.dataset.opens === from) ?? controls[0] ?? pageEl?.querySelector<HTMLElement>('.back'))?.focus();
+    const opener = controls.find((c) => to === null && c.dataset.opens === from);
+    (opener ?? (controls[0] ? sectionEntry(controls[0], document.body) : pageEl?.querySelector<HTMLElement>('.back')))?.focus();
   }
 
   // Back closes a level before it leaves the screen.

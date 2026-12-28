@@ -98,7 +98,7 @@ function isEditable(el: Element | null): boolean {
  * says, as a tvOS section's default focus: "current" on the item it marks current (the open tab, the season
  * shown, else its head), "head" on its first item, and by geometry (the item nearest the move) when it says nothing.
  */
-function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
+export function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   const section = next.closest('[data-focus-section]');
   if (!section || section.contains(active)) return next;
   const entry = section.getAttribute('data-focus-section');
