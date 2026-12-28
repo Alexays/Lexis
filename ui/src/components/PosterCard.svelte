@@ -131,11 +131,15 @@
     overflow: hidden;
     background: var(--bg-1);
     box-shadow: var(--shadow-rest);
-    transition: transform var(--dur-focus) ease-out;
+    z-index: 0;
+    transition: transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus);
   }
 
+  /* over its neighbours until it is down again: lifted among them, it would cut those after it into layers */
   .card:not(.opens):focus-visible .frame {
+    z-index: 1;
     transform: scale(var(--focus-lift));
+    transition-delay: 0s;
   }
 
   .card:not(.opens):hover .frame {
