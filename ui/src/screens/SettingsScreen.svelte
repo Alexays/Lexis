@@ -548,11 +548,21 @@
             embedded: sourcesData.pass_progress.embedded,
           })}
         </p>
-        <p class="muted">{translate(lang, 'settings.encoder', { name: translate(lang, `stats.encoder.${sourcesData.encoder || 'small'}`) })}</p>
       {/if}
       <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
         {translate(lang, 'settings.embeddingsDownload')}
       </button>
+      {#if sourcesData}
+        {@const used = sourcesData.encoder || 'small'}
+        <hr />
+        {@render setting(
+          'settings.encoder',
+          'settings.encoderCaption',
+          ['small', 'base'].map((m) => [m, translate(lang, `settings.encoder.${m}`)]),
+          used,
+          (m) => void (m !== used && triggerEmbeddings(m)),
+        )}
+      {/if}
     </div>
     {@render door(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), undefined, onOpenStats)}
     {#if bootstrap?.tmdb_attribution}

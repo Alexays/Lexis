@@ -1019,6 +1019,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(spoilers()?.body, { hide_spoilers: false });
     await page.run(`document.querySelector('.door').click()`);
     await page.until(`document.querySelector('h1').textContent === 'Advanced' && document.activeElement.matches('.segmented [aria-current]')`);
+    const engine = `[...document.querySelectorAll('[aria-label="Suggestion engine"] .chip')]`;
+    await page.run(`${engine}[0].click(); ${engine}[1].click()`);
+    const asked = () => posted.filter((p) => p.path === '/api/embeddings/download').map((p) => p.body);
+    for (let i = 0; i < 40 && !asked().length; i++) await sleep(50);
+    assert.deepEqual(asked(), [{ model: 'base' }], 'the engine in use is not started again');
     await page.close();
   });
 
@@ -1483,7 +1488,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  for (const screen of ['app', 'find', 'detail', 'detail&title=4', 'detail&title=60', 'person', 'row', 'search&remote', 'settings', 'stats'])
+  for (const screen of ['app', 'find', 'detail', 'detail&title=4', 'detail&title=60', 'person', 'row', 'search&remote', 'settings'])
     it(`walks ${screen} with the arrows alone: all reached, in sight, never the other way`, async () => {
       reviewed = queued = true;
       tonight = eveningOf(card(30), card(31, 'gamble'));
@@ -1544,8 +1549,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('samples playback only for visible stats and stops polling on pause', async () => {
     const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.readyState >= 2`);
-    await page.run(`import('/src/lib/api.ts').then(({ api }) => {
+    await page.run(`import('/src/lib/api.ts').then(async ({ api }) => {
       const v = document.querySelector('video');
+      const held = v.paused || new Promise((r) => v.addEventListener('pause', r, { once: true }));
       v.pause();
       await held;
       v.play = async () => {};
@@ -1895,7 +1901,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await row.close();
   });
 
-  it('reads the proposals as one table of the three windows, the remote on it whole, the encoder switched under it', async () => {
+  it('reads the proposals as one table of the three windows, the remote on it whole', async () => {
     const page = await open('stats');
     await page.until(`document.querySelectorAll('.stats-screen .line').length === 8`);
     const text = await page.run<string[][]>(`[...document.querySelectorAll('.stats-screen .line')].map((l) => [...l.children].map((c) => c.textContent.trim()))`);
@@ -1913,11 +1919,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const box = await page.run<number[]>(`(() => { const l = document.querySelectorAll('.stats-screen .line'); const c = l[1].lastElementChild.getBoundingClientRect(); return [l[0].getBoundingClientRect().top, l[1].getBoundingClientRect().top, l[1].getBoundingClientRect().height, c.right, c.width].map(Math.round); })()`);
     assert.deepEqual(box, [197, 253, 67, 1816, 260]);
     assert.equal(await page.run(`document.activeElement.getAttribute('role')`), 'table');
-    await page.press('ArrowDown');
-    assert.equal(await page.run(`document.activeElement.textContent.replace(/\\s+/g, ' ').trim()`), 'Suggestion engine Fast (default)');
-    await page.press('Enter');
-    await page.until(`document.activeElement.textContent.includes('Accurate (1.1 GB')`);
-    assert.deepEqual(posted.filter((p) => p.path === '/api/embeddings/download').at(-1)?.body, { model: 'base' });
     await page.close();
   });
 

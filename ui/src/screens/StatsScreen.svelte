@@ -14,19 +14,12 @@
   const DAYS = [7, 30, 90];
 
   let windows = $state.raw<RecoStats[] | null>(null);
-  let encoder = $state('');
   let loaded = $state(false);
 
   $effect(() => {
-    void (async () => {
-      const [stats, sources] = await Promise.all([
-        Promise.all(DAYS.map((d) => api.stats(d))).catch(() => null),
-        api.sources().catch(() => null),
-      ]);
-      windows = stats;
-      encoder = sources?.encoder ?? '';
-      loaded = true;
-    })();
+    void Promise.all(DAYS.map((d) => api.stats(d)))
+      .then((stats) => (windows = stats), () => {})
+      .finally(() => (loaded = true));
   });
 
   // the longest window holds every surface the shorter ones do; a home row is named by the kind of its reason
@@ -35,16 +28,6 @@
     const surface = translate(lang, `stats.surface.${row.surface}`);
     return row.detail ? `${surface}, ${translate(lang, `stats.reason.${row.detail}`)}` : surface;
   };
-
-  // the other encoder, and the pass that re-embeds the library with it
-  async function switchEncoder() {
-    const next = encoder === 'base' ? 'small' : 'base';
-    try {
-      encoder = (await api.downloadEmbeddings(next)).encoder;
-    } catch {
-      // the switch was refused: the encoder in use stays shown
-    }
-  }
 </script>
 
 {#snippet line(label: string, cells: string[], head = false)}
@@ -88,14 +71,6 @@
         )}
       {/each}
     </div>
-
-    {#if encoder}
-      <button type="button" class="btn encoder" onclick={switchEncoder}>
-        <span>{translate(lang, 'stats.encoder')}</span>
-        <span>{translate(lang, `stats.encoder.${encoder}`)}</span>
-      </button>
-      <p class="note">{translate(lang, 'stats.encoder.note')}</p>
-    {/if}
   {/if}
 </div>
 
@@ -137,19 +112,6 @@
     margin-top: var(--s40);
   }
 
-  .encoder {
-    width: 100%;
-    margin-top: var(--s40);
-    justify-content: space-between;
-    font-size: var(--type-body);
-  }
-
-  .note {
-    margin: var(--s16) 0 0;
-    color: var(--text-muted);
-    line-height: 1.35;
-  }
-
   /* the title stands beside the round Back a finger or a pointer is given, on its middle */
   @media (any-pointer: fine), (any-pointer: coarse) {
     .stats-screen {
@@ -164,10 +126,6 @@
   @media (max-width: 900px) {
     .line {
       grid-template-columns: minmax(0, 1fr) repeat(3, 11rem);
-    }
-
-    .encoder {
-      min-height: 4.4rem;
     }
   }
 
@@ -201,15 +159,6 @@
 
     .line + .head > :not(:first-child) {
       display: none;
-    }
-
-    .encoder {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: var(--s8);
-      border-radius: var(--radius-card);
-      white-space: normal;
-      text-align: left;
     }
   }
 </style>
