@@ -435,31 +435,33 @@
         </div>
       {/if}
       {#if episodes.length > 0}
-        <div class="rail episodes" role="group" aria-label={translate(lang, 'detail.sectionEpisodes')} data-rail data-focus-section="current" bind:this={episodeRail}>
-          {#each seasonEpisodes as ep (ep.file_id)}
-            <button
-              type="button"
-              class="episode"
-              class:watched={ep.watched}
-              aria-current={ep.file_id === upNext?.file_id}
-              onfocus={() => (heldEpisode = ep)}
-              onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
-            >
-              <span class="still highlight">
-                <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
-                <img use:picture={[still(ep)]} alt="" loading="lazy" />
-                {#if ep.watched}
-                  <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
-                {/if}
-                {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
-                  <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
-                {/if}
-              </span>
-              <span class="heading">{episodeName(ep)}</span>
-              <span class="length t-tabular">{formatDuration(ep.runtime_secs, lang)}</span>
-            </button>
-          {/each}
-        </div>
+        {#key shownSeason}
+          <div class="rail episodes" role="group" aria-label={translate(lang, 'detail.sectionEpisodes')} data-rail data-focus-section="current" bind:this={episodeRail}>
+            {#each seasonEpisodes as ep (ep.file_id)}
+              <button
+                type="button"
+                class="episode"
+                class:watched={ep.watched}
+                aria-current={ep.file_id === upNext?.file_id}
+                onfocus={() => (heldEpisode = ep)}
+                onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
+              >
+                <span class="still highlight">
+                  <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
+                  <img use:picture={[still(ep)]} alt="" loading="lazy" />
+                  {#if ep.watched}
+                    <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
+                  {/if}
+                  {#if ep.resume_position_secs > 0 && ep.resume_duration_secs > 0}
+                    <span class="progress"><span style:width={`${Math.min(1, ep.resume_position_secs / ep.resume_duration_secs) * 100}%`}></span></span>
+                  {/if}
+                </span>
+                <span class="heading">{episodeName(ep)}</span>
+                <span class="length t-tabular">{formatDuration(ep.runtime_secs, lang)}</span>
+              </button>
+            {/each}
+          </div>
+        {/key}
       {/if}
     </section>
 
@@ -748,6 +750,7 @@
     flex: none;
     margin-top: 0.875rem;
     padding-bottom: 0;
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .words + .episodes {
