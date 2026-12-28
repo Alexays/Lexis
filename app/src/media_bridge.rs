@@ -51,13 +51,13 @@ pub enum SubtitleLoadError {
     Io(String),
 }
 
-#[cfg(feature = "stitch")]
+#[cfg(any(feature = "stitch", test))]
 use std::collections::VecDeque;
 #[cfg(feature = "stitch")]
 use std::ffi::c_void;
-#[cfg(feature = "stitch")]
+#[cfg(any(feature = "stitch", test))]
 use std::io::ErrorKind;
-#[cfg(feature = "stitch")]
+#[cfg(any(feature = "stitch", test))]
 use std::time::{Duration, Instant};
 #[cfg(feature = "stitch")]
 use stitch_embed::{StitchMediaSource, StitchStatus, StitchText};
@@ -66,11 +66,13 @@ use stitch_sdk::window::WindowApp;
 
 /// Size of the one buffer each media I/O thread reuses for every read and
 /// write to Stitch; cancellation is checked between chunks.
-#[cfg(feature = "stitch")]
+#[cfg(any(feature = "stitch", test))]
 const WRITE_CHUNK_BYTES: usize = 512 * 1024;
-/// How long a film waits for a source that stopped answering.
-#[cfg(feature = "stitch")]
-const OUTAGE: Duration = Duration::from_mins(1);
+/// The pause before a source out of reach is asked again: doubled each time, up to the longest.
+#[cfg(any(feature = "stitch", test))]
+const FIRST_PAUSE: Duration = Duration::from_millis(500);
+#[cfg(any(feature = "stitch", test))]
+const LONGEST_PAUSE: Duration = Duration::from_secs(8);
 
 /// Safe Rust wrapper around one open `LexisStream` backing a playback session.
 pub struct MediaSession {
@@ -84,9 +86,9 @@ pub struct MediaSession {
     stream: Mutex<Option<LexisStream>>,
     subtitles: Vec<SidecarSubtitle>,
     closed: AtomicBool,
-    #[cfg(feature = "stitch")]
+    #[cfg(any(feature = "stitch", test))]
     reads: Mutex<VecDeque<ReadJob>>,
-    #[cfg(feature = "stitch")]
+    #[cfg(any(feature = "stitch", test))]
     available: parking_lot::Condvar,
     bytes_read: AtomicU64,
 }
@@ -109,9 +111,9 @@ impl MediaSession {
             stream: Mutex::new(Some(stream)),
             subtitles,
             closed: AtomicBool::new(false),
-            #[cfg(feature = "stitch")]
+            #[cfg(any(feature = "stitch", test))]
             reads: Mutex::default(),
-            #[cfg(feature = "stitch")]
+            #[cfg(any(feature = "stitch", test))]
             available: parking_lot::Condvar::new(),
             bytes_read: AtomicU64::new(0),
         }))
@@ -190,29 +192,92 @@ impl MediaSession {
         self.bytes_read.load(Ordering::Relaxed)
     }
 
-    // The single reader leaves its job at the front until completion or cancellation.
-    #[cfg(feature = "stitch")]
-    fn next_read(&self) -> Option<ReadJob> {
+    #[cfg(any(feature = "stitch", test))]
+    fn queue_read(&self, stream: u64, offset: u64, length: u64) {
         let mut reads = self.reads.lock();
-        self.available
-            .wait_while(&mut reads, |q| q.is_empty() && !self.is_closed());
-        reads.front().copied()
+        if !self.is_closed() {
+            reads.push_back(ReadJob {
+                stream,
+                offset,
+                end: offset.saturating_add(length).min(self.file_size),
+                due: Instant::now(),
+                pause: FIRST_PAUSE,
+            });
+            self.available.notify_one();
+        }
     }
 
-    #[cfg(feature = "stitch")]
+    // The single reader leaves its job queued until completion or cancellation.
+    #[cfg(any(feature = "stitch", test))]
+    fn next_read(&self) -> Option<ReadJob> {
+        let mut reads = self.reads.lock();
+        loop {
+            if self.is_closed() {
+                return reads.front().copied();
+            }
+            match reads.iter().min_by_key(|read| read.due).copied() {
+                Some(read) if read.due <= Instant::now() => return Some(read),
+                Some(read) => {
+                    self.available.wait_until(&mut reads, read.due);
+                }
+                None => self.available.wait(&mut reads),
+            }
+        }
+    }
+
+    #[cfg(any(feature = "stitch", test))]
     fn finish_read(&self, stream: u64) -> bool {
         let mut reads = self.reads.lock();
         let Some(index) = reads.iter().position(|job| job.stream == stream) else {
             return false;
         };
         reads.remove(index);
+        self.available.notify_one();
         true
+    }
+
+    /// Reads for the queued streams until the session closes: `write` answers whether a stream took its
+    /// bytes, `end` is called for one that is over and that its player has not closed.
+    #[cfg(any(feature = "stitch", test))]
+    fn serve(&self, write: impl Fn(u64, &[u8]) -> bool, end: impl Fn(u64)) {
+        let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
+        'reads: while let Some(mut job) = self.next_read() {
+            let stream = job.stream;
+            let current = || self.reads.lock().iter().any(|read| read.stream == stream);
+            while job.offset < job.end && current() {
+                let want = ((job.end - job.offset) as usize).min(io_buf.len());
+                match self.read_into(job.offset, &mut io_buf[..want]) {
+                    Ok(n) if n > 0 && current() => {
+                        if !write(stream, &io_buf[..n]) {
+                            break;
+                        }
+                        job.offset += n as u64;
+                        job.pause = FIRST_PAUSE;
+                    }
+                    // What is buffered plays on meanwhile. Any other kind ends the stream at once: a
+                    // refusal, a short file, a network share's error.
+                    Err(e) if e.kind() == ErrorKind::NotConnected => {
+                        job.due = Instant::now() + job.pause;
+                        job.pause = (job.pause * 2).min(LONGEST_PAUSE);
+                        let mut reads = self.reads.lock();
+                        if let Some(read) = reads.iter_mut().find(|read| read.stream == stream) {
+                            *read = job;
+                        }
+                        continue 'reads;
+                    }
+                    Ok(_) | Err(_) => break,
+                }
+            }
+            if self.finish_read(stream) {
+                end(stream);
+            }
+        }
     }
 
     /// An in-flight read owns the stream until it returns, discarding its result on close.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        #[cfg(feature = "stitch")]
+        #[cfg(any(feature = "stitch", test))]
         {
             let _reads = self.reads.lock();
             self.available.notify_one();
@@ -538,12 +603,16 @@ impl Drop for MediaRegistry {
     }
 }
 
-#[cfg(feature = "stitch")]
+#[cfg(any(feature = "stitch", test))]
 #[derive(Clone, Copy)]
 struct ReadJob {
     stream: u64,
     offset: u64,
-    length: u64,
+    end: u64,
+    /// When the source is asked: at once, or after a pause when it was out of reach.
+    due: Instant,
+    /// The pause the next failure takes.
+    pause: Duration,
 }
 
 #[cfg(feature = "stitch")]
@@ -566,21 +635,8 @@ extern "C" fn on_stitch_open(
         // SAFETY: Stitch guarantees `path.text` is valid for `path.length` bytes during the callback.
         unsafe { std::slice::from_raw_parts(path.text, path.length) }
     };
-    let mut reads = state.reads.lock();
-    if !state.is_closed() {
-        reads.push_back(ReadJob {
-            stream,
-            offset,
-            length: if req_path == state.session_id.as_bytes() {
-                length
-            } else {
-                0
-            },
-        });
-        if reads.len() == 1 {
-            state.available.notify_one();
-        }
-    }
+    let ours = req_path == state.session_id.as_bytes();
+    state.queue_read(stream, offset, if ours { length } else { 0 });
 }
 
 #[cfg(feature = "stitch")]
@@ -616,45 +672,10 @@ fn register_stitch_media_source(
         .name("lexis.media.io".into())
         .spawn(move || {
             let file_size = worker_session.size();
-            let mut io_buf = vec![0u8; WRITE_CHUNK_BYTES];
-            while let Some(job) = worker_session.next_read() {
-                let mut offset = job.offset;
-                let end = job.offset.saturating_add(job.length).min(file_size);
-                let current = || {
-                    worker_session
-                        .reads
-                        .lock()
-                        .front()
-                        .is_some_and(|head| head.stream == job.stream)
-                };
-                let mut arrived = Instant::now();
-                while offset < end && current() {
-                    let want = ((end - offset) as usize).min(io_buf.len());
-                    match worker_session.read_into(offset, &mut io_buf[..want]) {
-                        Ok(n) if n > 0 && current() => {
-                            let status = reader.write(job.stream, file_size, &io_buf[..n]);
-                            if status != StitchStatus::Ok {
-                                break;
-                            }
-                            offset += n as u64;
-                            arrived = Instant::now();
-                        }
-                        // What is buffered plays on while the network is away.
-                        Err(e)
-                            if !matches!(
-                                e.kind(),
-                                ErrorKind::NotFound | ErrorKind::PermissionDenied
-                            ) && arrived.elapsed() < OUTAGE =>
-                        {
-                            std::thread::sleep(Duration::from_millis(500));
-                        }
-                        Ok(_) | Err(_) => break,
-                    }
-                }
-                if worker_session.finish_read(job.stream) {
-                    reader.end(job.stream);
-                }
-            }
+            worker_session.serve(
+                |stream, bytes| reader.write(stream, file_size, bytes) == StitchStatus::Ok,
+                |stream| reader.end(stream),
+            );
         })
         .map_err(|e| format!("failed to spawn media I/O thread: {e}"))?;
 
@@ -1478,6 +1499,87 @@ mod tests {
         on_stitch_release(ctx);
         assert!(session.is_closed());
         assert!(session.next_read().is_none());
+    }
+
+    /// Serves its bytes two at a time, but where `fault` has an error for the offset.
+    struct Faulty<F>(std::io::Cursor<Vec<u8>>, F);
+    impl<F> std::io::Seek for Faulty<F> {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+    impl<F: FnMut(u64) -> Option<ErrorKind>> Read for Faulty<F> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(kind) = (self.1)(self.0.position()) {
+                return Err(kind.into());
+            }
+            let n = buf.len().min(2);
+            self.0.read(&mut buf[..n])
+        }
+    }
+
+    /// A session on the bytes 0 to 5.
+    fn faulty(fault: impl FnMut(u64) -> Option<ErrorKind> + Send + 'static) -> Arc<MediaSession> {
+        let source = Faulty(std::io::Cursor::new((0..6).collect()), fault);
+        let stream = LexisStream::from_reader(Box::new(source));
+        MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap()
+    }
+
+    /// Serves the session on a thread, and hears what each stream is told: bytes, or None at its end.
+    fn serve(session: &Arc<MediaSession>) -> std::sync::mpsc::Receiver<(u64, Option<Vec<u8>>)> {
+        let (tell, told) = std::sync::mpsc::channel();
+        let session = session.clone();
+        std::thread::spawn(move || {
+            session.serve(
+                |stream, bytes| tell.send((stream, Some(bytes.to_vec()))).is_ok(),
+                |stream| drop(tell.send((stream, None))),
+            );
+        });
+        told
+    }
+
+    const SOON: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn a_read_outlives_a_cut_and_goes_on_from_the_same_byte() {
+        let (ask, asked) = std::sync::mpsc::channel();
+        let mut cuts = [true, false, true].into_iter();
+        let session = faulty(move |at| {
+            ask.send(at).unwrap();
+            cuts.next()?.then_some(ErrorKind::NotConnected)
+        });
+        session.queue_read(1, 0, 4);
+        let told = serve(&session);
+        assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![0, 1]))));
+        assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![2, 3]))));
+        assert_eq!(told.recv_timeout(SOON), Ok((1, None)));
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), [0, 0, 2, 2]);
+        session.close();
+    }
+
+    #[test]
+    fn a_waiting_read_holds_up_neither_the_others_nor_the_close() {
+        let session = faulty(|at| match at {
+            0 => Some(ErrorKind::NotConnected),
+            2 => Some(ErrorKind::PermissionDenied),
+            _ => None,
+        });
+        session.queue_read(1, 0, 2);
+        // no pause ends within the test: only a wake does
+        session.reads.lock()[0].pause = Duration::from_hours(1);
+        let told = serve(&session);
+        while session.reads.lock()[0].due <= Instant::now() {
+            std::thread::yield_now();
+        }
+        session.queue_read(2, 2, 2);
+        assert_eq!(told.recv_timeout(SOON), Ok((2, None)), "a refusal ends it");
+        session.queue_read(3, 4, 2);
+        assert_eq!(told.recv_timeout(SOON), Ok((3, Some(vec![4, 5]))));
+        assert_eq!(told.recv_timeout(SOON), Ok((3, None)));
+        session.close();
+        assert_eq!(told.recv_timeout(SOON), Ok((1, None)));
+        let over = std::sync::mpsc::RecvTimeoutError::Disconnected;
+        assert_eq!(told.recv_timeout(SOON), Err(over));
     }
 
     #[test]

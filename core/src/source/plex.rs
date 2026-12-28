@@ -832,7 +832,8 @@ const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 const FIRST_CHUNK: u64 = 256 * 1024;
 
 /// The pause before each new attempt at a range that failed in transit: a
-/// dropped connection or a 5xx is retried, a 4xx is the server's answer.
+/// dropped connection, a failed name lookup (what a cut gives a server known
+/// by name) or a 5xx is retried, a 4xx is the server's answer.
 const RETRY_BACKOFF_MS: [u64; 3] = [0, 200, 800];
 
 /// A Plex trailer is two away: the archive that signs its address, then the CDN.
@@ -1070,7 +1071,9 @@ impl RangeReader {
                         ureq::Error::Status(code, _) => *code >= 500,
                         ureq::Error::Transport(t) => matches!(
                             t.kind(),
-                            ureq::ErrorKind::Io | ureq::ErrorKind::ConnectionFailed
+                            ureq::ErrorKind::Dns
+                                | ureq::ErrorKind::Io
+                                | ureq::ErrorKind::ConnectionFailed
                         ),
                     };
                     let failure = match e {
@@ -1093,17 +1096,20 @@ impl RangeReader {
                     failure
                 }
             };
-            self.back_off().ok_or(failure)?;
+            self.back_off(failure.into())?;
         }
     }
 
-    /// Waits out the pause before the next attempt, or None once every
-    /// attempt is spent.
-    fn back_off(&mut self) -> Option<()> {
-        let pause = *RETRY_BACKOFF_MS.get(self.attempt)?;
+    /// Waits out the pause before the next attempt. Once every attempt is
+    /// spent, answers `NotConnected`: a caller may wait on that kind without
+    /// limit, so no failure that lasts, a refusal or a short file, may take it.
+    fn back_off(&mut self, why: io::Error) -> io::Result<()> {
+        let Some(&pause) = RETRY_BACKOFF_MS.get(self.attempt) else {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, why));
+        };
         std::thread::sleep(std::time::Duration::from_millis(pause));
         self.attempt += 1;
-        Some(())
+        Ok(())
     }
 }
 
@@ -1152,7 +1158,7 @@ impl Read for RangeReader {
                     // cut short: the rest of the range again, from where it stopped
                     Err(e) => {
                         self.body = None;
-                        self.back_off().ok_or(e)?;
+                        self.back_off(e)?;
                         let end = self.chunk_start + self.expected as u64 - 1;
                         self.request(arrived, end).map_err(io::Error::from)?;
                         asked = true;
@@ -1742,6 +1748,62 @@ mod tests {
         let mut r = reader(&server);
         let err = r.read(&mut [0u8; 4]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn only_a_server_out_of_reach_reads_as_not_connected() {
+        let kind = |agent: ureq::AgentBuilder, base: &str| {
+            let url = format!("{base}/library/parts/1/1/f.mkv");
+            let err = RangeReader::open(agent.build(), url, "X-Plex-Token", "tok").unwrap_err();
+            io::Error::from(err).kind()
+        };
+        // nothing listens on port 1
+        let refused = kind(ureq::AgentBuilder::new(), "http://127.0.0.1:1");
+        assert_eq!(refused, io::ErrorKind::NotConnected);
+        let no_name = |_: &str| -> io::Result<Vec<std::net::SocketAddr>> {
+            Err(io::Error::other("no such host"))
+        };
+        let agent = ureq::AgentBuilder::new().resolver(no_name);
+        let unresolved = kind(agent, "http://server.example.com");
+        assert_eq!(unresolved, io::ErrorKind::NotConnected);
+
+        for code in [403, 410] {
+            let server = FakeServer::start(move |_req| Reply::status(code));
+            let answered = kind(ureq::AgentBuilder::new(), &server.base_url);
+            assert_eq!(answered, io::ErrorKind::Other, "{code}");
+            assert_eq!(server.requests().len(), 1, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_reader_reads_on_once_its_server_is_back() {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let attempts = RETRY_BACKOFF_MS.len() + 1;
+        let server = FakeServer::start(move |_req| {
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if (1..=attempts).contains(&n) {
+                return Reply::status(503);
+            }
+            let start = if n == 0 { 0 } else { 10 };
+            Reply {
+                status: 206,
+                headers: vec![(
+                    "Content-Range".to_string(),
+                    format!("bytes {start}-{}/20", start + 9),
+                )],
+                body: body(20)[start..start + 10].to_vec(),
+            }
+        });
+        let mut r = reader(&server);
+        let mut buf = [0u8; 10];
+        r.read_exact(&mut buf).unwrap();
+        let away = r.read(&mut buf).unwrap_err();
+        assert_eq!(away.kind(), io::ErrorKind::NotConnected);
+        r.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, body(20)[10..]);
+        for asked in &server.requests()[1..] {
+            assert!(asked.header("Range").unwrap().starts_with("bytes=10-"));
+        }
     }
 
     #[test]
