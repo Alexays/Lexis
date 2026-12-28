@@ -142,6 +142,13 @@
     transform: scale(1.03);
   }
 
+  /* what moves in the rail under the remote keeps a layer of its own: a move draws nothing */
+  :global(.rail:focus-within) > .opens,
+  .door,
+  .view {
+    will-change: transform, opacity;
+  }
+
   /* a rail's card opens to the shape of a scene, those after it stepping aside */
   .opens {
     position: relative;

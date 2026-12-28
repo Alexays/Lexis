@@ -64,7 +64,6 @@
     height: 100%;
     object-fit: contain;
     object-position: left bottom;
-    filter: drop-shadow(0 0.25rem 1.375rem rgb(0 0 0 / 0.35));
     /* its name is for a reader, not a flash of text while it loads */
     color: transparent;
   }
