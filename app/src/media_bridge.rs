@@ -52,11 +52,11 @@ pub enum SubtitleLoadError {
 }
 
 #[cfg(any(feature = "stitch", test))]
+use lexis_core::source::Outlook;
+#[cfg(any(feature = "stitch", test))]
 use std::collections::VecDeque;
 #[cfg(feature = "stitch")]
 use std::ffi::c_void;
-#[cfg(any(feature = "stitch", test))]
-use std::io::ErrorKind;
 #[cfg(any(feature = "stitch", test))]
 use std::time::{Duration, Instant};
 #[cfg(feature = "stitch")]
@@ -68,11 +68,14 @@ use stitch_sdk::window::WindowApp;
 /// write to Stitch; cancellation is checked between chunks.
 #[cfg(any(feature = "stitch", test))]
 const WRITE_CHUNK_BYTES: usize = 512 * 1024;
-/// The pause before a source out of reach is asked again: doubled each time, up to the longest.
+/// The pause before a source that failed is asked again: doubled each time, up to the longest.
 #[cfg(any(feature = "stitch", test))]
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 #[cfg(any(feature = "stitch", test))]
 const LONGEST_PAUSE: Duration = Duration::from_secs(8);
+/// How long a source within reach is asked again while it gives nothing but failures.
+#[cfg(any(feature = "stitch", test))]
+const PATIENCE: Duration = Duration::from_mins(1);
 
 /// Safe Rust wrapper around one open `LexisStream` backing a playback session.
 pub struct MediaSession {
@@ -202,6 +205,7 @@ impl MediaSession {
                 end: offset.saturating_add(length).min(self.file_size),
                 due: Instant::now(),
                 pause: FIRST_PAUSE,
+                failing: None,
             });
             self.available.notify_one();
         }
@@ -248,16 +252,31 @@ impl MediaSession {
                 let want = ((job.end - job.offset) as usize).min(io_buf.len());
                 match self.read_into(job.offset, &mut io_buf[..want]) {
                     Ok(n) if n > 0 && current() => {
+                        // the source serves again: no other read sleeps its pause out
+                        let now = Instant::now();
+                        for read in self.reads.lock().iter_mut() {
+                            read.due = read.due.min(now);
+                        }
                         if !write(stream, &io_buf[..n]) {
                             break;
                         }
                         job.offset += n as u64;
                         job.pause = FIRST_PAUSE;
+                        job.failing = None;
                     }
-                    // What is buffered plays on meanwhile. Any other kind ends the stream at once: a
-                    // refusal, a short file, a network share's error.
-                    Err(e) if e.kind() == ErrorKind::NotConnected => {
-                        job.due = Instant::now() + job.pause;
+                    Ok(_) => break,
+                    // What is buffered plays on meanwhile.
+                    Err(e) => {
+                        let now = Instant::now();
+                        job.failing = match Outlook::of(&e) {
+                            Outlook::Away => None,
+                            Outlook::Passing => job.failing.or(Some(now)),
+                            Outlook::Definite => break,
+                        };
+                        if job.failing.is_some_and(|since| now - since >= PATIENCE) {
+                            break;
+                        }
+                        job.due = now + job.pause;
                         job.pause = (job.pause * 2).min(LONGEST_PAUSE);
                         let mut reads = self.reads.lock();
                         if let Some(read) = reads.iter_mut().find(|read| read.stream == stream) {
@@ -265,7 +284,6 @@ impl MediaSession {
                         }
                         continue 'reads;
                     }
-                    Ok(_) | Err(_) => break,
                 }
             }
             if self.finish_read(stream) {
@@ -609,10 +627,12 @@ struct ReadJob {
     stream: u64,
     offset: u64,
     end: u64,
-    /// When the source is asked: at once, or after a pause when it was out of reach.
+    /// When the source is asked: at once, or after a pause once it failed.
     due: Instant,
     /// The pause the next failure takes.
     pause: Duration,
+    /// Since when the source, within reach, has given nothing but failures.
+    failing: Option<Instant>,
 }
 
 #[cfg(feature = "stitch")]
@@ -1508,10 +1528,14 @@ mod tests {
             self.0.seek(pos)
         }
     }
-    impl<F: FnMut(u64) -> Option<ErrorKind>> Read for Faulty<F> {
+    impl<F: FnMut(u64) -> Option<Outlook>> Read for Faulty<F> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if let Some(kind) = (self.1)(self.0.position()) {
-                return Err(kind.into());
+            // a kind the system also has, and that alone says nothing
+            let why = std::io::ErrorKind::NotConnected.into();
+            match (self.1)(self.0.position()) {
+                Some(Outlook::Definite) => return Err(why),
+                Some(outlook) => return Err(outlook.error(why)),
+                None => {}
             }
             let n = buf.len().min(2);
             self.0.read(&mut buf[..n])
@@ -1519,7 +1543,7 @@ mod tests {
     }
 
     /// A session on the bytes 0 to 5.
-    fn faulty(fault: impl FnMut(u64) -> Option<ErrorKind> + Send + 'static) -> Arc<MediaSession> {
+    fn faulty(fault: impl FnMut(u64) -> Option<Outlook> + Send + 'static) -> Arc<MediaSession> {
         let source = Faulty(std::io::Cursor::new((0..6).collect()), fault);
         let stream = LexisStream::from_reader(Box::new(source));
         MediaSession::new("s".into(), 1, Some(2), stream, Vec::new()).unwrap()
@@ -1543,10 +1567,10 @@ mod tests {
     #[test]
     fn a_read_outlives_a_cut_and_goes_on_from_the_same_byte() {
         let (ask, asked) = std::sync::mpsc::channel();
-        let mut cuts = [true, false, true].into_iter();
+        let mut cuts = [Some(Outlook::Away), None, Some(Outlook::Passing)].into_iter();
         let session = faulty(move |at| {
             ask.send(at).unwrap();
-            cuts.next()?.then_some(ErrorKind::NotConnected)
+            cuts.next()?
         });
         session.queue_read(1, 0, 4);
         let told = serve(&session);
@@ -1557,20 +1581,63 @@ mod tests {
         session.close();
     }
 
+    /// Returns once the first read queued is in its pause.
+    fn asleep(session: &MediaSession) {
+        while session.reads.lock()[0].due <= Instant::now() {
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_read_that_gets_bytes_has_the_waiting_ones_asked_again_at_once() {
+        let mut away = true;
+        let session =
+            faulty(move |at| (at == 0 && std::mem::take(&mut away)).then_some(Outlook::Away));
+        session.queue_read(1, 0, 2);
+        session.reads.lock()[0].pause = Duration::from_hours(1);
+        let told = serve(&session);
+        asleep(&session);
+        session.queue_read(2, 4, 2);
+        assert_eq!(told.recv_timeout(SOON), Ok((2, Some(vec![4, 5]))));
+        assert_eq!(told.recv_timeout(SOON), Ok((2, None)));
+        assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![0, 1]))));
+        session.close();
+    }
+
+    #[test]
+    fn a_source_that_only_fails_is_given_a_minute_and_one_away_no_limit() {
+        let session = faulty(|at| match at {
+            0 => Some(Outlook::Away),
+            _ => Some(Outlook::Passing),
+        });
+        for (stream, offset) in [(1, 0), (2, 2), (3, 4)] {
+            session.queue_read(stream, offset, 2);
+        }
+        for (read, failed_for) in session.reads.lock().iter_mut().zip([60, 30, 60]) {
+            read.pause = Duration::from_hours(1);
+            read.failing = Some(Instant::now() - Duration::from_secs(failed_for));
+        }
+        let told = serve(&session);
+        assert_eq!(told.recv_timeout(SOON), Ok((3, None)));
+        let waiting: Vec<_> = (session.reads.lock().iter())
+            .map(|read| (read.stream, read.failing.is_some()))
+            .collect();
+        assert_eq!(waiting, [(1, false), (2, true)]);
+        session.close();
+    }
+
     #[test]
     fn a_waiting_read_holds_up_neither_the_others_nor_the_close() {
         let session = faulty(|at| match at {
-            0 => Some(ErrorKind::NotConnected),
-            2 => Some(ErrorKind::PermissionDenied),
+            0 => Some(Outlook::Away),
+            2 => Some(Outlook::Definite),
             _ => None,
         });
         session.queue_read(1, 0, 2);
         // no pause ends within the test: only a wake does
         session.reads.lock()[0].pause = Duration::from_hours(1);
         let told = serve(&session);
-        while session.reads.lock()[0].due <= Instant::now() {
-            std::thread::yield_now();
-        }
+        asleep(&session);
         session.queue_read(2, 2, 2);
         assert_eq!(told.recv_timeout(SOON), Ok((2, None)), "a refusal ends it");
         session.queue_read(3, 4, 2);

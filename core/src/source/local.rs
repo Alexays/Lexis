@@ -1,7 +1,9 @@
 use super::module::{Field, FieldKind, Setup, SourceModule, Values};
-use super::{Entry, ReadSeek, Source, SourceError};
+use super::{sought, Entry, Outlook, ReadSeek, Source, SourceError};
 use crate::api::CoreError;
 use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
@@ -28,6 +30,37 @@ impl LocalDirSource {
         } else {
             self.root.join(rel)
         })
+    }
+}
+
+/// A file that opens its path again after a failed read: a share that was lost
+/// leaves a handle that never reads again.
+struct LocalFile {
+    path: PathBuf,
+    file: Option<fs::File>,
+    len: u64,
+    pos: u64,
+}
+
+impl Read for LocalFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let file = self
+            .file
+            .take()
+            .map_or_else(|| fs::File::open(&self.path), Ok);
+        let (file, n) = file
+            .and_then(|file| file.read_at(buf, self.pos).map(|n| (file, n)))
+            .map_err(|e| Outlook::Passing.error(e))?;
+        self.file = Some(file);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for LocalFile {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.pos = sought(to, self.pos, self.len)?;
+        Ok(self.pos)
     }
 }
 
@@ -78,11 +111,16 @@ impl Source for LocalDirSource {
 
     fn open(&self, file_path: &str) -> Result<Box<dyn ReadSeek>, SourceError> {
         let path = self.resolve(file_path)?;
-        let f = fs::File::open(&path).map_err(|e| match e.kind() {
+        let file = fs::File::open(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => SourceError::NotFound(path.display().to_string()),
             _ => SourceError::Io(e),
         })?;
-        Ok(Box::new(f))
+        Ok(Box::new(LocalFile {
+            len: file.metadata()?.len(),
+            path,
+            file: Some(file),
+            pos: 0,
+        }))
     }
 
     fn local_file_location(&self, file_path: &str) -> Option<(PathBuf, PathBuf)> {
@@ -126,7 +164,6 @@ mod tests {
     use super::*;
     use crate::source::Source;
     use std::fs;
-    use std::io::Read;
 
     fn fixture() -> (tempfile::TempDir, LocalDirSource) {
         let tmp = tempfile::tempdir().unwrap();
@@ -157,6 +194,29 @@ mod tests {
         let mut buf = String::new();
         r.read_to_string(&mut buf).unwrap();
         assert_eq!(buf, "fake");
+    }
+
+    #[test]
+    fn a_failed_read_opens_the_file_again_and_goes_on_from_the_same_byte() {
+        let (tmp, src) = fixture();
+        let path = tmp.path().join("Orbit.mkv");
+        // a directory opens as a file does, and fails every read
+        fs::create_dir(&path).unwrap();
+        let mut film = src.open("Orbit.mkv").unwrap();
+        film.seek(SeekFrom::Start(2)).unwrap();
+        let mut buf = [0; 8];
+        let lost = film.read(&mut buf).unwrap_err();
+        assert_eq!(Outlook::of(&lost), Outlook::Passing);
+
+        // a share between two mounts has no such path
+        fs::remove_dir(&path).unwrap();
+        let unmounted = film.read(&mut buf).unwrap_err();
+        assert_eq!(Outlook::of(&unmounted), Outlook::Passing);
+
+        fs::write(&path, b"orbit").unwrap();
+        let n = film.read(&mut buf).unwrap();
+        assert_eq!(&buf[..n], b"bit");
+        assert_eq!(film.read(&mut buf).unwrap(), 0);
     }
 
     #[test]
