@@ -117,6 +117,8 @@ let reviewed = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
+// set while every title has a lettering of its own, drawn in black
+let lettered = false;
 // what the host holds of the player's settings; none, no bootstrap is answered
 let playerPrefs: unknown = null;
 // held while a test looks at the app before its home is read
@@ -178,6 +180,10 @@ before(async () => {
             if (/^\/api\/artwork\/(thumb|still)\//.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
+            }
+            if (lettered && url.pathname.startsWith('/api/artwork/logo/')) {
+              res.setHeader('content-type', 'image/svg+xml');
+              return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200"><path d="M0 0h800v200H0z"/></svg>');
             }
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
@@ -395,7 +401,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   afterEach(() => {
     indexed.resolve();
     indexed = Promise.withResolvers<void>();
-    scanning = queued = reviewed = longName = false;
+    scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
     queuedEpisode = tonight = playerPrefs = scanProgress = null;
     playing = {};
@@ -1274,6 +1280,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(served['/api/artwork/poster/10'] > poster, 'a poster not there yet is asked for again');
     assert.equal(await page.run(`window.blanks`), 0);
     assert.ok(await page.run(`document.activeElement === card`));
+    await page.close();
+  });
+
+  it('keeps the letterings of the choices as they are when the home is read again', async () => {
+    lettered = true;
+    const page = await open('app');
+    await page.until(`document.querySelectorAll('.choice .logo img.dark').length === 3`);
+    const drawn = `[...document.querySelectorAll('.choice .logo')].map((l) => {
+      const img = l.querySelector('img');
+      return [l.style.getPropertyValue('--ratio'), l.offsetHeight, img.className, getComputedStyle(img).filter].join(' ');
+    })`;
+    const before = await page.run<string[]>(drawn);
+    assert.ok(before.every((l) => l.startsWith('4 ') && l.endsWith('invert(1)')), before.join());
+    const [home, title] = [served['/api/home'], served['/api/detail/10']];
+    libraryAt = ++hostChanges;
+    await page.run(comeBack);
+    await reached('/api/home', home + 1);
+    await reached('/api/detail/10', title + 1);
+    await page.run(answered);
+    assert.deepEqual(await page.run(drawn), before);
     await page.close();
   });
 

@@ -15,8 +15,10 @@
   let dark = $state(false);
   // the lettering's own shape once known: a wide one takes less height
   let ratio = $state(0);
+  // its value alone: the same title read again keeps the image, which loads no second time
+  const id = $derived(titleId);
   $effect.pre(() => {
-    none = missing.has(titleId);
+    none = missing.has(id);
     dark = false;
     ratio = 0;
   });
