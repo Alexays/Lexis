@@ -23,8 +23,7 @@
     TitleItem,
     TonightRole,
   } from '../lib/types.ts';
-  import type { Light } from '../lib/light.ts';
-  import Backdrop from '../components/Backdrop.svelte';
+  import { Behind } from '../lib/behind.svelte.ts';
   import Hero from '../components/Hero.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
@@ -39,6 +38,7 @@
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenRow: (title: string, reason: HomeReason) => void;
     onOpenSettings: () => void;
+    behind?: Behind;
   }
 
   let {
@@ -49,6 +49,7 @@
     onOpenTitle,
     onOpenRow,
     onOpenSettings,
+    behind = new Behind(),
   }: Props = $props();
 
   let home = $state<HomeResponse | null>(kept);
@@ -57,10 +58,15 @@
   // The title under the remote, whose picture is behind the screen, and what was read of the titles met.
   let heroItem = $state<TitleItem | null>(null);
   let details = $state.raw(new Map<number, DetailResponse>());
-  let light = $state<Light | null>(null);
+  // the title the remote is on, which lands once it is read
+  let under = $state(0);
   // The lane the remote is in, -1 on the three choices and under a pointer, which scrolls by itself.
   let lane = $state(-1);
   let root = $state<HTMLElement>();
+  $effect.pre(() => {
+    behind.titleId = heroItem?.id ?? null;
+    behind.soft = lane < 0;
+  });
 
   let opened = false;
   async function loadHome() {
@@ -88,8 +94,8 @@
       home = data;
       kept = data.rows.length || data.queue.length ? data : null;
       details = new Map();
-      asked = new Set();
-      if (heroItem) read(heroItem.id);
+      asked.clear();
+      if (heroItem) void read(heroItem.id);
       if (!opened) {
         opened = true;
         void api.recordHomeOpen().catch(() => {});
@@ -106,26 +112,30 @@
   const REST = 340;
   let settling = 0;
 
-  let asked = new Set<number>();
+  const asked = new Map<number, Promise<unknown>>();
   function read(id: number) {
-    if (asked.has(id)) return;
-    asked.add(id);
-    void api
-      .detail(id)
-      .then((d) => (details = new Map(details).set(id, d)))
-      .catch(() => asked.delete(id));
+    const reading =
+      asked.get(id) ??
+      api
+        .detail(id)
+        .then((d) => (details = new Map(details).set(id, d)))
+        .catch(() => asked.delete(id));
+    asked.set(id, reading);
+    return reading;
   }
 
-  function land(item: TitleItem) {
-    heroItem = item;
-    read(item.id);
+  // its picture and its words come together
+  async function land(item: TitleItem) {
+    await read(item.id);
+    if (under === item.id) heroItem = item;
   }
 
   function selectHero(item: TitleItem) {
     clearTimeout(settling);
+    under = item.id;
     if (heroItem?.id === item.id) return;
-    if (lane < 0) return land(item);
-    settling = window.setTimeout(() => land(item), REST);
+    if (lane < 0) return void land(item);
+    settling = window.setTimeout(() => void land(item), REST);
   }
 
   function onFocusIn(e: FocusEvent) {
@@ -211,7 +221,7 @@
     if (item) untrack(() => selectHero(item));
   });
   $effect(() => {
-    for (const { item } of trio) untrack(() => read(item.id));
+    for (const { item } of trio) untrack(() => void read(item.id));
   });
 
   // Three others at once. The core learns that its safe bet was passed on, and what it deals in its place is met once
@@ -334,7 +344,7 @@
 
 <svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
 
-<div class="home-screen" bind:this={root} style:--ink={light?.ink} style:--light={light?.glow} use:screenRead={loading}>
+<div class="home-screen" bind:this={root} use:screenRead={loading}>
   {#if loading && !home}
     <div class="empty-state">
       <p class="t-label">{translate(lang, 'common.loading')}</p>
@@ -368,8 +378,6 @@
       </button>
     </div>
   {:else if home}
-    <Backdrop titleId={heroItem?.id ?? null} soft={lane < 0} bind:light />
-
     <section class="tonight" class:past={lane >= 0}>
       <h1>{translate(lang, home.tonight ? (home.tonight.afternoon ? 'tonight.askAfternoon' : 'tonight.ask') : 'tonight.askNow')}</h1>
       <div class="choices" data-focus-section="current">
@@ -411,6 +419,7 @@
             {#each [['up', 'detail.like'], ['down', 'detail.dislike']] as const as [verdict, key] (key)}
               <button type="button" class="chip" onclick={() => answerReview(rev.id, verdict)}><Icon name={verdict} />{translate(lang, key)}</button>
             {/each}
+            <button type="button" class="chip" aria-label={translate(lang, 'review.later')} onclick={() => answerReview(rev.id, null)}><Icon name="close" /></button>
           </div>
         </aside>
       {/if}
@@ -419,13 +428,12 @@
           {#key dealt}<span class="turn"><Icon name="again" /></span>{/key}
           {translate(lang, 'tonight.others')}
         </button>
-            <button type="button" class="chip" aria-label={translate(lang, 'review.later')} onclick={() => answerReview(rev.id, null)}><Icon name="close" /></button>
       {/if}
     </section>
 
     {#if lane >= 0 && heroItem}
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
-      <section class="hero">
+      <section class="hero" class:away={under !== heroItem.id}>
         <Hero {lang} item={heroItem} data={shown} {lead} />
         <p class="overview">{(lead && (!spoilers.hide || shown?.up_next?.watched) && shown?.up_next?.summary) || (shown?.detail.overview ?? '')}</p>
       </section>
@@ -666,7 +674,15 @@
     flex-direction: column;
     justify-content: flex-end;
     pointer-events: none;
+    will-change: opacity;
+    transition: opacity var(--dur-overlay-out) ease-out;
     animation: rise 300ms 250ms var(--ease-calm) backwards;
+  }
+
+  /* what is said of a title goes as the remote leaves it */
+  .away {
+    opacity: 0;
+    transition-duration: var(--dur-focus);
   }
 
   @keyframes rise {

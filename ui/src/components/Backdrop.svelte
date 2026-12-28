@@ -1,28 +1,22 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../lib/api.ts';
+  import type { Behind } from '../lib/behind.svelte.ts';
   import { lightOf, type Light } from '../lib/light.ts';
 
-  interface Props {
-    titleId: number | null;
-    /** The colours of the picture shown, once it shows. */
-    light?: Light | null;
-    /** Stepped back behind what is read over it. */
-    dim?: boolean;
-    /** Out of focus and dark: a mood behind pictures of their own. */
-    soft?: boolean;
-  }
+  /** `light` is the colours of the picture shown, once it shows. */
+  let { behind, light = $bindable(null) }: { behind: Behind; light?: Light | null } = $props();
 
-  let { titleId, light = $bindable(null), dim = false, soft = false }: Props = $props();
-
-  // The picture coming in fades over the one it replaces, which goes once covered.
+  // The picture coming in fades over the one it replaces, which goes once covered. The one there stays for another
+  // screen of its title, and unseen behind a screen without any.
   let shown = $state.raw<{ src: string }[]>([]);
   let ready = $state.raw<{ src: string } | null>(null);
   $effect.pre(() => {
-    const next = titleId === null ? [] : [{ src: api.artworkUrl('backdrop', titleId) }];
+    const src = behind.titleId === null ? null : api.artworkUrl('backdrop', behind.titleId);
     untrack(() => {
+      if (!src || src === shown.at(-1)?.src) return;
       // one still loading gives its place up
-      shown = [...shown.slice(0, ready ? shown.indexOf(ready) + 1 : 0), ...next];
+      shown = [...shown.slice(0, ready ? shown.indexOf(ready) + 1 : 0), { src }];
     });
   });
 
@@ -35,7 +29,7 @@
   }
 </script>
 
-<div class="backdrop" class:dim class:soft aria-hidden="true">
+<div class="backdrop" class:dim={behind.dim} class:soft={behind.soft} hidden={behind.titleId === null} aria-hidden="true">
   {#each shown as picture (picture)}
     <div class="picture" class:in={ready === picture || picture !== shown.at(-1)} ontransitionend={(e) => e.target === e.currentTarget && (shown = shown.slice(shown.indexOf(picture)))}>
       <img src={picture.src} alt="" crossorigin="anonymous" onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)} onerror={() => (shown = [])} />
@@ -66,6 +60,11 @@
   img {
     object-fit: cover;
     object-position: center 22%;
+  }
+
+  .picture,
+  .fall {
+    will-change: opacity;
   }
 
   .picture,

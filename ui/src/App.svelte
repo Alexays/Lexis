@@ -1,6 +1,8 @@
 <script lang="ts">
   import { api } from './lib/api.ts';
+  import { Behind } from './lib/behind.svelte.ts';
   import { loadCatalog, translate } from './lib/i18n.ts';
+  import type { Light } from './lib/light.ts';
   import { playerPrefs } from './lib/playerPrefs.svelte.ts';
   import { sanitizePlayerPrefs } from './lib/prefs.ts';
   import { spoilers } from './lib/spoilers.svelte.ts';
@@ -16,6 +18,7 @@
     Route,
     TopTab,
   } from './lib/types.ts';
+  import Backdrop from './components/Backdrop.svelte';
   import TopNav from './components/TopNav.svelte';
   import DetailScreen from './screens/DetailScreen.svelte';
   import HomeScreen from './screens/HomeScreen.svelte';
@@ -61,14 +64,22 @@
   // its open tab, and the element and scroll it held.
   interface Level {
     id: number;
+    behind: Behind;
     route: Route;
     focus: Element | null;
     scrollY: number;
   }
   let levels = 0;
-  const level = (route: Route): Level => ({ id: levels++, route, focus: null, scrollY: 0 });
+  function level(route: Route): Level {
+    const behind = new Behind();
+    if (route.name === 'detail') behind.titleId = route.titleId;
+    return { id: levels++, route, behind, focus: null, scrollY: 0 };
+  }
   let stack = $state.raw<Level[]>([level({ name: 'home' })]);
   let top = $derived(stack[stack.length - 1]);
+  // the colours of the picture behind the screens, which light one that shows it
+  let light = $state<Light | null>(null);
+  let lit = $derived(top.behind.titleId === null ? null : light);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
   let scanning = $derived(bootstrap?.scan_progress !== null && bootstrap?.scan_progress !== undefined);
 
@@ -254,7 +265,8 @@
     </div>
   {/if}
 
-  <main class="stage" hidden={playSession !== null}>
+  <main class="stage" hidden={playSession !== null} style:--ink={lit?.ink} style:--light={lit?.glow}>
+    <Backdrop behind={top.behind} bind:light />
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
     <div hidden={stack.length > 1}>
       <TopNav {lang} {activeTab} onSelectTab={selectTab} />
@@ -267,8 +279,8 @@
         <Icon name="back" />
       </button>
     {/if}
-    {#each stack as { id, route }, i (id)}
-      <div hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
+    {#each stack as { id, route, behind }, i (id)}
+      <div class="level" hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
         {#if route.name === 'home'}
           <HomeScreen
             {lang}
@@ -278,6 +290,7 @@
             onOpenTitle={openTitle}
             onOpenRow={openRow}
             onOpenSettings={() => selectTab('settings')}
+            {behind}
           />
         {:else if route.name === 'find'}
           {#await later.find() then { default: FindScreen }}
@@ -309,6 +322,7 @@
               playErrorToast = '';
               trailer = api.trailer(id);
             }}
+            {behind}
           />
         {:else if route.name === 'person'}
           {#await later.person() then { default: PersonScreen }}
@@ -358,6 +372,17 @@
   .stage {
     position: relative;
     min-height: 100vh;
+  }
+
+  /* over the picture two screens share, the words of one give way to the other's */
+  .level {
+    animation: arrive var(--dur-overlay-out) ease-out;
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+    }
   }
 
   .edge {

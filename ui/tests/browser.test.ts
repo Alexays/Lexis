@@ -1338,7 +1338,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const lines = `[...document.querySelectorAll('dialog[open] .option')].map((o) => o.textContent.trim())`;
     await page.until(`document.querySelector('dialog[open]')`);
     assert.deepEqual(await page.run(lines), ['Play', 'Go to Details', 'Add to My List', 'Mark as Watched', 'I Liked It', 'Not for Me']);
-    assert.equal(await page.run(`document.querySelectorAll('main > div').length`), 2, 'let go, it opened nothing under it');
+    assert.equal(await page.run(`document.querySelectorAll('main > .level').length`), 1, 'let go, it opened nothing under it');
     await page.press('Escape');
     await page.until(`!document.querySelector('dialog[open]') && document.activeElement === card`);
     await page.press('Enter');

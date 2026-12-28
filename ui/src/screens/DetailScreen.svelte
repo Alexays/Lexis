@@ -6,9 +6,8 @@
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
-  import type { Light } from '../lib/light.ts';
+  import { Behind } from '../lib/behind.svelte.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
-  import Backdrop from '../components/Backdrop.svelte';
   import Hero from '../components/Hero.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
@@ -26,9 +25,10 @@
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personName: string) => void;
     onTrailer: (titleId: number) => void;
+    behind?: Behind;
   }
 
-  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer }: Props = $props();
+  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer, behind = new Behind() }: Props = $props();
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
@@ -37,7 +37,6 @@
   let alike = $state<TitleItem[]>([]);
   let loading = $state(true);
   let error = $state('');
-  let light = $state<Light | null>(null);
   let pickedSeason = $state<number | null>(null);
   let chosenFile = $state<number | null>(null);
   // the episode the remote is on
@@ -300,18 +299,15 @@
     const idle = requestIdleCallback(() => (settled = true), { timeout: 500 });
     return () => cancelIdleCallback(idle);
   });
-  let dim = $state(false);
   $effect(() => {
     if (!below) return;
-    const seen = new IntersectionObserver(([e]) => (dim = e.isIntersecting), { rootMargin: '0px 0px -25% 0px' });
+    const seen = new IntersectionObserver(([e]) => (behind.dim = e.isIntersecting), { rootMargin: '0px 0px -25% 0px' });
     seen.observe(below);
     return () => seen.disconnect();
   });
 </script>
 
-<div class="detail-screen" style:--ink={light?.ink} style:--light={light?.glow} use:screenRead={loading}>
-  <Backdrop {titleId} bind:light {dim} />
-
+<div class="detail-screen" use:screenRead={loading}>
   {#if !data}
     <section class="head">
       <div class="words">
