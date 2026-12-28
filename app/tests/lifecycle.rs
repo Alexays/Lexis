@@ -523,7 +523,9 @@ fn full_api_lifecycle_with_local_media_scan_and_playback() {
     let show_id = shows["items"][0]["id"].as_i64().unwrap();
 
     // 4. Home, detail, episodes, search, ask
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let home = h.get_json("/api/home?tz=0");
+    assert!(home["until"].as_u64().unwrap() > now);
     assert!(home["rows"].is_array());
     assert!(home["queue"].is_array());
 

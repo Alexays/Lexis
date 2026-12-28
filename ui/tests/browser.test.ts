@@ -121,6 +121,9 @@ let longName = false;
 let playerPrefs: unknown = null;
 // held while a test looks at the app before its home is read
 let homeRead = Promise.resolve();
+// when the evening the home is read for is over, in unix seconds
+const FAR = 1e11;
+let homeUntil = FAR;
 // the count the host says its library last moved at, and what holds that answer
 let libraryAt = 0;
 let caughtUp = Promise.resolve();
@@ -187,7 +190,7 @@ before(async () => {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
                 rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, rows: [...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
+              const home = { changes: hostChanges, until: homeUntil, rows: [...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -402,6 +405,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     trailer = null;
     resumeMs = detailMs = libraryAt = 0;
     caughtUp = Promise.resolve();
+    homeUntil = FAR;
     eveningEnd = null;
     sources.sources = shownSources;
     for (const k of Object.keys(chunks)) delete chunks[k];
@@ -1270,6 +1274,50 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(served['/api/artwork/poster/10'] > poster, 'a poster not there yet is asked for again');
     assert.equal(await page.run(`window.blanks`), 0);
     assert.ok(await page.run(`document.activeElement === card`));
+    await page.close();
+  });
+
+  it('counts the ends from the return or the last read, and asks for the choices of another evening', async () => {
+    // a series whose next episode lasts an hour
+    tonight = eveningOf(card(60));
+    playerPrefs = {};
+    const page = await open('app');
+    const ends = `document.querySelector('.choice .when strong')?.textContent`;
+    await page.until(`!!${ends}`);
+    const at = await page.run<string>(ends);
+    const home = served['/api/home'];
+    await page.run(`window.real = Date.now; window.later = (h) => (Date.now = () => real() + h * 3_600_000)`);
+    await page.run(`later(3); ${comeBack}`);
+    await page.until(`${ends} !== ${JSON.stringify(at)}`);
+    await page.run(answered);
+    assert.equal(served['/api/home'], home, 'the same evening keeps its choices');
+
+    const back = await page.run<string>(ends);
+    homeUntil = Date.now() / 1000 + 12 * 3600;
+    libraryAt = ++hostChanges;
+    await page.run(`later(6); void lexisAsked()`);
+    await reached('/api/home', home + 1);
+    await page.until(`${ends} !== ${JSON.stringify(back)}`);
+
+    homeUntil = FAR;
+    await page.run(`later(13); ${comeBack}`);
+    await reached('/api/home', home + 2);
+    await page.run(answered);
+    await page.run(comeBack);
+    await page.run(answered);
+    assert.equal(served['/api/home'], home + 2, 'once for the new evening');
+
+    // left on another tab over the end of the evening
+    homeUntil = Date.now() / 1000 + 24 * 3600;
+    libraryAt = ++hostChanges;
+    await page.run(`void lexisAsked()`);
+    await reached('/api/home', home + 3);
+    await page.run(answered);
+    await page.run(`document.querySelector('nav button:nth-child(2)').click()`);
+    await page.until(`!!document.querySelector('.find-screen')`);
+    homeUntil = FAR;
+    await page.run(`later(25); document.querySelector('nav button').click()`);
+    await reached('/api/home', home + 4);
     await page.close();
   });
 

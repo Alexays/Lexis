@@ -206,6 +206,8 @@ export interface HomeResponse {
   scan_changes: number | null;
   rows: HomeRow[];
   tonight: TonightTrio | null;
+  /** When the evening it was read for is over, or the next one starts, in unix seconds. */
+  until: number;
   queue: QueueItem[];
   review: TitleItem[];
   artwork_settled: number;

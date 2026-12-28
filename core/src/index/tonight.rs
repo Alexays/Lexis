@@ -1255,6 +1255,20 @@ pub(crate) fn session_span(session: i64, tz_offset_secs: i32) -> (i64, i64) {
     (start, start + i64::from(len_min) * 60)
 }
 
+/// When the session `now` belongs to ends, or outside of one the next starts,
+/// in unix seconds.
+pub fn session_until(now: i64, tz_offset_secs: i32) -> i64 {
+    if let Some(session) = session_of(now, tz_offset_secs) {
+        return session_span(session, tz_offset_secs).1;
+    }
+    let day = (now + i64::from(tz_offset_secs)).div_euclid(86_400);
+    let (afternoon, _) = session_span(-day - 1, tz_offset_secs);
+    match session_of(afternoon, tz_offset_secs) {
+        Some(_) => afternoon,
+        None => session_span(day, tz_offset_secs).0,
+    }
+}
+
 /// How many refusals this session has left.
 pub fn passes_left(db: &Db, now: i64, tz_offset_secs: i32) -> Result<u32, IndexError> {
     let Some(session) = session_of(now, tz_offset_secs) else {
@@ -2782,6 +2796,24 @@ mod tests {
         // a weekday afternoon is nobody's session
         assert!(tonight(&db, NOW - 6 * 3_600, 0, None).unwrap().is_none());
         assert_eq!(session_of(NOW - 6 * 3_600, 0), None);
+    }
+
+    #[test]
+    fn what_a_session_proposes_holds_until_the_next_one() {
+        // two hours east of Greenwich, from the midnight a Thursday starts on
+        let tz = 7_200;
+        let at = |h: i64| EVENING * DAY - i64::from(tz) + h * 3_600;
+        for (now, until) in [
+            (7, 18),
+            (15, 18),
+            (21, 30),
+            (29, 30),
+            (30, 42),
+            (2 * 24 + 7, 2 * 24 + 13),
+            (2 * 24 + 13, 2 * 24 + 18),
+        ] {
+            assert_eq!(session_until(at(now), tz), at(until), "{now}:00");
+        }
     }
 
     #[test]

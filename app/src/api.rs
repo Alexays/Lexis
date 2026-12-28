@@ -329,6 +329,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
     // read before what it covers, so a screen holding it re-reads after any later change
     let changes = ctx.core.changes();
     let scan_changes = ctx.core.current_scan().map(|_| changes);
+    let until = ctx.core.tonight_until(tz);
     let rows = match ctx.core.browse_rows(kind, tz) {
         Ok(r) => r,
         Err(e) => return ApiResponse::core_err(e),
@@ -342,6 +343,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "scan_changes": scan_changes,
         "rows": rows,
         "tonight": tonight,
+        "until": until,
         "queue": queue,
         "review": review,
         "artwork_settled": ctx.core.artwork_settled(),

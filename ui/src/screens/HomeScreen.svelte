@@ -94,6 +94,7 @@
         }
       }
       home = data;
+      now = Date.now();
       queue.items = data.queue;
       kept = data.rows.length || data.queue.length ? data : null;
       asked.clear();
@@ -175,6 +176,13 @@
   $effect(() => {
     if (!home || changes > home.changes) untrack(() => void loadHome());
   });
+
+  // On a return, to the app or to this tab: the ends are counted from now, and another evening has its own choices.
+  function comeBack() {
+    now = Date.now();
+    if (home && !loading && now >= home.until * 1000) void loadHome();
+  }
+  $effect(() => untrack(comeBack));
 
   // What the evening proposes, dealt by three: what is started, the core's safe bet and its gamble, then
   // its other picks and the head of each reason, else whatever the home holds.
@@ -258,7 +266,7 @@
     const next = shown?.up_next;
     return next?.season && next.episode ? translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode }) : '';
   });
-  // the hour the ends are counted from, as the remote last moved among the choices
+  // the hour the ends are counted from: the last read, the last return, or the remote's last move among the choices
   let now = $state(Date.now());
   // a bedtime past midnight comes after an evening's hour
   const night = (m: number) => (m < 720 ? m + 1440 : m);
@@ -338,7 +346,7 @@
   });
 </script>
 
-<svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
+<svelte:window onfocus={comeBack} onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
 
 <div class="home-screen" bind:this={root} use:screenRead={loading}>
   {#if loading && !home}

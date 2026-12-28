@@ -27,6 +27,12 @@ impl LexisCore {
         ))
     }
 
+    /// When what `tonight` proposes now is over, or the next evening starts,
+    /// in unix seconds.
+    pub fn tonight_until(&self, tz_offset_secs: i32) -> i64 {
+        crate::index::tonight::session_until(unix_now(), tz_offset_secs)
+    }
+
     /// What the app said about the weather, while it still holds.
     pub(crate) fn ambient_at(&self, now: i64) -> Option<crate::index::tonight::Ambient> {
         self.ambient
