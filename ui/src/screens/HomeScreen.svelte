@@ -8,6 +8,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api, onIndexed } from '../lib/api.ts';
+  import { enters } from '../lib/enters.ts';
   import { screenRead } from '../lib/focus.ts';
   import { formatDuration, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -386,6 +387,7 @@
           {@const { icon, when, tag, line } = facts(pick, i === 1)}
           <button
             type="button"
+            {@attach enters}
             class="choice"
             class:wide={i === 1}
             style:--i={i}
@@ -426,7 +428,7 @@
       {/if}
       {#if deck.length > 3}
         <button type="button" class="btn others" data-focus-key="home:others" onclick={passOn}>
-          {#key dealt}<span class="turn"><Icon name="again" /></span>{/key}
+          {#key dealt}<span class="turn" {@attach enters}><Icon name="again" /></span>{/key}
           {translate(lang, 'tonight.others')}
         </button>
       {/if}
@@ -434,7 +436,7 @@
 
     {#if lane >= 0 && heroItem}
       <!-- held over the lane the remote is in; the lanes passed leave it the room -->
-      <section class="hero" class:away={under !== heroItem.id}>
+      <section {@attach enters} class="hero" class:away={under !== heroItem.id}>
         <Hero {lang} item={heroItem} data={shown} {lead} />
         <p class="overview">{(lead && (!spoilers.hide || shown?.up_next?.watched) && shown?.up_next?.summary) || (shown?.detail.overview ?? '')}</p>
       </section>
@@ -525,6 +527,9 @@
 
   .turn {
     display: grid;
+  }
+
+  .turn:global(.enters) {
     animation: turn 600ms var(--ease-calm);
   }
 
@@ -545,7 +550,6 @@
     min-width: 0;
     display: grid;
     align-content: start;
-    animation: deal 520ms calc(var(--i) * 60ms) var(--ease-calm) backwards;
     outline: none;
     text-align: left;
     font-size: 1.5rem;
@@ -554,6 +558,10 @@
   }
 
   /* the three are dealt one after the other */
+  .choice:global(.enters) {
+    animation: deal 520ms calc(var(--i) * 60ms) var(--ease-calm) backwards;
+  }
+
   @keyframes deal {
     from {
       opacity: 0;
@@ -576,7 +584,6 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .name {
@@ -676,6 +683,9 @@
     pointer-events: none;
     will-change: opacity;
     transition: opacity var(--dur-overlay-out) ease-out;
+  }
+
+  .hero:global(.enters) {
     animation: appear 300ms 250ms var(--ease-calm) backwards;
   }
 
