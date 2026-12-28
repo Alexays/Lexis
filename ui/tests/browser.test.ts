@@ -1980,6 +1980,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.until(`sought.length === 1 && !document.querySelector('video').paused`);
       assert.deepEqual(await page.run(`thumb('touchmove', 23); needle()`), [false, false], press);
     }
+    for (const press of ['Enter', 'Escape']) {
+      const settling = `key('keydown'); key('keyup'); thumb('touchstart');
+        for (const type of ['keydown', 'keyup']) dispatchEvent(new KeyboardEvent(type, { key: '${press}', cancelable: true }))`;
+      assert.deepEqual(await page.run(`${settling}; thumb('touchmove', 3); needle()`), [false, false], `${press} while a skip settles`);
+    }
+    await page.close();
+  });
+
+  it('shows where a drag of the bar would land while the skip before it is still being sought', async () => {
+    const page = await filmUnderThumb();
+    await page.run(`addEventListener('seeked', (e) => e.stopImmediatePropagation(), true); key('keydown'); key('keyup')`);
+    await page.until(`sought.length === 1`);
+    const drag = `const bar = document.activeElement; bar.value = 60; bar.dispatchEvent(new Event('input', { bubbles: true }))`;
+    assert.deepEqual(await page.run(`${drag}; needle()`), [false, true]);
     await page.close();
   });
 

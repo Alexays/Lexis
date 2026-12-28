@@ -370,7 +370,12 @@
     mark = { back, speed: 0 };
     moveScrub(back ? -10 : 10);
     if (settleTimer !== null) window.clearTimeout(settleTimer);
-    settleTimer = window.setTimeout(() => commitScrub(), 300);
+    settleTimer = window.setTimeout(() => {
+      // the slide begun since the press outlives the landing
+      const begun = slides;
+      commitScrub();
+      slides = begun;
+    }, 300);
   }
 
   function hold(back: boolean) {
@@ -390,9 +395,8 @@
   }
 
   function cancelScrub() {
-    if (settleTimer === null) slides = null;
-    // a slide begun since the press outlives the landing of its skip
-    else window.clearTimeout(settleTimer);
+    slides = null;
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
     if (holdTimer !== null) {
       window.clearInterval(holdTimer);
       mark = null;
@@ -1538,6 +1542,7 @@
             aria-label={translate(lang, 'player.seek')}
             oninput={(e) => {
               cancelScrub();
+              mark = null;
               scrub = Number(e.currentTarget.value);
               bumpHud();
             }}
