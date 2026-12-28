@@ -76,8 +76,7 @@
 
 <style>
   .row-screen {
-    /* under the bar, or the back button in its place */
-    padding: calc(var(--nav-height) + var(--s40)) var(--gutter) calc(var(--s40) + var(--grid-run-out));
+    padding: var(--level-top) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
   .head {

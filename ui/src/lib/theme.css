@@ -69,6 +69,8 @@
   --pill-top: 3.25rem;
   --pill-height: 4.5rem;
   --nav-height: 8.5rem;
+  /* where a screen opened over the tabs starts: at the screen's safe edge, or under the Back a pointer is given */
+  --level-top: calc(var(--overscan) + var(--s40));
   --measure: 55rem;
   --poster-w: 12.25rem;
   --poster-h: 18.375rem;
@@ -94,6 +96,12 @@
    the layouts below 900 and 600 points take over from there. */
 html {
   font-size: clamp(10px, calc(100vw / 120), 16px);
+}
+
+@media (any-pointer: fine), (any-pointer: coarse) {
+  :root {
+    --level-top: calc(var(--nav-height) + var(--s40));
+  }
 }
 
 @media (max-width: 900px) {

@@ -100,7 +100,7 @@
 
 <style>
   .person-screen {
-    padding: calc(var(--nav-height) + var(--s40)) 0 var(--s64);
+    padding: var(--level-top) 0 var(--s64);
   }
 
   .person-head {
