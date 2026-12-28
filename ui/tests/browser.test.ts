@@ -1142,6 +1142,28 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('says a trailer is awaited, before its first picture and when it stalls, but not while it is paused', async () => {
+    trailer = '/tests/browser/long.webm';
+    const media = Promise.withResolvers<void>();
+    chunks[trailer] = media.promise;
+    const page = await openTrailer();
+    await page.press('Enter');
+    await page.until(`!!${trailerVideo}`);
+    const waits = `!!document.querySelector('dialog[open] .wait')`;
+    assert.ok(await page.run(waits), 'the stream has its address and no picture');
+    media.resolve();
+    await page.until(`${trailerVideo}.currentTime > 0 && !${waits}`);
+    await page.run(`${trailerVideo}.dispatchEvent(new Event('waiting')); true`);
+    await page.until(waits);
+    await page.press(' ');
+    await page.until(`${trailerVideo}.paused && !${waits}`);
+    await page.press(' ');
+    await page.until(waits);
+    await page.run(`${trailerVideo}.dispatchEvent(new Event('canplay')); true`);
+    await page.until(`!${waits}`);
+    await page.close();
+  });
+
   it('leaves the screen to a film being opened', async () => {
     trailer = '/tests/browser/long.webm';
     const before = posted.length;
@@ -1362,7 +1384,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       const [at, before, after] = [ring(), seen(9_990), seen(10_500)];
       return { said: el.textContent, before, after, moved: ring() !== at };
     })()`);
-    assert.deepEqual(line, { said: 'Playback will go on by itself.', before: '0', after: '1', moved: false });
+    assert.deepEqual(line, { said: 'Playback will resume when it can.', before: '0', after: '1', moved: false });
     await page.press('Escape');
     await page.until(`!!document.querySelector('.hud.hidden')`);
     media.resolve();

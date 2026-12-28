@@ -24,7 +24,7 @@
     animation: appear 400ms 1.5s backwards, turn 1s 1.5s linear infinite;
   }
 
-  /* a server that is away is waited for without limit */
+  /* a promise with a condition: a server away is waited for without limit, one that only fails for a minute */
   .goes-on {
     position: absolute;
     top: calc(50% + 4.5rem);
