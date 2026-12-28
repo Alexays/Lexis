@@ -6,8 +6,8 @@
   interface Props {
     item: TitleItem;
     lang: Lang;
-    /** Opens into a wide picture under the remote, which says over its foot what it carries on with, then this. */
-    opens?: { name: string; line: string; still?: string };
+    /** Opens into a wide picture under the remote, which says over its foot what the home does not over it. */
+    opens?: { words: string[]; still?: string };
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
     progress?: number;
@@ -97,7 +97,7 @@
         <span class="view highlight">
           <img class:ready use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
           <span class="foot">
-            <span class="words"><strong>{opens.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
+            <span class="words">{#each opens.words as line (line)}<span>{line}</span>{/each}</span>
             {#if progress > 0}{@render bar(left)}{/if}
           </span>
         </span>
@@ -319,7 +319,7 @@
     text-overflow: ellipsis;
   }
 
-  .words strong {
+  .words > :first-child {
     font-size: 1.6875rem;
     font-weight: 600;
     letter-spacing: -0.018em;

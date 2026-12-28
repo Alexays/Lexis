@@ -40,12 +40,12 @@
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
     const q = resume?.get(item.id);
-    const masked = spoilers.hide && !!q && !q.watched && item.kind === 'show';
+    const masked = spoilers.hide && !q?.watched;
     return {
-      name: masked ? item.name : q?.episode_name || item.name,
-      line: place
-        ? `${place.name}, ${place.position}/${place.size}`
-        : (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : ''),
+      words: [
+        masked ? '' : q?.episode_name,
+        place ? `${place.name}, ${place.position}/${place.size}` : q && formatEpisodeCode(q.season, q.episode, lang),
+      ].filter((line) => !!line) as string[],
       still: q?.resume_file_id && item.kind === 'show' ? still({ file_id: q.resume_file_id, watched: q.watched }) : undefined,
     };
   }

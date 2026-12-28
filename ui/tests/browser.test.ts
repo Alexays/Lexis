@@ -1812,7 +1812,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.run(`${card}.focus()`);
       await page.until(`${card}.querySelector('.scene img')?.naturalWidth > 0`);
       assert.equal(await page.run(clear(`${card}.querySelector('.scene img')`)), watched);
-      assert.equal(await page.run(`${card}.querySelector('.scene strong').textContent`), watched ? 'Part 4' : 'Film 060');
+      assert.equal(await page.run(`${card}.querySelector('.scene .words').textContent.includes('Part 4')`), watched);
       await page.close();
     }
   });
