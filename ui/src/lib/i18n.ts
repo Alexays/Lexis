@@ -101,8 +101,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'tonight.others': 'Other Ideas',
     'tonight.left': '{time} left',
     'tonight.early': 'before your usual bedtime',
-    'tonight.finish': 'To finish',
-    'tonight.idea': 'Another idea',
     'tonight.tone.light': 'good for a laugh',
     'tonight.tone.gripping': 'no time to breathe',
     'tonight.tone.moving': 'bring the tissues',

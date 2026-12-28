@@ -2039,12 +2039,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app');
     const names = () => page.run(`[...document.querySelectorAll('.choice')].map((c) => c.getAttribute('aria-label').split(', ').filter((w) => !/^Ends/.test(w)).join(', '))`);
     await page.until(`document.querySelectorAll('.choice').length === 3`);
-    assert.deepEqual(await names(), ['Film 010, 2 min left, To finish', 'Film 030, Safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
+    assert.deepEqual(await names(), ['Film 010, 2 min left', 'Film 030, Safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
     const deferred = served['/api/tonight/defer'] ?? 0;
     await page.run(`document.querySelector('[data-focus-key="home:others"]').focus()`);
     await page.press('Enter');
     await page.until(`document.querySelector('.choice').getAttribute('aria-label').startsWith('Film 032')`);
-    assert.deepEqual(await names(), ['Film 032, Watch again', 'Film 040, Another idea', 'Film 041, Another idea']);
+    assert.deepEqual(await names(), ['Film 032, Watch again', 'Film 040', 'Film 041']);
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:others', 'the remote stays for another turn');
     await page.press('Enter');
     await sleep(100);

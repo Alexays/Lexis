@@ -95,8 +95,6 @@ export default {
   'tonight.others': 'Autres idées',
   'tonight.left': 'Encore {time}',
   'tonight.early': 'avant votre heure habituelle',
-  'tonight.finish': 'À finir',
-  'tonight.idea': 'Une autre idée',
   'tonight.tone.light': 'de quoi rire',
   'tonight.tone.gripping': 'de quoi retenir son souffle',
   'tonight.tone.moving': 'de quoi pleurer',

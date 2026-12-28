@@ -27,7 +27,7 @@
   } from '../lib/types.ts';
   import { Behind } from '../lib/behind.svelte.ts';
   import Hero from '../components/Hero.svelte';
-  import Icon, { type IconName } from '../components/Icon.svelte';
+  import Icon from '../components/Icon.svelte';
   import Logo from '../components/Logo.svelte';
   import PosterRow from '../components/PosterRow.svelte';
 
@@ -279,16 +279,11 @@
       wide && home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
     const tone = data?.detail.tones[0];
     const { season, episode } = q ?? next ?? {};
-    const [icon, label]: [IconName, string] = started
-      ? ['clock', 'tonight.finish']
-      : q
-        ? ['play', 'row.upNext']
-        : role
-          ? [ROLE[role].icon, ROLE[role].label]
-          : ['bulb', 'tonight.idea'];
+    // the time left says that it is started
+    const why = q ? (started ? undefined : ({ icon: 'play', label: 'row.upNext' } as const)) : role && ROLE[role];
     return {
-      icon,
-      tag: translate(lang, label),
+      icon: why?.icon,
+      tag: why && translate(lang, why.label),
       when: !length ? '' : started ? translate(lang, 'tonight.left', { time: length }) : translate(lang, 'tonight.ends', { time }),
       line:
         season && episode
@@ -407,7 +402,7 @@
               <span class="name"><Logo as="span" titleId={pick.item.id} name={pick.item.name} /></span>
             </span>
             <span class="facts">
-              <span class="when"><strong class="t-tabular">{when}</strong><span class="tag"><Icon name={icon} />{tag}</span></span>
+              <span class="when"><strong class="t-tabular">{when}</strong>{#if icon}<span class="tag"><Icon name={icon} />{tag}</span>{/if}</span>
               <span class="line">{line}</span>
             </span>
           </button>
