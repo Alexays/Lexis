@@ -15,7 +15,7 @@ work=$(mktemp -d)
 trap '/bin/rm -rf "$work"' EXIT
 
 (cd "$repo/ui" && npm ci --no-audit --no-fund --silent && npm run build --silent)
-(cd "$repo" && cargo build --locked -p lexis-app -p lexis-shelf --bins \
+(cd "$repo" && cargo build --release --locked -p lexis-app -p lexis-shelf --bins \
   --target aarch64-apple-tvos --message-format=json-render-diagnostics "$@") >"$work/built.json"
 built() { jq -r --arg name "$1" 'select(.reason == "compiler-artifact" and .target.name == $name) | .executable // empty' "$work/built.json"; }
 

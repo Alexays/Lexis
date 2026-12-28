@@ -19,7 +19,7 @@ work=$(mktemp -d)
 trap '/bin/rm -rf "$work"' EXIT
 
 (cd "$repo/ui" && npm ci --no-audit --no-fund --silent && npm run build --silent)
-library=$(cd "$repo" && cargo build --locked -p lexis-android \
+library=$(cd "$repo" && cargo build --release --locked -p lexis-android \
   --target aarch64-linux-android --message-format=json-render-diagnostics "$@" |
   jq -r 'select(.reason == "compiler-artifact" and .target.name == "lexis") | .filenames[0]')
 
