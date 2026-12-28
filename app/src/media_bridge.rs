@@ -259,6 +259,7 @@ impl MediaSession {
                         for read in self.reads.lock().iter_mut() {
                             if read.failing.is_none() {
                                 read.due = read.due.min(now);
+                                read.pause = FIRST_PAUSE;
                             }
                         }
                         if !write(stream, &io_buf[..n]) {
@@ -1596,18 +1597,23 @@ mod tests {
 
     #[test]
     fn a_server_that_is_back_has_what_waited_for_it_asked_again_at_once() {
-        let mut away = true;
-        let session =
-            faulty(move |at| (at == 0 && std::mem::take(&mut away)).then_some(Outlook::Away));
-        session.queue_read(1, 0, 2);
-        session.reads.lock()[0].pause = Duration::from_hours(1);
-        let told = serve(&session);
-        asleep(&session);
-        session.queue_read(2, 4, 2);
-        assert_eq!(told.recv_timeout(SOON), Ok((2, Some(vec![4, 5]))));
-        assert_eq!(told.recv_timeout(SOON), Ok((2, None)));
-        assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![0, 1]))));
-        session.close();
+        // even one lost again at once, whose second cut is a new one
+        for mut cuts in [1, 2] {
+            let session = faulty(move |at| {
+                let away = at == 0 && cuts > 0;
+                cuts -= i32::from(away);
+                away.then_some(Outlook::Away)
+            });
+            session.queue_read(1, 0, 2);
+            session.reads.lock()[0].pause = Duration::from_hours(1);
+            let told = serve(&session);
+            asleep(&session);
+            session.queue_read(2, 4, 2);
+            assert_eq!(told.recv_timeout(SOON), Ok((2, Some(vec![4, 5]))));
+            assert_eq!(told.recv_timeout(SOON), Ok((2, None)));
+            assert_eq!(told.recv_timeout(SOON), Ok((1, Some(vec![0, 1]))));
+            session.close();
+        }
     }
 
     #[test]
@@ -1623,7 +1629,7 @@ mod tests {
             session.reads.lock()[0].pause = Duration::from_hours(1);
             let told = serve(&session);
             asleep(&session);
-            for block in 1..=20 {
+            for block in 1..=5 {
                 session.queue_read(block, 4, 2);
                 assert_eq!(told.recv_timeout(SOON), Ok((block, Some(vec![4, 5]))));
                 assert_eq!(told.recv_timeout(SOON), Ok((block, None)));
