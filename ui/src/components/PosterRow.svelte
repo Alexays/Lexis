@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import { spoilers } from '../lib/spoilers.svelte.ts';
+  import { spoilers, still } from '../lib/spoilers.svelte.ts';
   import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
@@ -46,8 +46,7 @@
       line: place
         ? `${place.name}, ${place.position}/${place.size}`
         : (q && formatEpisodeCode(q.season, q.episode, lang)) || (item.year ? String(item.year) : ''),
-      still: q && item.kind === 'show' ? q.resume_file_id : null,
-      blurStill: masked,
+      still: q?.resume_file_id && item.kind === 'show' ? still({ file_id: q.resume_file_id, watched: q.watched }) : undefined,
     };
   }
 </script>

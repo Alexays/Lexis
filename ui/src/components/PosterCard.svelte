@@ -7,7 +7,7 @@
     item: TitleItem;
     lang: Lang;
     /** Opens into a wide picture under the remote, which says over its foot what it carries on with, then this. */
-    opens?: { name: string; line: string; still?: number | null; blurStill?: boolean };
+    opens?: { name: string; line: string; still?: string };
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
     progress?: number;
@@ -34,7 +34,7 @@
 
   // The episode's own picture first, the title's where it has none.
   let scene = $derived([
-    ...(opens?.still ? [api.artworkUrl('still', opens.still)] : []),
+    ...(opens?.still ? [opens.still] : []),
     ...(['thumb', 'backdrop', 'poster'] as const).map((kind) => api.artworkUrl(kind, item.id)),
   ]);
   let ready = $state(false);
@@ -95,7 +95,7 @@
       <span class="end"></span>
       <span class="door">
         <span class="view highlight">
-          <img class:ready class:masked-still={opens.blurStill} use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
+          <img class:ready use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
           <span class="foot">
             <span class="words"><strong>{opens.name}</strong>{#if opens.line}<span>{opens.line}</span>{/if}</span>
             {#if progress > 0}{@render bar(left)}{/if}

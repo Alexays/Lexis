@@ -1,9 +1,15 @@
+import { veiled } from './light.ts';
+
+/** Ends the address of a picture that shows out of focus alone: theme.css hides it until it does. */
+export const VEIL = '#veil';
+
 /**
  * Reads into an image the first of `from` that loads, and hides it while none does. A page read again names its
  * pictures again: one that could not be read then is asked for once more.
  */
 export function picture(img: HTMLImageElement, from: string[]) {
   let at = 0;
+  img.crossOrigin = 'anonymous';
   const read = () => {
     img.style.display = at < from.length ? '' : 'none';
     if (at < from.length) img.src = from[at];
@@ -11,6 +17,9 @@ export function picture(img: HTMLImageElement, from: string[]) {
   img.onerror = () => {
     at++;
     read();
+  };
+  img.onload = () => {
+    if (img.src.endsWith(VEIL)) img.src = veiled(img);
   };
   read();
   return {

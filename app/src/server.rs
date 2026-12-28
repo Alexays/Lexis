@@ -256,7 +256,7 @@ pub(crate) fn app_handler(
                     "Content-Security-Policy",
                     concat!(
                         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
-                        "connect-src 'self'; img-src 'self'; media-src 'self' stitch-source:; ",
+                        "connect-src 'self'; img-src 'self' data:; media-src 'self' stitch-source:; ",
                         "font-src 'self'; worker-src 'none'; base-uri 'none'; ",
                         "form-action 'none'; frame-ancestors 'none'",
                     )
@@ -590,7 +590,7 @@ mod tests {
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "connect-src 'self'",
-                "img-src 'self'",
+                "img-src 'self' data:",
                 "media-src 'self' stitch-source:",
                 "worker-src 'none'",
                 "base-uri 'none'",

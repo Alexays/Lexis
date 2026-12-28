@@ -52,6 +52,17 @@ export function lightOf(img: HTMLImageElement, blurred: HTMLCanvasElement): Ligh
   };
 }
 
+/** The picture out of focus and darker, for what is not to be told yet; empty when its pixels cannot be read. */
+export function veiled(img: HTMLImageElement): string {
+  const veil = Object.assign(document.createElement('canvas'), { width: 96, height: 54 });
+  const to = veil.getContext('2d');
+  if (!pixels(img) || !canvas || !to) return '';
+  to.drawImage(canvas.canvas, 0, 0, veil.width, veil.height);
+  to.fillStyle = 'rgb(0 0 0 / 0.32)';
+  to.fillRect(0, 0, veil.width, veil.height);
+  return veil.toDataURL();
+}
+
 /** Whether a title's lettering is drawn in ink too dark for a dark screen. */
 export function isDark(img: HTMLImageElement): boolean {
   const data = pixels(img);

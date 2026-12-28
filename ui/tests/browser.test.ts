@@ -1720,10 +1720,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.matches('.episode[aria-current="true"]')`);
     assert.ok(await page.run(`document.activeElement.textContent.includes('Episode 3')`), 'on the episode to carry on with, title anonymized');
     assert.ok(await page.run(`!document.activeElement.textContent.includes('Part 4')`), 'unwatched title hidden by default');
-    assert.match(await page.run(`getComputedStyle(document.activeElement.querySelector('.still img')).filter`), /blur\(/, 'unwatched still blurred by default');
+    await page.until(`document.activeElement.querySelector('.still img').src.startsWith('data:')`);
     const watched = await page.run<string[]>(`[...document.querySelectorAll('.episode.watched .heading')].map((h) => h.textContent)`);
     assert.deepEqual(watched, ['1. Part 2', '2. Part 3'], 'watched episodes keep their titles');
-    assert.doesNotMatch(await page.run(`getComputedStyle(document.querySelector('.episode.watched .still img')).filter`), /blur\(/, 'watched still stays sharp');
+    assert.match(await page.run(`document.querySelector('.episode.watched .still img').src`), /\/still\/\d+$/, 'watched still stays sharp');
     await page.close();
     leftDays = 2;
     try {
@@ -1733,7 +1733,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       const revealed = await open('detail&title=60&spoilers');
       await revealed.until(`!!document.querySelector('.episode[aria-current="true"]')`);
       assert.ok(await revealed.run(`document.querySelector('.episode[aria-current="true"]').textContent.includes('3. Part 4')`), 'unwatched title shown when disabled');
-      assert.doesNotMatch(await revealed.run(`getComputedStyle(document.querySelector('.episode[aria-current="true"] .still img')).filter`), /blur\(/, 'unwatched still sharp when disabled');
+      assert.match(await revealed.run(`document.querySelector('.episode[aria-current="true"] .still img').src`), /\/still\/\d+$/, 'unwatched still sharp when disabled');
       await revealed.close();
     } finally {
       leftDays = 35;
@@ -1744,7 +1744,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   const third = `document.querySelectorAll('.episode')[2]`;
   const clear = (img: string) => `(() => {
     const i = ${img};
-    return !!i && i.getClientRects().length > 0 && i.complete && i.naturalWidth > 0 && !getComputedStyle(i).filter.includes('blur');
+    return !!i && i.getClientRects().length > 0 && i.complete && i.naturalWidth > 0 && /\\/still\\/\\d+$/.test(i.src);
   })()`;
   const onSeries = async () => {
     leftDays = 2;
@@ -1776,7 +1776,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(clear(`${third}.querySelector('.still img')`));
     assert.match(await page.run(`${third}.textContent`), /3\. Part 4/);
     await page.press('Escape');
-    await page.until(`document.querySelector('[data-lane="0"] .scene img')?.src.includes('/still/6005')`);
+    await page.until(`document.querySelector('[data-lane="0"] .scene .words')?.textContent.includes('S02E04')`);
+    await page.until(`document.querySelector('[data-lane="0"] .scene img').src.startsWith('data:')`);
     await page.close();
   });
 

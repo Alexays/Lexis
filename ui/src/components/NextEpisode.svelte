@@ -3,7 +3,7 @@
   import { formatDuration, formatEpisodeLabel } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
-  import { spoilers } from '../lib/spoilers.svelte.ts';
+  import { spoilers, still } from '../lib/spoilers.svelte.ts';
   import type { EpisodeRef, Lang } from '../lib/types.ts';
   import Icon from './Icon.svelte';
 
@@ -55,8 +55,7 @@
 <div class="next">
   <div class="still">
     <img
-      class:masked-still={spoilers.hide && !episode.watched}
-      use:picture={[api.artworkUrl('still', episode.file_id), api.artworkUrl('backdrop', episode.title_id)]}
+      use:picture={[still(episode), api.artworkUrl('backdrop', episode.title_id)]}
       alt=""
     />
   </div>

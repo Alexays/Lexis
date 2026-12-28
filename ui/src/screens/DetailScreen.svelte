@@ -5,7 +5,7 @@
   import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
-  import { spoilers } from '../lib/spoilers.svelte.ts';
+  import { spoilers, still } from '../lib/spoilers.svelte.ts';
   import type { Light } from '../lib/light.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Backdrop from '../components/Backdrop.svelte';
@@ -451,7 +451,7 @@
             >
               <span class="still highlight">
                 <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
-                <img class:masked-still={spoilers.hide && !ep.watched} use:picture={[api.artworkUrl('still', ep.file_id)]} alt="" loading="lazy" />
+                <img use:picture={[still(ep)]} alt="" loading="lazy" />
                 {#if ep.watched}
                   <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
                 {/if}
