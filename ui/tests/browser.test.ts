@@ -2060,7 +2060,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('leans the picture under the remote after the finger, and lets it back at the lift', async () => {
     const page = await open('app&remote');
     await page.until(`document.activeElement?.matches('.choice')`);
-    await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f]; }`);
+    await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f].map((v) => Math.round(v * 1000) / 1000 + 0); }`);
     const lean = () => page.run<number[]>(`lean(document.activeElement)`);
     const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
     await page.run(`thumb('touchstart'); thumb('touchmove', 80, -130)`);

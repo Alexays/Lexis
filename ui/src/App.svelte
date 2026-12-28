@@ -24,7 +24,6 @@
   import DetailScreen from './screens/DetailScreen.svelte';
   import HomeScreen from './screens/HomeScreen.svelte';
   import Icon from './components/Icon.svelte';
-  import Trailer from './components/Trailer.svelte';
 
   let bootstrap = $state<BootstrapResponse | null>(null);
   let lang = $state<Lang>('en');
@@ -45,6 +44,7 @@
   let StatsScreen = $state.raw<typeof import('./screens/StatsScreen.svelte').default>();
   let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
   let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
+  let Trailer = $state.raw<typeof import('./components/Trailer.svelte').default>();
   const later = {
     find: () => import('./screens/FindScreen.svelte'),
     person: () => import('./screens/PersonScreen.svelte'),
@@ -52,6 +52,7 @@
   };
   const loadPlayer = () => import('./screens/PlayerScreen.svelte').then((m) => (PlayerScreen = m.default));
   const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
+  const loadTrailer = () => import('./components/Trailer.svelte').then((m) => (Trailer = m.default));
   async function loadSettings() {
     const [settings, stats] = await Promise.all([
       import('./screens/SettingsScreen.svelte'),
@@ -217,6 +218,20 @@
     }
   }
 
+  async function onTrailer(titleId: number) {
+    try {
+      if (!Trailer) await loadTrailer();
+      chunkFailed = false;
+    } catch {
+      chunkFailed = true;
+      return;
+    }
+    // a film being opened has the screen, and the host's one session
+    if (starting || trailer) return;
+    playErrorToast = '';
+    trailer = api.trailer(titleId);
+  }
+
   function closePlayer(stopped: Promise<{ ticket?: number }>) {
     playSession = null;
     void land();
@@ -249,7 +264,7 @@
   $effect(() => {
     void refreshBootstrap();
     const idle = requestIdleCallback(() => {
-      for (const load of [...Object.values(later), loadPlayer, loadActions]) void load().catch(() => {});
+      for (const load of [...Object.values(later), loadPlayer, loadActions, loadTrailer]) void load().catch(() => {});
     });
     return () => cancelIdleCallback(idle);
   });
@@ -342,12 +357,7 @@
             onPlay={startPlayback}
             onOpenTitle={openTitle}
             onOpenPerson={openPerson}
-            onTrailer={(id) => {
-              // a film being opened has the screen, and the host's one session
-              if (starting) return;
-              playErrorToast = '';
-              trailer = api.trailer(id);
-            }}
+            {onTrailer}
             {behind}
           />
         {:else if route.name === 'person'}
@@ -367,7 +377,7 @@
     <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={changed} />
   {/if}
 
-  {#if trailer}
+  {#if trailer && Trailer}
     <Trailer
       {lang}
       session={trailer}
