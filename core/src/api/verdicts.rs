@@ -75,8 +75,10 @@ impl TitleList {
         on: bool,
     ) -> Result<(), CoreError> {
         let before = self.entries.len();
+        // the rule of `title_by_key`: a show's year is not part of its name
+        let show = entry.k == MediaKind::Show.as_str();
         self.entries
-            .retain(|e| (&e.k, &e.n, e.y) != (&entry.k, &entry.n, entry.y));
+            .retain(|e| (&e.k, &e.n) != (&entry.k, &entry.n) || !(show || e.y == entry.y));
         if on {
             self.entries.push(entry);
         } else if self.entries.len() == before {
@@ -103,15 +105,22 @@ impl TitleList {
         db: &Db,
         each: impl Fn(i64, &TitleEntry) -> Result<(), IndexError>,
     ) -> Result<(), IndexError> {
+        let mut found = std::collections::BTreeMap::new();
         for entry in &self.entries {
             let Some(kind) = MediaKind::from_str(&entry.k) else {
                 continue;
             };
             if let Some(title) = title_by_key(db, kind, &entry.n, entry.y)? {
-                each(title.id, entry)?;
+                // a list can hold one show under two years: the last press stands
+                let last = found.entry(title.id).or_insert(entry);
+                if entry.t > last.t {
+                    *last = entry;
+                }
             }
         }
-        Ok(())
+        found
+            .into_iter()
+            .try_for_each(|(id, entry)| each(id, entry))
     }
 }
 
@@ -375,6 +384,90 @@ mod tests {
             let stored = String::from_utf8(store.get(key.into()).unwrap()).unwrap();
             assert!(stored.starts_with(&format!("{entry},")), "{stored}");
         }
+    }
+
+    /// Presses the three lists on `id`, or takes the title off each.
+    fn press(core: &LexisCore, id: i64, on: bool) {
+        core.set_watchlist(id, on).unwrap();
+        core.set_verdict(id, on.then_some(ApiVerdict::Down))
+            .unwrap();
+        core.dismiss_resume(id, on).unwrap();
+    }
+
+    /// Whether the index holds a title on each of the three lists.
+    fn pressed(core: &LexisCore, id: i64) -> [bool; 3] {
+        let db = core.read_db.lock();
+        ["watchlist", "title_verdict", "resume_dismissed"].map(|table| {
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE title_id = ?1)");
+            db.conn().query_row(&sql, [id], |r| r.get(0)).unwrap()
+        })
+    }
+
+    #[test]
+    fn a_show_whose_year_moved_leaves_the_lists_and_comes_back_after_a_purge() {
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, show) = scanned_show(&media, &cache);
+        // two series of one name share a row, dated by the one read last
+        let dated = |core: &LexisCore, year| {
+            let db = core.db.lock();
+            db.upsert_title(MediaKind::Show, "Berserk", Some(year))
+                .unwrap()
+        };
+        assert_eq!(dated(&core, 2016), show);
+        press(&core, show, true);
+        dated(&core, 1997);
+        press(&core, show, false);
+        dated(&core, 2016);
+        core.scan_all(true).unwrap();
+        assert_eq!(pressed(&core, show), [false; 3], "taken off stays off");
+
+        press(&core, show, true);
+        let store = core.store.clone();
+        drop(core);
+        let purged = tempfile::tempdir().unwrap();
+        let core = LexisCore::new(purged.path().to_string_lossy().into_owned(), store).unwrap();
+        assert_eq!(core.scan_all(false).unwrap().files_upserted, 3);
+        let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        assert_eq!(pressed(&core, show), [true; 3], "its row carries no year");
+    }
+
+    #[test]
+    fn two_films_of_one_name_are_told_apart_by_their_year() {
+        let media = tempfile::tempdir().unwrap();
+        for name in ["Meridian (1999).mkv", "Meridian (2023).mkv"] {
+            std::fs::write(media.path().join(name), b"x").unwrap();
+        }
+        let cache = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemStore::default());
+        let core = scanned_films(&media, &cache, &store);
+        let of = |core: &LexisCore, year| {
+            let films = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap();
+            films.iter().find(|t| t.year == Some(year)).unwrap().id
+        };
+        press(&core, of(&core, 1999), true);
+        press(&core, of(&core, 2023), true);
+        press(&core, of(&core, 1999), false);
+        drop(core);
+        let purged = tempfile::tempdir().unwrap();
+        let core = scanned_films(&media, &purged, &store);
+        assert_eq!(pressed(&core, of(&core, 1999)), [false; 3]);
+        assert_eq!(pressed(&core, of(&core, 2023)), [true; 3]);
+    }
+
+    #[test]
+    fn a_show_kept_under_two_years_comes_back_with_its_last_verdict() {
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemStore::default());
+        store.set(
+            VERDICTS_KEY.into(),
+            br#"[{"k":"show","n":"Berserk","y":2016,"v":1,"t":200},{"k":"show","n":"Berserk","y":1997,"v":-1,"t":100}]"#.to_vec(),
+        );
+        let core = scanned_films(&media, &cache, &store);
+        let show = core.list_titles(ApiMediaKind::Show, 0, 10).unwrap()[0].id;
+        let verdict = core.title_detail(show).unwrap().verdict;
+        assert_eq!(verdict, Some(ApiVerdict::Up));
     }
 
     #[test]

@@ -36,23 +36,25 @@ pub(crate) fn row_to_title(r: &rusqlite::Row) -> rusqlite::Result<TitleRow> {
     })
 }
 
-/// One title by the three columns that identify it, which is what a caller
-/// holding nothing but a name has: `titles` is UNIQUE on them, so this matches
-/// at most one row. `year` is 0 for a title nothing dated, the same encoding
-/// the column uses.
+/// One title by the columns that identify it, which is what a caller holding
+/// nothing but a name has: a film's kind, name and year, and a show's kind and
+/// name alone, whose year moves in place (see `Db::upsert_title`), so this
+/// matches at most one row. `year` is 0 for a title nothing dated, the same
+/// encoding the column uses.
 ///
 /// Deliberately not by id. `titles.id` is an autoincrement rowid that a purged
 /// and rescanned index hands out again from the start, so an id kept outside
 /// the index - on a shelf tvOS drew before the purge, say - can come back
-/// naming a different film. These three columns cannot: they either find the
-/// title they were written for or find nothing.
+/// naming a different film. These columns cannot: they either find the title
+/// they were written for or find nothing.
 pub fn title_by_key(
     db: &Db,
     kind: MediaKind,
     name: &str,
     year: u16,
 ) -> Result<Option<TitleRow>, IndexError> {
-    let sql = format!("{SELECT} WHERE t.kind = ?1 AND t.name = ?2 AND t.year = ?3");
+    let sql =
+        format!("{SELECT} WHERE t.kind = ?1 AND t.name = ?2 AND (t.kind = 'show' OR t.year = ?3)");
     let mut stmt = db.conn().prepare_cached(&sql)?;
     let mut rows = stmt.query_map(params![kind.as_str(), name, year], row_to_title)?;
     rows.next().transpose().map_err(IndexError::from)
