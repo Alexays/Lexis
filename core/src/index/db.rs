@@ -3811,34 +3811,20 @@ impl Db {
     /// A seen episode is not skipped: the viewer has just finished the one
     /// before it, and the order of a show is the order of its story.
     pub fn next_episode(&self, file_id: i64) -> Result<Option<EpisodeRow>, IndexError> {
-        // the file's own place in the show, resolved first so the query below
-        // is a plain indexed lookup rather than a self join
-        let current = {
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT title_id, COALESCE(season, 0), COALESCE(episode, 0)
-                 FROM files WHERE id = ?1",
-            )?;
-            let mut rows = stmt.query(params![file_id])?;
-            match rows.next()? {
-                Some(r) => (
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, i64>(2)?,
-                ),
-                None => return Ok(None),
-            }
-        };
-        // the id breaks ties: a show whose filenames carry no numbers still has
-        // a total order, and one episode never follows itself
+        // every file of a numbered episode holds one place, so none follows
+        // another: the id orders only the files that carry no number
+        const PLACE: &str = "COALESCE(f.season, 0), COALESCE(f.episode, 0),
+             CASE WHEN f.episode IS NULL THEN f.id ELSE 0 END";
         let sql = format!(
             "{EPISODE_SELECT}
-             WHERE f.title_id = ?1
-               AND (COALESCE(f.season, 0), COALESCE(f.episode, 0), f.id) > (?2, ?3, ?4)
-             ORDER BY COALESCE(f.season, 0), COALESCE(f.episode, 0), f.id
+             WHERE t.kind = 'show'
+               AND f.title_id = (SELECT title_id FROM files WHERE id = ?1)
+               AND ({PLACE}) > (SELECT {PLACE} FROM files f WHERE f.id = ?1)
+             ORDER BY {PLACE}, f.id
              LIMIT 1"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params![current.0, current.1, current.2, file_id])?;
+        let mut rows = stmt.query(params![file_id])?;
         Ok(match rows.next()? {
             Some(r) => Some(row_to_episode(r)?),
             None => None,
@@ -5644,6 +5630,59 @@ mod tests {
         assert_eq!(db.next_episode(ids[2]).unwrap(), None);
         // an id no row has is not an error
         assert_eq!(db.next_episode(9999).unwrap(), None);
+    }
+
+    #[test]
+    fn an_episode_in_two_files_is_followed_by_the_next_episode() {
+        let db = Db::open_in_memory().unwrap();
+        let (title_id, ids) = show(&db);
+        let again = |path: &str, season, episode| {
+            db.upsert_file(&FileRecord {
+                season: Some(season),
+                episode: Some(episode),
+                ..record_for(path, title_id)
+            })
+            .unwrap();
+            db.file_id("s1", path).unwrap().unwrap()
+        };
+        let first = again("Shows/first 4K.mkv", 1, 1);
+        let last = again("Shows/last 4K.mkv", 2, 1);
+        for file in [ids[0], first] {
+            assert_eq!(db.next_episode(file).unwrap().unwrap().file_id, ids[1]);
+        }
+        for file in [ids[2], last] {
+            assert_eq!(db.next_episode(file).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn files_without_an_episode_number_follow_one_another() {
+        let db = Db::open_in_memory().unwrap();
+        let title_id = db
+            .upsert_title(MediaKind::Show, "Signal Line", None)
+            .unwrap();
+        let ids = ["a.mkv", "b.mkv", "c.mkv"].map(|path| {
+            db.upsert_file(&record_for(path, title_id)).unwrap();
+            db.file_id("s1", path).unwrap().unwrap()
+        });
+        assert_eq!(db.next_episode(ids[0]).unwrap().unwrap().file_id, ids[1]);
+        assert_eq!(db.next_episode(ids[1]).unwrap().unwrap().file_id, ids[2]);
+        assert_eq!(db.next_episode(ids[2]).unwrap(), None);
+    }
+
+    #[test]
+    fn a_film_in_two_files_has_nothing_after_it() {
+        let db = Db::open_in_memory().unwrap();
+        let film = db
+            .upsert_title(MediaKind::Movie, "Orbit Drift", None)
+            .unwrap();
+        let files = ["Orbit Drift.mkv", "Orbit Drift 4K.mkv"].map(|path| {
+            db.upsert_file(&record_for(path, film)).unwrap();
+            db.file_id("s1", path).unwrap().unwrap()
+        });
+        for file in files {
+            assert_eq!(db.next_episode(file).unwrap(), None);
+        }
     }
 
     #[test]
