@@ -446,7 +446,7 @@
                 onfocus={() => (heldEpisode = ep)}
                 onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
               >
-                <span class="still highlight">
+                <span class="still highlight leans">
                   <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
                   <img use:picture={[still(ep)]} alt="" loading="lazy" />
                   {#if ep.watched}
@@ -473,7 +473,7 @@
             <div class="rail faces" data-rail data-focus-section>
               {#each people as person, i (i)}
                 <button type="button" class="face" onclick={() => onOpenPerson(person.name)}>
-                  <span class="disc highlight">
+                  <span class="disc highlight leans">
                     <span class="initials" aria-hidden="true">{person.name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase()}</span>
                     {#if person.person_id}
                       <img use:picture={[api.artworkUrl('face', person.person_id)]} alt="" loading="lazy" />
@@ -860,6 +860,12 @@
   /* a card with these margins is as tall as the screen: brought into view, its section lands on its place */
   .below :global(.rail > *) {
     scroll-margin: var(--cards-top) 0 calc(100vh - var(--cards-top) - var(--poster-h));
+  }
+
+  /* a rail cuts what leaves it: room for a card grown, ringed and leaning */
+  .below :global(.rail) {
+    margin-block: -0.75rem;
+    padding-block: 2.25rem;
   }
 
   .below h2 {

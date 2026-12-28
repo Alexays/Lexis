@@ -147,6 +147,12 @@ const ROW_GAP = 40;
 /** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
 const OVERSCAN = 60;
 
+/** How far the picture under the remote leans after the finger, in rem: 12 points on a television. */
+const LEAN = 0.75;
+
+/** The slide that leans it that far, in points: the one that moves the focus on. */
+const SLIDE = 320;
+
 export function moveSpatialFocus(
   direction: Direction,
   root: ParentNode = document.querySelector('dialog[open]') ?? document,
@@ -329,7 +335,34 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
   }
 
+  // the finger on the remote, where it was as this item took the focus, and the picture in it that follows
+  let finger: Touch | undefined;
+  let from: Touch | undefined;
+  let leaning: HTMLElement | null = null;
+
+  function letGo(): void {
+    leaning?.style.removeProperty('transition');
+    leaning?.style.removeProperty('transform');
+    leaning = null;
+    from = finger;
+  }
+
+  function onTouch(e: TouchEvent): void {
+    finger = e.touches[0];
+    if (e.type !== 'touchmove' || !from) return letGo();
+    if (!leaning) {
+      const at = document.activeElement;
+      if (!at?.matches('.remote :focus-visible') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      leaning = at.querySelector('.leans');
+      if (!leaning) return;
+      leaning.style.transition = 'none';
+    }
+    const lean = (by: number) => `${LEAN * Math.max(-1, Math.min(1, by / SLIDE))}rem`;
+    leaning.style.transform = `translate(${lean(finger.clientX - from.clientX)}, ${lean(finger.clientY - from.clientY)})`;
+  }
+
   const onFocusIn = (e: FocusEvent) => {
+    letGo();
     clearTimeout(holding);
     holding = 0;
     hold(e.target as HTMLElement);
@@ -342,12 +375,15 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('focusin', onFocusIn);
   window.addEventListener('pointerdown', onPointerDown);
+  const touches = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+  for (const type of touches) window.addEventListener(type, onTouch, { passive: true });
   return () => {
     kept.disconnect();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('focusin', onFocusIn);
     window.removeEventListener('pointerdown', onPointerDown);
+    for (const type of touches) window.removeEventListener(type, onTouch);
   };
 }
 

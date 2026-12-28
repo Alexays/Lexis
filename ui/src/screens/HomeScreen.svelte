@@ -393,7 +393,7 @@
             onfocus={() => (at = i)}
             onclick={() => onOpenTitle(pick.item.id, pick.surface)}
           >
-            <span class="scene highlight">
+            <span class="scene highlight leans">
               <img
                 use:picture={[api.artworkUrl('backdrop', pick.item.id), api.artworkUrl('poster', pick.item.id)]}
                 alt=""
@@ -593,6 +593,7 @@
   /* over the shadow of a picture under the remote */
   .facts {
     position: relative;
+    z-index: 1;
     min-width: 0;
     min-height: 5.25rem;
     margin-top: 2rem;

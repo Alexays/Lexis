@@ -393,7 +393,7 @@ async function open(screen: string) {
   };
   // The first import compiles the fixture and its dependencies. Start focus deadlines once it is mounted.
   await until(`location.pathname === '/test.html' && document.body && import('/tests/browser/page.ts').then(() => true)`);
-  return { run, until, press, swipe, close };
+  return { run, until, press, swipe, send, close };
 }
 
 const cards = `[...document.querySelectorAll('.title-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
@@ -1767,6 +1767,67 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.activeElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }))`);
     await page.until(`!document.querySelector('.hero') && !!document.querySelector('.backdrop.soft')`);
     await page.close();
+  });
+
+  it('leans the picture under the remote after the finger, and lets it back at the lift', async () => {
+    const page = await open('app&remote');
+    await page.until(`document.activeElement?.matches('.choice')`);
+    await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f]; }`);
+    const lean = () => page.run<number[]>(`lean(document.activeElement)`);
+    const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
+    await page.run(`thumb('touchstart'); thumb('touchmove', 80, -160)`);
+    assert.deepEqual(await lean(), [3, -6], 'a choice of the evening');
+    await page.run(`thumb('touchcancel')`);
+    assert.equal(await page.run(back), 1, 'it comes back by a transition of its own');
+    assert.deepEqual(await lean(), [0, 0]);
+    await page.press('ArrowDown');
+    await page.until(`document.activeElement.matches('[data-lane="0"] .card.open')`);
+    await page.run(`window.left = document.activeElement; thumb('touchstart'); thumb('touchmove', 160); thumb('touchmove', 900)`);
+    assert.deepEqual(await lean(), [12, 0], 'no further than 12 points');
+    assert.equal(await page.run(`getComputedStyle(left).zIndex`), '1', 'over the shadow of the card beside it');
+    await page.press('ArrowRight');
+    assert.ok(await page.run(`document.activeElement !== left`));
+    assert.deepEqual(await lean(), [0, 0], 'the next card starts from where the finger is');
+    await page.run(`thumb('touchmove', 980, 80)`);
+    assert.deepEqual(await lean(), [3, 3]);
+    await page.until(`lean(left).join() === '0,0'`);
+    await page.run(`thumb('touchend')`);
+    assert.equal(await page.run(back), 1);
+    assert.deepEqual(await lean(), [0, 0]);
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await page.run(`thumb('touchstart'); thumb('touchmove', 160)`);
+    assert.deepEqual(await lean(), [0, 0], 'nothing leans under reduced motion');
+    await page.run(`thumb('touchend')`);
+    await page.send('Emulation.setEmulatedMedia', { features: [] });
+    await page.run(`dispatchEvent(new PointerEvent('pointerdown')); thumb('touchstart'); thumb('touchmove', 160)`);
+    assert.deepEqual(await lean(), [0, 0], 'nor for a finger on the screen');
+    await page.close();
+  });
+
+  it('keeps the ring of a leaning picture whole in its rail, over the one beside it', async () => {
+    leftDays = 1;
+    for (const [screen, item, picture] of [['detail&title=60', '.episode', '.still'], ['detail', '.below .row-band .card', '.frame']]) {
+      const page = await open(screen);
+      await page.until(`document.querySelectorAll('${item}').length > 1`);
+      await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
+      // between the ring and the edges of the rail, leaning all the way up, then all the way down
+      const [above, below] = await page.run<number[]>(`(async () => {
+        const item = document.querySelector('${item}');
+        item.focus();
+        const [picture, rail] = [item.querySelector('${picture}'), item.closest('.rail')];
+        await Promise.all(picture.getAnimations().map((a) => a.finished));
+        const ring = 9 * new DOMMatrix(getComputedStyle(picture).transform).a;
+        thumb('touchstart');
+        thumb('touchmove', 0, -320);
+        const above = picture.getBoundingClientRect().top - ring - rail.getBoundingClientRect().top;
+        thumb('touchmove', 0, 320);
+        return [above, rail.getBoundingClientRect().bottom - picture.getBoundingClientRect().bottom - ring];
+      })()`);
+      assert.ok(above >= 0 && below >= 0, `${item} (${above}, ${below})`);
+      const stacked = `[...document.querySelectorAll('${item} .leans')].slice(0, 2).map((l) => getComputedStyle(l).zIndex)`;
+      assert.deepEqual(await page.run(stacked), ['1', '0']);
+      await page.close();
+    }
   });
 
   it('rings the focused card, and only that card', async () => {
