@@ -23,6 +23,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'common.notLoaded': 'This screen could not be loaded.',
     'common.cancel': 'Cancel',
     'common.loading': 'Loading',
+    'common.goesOn': 'Playback will resume when it can.',
     'common.empty': 'Nothing here yet.',
 
     'home.welcomeTitle': 'Welcome to Lexis',
@@ -427,6 +428,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.back': 'Exit Player',
     'player.fullscreen': 'Fullscreen',
     'player.volume': 'Volume {pct}%',
+    'player.brightness': 'Brightness {pct}%',
     'player.muted': 'Muted',
     'player.subtitleSyncToast': 'Subtitles {offset}',
     'player.subtitleSize': 'Subtitle Size',

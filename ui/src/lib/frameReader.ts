@@ -8,7 +8,8 @@ export interface FrameReader {
 export function frameReader(src: string): FrameReader {
   const video = document.createElement('video');
   video.muted = true;
-  video.preload = 'auto';
+  // 'auto' has the engine fill its whole window with film nobody plays
+  video.preload = 'metadata';
   video.src = src;
 
   const when = (name: string) =>

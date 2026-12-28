@@ -223,7 +223,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Default application data directory (`~/Library/Application Support/Lexis` on macOS, the caches
+/// Default application data directory (`~/Library/Application Support/Lexis` on macOS and iOS, the caches
 /// on tvOS, the one place an app may write, the app's own files on Android).
 pub fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "android")]
@@ -231,11 +231,11 @@ pub fn default_data_dir() -> PathBuf {
     #[cfg(not(target_os = "android"))]
     if let Some(home) = std::env::var_os("HOME") {
         let base = PathBuf::from(home);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         return base.join("Library/Application Support/Lexis");
         #[cfg(target_os = "tvos")]
         return base.join("Library/Caches/Lexis");
-        #[cfg(not(any(target_os = "macos", target_os = "tvos")))]
+        #[cfg(not(target_vendor = "apple"))]
         return base.join(".local/share/lexis");
     }
     #[cfg(not(target_os = "android"))]

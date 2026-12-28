@@ -19,7 +19,6 @@ incremental = false
 lto = "thin"
 
 [patch.crates-io]
-harfrust = { path = "../stitch-engine-ref/third_party/harfrust/crate" }
 rav1d = { path = "../stitch-engine-ref/third_party/rav1d/crate" }
 rustls = { path = "../stitch-engine-ref/third_party/rustls/crate" }
 ruzstd = { path = "../stitch-engine-ref/third_party/ruzstd/crate" }

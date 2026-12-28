@@ -86,32 +86,34 @@
   onfocus={focused}
   onblur={blurred}
 >
-  <span class="frame highlight">
-    <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
-    <span class="fallback" aria-hidden="true">
-      <span class="monogram">{initials}</span>
-      <span class="fallback-title">{item.name}</span>
+  <span class="leans">
+    <span class="frame highlight">
+      <!-- The placeholder is always under the picture: a slow or missing one never leaves a blank card. -->
+      <span class="fallback" aria-hidden="true">
+        <span class="monogram">{initials}</span>
+        <span class="fallback-title">{item.name}</span>
+      </span>
+      <img use:picture={[api.artworkUrl('poster', item.id)]} alt="" loading="lazy" decoding="async" />
+      {#if progress > 0}
+        <span class="foot part">{@render bar('')}</span>
+      {/if}
     </span>
-    <img use:picture={[api.artworkUrl('poster', item.id)]} alt="" loading="lazy" decoding="async" />
-    {#if progress > 0}
-      <span class="foot part">{@render bar('')}</span>
-    {/if}
-  </span>
-  {#if opens && near}
-    <!-- a door slides off the picture, which stands still behind it; the ring's own left end never moves -->
-    <span class="scene">
-      <span class="end"></span>
-      <span class="door">
-        <span class="view highlight">
-          <img class:ready use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
-          <span class="foot">
-            <span class="words">{#each opens.words as line (line)}<span>{line}</span>{/each}</span>
-            {#if progress > 0}{@render bar(left)}{/if}
+    {#if opens && near}
+      <!-- a door slides off the picture, which stands still behind it; the ring's own left end never moves -->
+      <span class="scene">
+        <span class="end"></span>
+        <span class="door">
+          <span class="view highlight">
+            <img class:ready use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
+            <span class="foot">
+              <span class="words">{#each opens.words as line (line)}<span>{line}</span>{/each}</span>
+              {#if progress > 0}{@render bar(left)}{/if}
+            </span>
           </span>
         </span>
       </span>
-    </span>
-  {/if}
+    {/if}
+  </span>
 </button>
 
 {#snippet bar(left: string)}
@@ -130,6 +132,10 @@
     text-align: left;
   }
 
+  .leans {
+    display: block;
+  }
+
   .frame {
     position: relative;
     display: block;
@@ -139,15 +145,11 @@
     overflow: hidden;
     background: var(--bg-1);
     box-shadow: var(--shadow-rest);
-    z-index: 0;
-    transition: transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus);
+    transition: transform var(--dur-focus) ease-out;
   }
 
-  /* over its neighbours until it is down again: lifted among them, it would cut those after it into layers */
   .card:not(.opens):focus-visible .frame {
-    z-index: 1;
     transform: scale(var(--focus-lift));
-    transition-delay: 0s;
   }
 
   .card:not(.opens):hover .frame {
@@ -168,11 +170,17 @@
     transition: transform var(--dur-open) var(--ease-calm);
   }
 
+  /* each card of the rail stacks by itself: the ring stays over the shadow of the next one, which lies over the glow
+     until it steps aside */
+  .open {
+    z-index: 1;
+  }
+
   .open ~ :global(*) {
     transform: translateX(calc(var(--open-w) - var(--poster-w)));
   }
 
-  .open > .frame {
+  .open .frame {
     outline: none;
   }
 

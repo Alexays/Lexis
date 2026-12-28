@@ -109,12 +109,12 @@ fn parse_args() -> Result<CliArgs, String> {
     }
 
     if cli.ui_dir.is_none() {
-        // the app bundle's Contents/Resources/ui, its ui on tvOS and Android, then a source tree's build
+        // the app bundle's Contents/Resources/ui, its ui on iOS, tvOS and Android, then a source tree's build
         #[cfg(target_os = "android")]
         let bundled = Some(stitch_sdk::window::resources().join("ui"));
         #[cfg(not(target_os = "android"))]
         let bundled = std::env::current_exe().ok().and_then(|exe| {
-            Some(if cfg!(target_os = "tvos") {
+            Some(if cfg!(one_process) {
                 exe.parent()?.join("ui")
             } else {
                 exe.parent()?.parent()?.join("Resources/ui")

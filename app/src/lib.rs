@@ -1,4 +1,6 @@
 pub mod api;
+#[cfg(target_os = "ios")]
+mod brightness;
 pub mod media_bridge;
 #[cfg(feature = "stitch")]
 pub mod page_host;

@@ -1,4 +1,4 @@
-use std::io::{Read, Seek};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 pub mod jellyfin;
@@ -90,6 +90,55 @@ impl From<SourceError> for std::io::Error {
             SourceError::Io(e) => e,
         }
     }
+}
+
+/// What may come of asking a source again after a failed read. The error holds
+/// it, never its `io::ErrorKind`: the system produces those too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outlook {
+    /// Out of reach: back whenever the network is, so waited for without limit.
+    Away,
+    /// Reached, and failing: worth asking again for a while.
+    Passing,
+    /// Asking again gets the same answer. Any error that says nothing else.
+    Definite,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{why}")]
+struct Failure {
+    outlook: Outlook,
+    why: io::Error,
+}
+
+impl Outlook {
+    pub fn of(e: &io::Error) -> Outlook {
+        e.get_ref()
+            .and_then(|e| e.downcast_ref::<Failure>())
+            .map_or(Outlook::Definite, |failure| failure.outlook)
+    }
+
+    /// `why`, with this outlook.
+    pub fn error(self, why: io::Error) -> io::Error {
+        io::Error::new(why.kind(), Failure { outlook: self, why })
+    }
+}
+
+/// Where a seek lands in a stream of `len` bytes read at `pos`. Past the end is
+/// legal, the next read returns 0. Before the start or off the end of u64 is
+/// not: this runs under a C callback, where a panic would be undefined behaviour.
+fn sought(to: SeekFrom, pos: u64, len: u64) -> io::Result<u64> {
+    match to {
+        SeekFrom::Start(n) => Some(n),
+        SeekFrom::Current(d) => pos.checked_add_signed(d),
+        SeekFrom::End(d) => len.checked_add_signed(d),
+    }
+    .ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "seek outside the range of the stream",
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

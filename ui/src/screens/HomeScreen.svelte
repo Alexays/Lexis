@@ -346,7 +346,7 @@
   });
 </script>
 
-<svelte:window onfocus={comeBack} onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
+<svelte:window onfocus={comeBack} onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} />
 
 <div class="home-screen" bind:this={root} use:screenRead={loading}>
   {#if loading && !home}
@@ -400,7 +400,7 @@
             onfocus={() => (at = i)}
             onclick={() => onOpenTitle(pick.item.id, pick.surface)}
           >
-            <span class="scene highlight">
+            <span class="scene highlight leans">
               <img
                 use:picture={[api.artworkUrl('backdrop', pick.item.id), api.artworkUrl('poster', pick.item.id)]}
                 alt=""
@@ -548,7 +548,9 @@
     gap: 1.75rem;
   }
 
+  /* over the glow of the one under the remote, whose lean stays within the gap */
   .choice {
+    z-index: 1;
     min-width: 0;
     display: grid;
     align-content: start;
@@ -557,6 +559,10 @@
     font-size: 1.5rem;
     font-weight: 500;
     color: var(--text-muted);
+  }
+
+  .choice:focus-visible {
+    z-index: 0;
   }
 
   /* the three are dealt one after the other */
@@ -600,6 +606,7 @@
   /* over the shadow of a picture under the remote */
   .facts {
     position: relative;
+    z-index: 1;
     min-width: 0;
     min-height: 5.25rem;
     margin-top: 2rem;

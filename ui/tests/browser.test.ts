@@ -274,6 +274,14 @@ before(async () => {
               const body = { ...detail, item: films[2], detail: { ...detail.detail, scores }, changes: 0, trailer: false, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
+            if (url.pathname === '/api/brightness') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                json(res, { level: 0.4 });
+              });
+            }
             if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
@@ -385,16 +393,47 @@ async function open(screen: string) {
     if (held) await sleep(held);
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
+  // a finger that goes from one point to another and leaves the screen, or that the system takes
+  const swipe = async ([x, y]: number[], [toX, toY]: number[], end: 'touchEnd' | 'touchCancel' = 'touchEnd') => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i++) {
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + ((toX - x) * i) / 10, y: y + ((toY - y) * i) / 10 }] });
+      await run(`new Promise(requestAnimationFrame)`);
+    }
+    await send('Input.dispatchTouchEvent', { type: end, touchPoints: [] });
+  };
   const close = async () => {
     ws.close();
     await fetch(`http://${devtools}/json/close/${tab.id}`);
   };
   // The first import compiles the fixture and its dependencies. Start focus deadlines once it is mounted.
   await until(`location.pathname === '/test.html' && document.body && import('/tests/browser/page.ts').then(() => true)`);
-  return { run, until, press, close };
+  return { run, until, press, swipe, send, close };
 }
 
 const cards = `[...document.querySelectorAll('.title-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
+
+// The finger on the television's remote, as Stitch tells it: thumb(type, x, y) touches the item focused at the start, at
+// its middle plus the way slid, after a rest in ms. The first move alone can be cancelled; answers whether the page left
+// the event.
+const thumb = `(() => {
+  let at, x, y, first, rested = 0;
+  window.thumb = (type, dx = 0, dy = 0, rest = 0) => {
+    if (type === 'touchstart') {
+      at = document.activeElement;
+      const box = at.getBoundingClientRect();
+      [x, y, first] = [box.x + box.width / 2, box.y + box.height / 2, true];
+    }
+    const touch = new Touch({ identifier: 1, target: at, clientX: x + dx, clientY: y + dy });
+    const cancelable = type !== 'touchmove' || first;
+    if (type === 'touchmove') first = false;
+    const touches = type === 'touchend' || type === 'touchcancel' ? [] : [touch];
+    const event = new TouchEvent(type, { touches, changedTouches: [touch], bubbles: true, cancelable });
+    const when = event.timeStamp + (rested += rest);
+    Object.defineProperty(event, 'timeStamp', { value: when });
+    return at.dispatchEvent(event);
+  };
+})()`;
 
 describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   // a test that fails half way leaves no fixture set for the next one
@@ -1126,6 +1165,28 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('says a trailer is awaited, before its first picture and when it stalls, but not while it is paused', async () => {
+    trailer = '/tests/browser/long.webm';
+    const media = Promise.withResolvers<void>();
+    chunks[trailer] = media.promise;
+    const page = await openTrailer();
+    await page.press('Enter');
+    await page.until(`!!${trailerVideo}`);
+    const waits = `!!document.querySelector('dialog[open] .wait')`;
+    assert.ok(await page.run(waits), 'the stream has its address and no picture');
+    media.resolve();
+    await page.until(`${trailerVideo}.currentTime > 0 && !${waits}`);
+    await page.run(`${trailerVideo}.dispatchEvent(new Event('waiting')); true`);
+    await page.until(waits);
+    await page.press(' ');
+    await page.until(`${trailerVideo}.paused && !${waits}`);
+    await page.press(' ');
+    await page.until(waits);
+    await page.run(`${trailerVideo}.dispatchEvent(new Event('canplay')); true`);
+    await page.until(`!${waits}`);
+    await page.close();
+  });
+
   it('leaves the screen to a film being opened', async () => {
     trailer = '/tests/browser/long.webm';
     const before = posted.length;
@@ -1498,6 +1559,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`), 'the player covers the viewport');
     await page.until(`document.querySelector('main').getClientRects().length === 0`);
     assert.ok(await page.run(`!!document.querySelector('.wait')`), 'a film that has not come says so');
+    const line = await page.run<{ said: string; before: string; after: string; moved: boolean }>(`(() => {
+      const el = document.querySelector('.goes-on');
+      const [show] = el.getAnimations();
+      const seen = (ms) => ((show.currentTime = ms), getComputedStyle(el).opacity);
+      const ring = () => { const { offsetLeft, offsetTop } = document.querySelector('.wait'); return offsetLeft + ' ' + offsetTop; };
+      const [at, before, after] = [ring(), seen(9_990), seen(10_500)];
+      return { said: el.textContent, before, after, moved: ring() !== at };
+    })()`);
+    assert.deepEqual(line, { said: 'Playback will resume when it can.', before: '0', after: '1', moved: false });
     await page.press('Escape');
     await page.until(`!!document.querySelector('.hud.hidden')`);
     media.resolve();
@@ -1817,15 +1887,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('follows a slide with the picture where it is, and lands it on a press alone', async () => {
+  for (const by of ['a trackpad', 'the remote']) it(`follows a slide of ${by} with the picture where it is, and lands it on a press alone`, async () => {
     const page = await open('player&clip');
     const video = `document.querySelector('video')`;
     await page.until(`${video}?.currentTime > 0 && document.activeElement?.classList.contains('scrubber')`);
     await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
       window.sought = 0; ${video}.addEventListener('seeking', () => sought++);
+      const wheel = (dx, dy) => document.activeElement.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy, bubbles: true, cancelable: true }));
       window.slide = async (dx, dy = 0) => { let left = true;
-        for (let i = 0; i < 10; i++) { left = document.activeElement.dispatchEvent(new WheelEvent('wheel', { deltaX: dx, deltaY: dy, bubbles: true, cancelable: true })); await new Promise(requestAnimationFrame); }
+        if (window.thumb) thumb('touchstart');
+        for (let i = 1; i <= 10; i++) { left = (window.thumb ? thumb('touchmove', -dx * i, -dy * i) : wheel(dx, dy)) && left; await new Promise(requestAnimationFrame); }
+        if (window.thumb) thumb('touchend');
         await new Promise((r) => setTimeout(r, 250)); return left; }`);
+    if (by === 'the remote') await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
     const hidden = `!!document.querySelector('.hud.hidden')`;
     const preview = `document.querySelector('.preview')?.innerText.trim() ?? null`;
     await page.press('Escape');
@@ -1845,6 +1919,210 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
     await page.close();
+  });
+
+  // a two minute film under the remote, its bar shown. key() is a press of the right arrow; needle() says whether the film
+  // holds and whether the needle is out.
+  async function filmUnderThumb() {
+    const page = await open('player&episode');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0 && document.activeElement?.matches('.scrubber') && document.activeElement.max > 100`);
+    await page.run(`${thumb}; document.documentElement.classList.add('remote');
+      window.sought = []; ${video}.addEventListener('seeking', () => sought.push(${video}.currentTime));
+      window.key = (type, repeat = false) => dispatchEvent(new KeyboardEvent(type, { key: 'ArrowRight', repeat, cancelable: true }));
+      window.needle = async () => { await new Promise(requestAnimationFrame); return [${video}.paused, !!document.querySelector('.preview')]; }`);
+    return page;
+  }
+
+  it('leaves the needle to a held arrow until it lands, under a thumb that drifts', async () => {
+    const page = await filmUnderThumb();
+    const drifted = await page.run(`key('keydown'); key('keydown', true); thumb('touchstart'); window.left = thumb('touchmove', 12, 3);
+      thumb('touchmove', 40, 3); needle()`);
+    assert.deepEqual(drifted, [false, true], 'the film goes on under the scan');
+    assert.equal(await page.run(`left`), false, 'the drift gives no arrow, whose release would land the scan');
+    await page.run(`key('keyup')`);
+    await page.until(`sought.length === 1`);
+    assert.ok(await page.run(`sought[0] >= 25`), 'landed where the scan was');
+    assert.deepEqual(await page.run(`thumb('touchmove', 80, 3); needle()`), [false, false], 'the slide ends with it');
+    assert.deepEqual(await page.run(`key('keydown'); thumb('touchstart'); thumb('touchmove', 12); needle()`), [false, false], 'a skip that settles');
+    await page.until(`sought.length === 2`);
+    assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12); needle()`), [false, false], 'its arrow still down');
+    assert.deepEqual(await page.run(`key('keyup'); thumb('touchstart'); thumb('touchmove', 12); needle()`), [true, true]);
+    await page.close();
+  });
+
+  it('ends a slide with the press that lands or drops it, until the thumb comes down again', async () => {
+    const page = await filmUnderThumb();
+    const slide = `thumb('touchstart'); thumb('touchmove', 20); needle()`;
+    for (const press of ['Enter', 'Escape']) {
+      assert.deepEqual(await page.run(slide), [true, true]);
+      await page.press(press);
+      await page.until(`sought.length === 1 && !document.querySelector('video').paused`);
+      assert.deepEqual(await page.run(`thumb('touchmove', 23); needle()`), [false, false], press);
+    }
+    await page.close();
+  });
+
+  it('only shows the bar for the whole of a slide begun without it, however long the thumb rests', async () => {
+    const page = await filmUnderThumb();
+    const hidden = `!!document.querySelector('.hud.hidden')`;
+    await page.press('Escape');
+    await page.until(hidden);
+    assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12, 3); thumb('touchmove', 14, 3, 260); needle()`), [false, false]);
+    assert.equal(await page.run(hidden), false);
+    assert.deepEqual(await page.run(`thumb('touchend'); thumb('touchstart'); thumb('touchmove', 12, 3); needle()`), [true, true], 'the next one moves the needle');
+    await page.close();
+  });
+
+  it('says that a film goes on by itself in a place that is free, on an upright phone', async () => {
+    const media = Promise.withResolvers<void>();
+    chunks['/tests/browser/clip.webm'] = media.promise;
+    const page = await open('player&clip&intro');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false });
+    await page.until(`innerWidth === 375 && !!document.querySelector('.goes-on') && !!document.querySelector('.skip-pill') && !!document.querySelector('.expand')`);
+    const place = await page.run(`(() => {
+      const words = document.createRange();
+      document.querySelector('.goes-on').textContent = 'Playback will go on by itself as soon as it can.';
+      words.selectNodeContents(document.querySelector('.goes-on'));
+      const line = words.getBoundingClientRect();
+      const meets = (box) => box.left < line.right && line.left < box.right && box.top < line.bottom && line.top < box.bottom;
+      const film = document.querySelector('video').getBoundingClientRect();
+      return { over: ['.wait', '.exit', '.expand', '.skip-pill'].filter((c) => meets(document.querySelector(c).getBoundingClientRect())),
+        within: line.top >= film.top && line.bottom <= film.bottom && line.left >= film.left && line.right <= film.right };
+    })()`);
+    assert.deepEqual(place, { over: [], within: true });
+    media.resolve();
+    await page.close();
+  });
+
+  it('sets the light on the left, the sound on the right and the place across, under a finger', async () => {
+    const page = await open('player&clip');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
+      window.sought = 0; ${video}.addEventListener('seeking', () => sought++)`);
+    const before = posted.length;
+    const sound = () => page.run<number>(`Math.round(${video}.volume * 100) / 100`);
+    await page.swipe([1500, 300], [1500, 624]);
+    assert.equal(await sound(), 0.5, 'half of the reach is half of the sound');
+    await page.swipe([1500, 624], [1500, 300]);
+    assert.equal(await sound(), 1);
+    assert.equal(posted.length, before, 'the light stays');
+    await page.swipe([400, 300], [400, 624]);
+    await page.until(`document.querySelector('.status-pill')?.innerText.includes('40')`);
+    const light = posted.slice(before).map((p) => (p.body as { by: number }).by);
+    assert.ok(Math.abs(light.reduce((a, b) => a + b, 0) + 0.5) < 0.001, `all of the way is asked for: ${light}`);
+    assert.equal(await sound(), 1, 'the sound stays');
+    assert.ok(await page.run(`!${video}.paused && sought === 0`), 'the film goes on');
+    await page.swipe([900, 400], [600, 400], 'touchCancel');
+    await page.until(`!${video}.paused && !document.querySelector('.preview')`);
+    assert.equal(await page.run(`sought`), 0, 'a slide the system takes leaves the film where it was');
+    await page.swipe([900, 400], [600, 400]);
+    await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    await page.run(`window.ended = 0; ${video}.addEventListener('ended', () => ended++)`);
+    await page.swipe([400, 400], [1400, 400]);
+    await page.until(`ended === 1 && ${video}.ended`);
+    await page.close();
+  });
+
+  it('moves in the film once under a finger on the screen, which is no slide of the remote', async () => {
+    queued = true;
+    const page = await open('app&remote');
+    const video = `document.querySelector('video')`;
+    await page.until(`document.activeElement?.matches('.choice')`);
+    await page.press(' ');
+    await page.until(`${video}?.currentTime > 0 && document.activeElement?.classList.contains('scrubber')`);
+    await page.run(`${thumb}; window.sought = window.taken = 0; ${video}.addEventListener('seeking', () => sought++);
+      addEventListener('touchmove', (e) => (taken += e.defaultPrevented))`);
+    await page.run(`thumb('touchstart'); thumb('touchmove', 40)`);
+    assert.equal(await page.run(`taken`), 1, 'the remote has the slide');
+    await page.press('Escape');
+    await page.until(`!${video}.paused && !document.querySelector('.preview')`);
+    await page.swipe([900, 400], [600, 400]);
+    await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    assert.equal(await page.run(`taken`), 1, 'the finger moves it as a pointer alone');
+    await page.close();
+  });
+
+  it('leaves the lane and the picture behind the home alone under a slide of the remote', async () => {
+    const page = await open('app&remote');
+    await page.until(`document.activeElement?.matches('.choice')`);
+    await page.press('ArrowDown');
+    await page.until(`!!document.querySelector('.hero') && !document.querySelector('.backdrop.soft')`);
+    await page.run(`${thumb}; thumb('touchstart'); thumb('touchmove', 40); thumb('touchmove', 90); thumb('touchend')`);
+    await page.run(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    assert.ok(await page.run(`!!document.querySelector('.hero') && !document.querySelector('.backdrop.soft')`));
+    await page.run(`document.activeElement.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }))`);
+    await page.until(`!document.querySelector('.hero') && !!document.querySelector('.backdrop.soft')`);
+    await page.close();
+  });
+
+  it('leans the picture under the remote after the finger, and lets it back at the lift', async () => {
+    const page = await open('app&remote');
+    await page.until(`document.activeElement?.matches('.choice')`);
+    await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f]; }`);
+    const lean = () => page.run<number[]>(`lean(document.activeElement)`);
+    const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
+    await page.run(`thumb('touchstart'); thumb('touchmove', 80, -130)`);
+    assert.deepEqual(await lean(), [3, -6], 'a choice of the evening');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.choice')].map((c) => getComputedStyle(c).zIndex)`), ['0', '1', '1'], 'its glow under the others');
+    // on past the end of the row, whose arrows move nothing, then back
+    for (const [x, leans] of [[-320, -12], [-640, -12], [-480, -6], [-320, 0], [-240, 3]]) {
+      await page.run(`thumb('touchmove', ${x})`);
+      if (x === -320 || x === -640) await page.press('ArrowLeft');
+      assert.deepEqual(await lean(), [leans, 0], `the finger at ${x}`);
+    }
+    await page.run(`thumb('touchcancel')`);
+    assert.equal(await page.run(back), 1, 'it comes back by a transition of its own');
+    assert.deepEqual(await lean(), [0, 0]);
+    await page.press('ArrowDown');
+    await page.until(`document.activeElement.matches('[data-lane="0"] .card.open')`);
+    await page.run(`window.left = document.activeElement; thumb('touchstart'); thumb('touchmove', 160); thumb('touchmove', 900)`);
+    assert.deepEqual(await lean(), [12, 0], 'no further than 12 points');
+    assert.equal(await page.run(`getComputedStyle(left).zIndex`), '1', 'over the shadow of the card beside it');
+    await page.press('ArrowRight');
+    assert.ok(await page.run(`document.activeElement !== left`));
+    assert.deepEqual(await lean(), [0, 0], 'the next card starts from where the finger is');
+    await page.run(`thumb('touchmove', 980, 65)`);
+    assert.deepEqual(await lean(), [3, 3]);
+    await page.until(`lean(left).join() === '0,0'`);
+    await page.run(`thumb('touchend')`);
+    assert.equal(await page.run(back), 1);
+    assert.deepEqual(await lean(), [0, 0]);
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await page.run(`thumb('touchstart'); thumb('touchmove', 160)`);
+    assert.deepEqual(await lean(), [0, 0], 'nothing leans under reduced motion');
+    await page.run(`thumb('touchend')`);
+    await page.send('Emulation.setEmulatedMedia', { features: [] });
+    await page.run(`dispatchEvent(new PointerEvent('pointerdown')); thumb('touchstart'); thumb('touchmove', 160)`);
+    assert.deepEqual(await lean(), [0, 0], 'nor for a finger on the screen');
+    await page.close();
+  });
+
+  it('keeps the ring of a leaning picture whole in its rail, over the one beside it', async () => {
+    leftDays = 1;
+    for (const [screen, item, picture] of [['detail&title=60', '.episode', '.still'], ['person', '.row-band .card', '.frame']]) {
+      const page = await open(screen);
+      await page.until(`document.querySelectorAll('${item}').length > 1`);
+      await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
+      // between the ring and the edges of the rail, leaning all the way up, then all the way down
+      const [above, below] = await page.run<number[]>(`(async () => {
+        const item = document.querySelector('${item}');
+        item.focus();
+        const [picture, rail] = [item.querySelector('${picture}'), item.closest('.rail')];
+        await Promise.all(picture.getAnimations().map((a) => a.finished));
+        const ring = 9 * new DOMMatrix(getComputedStyle(picture).transform).a;
+        thumb('touchstart');
+        thumb('touchmove', 0, -320);
+        const above = picture.getBoundingClientRect().top - ring - rail.getBoundingClientRect().top;
+        thumb('touchmove', 0, 320);
+        return [above, rail.getBoundingClientRect().bottom - picture.getBoundingClientRect().bottom - ring];
+      })()`);
+      assert.ok(above >= 0 && below >= 0, `${item} (${above}, ${below})`);
+      const stacked = `[...document.querySelectorAll('${item} .leans')].slice(0, 2).map((l) => getComputedStyle(l).zIndex)`;
+      assert.deepEqual(await page.run(stacked), ['1', '0']);
+      await page.close();
+    }
   });
 
   it('rings the focused card, and only that card', async () => {

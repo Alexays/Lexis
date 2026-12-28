@@ -147,6 +147,12 @@ const ROW_GAP = 40;
 /** tvOS's safe area at the top and bottom of a 1080p screen (UIScreen overscan compensation, 60 points). */
 const OVERSCAN = 60;
 
+/** How far the picture under the remote leans after the finger, in rem: 12 points on a television. */
+const LEAN = 0.75;
+
+/** The slide that leans it that far, in points across and down: the engine's step from one arrow to the next. */
+const STEP = [320, 260];
+
 export function moveSpatialFocus(
   direction: Direction,
   root: ParentNode = document.querySelector('dialog[open]') ?? document,
@@ -329,7 +335,37 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     }
   }
 
+  // the finger on the remote, where this item's lean counts from, and the picture in it that follows
+  let finger: Touch | undefined;
+  let from: number[] | undefined;
+  let leaning: HTMLElement | null = null;
+
+  function letGo(): void {
+    leaning?.style.removeProperty('transition');
+    leaning?.style.removeProperty('transform');
+    leaning = null;
+    from = finger && [finger.clientX, finger.clientY];
+  }
+
+  function onTouch(e: TouchEvent): void {
+    finger = e.touches[0];
+    if (e.type !== 'touchmove' || !from) return letGo();
+    if (!leaning) {
+      const at = document.activeElement;
+      if (!at?.matches('.remote :focus-visible') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      leaning = at.querySelector('.leans');
+      if (!leaning) return;
+      leaning.style.transition = 'none';
+    }
+    const at = [finger.clientX, finger.clientY];
+    // never more than a step behind the finger, so that the lean turns back with it
+    from = from.map((start, i) => Math.max(at[i] - STEP[i], Math.min(at[i] + STEP[i], start)));
+    const [x, y] = from.map((start, i) => (LEAN * (at[i] - start)) / STEP[i]);
+    leaning.style.transform = `translate(${x}rem, ${y}rem)`;
+  }
+
   const onFocusIn = (e: FocusEvent) => {
+    letGo();
     clearTimeout(holding);
     holding = 0;
     hold(e.target as HTMLElement);
@@ -342,12 +378,15 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('focusin', onFocusIn);
   window.addEventListener('pointerdown', onPointerDown);
+  const touches = ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const;
+  for (const type of touches) window.addEventListener(type, onTouch, { passive: true });
   return () => {
     kept.disconnect();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('focusin', onFocusIn);
     window.removeEventListener('pointerdown', onPointerDown);
+    for (const type of touches) window.removeEventListener(type, onTouch);
   };
 }
 

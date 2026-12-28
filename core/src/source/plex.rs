@@ -1,7 +1,7 @@
 use super::module::{Choice, ChoicesState, LinkStart, LinkState, Setup, SourceModule, Values};
 use super::{
-    ArtKind, ArtUrl, Catalogue, Entry, KindScore, Pause, PlaybackState, ReadSeek, ScoreKind,
-    Source, SourceError, WatchSync,
+    sought, ArtKind, ArtUrl, Catalogue, Entry, KindScore, Outlook, Pause, PlaybackState, ReadSeek,
+    ScoreKind, Source, SourceError, WatchSync,
 };
 use crate::api::CoreError;
 use crate::index::db::Writer;
@@ -831,8 +831,7 @@ const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 /// span after a seek and the furthest skip through an open response.
 const FIRST_CHUNK: u64 = 256 * 1024;
 
-/// The pause before each new attempt at a range that failed in transit: a
-/// dropped connection or a 5xx is retried, a 4xx is the server's answer.
+/// The pause before each new attempt at a range whose failure is not definite.
 const RETRY_BACKOFF_MS: [u64; 3] = [0, 200, 800];
 
 /// A Plex trailer is two away: the archive that signs its address, then the CDN.
@@ -886,6 +885,14 @@ fn shared_stream_agent_pool_id(url: &str) -> usize {
         pool.get(&key)
             .expect("call shared_stream_agent for this url first"),
     ) as usize
+}
+
+/// Whether a connection failed on what the server said in its handshake, its
+/// certificate first: rustls gives that alone as `InvalidData`.
+fn refused(t: &ureq::Transport) -> bool {
+    std::error::Error::source(t)
+        .and_then(|e| e.downcast_ref::<io::Error>())
+        .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
 }
 
 /// A seekable stream over HTTP Range requests. The response to the last
@@ -1013,7 +1020,7 @@ impl RangeReader {
             if self.found.is_none() && !self.header_name.is_empty() {
                 req = req.set(&self.header_name, &self.header_value);
             }
-            let failure = match req.call() {
+            let (outlook, failure) = match req.call() {
                 Ok(resp) => {
                     let elsewhere = resp.header("Location").filter(|to| {
                         matches!(resp.status(), 301 | 302 | 303 | 307 | 308)
@@ -1064,14 +1071,16 @@ impl RangeReader {
                     return Ok(());
                 }
                 Err(e) => {
-                    // a 4xx is the server's answer, and so is a request ureq
-                    // could not even form
-                    let transient = match &e {
-                        ureq::Error::Status(code, _) => *code >= 500,
-                        ureq::Error::Transport(t) => matches!(
-                            t.kind(),
-                            ureq::ErrorKind::Io | ureq::ErrorKind::ConnectionFailed
-                        ),
+                    let outlook = match &e {
+                        ureq::Error::Status(408 | 425 | 429 | 500.., _) => Outlook::Passing,
+                        ureq::Error::Transport(t) => match t.kind() {
+                            // a lookup has no deadline: an open answers at the first to fail
+                            ureq::ErrorKind::Dns if !first => Outlook::Away,
+                            ureq::ErrorKind::ConnectionFailed if !refused(t) => Outlook::Away,
+                            ureq::ErrorKind::Io => Outlook::Away,
+                            _ => Outlook::Definite,
+                        },
+                        ureq::Error::Status(..) => Outlook::Definite,
                     };
                     let failure = match e {
                         ureq::Error::Status(401, _) => SourceError::Unauthorized,
@@ -1087,23 +1096,25 @@ impl RangeReader {
                             SourceError::Io(io::Error::other(t.kind().to_string()))
                         }
                     };
-                    if !transient {
+                    if outlook == Outlook::Definite {
                         return Err(failure);
                     }
-                    failure
+                    (outlook, failure)
                 }
             };
-            self.back_off().ok_or(failure)?;
+            self.back_off(outlook, failure.into())?;
         }
     }
 
-    /// Waits out the pause before the next attempt, or None once every
-    /// attempt is spent.
-    fn back_off(&mut self) -> Option<()> {
-        let pause = *RETRY_BACKOFF_MS.get(self.attempt)?;
+    /// Waits out the pause before the next attempt, or answers `why` with its
+    /// outlook once every attempt is spent.
+    fn back_off(&mut self, outlook: Outlook, why: io::Error) -> io::Result<()> {
+        let Some(&pause) = RETRY_BACKOFF_MS.get(self.attempt) else {
+            return Err(outlook.error(why));
+        };
         std::thread::sleep(std::time::Duration::from_millis(pause));
         self.attempt += 1;
-        Some(())
+        Ok(())
     }
 }
 
@@ -1152,7 +1163,11 @@ impl Read for RangeReader {
                     // cut short: the rest of the range again, from where it stopped
                     Err(e) => {
                         self.body = None;
-                        self.back_off().ok_or(e)?;
+                        let outlook = match e.kind() {
+                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Outlook::Away,
+                            _ => Outlook::Passing,
+                        };
+                        self.back_off(outlook, e)?;
                         let end = self.chunk_start + self.expected as u64 - 1;
                         self.request(arrived, end).map_err(io::Error::from)?;
                         asked = true;
@@ -1187,21 +1202,8 @@ impl Read for RangeReader {
 }
 
 impl Seek for RangeReader {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        // seeking past the end is legal; the next read returns 0. an offset
-        // that lands before the start, or off the end of u64, is not: this
-        // runs under a C callback, where a panic would be undefined behaviour
-        let target = match pos {
-            SeekFrom::Start(n) => Some(n),
-            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
-            SeekFrom::End(d) => self.len.checked_add_signed(d),
-        };
-        self.pos = target.ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "seek outside the range of the stream",
-            )
-        })?;
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.pos = sought(to, self.pos, self.len)?;
         Ok(self.pos)
     }
 }
@@ -1408,14 +1410,14 @@ mod tests {
     }
 
     /// A range server on a bare socket, one request per connection, whose body
-    /// goes out `piece` bytes at a time with `pause` between pieces. The first
-    /// body is cut off after `cut` bytes when one is given. Hands back its
-    /// address and the Range header of every request.
+    /// goes out `piece` bytes at a time with `pause` between pieces. `cut` is a
+    /// byte of the file, and how many of the first bodies end there. Hands back
+    /// its address and the Range header of every request.
     fn paced_server(
         data: Vec<u8>,
         piece: usize,
         pause: std::time::Duration,
-        cut: Option<usize>,
+        cut: Option<(usize, usize)>,
     ) -> (String, Arc<Mutex<Vec<String>>>) {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1440,10 +1442,10 @@ mod tests {
                             range = v.trim().to_string();
                         }
                     }
-                    let first = {
+                    let nth = {
                         let mut seen = seen.lock();
                         seen.push(range.clone());
-                        seen.len() == 1
+                        seen.len()
                     };
                     let (from, to) = range.split_once('-').unwrap();
                     let start: usize = from.parse().unwrap();
@@ -1456,8 +1458,10 @@ mod tests {
                         end - start + 1
                     );
                     let mut body = &data[start..=end];
-                    if let (true, Some(cut)) = (first, cut) {
-                        body = &body[..cut];
+                    if let Some((at, times)) = cut {
+                        if nth <= times {
+                            body = &body[..at.saturating_sub(start).min(body.len())];
+                        }
                     }
                     for part in body.chunks(piece) {
                         // a write fails once the client has hung up
@@ -1552,7 +1556,7 @@ mod tests {
             data.clone(),
             64 * 1024,
             std::time::Duration::ZERO,
-            Some(cut),
+            Some((cut, 1)),
         );
         let mut r = RangeReader::open(
             ureq::AgentBuilder::new().build(),
@@ -1742,6 +1746,167 @@ mod tests {
         let mut r = reader(&server);
         let err = r.read(&mut [0u8; 4]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// What an open that fails says of asking again.
+    fn refusal(base: &str) -> Outlook {
+        let url = format!("{base}/library/parts/1/1/f.mkv");
+        let agent = ureq::AgentBuilder::new().build();
+        let err = RangeReader::open(agent, url, "X-Plex-Token", "tok").unwrap_err();
+        Outlook::of(&err.into())
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_away_and_one_that_refuses_is_asked_once() {
+        // nothing listens on port 1
+        assert_eq!(refusal("http://127.0.0.1:1"), Outlook::Away);
+        for code in [401, 403, 404, 410, 416] {
+            let server = FakeServer::start(move |_req| Reply::status(code));
+            assert_eq!(refusal(&server.base_url), Outlook::Definite, "{code}");
+            assert_eq!(server.requests().len(), 1, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_handshake_that_is_refused_is_definite() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("https://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(AtomicU64::new(0));
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut head = [0; 5];
+                stream.read_exact(&mut head).unwrap();
+                let hello = u16::from_be_bytes([head[3], head[4]]);
+                stream.read_exact(&mut vec![0; hello.into()]).unwrap();
+                // a fatal alert, handshake_failure
+                stream.write_all(&[21, 3, 3, 0, 2, 2, 40]).unwrap();
+            }
+        });
+        assert_eq!(refusal(&base), Outlook::Definite);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_lookup_is_asked_again_only_for_a_film_already_open() {
+        let data = body(FIRST_CHUNK as usize + 10);
+        // one request per connection, so one lookup per request
+        let (base, _) = paced_server(data.clone(), 64 * 1024, std::time::Duration::ZERO, None);
+        let addr: std::net::SocketAddr = base["http://".len()..].parse().unwrap();
+        let open = |failing: u64| {
+            let lookups = Arc::new(AtomicU64::new(0));
+            let seen = lookups.clone();
+            let resolve = move |_: &str| -> io::Result<Vec<std::net::SocketAddr>> {
+                if seen.fetch_add(1, Ordering::SeqCst) == failing {
+                    return Err(io::Error::other("no such host"));
+                }
+                Ok(vec![addr])
+            };
+            let film = RangeReader::open(
+                ureq::AgentBuilder::new().resolver(resolve).build(),
+                "http://server.example.com/library/parts/1/1/f.mkv".to_string(),
+                "X-Plex-Token",
+                "tok",
+            );
+            (film, lookups)
+        };
+
+        let (film, lookups) = open(0);
+        assert!(film.is_err());
+        assert_eq!(lookups.load(Ordering::SeqCst), 1);
+
+        let (film, lookups) = open(1);
+        let mut read = Vec::new();
+        film.unwrap().read_to_end(&mut read).unwrap();
+        assert!(read == data);
+        assert_eq!(lookups.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_body_cut_before_its_first_byte_is_a_passing_failure() {
+        let data = body(300 * 1024);
+        let damaged = 100_000;
+        let cut = Some((damaged, usize::MAX));
+        let (base, ranges) = paced_server(data.clone(), 64 * 1024, std::time::Duration::ZERO, cut);
+        let mut r = RangeReader::open(
+            ureq::AgentBuilder::new().build(),
+            format!("{base}/library/parts/1/1/f.mkv"),
+            "X-Plex-Token",
+            "tok",
+        )
+        .unwrap();
+        let mut head = vec![0; damaged];
+        r.read_exact(&mut head).unwrap();
+        assert!(head == data[..damaged]);
+        let err = r.read(&mut [0; 4]).unwrap_err();
+        assert_eq!(Outlook::of(&err), Outlook::Passing);
+        assert_eq!(ranges.lock().len(), 1 + RETRY_BACKOFF_MS.len());
+    }
+
+    #[test]
+    fn a_socket_gone_silent_in_a_body_is_a_server_away() {
+        struct Silent;
+        impl Read for Silent {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+        }
+        let server = range_server(body(1000));
+        let mut r = reader(&server);
+        r.body = Some(Box::new(Silent));
+        r.attempt = RETRY_BACKOFF_MS.len();
+        let err = r.read(&mut [0; 4]).unwrap_err();
+        assert_eq!(Outlook::of(&err), Outlook::Away);
+    }
+
+    /// Serves `body(20)` in two halves, but answers `code` to `failures`
+    /// requests after the first.
+    fn recovering_server(code: u16, failures: usize) -> FakeServer {
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        FakeServer::start(move |_req| {
+            let n = seen.fetch_add(1, Ordering::SeqCst);
+            if (1..=failures).contains(&n) {
+                return Reply::status(code);
+            }
+            let start = if n == 0 { 0 } else { 10 };
+            Reply {
+                status: 206,
+                headers: vec![(
+                    "Content-Range".to_string(),
+                    format!("bytes {start}-{}/20", start + 9),
+                )],
+                body: body(20)[start..start + 10].to_vec(),
+            }
+        })
+    }
+
+    #[test]
+    fn a_server_that_asks_to_be_left_alone_once_does_not_end_the_film() {
+        for code in [408, 425, 429] {
+            let server = recovering_server(code, 1);
+            let mut read = Vec::new();
+            let ended = reader(&server).read_to_end(&mut read);
+            assert!(ended.is_ok(), "{code}: {ended:?}");
+            assert_eq!(read, body(20), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_reader_reads_on_once_its_server_is_well_again() {
+        let server = recovering_server(503, RETRY_BACKOFF_MS.len() + 1);
+        let mut r = reader(&server);
+        let mut buf = [0u8; 10];
+        r.read_exact(&mut buf).unwrap();
+        let failed = r.read(&mut buf).unwrap_err();
+        assert_eq!(Outlook::of(&failed), Outlook::Passing);
+        r.read_exact(&mut buf).unwrap();
+        assert_eq!(buf, body(20)[10..]);
+        for asked in &server.requests()[1..] {
+            assert!(asked.header("Range").unwrap().starts_with("bytes=10-"));
+        }
     }
 
     #[test]

@@ -260,6 +260,12 @@ export function createApiClient(config: ApiClientConfig) {
         tz_offset_secs: localTzOffsetSecs(),
       }),
 
+    /** Lights the screen by `by`, a part of its whole range; the level it has then. */
+    brightness: (by: number) => request<{ level: number }>('POST', '/api/brightness', { by }),
+
+    /** Gives the screen the user's own light back. */
+    ownBrightness: () => request<unknown>('POST', '/api/brightness', {}),
+
     reportWatch: (
       sessionId: string,
       fileId: number,

@@ -17,6 +17,7 @@ export default {
   'common.notLoaded': "Cet écran n'a pas pu s'afficher.",
   'common.cancel': 'Annuler',
   'common.loading': 'Chargement',
+  'common.goesOn': 'La lecture reprendra dès que possible.',
   'common.empty': "Rien ici pour l'instant.",
 
   'home.welcomeTitle': 'Bienvenue dans Lexis',
@@ -421,6 +422,7 @@ export default {
   'player.back': 'Quitter le lecteur',
   'player.fullscreen': 'Plein écran',
   'player.volume': 'Volume {pct} %',
+  'player.brightness': 'Luminosité {pct} %',
   'player.muted': 'Son coupé',
   'player.subtitleSyncToast': 'Sous-titres {offset}',
   'player.subtitleSize': 'Taille des sous-titres',

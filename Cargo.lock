@@ -558,12 +558,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "color_quant"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
-
-[[package]]
 name = "compact_str"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -879,15 +873,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d817e038c30374a4bcb22f94d0a8a0e216958d4c3dcde369b1439fec4bdda6e6"
 
 [[package]]
-name = "euclid"
-version = "0.22.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -954,7 +939,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "zlib-rs",
 ]
 
@@ -1218,16 +1203,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gif"
-version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
-dependencies = [
- "color_quant",
- "weezl",
-]
-
-[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1271,16 +1246,6 @@ dependencies = [
  "rand 0.9.5",
  "rand_distr",
  "zerocopy",
-]
-
-[[package]]
-name = "harfrust"
-version = "0.12.0"
-dependencies = [
- "bitflags",
- "bytemuck",
- "read-fonts",
- "smallvec",
 ]
 
 [[package]]
@@ -1640,18 +1605,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kurbo"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed"
-dependencies = [
- "arrayvec",
- "euclid",
- "polycool",
- "smallvec",
-]
-
-[[package]]
 name = "lexis-android"
 version = "0.1.0"
 dependencies = [
@@ -1664,10 +1617,13 @@ dependencies = [
 name = "lexis-app"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "lexis-core",
  "libc",
+ "objc2",
  "objc2-foundation",
  "objc2-tv-services",
+ "objc2-ui-kit",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1809,7 +1765,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "meega"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1828,12 +1784,12 @@ dependencies = [
 [[package]]
 name = "meega-bytes"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "meega-inspector"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "meega",
  "meega-regexp",
@@ -1842,7 +1798,7 @@ dependencies = [
 [[package]]
 name = "meega-intl"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "meega-temporal",
  "meega-time",
@@ -1852,12 +1808,12 @@ dependencies = [
 [[package]]
 name = "meega-num"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "meega-regexp"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "meega-bytes",
  "meega-unicode",
@@ -1867,12 +1823,12 @@ dependencies = [
 [[package]]
 name = "meega-rows"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "meega-syntax"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1883,7 +1839,7 @@ dependencies = [
 [[package]]
 name = "meega-temporal"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 dependencies = [
  "meega-num",
  "meega-time",
@@ -1892,17 +1848,17 @@ dependencies = [
 [[package]]
 name = "meega-time"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "meega-unicode"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "meega-wasm"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=5161f9d97b0010643b0dc34da48d801f8380ca36#5161f9d97b0010643b0dc34da48d801f8380ca36"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=53748a6b9245f973ba1191329f50c73a21fde80c#53748a6b9245f973ba1191329f50c73a21fde80c"
 
 [[package]]
 name = "memchr"
@@ -1925,16 +1881,6 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
-
-[[package]]
-name = "miniz_oxide"
-version = "0.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
-dependencies = [
- "adler2",
- "simd-adler32",
-]
 
 [[package]]
 name = "miniz_oxide"
@@ -2407,28 +2353,6 @@ name = "plain"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
-
-[[package]]
-name = "png"
-version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
-dependencies = [
- "bitflags",
- "crc32fast",
- "fdeflate",
- "flate2",
- "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "polycool"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6"
-dependencies = [
- "arrayvec",
-]
 
 [[package]]
 name = "portable-atomic"
@@ -3072,17 +2996,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sha1"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "digest",
-]
-
-[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3225,15 +3138,15 @@ dependencies = [
 name = "stitch-bindings"
 version = "1.0.0"
 dependencies = [
+ "aws-lc-rs",
  "encoding_rs",
  "rustc-hash 2.1.5",
- "sha1",
- "sha2",
  "smallvec",
  "stitch-bytes",
  "stitch-dom",
  "stitch-engine",
  "stitch-filter",
+ "stitch-geom",
  "stitch-gpu",
  "stitch-hack",
  "stitch-js",
@@ -3290,7 +3203,6 @@ dependencies = [
  "dispatch2",
  "indexmap",
  "jni-sys",
- "kurbo",
  "libc",
  "mio",
  "objc2",
@@ -3343,16 +3255,14 @@ dependencies = [
 name = "stitch-engine"
 version = "1.0.0"
 dependencies = [
+ "aws-lc-rs",
  "encoding_rs",
  "flate2",
- "gif",
  "icu_casemap",
  "icu_normalizer",
  "icu_properties",
  "image-webp",
- "png",
  "rustc-hash 2.1.5",
- "sha2",
  "smallvec",
  "stitch-av1",
  "stitch-bytes",
@@ -3360,12 +3270,14 @@ dependencies = [
  "stitch-dom",
  "stitch-filter",
  "stitch-geom",
+ "stitch-gif",
  "stitch-hack",
  "stitch-html",
  "stitch-jpeg",
  "stitch-layout",
  "stitch-loader",
  "stitch-paint",
+ "stitch-png",
  "stitch-pool",
  "stitch-render",
  "stitch-style",
@@ -3413,6 +3325,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-gif"
+version = "1.0.0"
+dependencies = [
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-gpu"
 version = "1.0.0"
 dependencies = [
@@ -3436,7 +3355,6 @@ dependencies = [
 name = "stitch-hack"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
  "aws-lc-rs",
  "aws-lc-sys 0.48.0",
  "bitflags",
@@ -3449,15 +3367,18 @@ dependencies = [
  "dispatch2",
  "flate2",
  "foldhash",
+ "font-types",
  "getrandom 0.4.4",
- "gif",
  "hashbrown 0.17.2",
  "icu_collections",
+ "icu_locale_core",
+ "icu_provider",
  "indexmap",
  "libc",
+ "litemap",
  "log",
  "memchr",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "objc2",
  "objc2-app-kit",
  "objc2-core-audio-types",
@@ -3474,13 +3395,20 @@ dependencies = [
  "potential_utf",
  "proc-macro2",
  "quote",
+ "read-fonts",
  "serde",
  "serde_core",
  "simd-adler32",
  "smallvec",
+ "stable_deref_trait",
  "syn 3.0.10",
+ "tinystr",
+ "writeable",
  "yoke",
  "zerocopy",
+ "zerofrom",
+ "zerotrie",
+ "zerovec",
 ]
 
 [[package]]
@@ -3551,8 +3479,7 @@ dependencies = [
 name = "stitch-inspect"
 version = "1.0.0"
 dependencies = [
- "png",
- "sha1",
+ "aws-lc-rs",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-dom",
@@ -3562,6 +3489,7 @@ dependencies = [
  "stitch-html",
  "stitch-json",
  "stitch-loader",
+ "stitch-png",
  "stitch-url",
 ]
 
@@ -3611,15 +3539,13 @@ version = "1.0.0"
 dependencies = [
  "bytemuck",
  "fdeflate",
- "harfrust",
  "icu_casemap",
  "icu_locale_core",
  "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
- "kurbo",
  "memmap2",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-bytes",
@@ -3627,6 +3553,7 @@ dependencies = [
  "stitch-dom",
  "stitch-geom",
  "stitch-hack",
+ "stitch-shape",
  "stitch-style",
  "stitch-sys",
  "writeable",
@@ -3644,8 +3571,8 @@ dependencies = [
 name = "stitch-loader"
 version = "1.0.0"
 dependencies = [
+ "aws-lc-rs",
  "libc",
- "sha2",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-hack",
@@ -3658,7 +3585,7 @@ name = "stitch-media"
 version = "1.0.0"
 dependencies = [
  "libc",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "stitch-ac3",
  "stitch-dts",
  "stitch-link",
@@ -3711,7 +3638,6 @@ dependencies = [
 name = "stitch-paint"
 version = "1.0.0"
 dependencies = [
- "kurbo",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-dom",
@@ -3733,6 +3659,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-png"
+version = "1.0.0"
+dependencies = [
+ "crc32fast",
+ "fdeflate",
+ "fearless_simd",
+ "miniz_oxide",
+ "stitch-hack",
+]
+
+[[package]]
 name = "stitch-pool"
 version = "1.0.0"
 dependencies = [
@@ -3745,8 +3682,6 @@ name = "stitch-raster"
 version = "1.0.0"
 dependencies = [
  "fearless_simd",
- "kurbo",
- "png",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-bytes",
@@ -3755,6 +3690,7 @@ dependencies = [
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
+ "stitch-png",
  "stitch-svg",
 ]
 
@@ -3764,10 +3700,8 @@ version = "1.0.0"
 dependencies = [
  "fearless_simd",
  "image-webp",
- "kurbo",
- "miniz_oxide 0.9.1",
+ "miniz_oxide",
  "pdf-writer",
- "png",
  "rustc-hash 2.1.5",
  "skrifa",
  "smallvec",
@@ -3778,6 +3712,7 @@ dependencies = [
  "stitch-hack",
  "stitch-layout",
  "stitch-paint",
+ "stitch-png",
  "stitch-pool",
  "stitch-raster",
  "stitch-svg",
@@ -3788,12 +3723,25 @@ dependencies = [
 name = "stitch-sdk"
 version = "1.0.0"
 dependencies = [
- "gif",
  "stitch-embed",
+ "stitch-gif",
  "stitch-hack",
  "stitch-json",
  "stitch-sys",
  "stitch-translate",
+]
+
+[[package]]
+name = "stitch-shape"
+version = "1.0.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "icu_normalizer",
+ "icu_properties",
+ "read-fonts",
+ "smallvec",
+ "stitch-hack",
 ]
 
 [[package]]
@@ -3816,7 +3764,6 @@ dependencies = [
 name = "stitch-surface"
 version = "1.0.0"
 dependencies = [
- "kurbo",
  "libc",
  "objc2",
  "objc2-core-audio-types",
@@ -3825,6 +3772,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-foundation",
  "objc2-quartz-core",
+ "stitch-geom",
  "stitch-hack",
  "stitch-ipc",
  "stitch-link",
@@ -3839,8 +3787,8 @@ dependencies = [
 name = "stitch-svg"
 version = "1.0.0"
 dependencies = [
- "kurbo",
  "stitch-dom",
+ "stitch-geom",
  "stitch-hack",
  "stitch-html",
  "stitch-layout",
@@ -4512,12 +4460,6 @@ checksum = "998d2c24ec099a87daf9467808859f9d82b61f1d9c9701251aea037f514eae0e"
 dependencies = [
  "nom",
 ]
-
-[[package]]
-name = "weezl"
-version = "0.1.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
 name = "wgpu"

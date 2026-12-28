@@ -18,6 +18,8 @@
 
   let dialog: HTMLDialogElement | undefined;
   let video = $state<HTMLVideoElement>();
+  let waiting = $state(true);
+  let paused = $state(false);
   let failed = false;
 
   function fail() {
@@ -64,9 +66,7 @@
   onclick={() => dialog?.close()}
   onclose={() => onClose(failed)}
 >
-  {#await session}
-    <Wait {lang} />
-  {:then played}
+  {#await session then played}
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={video}
@@ -74,10 +74,15 @@
       src={api.mediaUrl(played)}
       autoplay
       playsinline
+      onplay={() => (paused = false)}
+      onpause={() => (paused = true)}
+      onwaiting={() => (waiting = true)}
+      oncanplay={() => (waiting = false)}
       onended={() => dialog?.close()}
       onerror={fail}
     ></video>
   {:catch}{/await}
+  {#if waiting && !paused}<Wait {lang} />{/if}
 </dialog>
 
 <style>

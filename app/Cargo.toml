@@ -6,7 +6,7 @@ license = "MIT"
 
 # the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
 [package.metadata.engine]
-rev = "b8dc98c98a5c44518c97c66f2be230c0b51c496a"
+rev = "31582f558776ad2dcce1b9caed9d31071007e0bb"
 
 [[bin]]
 name = "lexis"
@@ -23,20 +23,26 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
 
-[target.'cfg(not(any(target_os = "tvos", target_os = "android")))'.dependencies]
+[target.'cfg(not(any(target_os = "ios", target_os = "tvos", target_os = "android")))'.dependencies]
 stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", optional = true }
 stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["hosted"], optional = true }
 stitch-helper = { path = "../../stitch-engine-ref/crates/stitch-helper", optional = true }
 stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
 
-# tvOS and Android start no process: the page runs in the app's.
-[target.'cfg(any(target_os = "tvos", target_os = "android"))'.dependencies]
+# iOS, tvOS and Android start no process: the page runs in the app's.
+[target.'cfg(any(target_os = "ios", target_os = "tvos", target_os = "android"))'.dependencies]
 stitch-sdk = { path = "../../stitch-engine-ref/crates/stitch-sdk", default-features = false, features = ["app", "window"], optional = true }
 stitch-embed = { path = "../../stitch-engine-ref/crates/stitch-embed", default-features = false, features = ["media"], optional = true }
 stitch-sys = { path = "../../stitch-engine-ref/crates/stitch-sys", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSNotification", "NSOperation", "NSString", "block2"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "UIApplication", "UIResponder", "UIScreen"] }
 
 [target.'cfg(target_os = "tvos")'.dependencies]
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSFileManager", "NSObject", "NSString", "NSTimeZone", "NSURL", "NSUserDefaults"] }
