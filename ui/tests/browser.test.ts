@@ -399,10 +399,11 @@ async function open(screen: string) {
 const cards = `[...document.querySelectorAll('.title-grid [data-focus-key]')].map((e) => e.dataset.focusKey)`;
 
 // The finger on the television's remote, as Stitch tells it: thumb(type, x, y) touches the item focused at the start, at
-// its middle plus the way slid. The first move alone can be cancelled; answers whether the page left the event.
+// its middle plus the way slid, after a rest in ms. The first move alone can be cancelled; answers whether the page left
+// the event.
 const thumb = `(() => {
-  let at, x, y, first;
-  window.thumb = (type, dx = 0, dy = 0) => {
+  let at, x, y, first, rested = 0;
+  window.thumb = (type, dx = 0, dy = 0, rest = 0) => {
     if (type === 'touchstart') {
       at = document.activeElement;
       const box = at.getBoundingClientRect();
@@ -412,7 +413,10 @@ const thumb = `(() => {
     const cancelable = type !== 'touchmove' || first;
     if (type === 'touchmove') first = false;
     const touches = type === 'touchend' || type === 'touchcancel' ? [] : [touch];
-    return at.dispatchEvent(new TouchEvent(type, { touches, changedTouches: [touch], bubbles: true, cancelable }));
+    const event = new TouchEvent(type, { touches, changedTouches: [touch], bubbles: true, cancelable });
+    const when = event.timeStamp + (rested += rest);
+    Object.defineProperty(event, 'timeStamp', { value: when });
+    return at.dispatchEvent(event);
   };
 })()`;
 
@@ -1735,6 +1739,59 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`slide(-1)`);
     await page.press('Enter');
     await page.until(`sought === 1 && !${video}.paused && !document.querySelector('.preview')`);
+    await page.close();
+  });
+
+  // a two minute film under the remote, its bar shown. key() is a press of the right arrow; needle() says whether the film
+  // holds and whether the needle is out.
+  async function filmUnderThumb() {
+    const page = await open('player&episode');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0 && document.activeElement?.matches('.scrubber') && document.activeElement.max > 100`);
+    await page.run(`${thumb}; document.documentElement.classList.add('remote');
+      window.sought = []; ${video}.addEventListener('seeking', () => sought.push(${video}.currentTime));
+      window.key = (type, repeat = false) => dispatchEvent(new KeyboardEvent(type, { key: 'ArrowRight', repeat, cancelable: true }));
+      window.needle = async () => { await new Promise(requestAnimationFrame); return [${video}.paused, !!document.querySelector('.preview')]; }`);
+    return page;
+  }
+
+  it('leaves the needle to a held arrow until it lands, under a thumb that drifts', async () => {
+    const page = await filmUnderThumb();
+    const drifted = await page.run(`key('keydown'); key('keydown', true); thumb('touchstart'); window.left = thumb('touchmove', 12, 3);
+      thumb('touchmove', 40, 3); needle()`);
+    assert.deepEqual(drifted, [false, true], 'the film goes on under the scan');
+    assert.equal(await page.run(`left`), false, 'the drift gives no arrow, whose release would land the scan');
+    await page.run(`key('keyup')`);
+    await page.until(`sought.length === 1`);
+    assert.ok(await page.run(`sought[0] >= 25`), 'landed where the scan was');
+    assert.deepEqual(await page.run(`thumb('touchmove', 80, 3); needle()`), [false, false], 'the slide ends with it');
+    assert.deepEqual(await page.run(`key('keydown'); thumb('touchstart'); thumb('touchmove', 12); needle()`), [false, false], 'a skip that settles');
+    await page.until(`sought.length === 2`);
+    assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12); needle()`), [false, false], 'its arrow still down');
+    assert.deepEqual(await page.run(`key('keyup'); thumb('touchstart'); thumb('touchmove', 12); needle()`), [true, true]);
+    await page.close();
+  });
+
+  it('ends a slide with the press that lands or drops it, until the thumb comes down again', async () => {
+    const page = await filmUnderThumb();
+    const slide = `thumb('touchstart'); thumb('touchmove', 20); needle()`;
+    for (const press of ['Enter', 'Escape']) {
+      assert.deepEqual(await page.run(slide), [true, true]);
+      await page.press(press);
+      await page.until(`sought.length === 1 && !document.querySelector('video').paused`);
+      assert.deepEqual(await page.run(`thumb('touchmove', 23); needle()`), [false, false], press);
+    }
+    await page.close();
+  });
+
+  it('only shows the bar for the whole of a slide begun without it, however long the thumb rests', async () => {
+    const page = await filmUnderThumb();
+    const hidden = `!!document.querySelector('.hud.hidden')`;
+    await page.press('Escape');
+    await page.until(hidden);
+    assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12, 3); thumb('touchmove', 14, 3, 260); needle()`), [false, false]);
+    assert.equal(await page.run(hidden), false);
+    assert.deepEqual(await page.run(`thumb('touchend'); thumb('touchstart'); thumb('touchmove', 12, 3); needle()`), [true, true], 'the next one moves the needle');
     await page.close();
   });
 

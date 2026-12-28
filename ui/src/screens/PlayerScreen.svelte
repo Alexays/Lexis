@@ -102,7 +102,9 @@
   let sliding = false;
   let resumes = false;
   let slidAt = -Infinity;
-  let slideShows = false;
+  // who scrubs, one at a time: an arrow until its run lands, or a slide until a press lands it. A slide begun on a
+  // hidden overlay only shows it: a brush of the remote moves nothing.
+  let scrubs: 'arrow' | 'slide' | 'show' | null = null;
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
@@ -234,7 +236,7 @@
         hudVisible = false;
         hideHudTimer = null;
         barOnly = false;
-        if (holdTimer === null) mark = null;
+        if (scrubs !== 'arrow') mark = null;
       }, 3200);
     }
   }
@@ -322,7 +324,11 @@
   let pinch = { at: -Infinity, by: 0 };
 
   function wheel(e: WheelEvent) {
-    if (!e.ctrlKey) return slide(e, -e.deltaX, -e.deltaY);
+    if (!e.ctrlKey) {
+      // a wheel says no beginning: a pause between two events is one
+      if (e.timeStamp - slidAt > 200) startSlide();
+      return slide(e, -e.deltaX, -e.deltaY);
+    }
     e.preventDefault();
     pinch = { at: e.timeStamp, by: e.deltaY + (e.timeStamp - pinch.at > 200 ? 0 : pinch.by) };
     const mode = pinch.by < 0 ? 'fill' : 'fit';
@@ -358,6 +364,7 @@
     if (!playing) return seekBy(back ? -10 : 10);
     if (!hudVisible) barOnly = true;
     bumpHud();
+    scrubs = 'arrow';
     mark = { back, speed: 0 };
     moveScrub(back ? -10 : 10);
     if (settleTimer !== null) window.clearTimeout(settleTimer);
@@ -368,6 +375,7 @@
     if (holdTimer !== null) return;
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     settleTimer = null;
+    scrubs = 'arrow';
     let ticks = 0;
     const tick = () => {
       const rung = Math.min(Math.floor(ticks++ / 8), SCAN_STEPS.length - 1);
@@ -386,8 +394,13 @@
       mark = null;
     }
     settleTimer = holdTimer = null;
-    scrub = null;
+    scrub = scrubs = null;
     sliding = false;
+  }
+
+  // one that starts under a press is the thumb's drift
+  function startSlide(pressed = false) {
+    if (scrubs !== 'arrow') scrubs = pressed ? null : hudVisible ? 'slide' : 'show';
   }
 
   function slide(e: Event, dx: number, dy: number) {
@@ -399,10 +412,8 @@
     e.preventDefault();
     const since = e.timeStamp - slidAt;
     slidAt = e.timeStamp;
-    // from a hidden overlay a whole slide only shows it: a brush of the remote moves nothing
-    if (since > 200) slideShows = !hudVisible;
-    bumpHud();
-    if (slideShows) return;
+    if (scrubs === 'slide' || scrubs === 'show') bumpHud();
+    if (scrubs !== 'slide') return;
     if (!sliding) holdFilm();
     slideBy(dx, since);
   }
@@ -410,6 +421,7 @@
   function holdFilm() {
     cancelScrub();
     mark = null;
+    scrubs = 'slide';
     sliding = true;
     resumes = playing;
     videoEl?.pause();
@@ -1089,7 +1101,9 @@
 
   // Keyboard shortcuts strictly inside player; cleanup calls POST /api/stop
   $effect(() => {
+    let pressed = false;
     function onKeyDown(e: KeyboardEvent) {
+      pressed = true;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       // what covers the film is modal: the arrows and Tab move between its buttons, Enter and space are the focused
       // button's own, and every other key goes nowhere
@@ -1244,6 +1258,7 @@
 
     // the release of a held arrow ends its scan and lands it
     function onKeyUp(e: KeyboardEvent) {
+      pressed = false;
       if (holdTimer !== null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) commitScrub();
     }
 
@@ -1253,6 +1268,7 @@
     function onTouchStart(e: TouchEvent) {
       finger = e.touches[0];
       taken = false;
+      startSlide(pressed);
     }
     function onTouchMove(e: TouchEvent) {
       const from = finger;
@@ -1390,7 +1406,7 @@
     oncanplay={() => (waiting = false)}
     onended={handleEnded}
     onseeked={() => {
-      if (holdTimer === null && settleTimer === null) mark = null;
+      if (scrubs !== 'arrow') mark = null;
     }}
     onerror={handleError}
     onclick={clickPicture}
