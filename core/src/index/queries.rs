@@ -106,8 +106,9 @@ const REVIEW_DISMISSED: &str = "review.dismissed_evening";
 
 /// What was finished during the last evening and not yet judged, from the
 /// end of that evening until the next one starts, in the order it was
-/// finished. Empty during an evening, once "later" was pressed for it, and
-/// on a morning after an evening with nothing finished.
+/// finished. A show is once no episode is left, its specials aside. Empty
+/// during an evening, once "later" was pressed for it, and on a morning
+/// after an evening with nothing finished.
 pub fn evening_review(db: &Db, now: i64, tz_offset_secs: i32) -> Result<Vec<TitleRow>, IndexError> {
     if tonight::evening_of(now, tz_offset_secs).is_some() {
         return Ok(Vec::new());
@@ -130,6 +131,9 @@ pub fn evening_review(db: &Db, now: i64, tz_offset_secs: i32) -> Result<Vec<Titl
          CROSS JOIN titles t ON t.id = f.title_id
          WHERE w.watched = 1 AND w.updated_at >= ?1 AND w.updated_at < ?2
            AND NOT EXISTS (SELECT 1 FROM title_verdict v WHERE v.title_id = t.id)
+           AND NOT EXISTS (
+               SELECT 1 FROM files e LEFT JOIN watch_state s ON s.file_id = e.id
+               WHERE e.title_id = t.id AND e.season > 0 AND COALESCE(s.watched, 0) = 0)
          GROUP BY t.id
          ORDER BY MAX(w.updated_at), t.id",
     )?;
@@ -2312,6 +2316,21 @@ mod tests {
         db.set_verdict(heat, Some(Verdict::Loved), local(FRIDAY + 1, 10, 1))
             .unwrap();
         assert_eq!(reviewed(&db, local(FRIDAY + 1, 10, 2)), ["Late"]);
+    }
+
+    #[test]
+    fn a_show_is_reviewed_once_its_last_episode_is_seen() {
+        let db = Db::open_in_memory().unwrap();
+        let id = db
+            .upsert_title(MediaKind::Show, "Harbor", Some(2000))
+            .unwrap();
+        let [special, first, last] = [(0, 1), (1, 1), (1, 2)].map(|(s, e)| episode(&db, id, s, e));
+        watched_at(&db, first, local(FRIDAY, 22, 0));
+        assert!(reviewed(&db, local(FRIDAY + 1, 10, 0)).is_empty());
+        watched_at(&db, last, local(FRIDAY, 23, 0));
+        assert_eq!(reviewed(&db, local(FRIDAY + 1, 10, 0)), ["Harbor"]);
+        watched_at(&db, special, local(FRIDAY, 23, 30));
+        assert_eq!(reviewed(&db, local(FRIDAY + 1, 10, 0)), ["Harbor"]);
     }
 
     #[test]
