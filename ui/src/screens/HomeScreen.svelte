@@ -339,7 +339,7 @@
   });
 </script>
 
-<svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} ontouchmove={() => (lane = -1)} />
+<svelte:window onfocusin={onFocusIn} onscrollend={onScrollEnd} onwheel={() => (lane = -1)} />
 
 <div class="home-screen" bind:this={root} use:screenRead={loading}>
   {#if loading && !home}

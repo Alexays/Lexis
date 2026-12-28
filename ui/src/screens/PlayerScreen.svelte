@@ -322,7 +322,7 @@
   let pinch = { at: -Infinity, by: 0 };
 
   function wheel(e: WheelEvent) {
-    if (!e.ctrlKey) return slide(e);
+    if (!e.ctrlKey) return slide(e, -e.deltaX, -e.deltaY);
     e.preventDefault();
     pinch = { at: e.timeStamp, by: e.deltaY + (e.timeStamp - pinch.at > 200 ? 0 : pinch.by) };
     const mode = pinch.by < 0 ? 'fill' : 'fit';
@@ -390,12 +390,12 @@
     sliding = false;
   }
 
-  function slide(e: WheelEvent) {
+  function slide(e: Event, dx: number, dy: number) {
     const active = document.activeElement;
     const onBar = active === barEl || !containerEl?.contains(active);
     // upright the page scrolls, and no remote is there to land the film
     if (upright.current || !onBar || asking || playError || duration <= 0) return;
-    if (!sliding && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    if (!sliding && Math.abs(dx) <= Math.abs(dy)) return;
     e.preventDefault();
     const since = e.timeStamp - slidAt;
     slidAt = e.timeStamp;
@@ -404,7 +404,7 @@
     bumpHud();
     if (slideShows) return;
     if (!sliding) holdFilm();
-    slideBy(-e.deltaX, since);
+    slideBy(dx, since);
   }
 
   function holdFilm() {
@@ -1247,11 +1247,31 @@
       if (holdTimer !== null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) commitScrub();
     }
 
+    // the remote's finger: a slide is taken from the arrows on its first move, the only one that can be cancelled
+    let finger: Touch | undefined;
+    let taken = false;
+    function onTouchStart(e: TouchEvent) {
+      finger = e.touches[0];
+      taken = false;
+    }
+    function onTouchMove(e: TouchEvent) {
+      const from = finger;
+      finger = e.touches[0];
+      if (!from || !(taken || e.cancelable) || !document.documentElement.matches('.remote')) return;
+      slide(e, finger.clientX - from.clientX, finger.clientY - from.clientY);
+      taken ||= e.defaultPrevented;
+    }
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    // Svelte's own ontouchmove is passive and could not cancel
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
       if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
