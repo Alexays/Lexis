@@ -370,7 +370,7 @@ export default {
   'settings.languageCaption': 'Pour les menus. La langue des films se choisit pendant la lecture.',
   'settings.dolbyVision': 'Dolby Vision',
   'settings.dolbyVisionCaption': "Choisissez HDR10 si l'image y est plus fluide ou plus fidèle sur votre téléviseur ou projecteur.",
-  'settings.hideSpoilers': 'Masquer les épisodes non vus',
+  'settings.hideSpoilers': 'Éviter les spoilers',
   'settings.hideSpoilersCaption': "Floute l'image et masque le titre des épisodes pas encore vus.",
   'settings.advanced': 'Avancé',
   'settings.advancedCaption': 'Suggestions, affiches et statistiques. Lexis marche très bien sans y toucher.',

@@ -1009,8 +1009,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('offers to reveal unwatched episodes in Settings', async () => {
     const page = await open('settings&system');
-    await page.until(`!!document.querySelector('[aria-label="Hide Unwatched Episodes"] [aria-current]')`);
-    await page.run(`document.querySelector('[aria-label="Hide Unwatched Episodes"] [aria-current]').focus()`);
+    await page.until(`!!document.querySelector('[aria-label="Avoid Spoilers"] [aria-current]')`);
+    await page.run(`document.querySelector('[aria-label="Avoid Spoilers"] [aria-current]').focus()`);
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Yes', 'on by default');
     await page.press('ArrowRight');
     await page.press('Enter');
