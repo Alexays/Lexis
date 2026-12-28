@@ -4,6 +4,9 @@ import { it } from 'node:test';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
 
+// The runes of the store it reads, which stays as it starts.
+Object.assign(globalThis, { $state: { raw: <T>(value: T) => value }, $derived: <T>(value: T) => value });
+
 // The card is compiled for the server and rendered as it stands before its picture has loaded.
 it('draws the monogram under a poster that has not loaded yet', async () => {
   const source = readFileSync(new URL('../src/components/PosterCard.svelte', import.meta.url), 'utf8');

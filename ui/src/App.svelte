@@ -4,6 +4,7 @@
   import { loadCatalog, translate } from './lib/i18n.ts';
   import type { Light } from './lib/light.ts';
   import { playerPrefs } from './lib/playerPrefs.svelte.ts';
+  import { queue } from './lib/queue.svelte.ts';
   import { sanitizePlayerPrefs } from './lib/prefs.ts';
   import { spoilers } from './lib/spoilers.svelte.ts';
   import { tick } from 'svelte';
@@ -218,7 +219,12 @@
     // a stop that failed gave no ticket: what the film wrote before it is past the last count
     void stopped
       .then((r) => api.reach(r.ticket ?? changes + 1))
-      .then((n) => (changes = Math.max(changes, n)), () => {});
+      .then(changed, () => {});
+  }
+
+  function changed(count: number) {
+    changes = Math.max(changes, count);
+    queue.read();
   }
 
   $effect(() => {
@@ -338,7 +344,7 @@
   </main>
 
   {#if TitleActions}
-    <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={(n) => (changes = Math.max(changes, n))} />
+    <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={changed} />
   {/if}
 
   {#if trailer}

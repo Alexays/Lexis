@@ -1,6 +1,9 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { formatDuration } from '../lib/format.ts';
+  import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
+  import { queue } from '../lib/queue.svelte.ts';
   import type { Lang, TitleItem } from '../lib/types.ts';
 
   interface Props {
@@ -10,15 +13,20 @@
     opens?: { words: string[]; still?: string };
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
-    progress?: number;
-    /** What is left of a title part way through. */
-    left?: string;
     focusKey?: string;
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
   }
 
-  let { item, opens, near = false, progress = 0, left = '', focusKey, onOpen, onFocusItem }: Props = $props();
+  let { item, lang, opens, near = false, focusKey, onOpen, onFocusItem }: Props = $props();
+
+  let q = $derived(queue.of.get(item.id));
+  let progress = $derived(q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0);
+  let left = $derived(
+    q && q.duration_secs > q.position_secs
+      ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })
+      : '',
+  );
 
   const ARTICLES = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'the', 'a', 'an']);
   // The first letters of the first two words that are not articles.

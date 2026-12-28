@@ -1332,6 +1332,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
     await page.until(`/left$/.test(${lane}.querySelector('.left')?.textContent ?? '')`);
     assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
+    rowFilms = [films[10], films[11]];
+    await page.run(`${lane}.querySelector('.see-all').click()`);
+    await page.until(`document.querySelectorAll('.row-screen .card').length === 2`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.row-screen .card')].map((c) => !!c.querySelector('.bar'))`), [true, false], 'a title part way through says so wherever it is shown');
     await page.close();
   });
 

@@ -3,7 +3,8 @@
   import { api } from '../lib/api.ts';
   import { formatDuration, formatEpisodeCode, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { AskFilters, AskResult, Lang, LaunchSurface, QueueItem, SearchHit, SearchResults } from '../lib/types.ts';
+  import { queue } from '../lib/queue.svelte.ts';
+  import type { AskFilters, AskResult, Lang, LaunchSurface, SearchHit, SearchResults } from '../lib/types.ts';
 
   import PosterCard from './PosterCard.svelte';
   import PosterRow from './PosterRow.svelte';
@@ -53,7 +54,6 @@
   let pending = $state(false);
   let ask = $state<AskResult | null>(null);
   let askPending = $state(false);
-  let queue = $state<QueueItem[]>([]);
   let recent = $state<string[]>(loadRecent());
   // a recent query was picked, or Enter pressed: the focus goes to the first card it finds
   let picked = false;
@@ -91,10 +91,7 @@
   let entry: HTMLElement;
   $effect(() => entry.querySelector<HTMLElement>(pointer ? 'input' : '.key')?.focus({ preventScroll: true }));
 
-  api
-    .queue()
-    .then((read) => (queue = read.queue))
-    .catch(() => {});
+  queue.read();
 
   // One search per pause in the typing and a longer one for the same words read as a wish.
   $effect(() => {
@@ -348,11 +345,10 @@
       <p class="note">{translate(lang, 'search.hint')}</p>
     {/if}
   </div>
-  {#if !asked && !letter && queue.length}
+  {#if !asked && !letter && queue.items.length}
     <PosterRow
       title={translate(lang, 'row.upNext')}
-      items={queue.map((q) => q.item)}
-      resume={new Map(queue.map((q) => [q.item.id, q]))}
+      items={queue.items.map((q) => q.item)}
       {lang}
       onOpen={(it) => open(it.id, 'queue')}
     />

@@ -12,6 +12,7 @@
   import { formatDuration, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
+  import { queue } from '../lib/queue.svelte.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
   import type {
     ApiVerdict,
@@ -92,6 +93,7 @@
         }
       }
       home = data;
+      queue.items = data.queue;
       kept = data.rows.length || data.queue.length ? data : null;
       details = new Map();
       asked.clear();
@@ -256,7 +258,6 @@
     const next = shown?.up_next;
     return next?.season && next.episode ? translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode }) : '';
   });
-  let resume = $derived(new Map(home?.queue.map((q) => [q.item.id, q])));
   // the hour the ends are counted from, as the remote last moved among the choices
   let now = $state(Date.now());
   // a bedtime past midnight comes after an evening's hour
@@ -264,7 +265,7 @@
 
   /** What tells three choices apart: when each would be over, what it is to the viewer, and what it asks of them. */
   function facts({ item, role }: Pick, wide: boolean) {
-    const q = resume.get(item.id);
+    const q = queue.of.get(item.id);
     const data = details.get(item.id);
     const next = data?.up_next;
     const part = next ?? data?.detail;
@@ -449,7 +450,6 @@
             subtitle={l.subtitle}
             items={l.items}
             places={l.places}
-            {resume}
             {lang}
             focusPrefix={l.key}
             onOpen={l.open}

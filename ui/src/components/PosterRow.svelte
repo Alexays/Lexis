@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { formatDuration, formatEpisodeCode } from '../lib/format.ts';
+  import { formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { queue } from '../lib/queue.svelte.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
-  import type { Lang, QueueItem, SagaPlace, TitleItem } from '../lib/types.ts';
+  import type { Lang, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
   interface Props {
@@ -10,8 +11,6 @@
     subtitle?: string;
     items: TitleItem[];
     places?: SagaPlace[];
-    /** The titles part way through, by id: each carries its bar wherever it is shown. */
-    resume?: Map<number, QueueItem>;
     lang: Lang;
     focusPrefix?: string;
     /** Its place among the home's reasons, whose cards open under the remote. */
@@ -23,8 +22,7 @@
     onSeeAll?: () => void;
   }
 
-  let { title, subtitle = '', items, places = [], resume, lang, focusPrefix = '', lane, entry, onOpen, onFocusItem, onSeeAll }: Props =
-    $props();
+  let { title, subtitle = '', items, places = [], lang, focusPrefix = '', lane, entry, onOpen, onFocusItem, onSeeAll }: Props = $props();
 
   // The card the remote is on, once its rail is still: the cards within two of it hold their wide picture ready.
   const REST = 340;
@@ -39,7 +37,7 @@
 
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
-    const q = resume?.get(item.id);
+    const q = queue.of.get(item.id);
     const masked = spoilers.hide && !q?.watched;
     return {
       words: [
@@ -59,16 +57,11 @@
 
   <div class="rail" data-rail data-focus-section={entry ?? ''}>
     {#each items as item, idx (item.id)}
-      {@const q = resume?.get(item.id)}
       <PosterCard
         {item}
         {lang}
         opens={lane === undefined ? undefined : opens(idx, item)}
         near={Math.abs(idx - on) < 3}
-        progress={q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0}
-        left={q && q.duration_secs > q.position_secs
-          ? translate(lang, 'detail.remaining', { time: formatDuration(q.duration_secs - q.position_secs, lang) })
-          : ''}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
         onFocusItem={(it) => {
