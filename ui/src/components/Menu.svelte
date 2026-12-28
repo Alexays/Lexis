@@ -22,7 +22,6 @@
   }
 
   let { label, trigger, items, focusKey, shown = $bindable(false), children }: Props = $props();
-  let ticks = $derived(items.some((i) => i.checked !== undefined));
 
   let from: HTMLElement;
   let dialog: HTMLDialogElement;
@@ -86,8 +85,8 @@
         aria-checked={item.checked ?? false}
         onclick={() => pick(item)}
       >
-        {#if ticks}<span class="tick"><Icon name="check" /></span>{/if}
         {item.label}
+        {#if item.checked}<Icon name="check" />{/if}
       </button>
     {:else}
       <p class="heading t-label">{item.label}</p>
@@ -124,8 +123,10 @@
   }
 
   .option {
+    --icon: 1.625rem;
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--s16);
     width: 100%;
     min-height: 4.375rem;
@@ -136,16 +137,6 @@
     line-height: 1.2;
     text-align: left;
     outline: none;
-  }
-
-  .tick {
-    --icon: 1.625rem;
-    display: grid;
-    visibility: hidden;
-  }
-
-  .option[aria-checked='true'] .tick {
-    visibility: visible;
   }
 
   .option:hover,
