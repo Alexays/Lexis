@@ -412,7 +412,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.nextNo': "That's It for Tonight",
     'player.nextAlone': 'Without an answer, it starts by itself.',
     'player.nextWaits': 'After {time}, Lexis waits for your yes.',
-    'player.nextWaiting': 'Lexis is waiting for your yes.',
     'player.creditsUp': 'Go up to see the credits',
     'player.creditsSee': 'See the Credits',
     'player.upNext': 'Next',

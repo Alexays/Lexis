@@ -943,7 +943,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   };
   const end = `document.querySelector('video').dispatchEvent(new Event('ended'))`;
 
-  it('starts the next episode on its own before the usual hour, and goes up to the credits', async () => {
+  it('starts the next episode on its own before the usual hour, from the end of its credits or past them', async () => {
     eveningEnd = Math.floor(Date.now() / 1000) + 3 * 3600;
     let page = await atCredits();
     assert.match(await page.run(`document.querySelector('.next').innerText`), /One More\?[^]*Season 1, episode 3[^]*before your usual bedtime[^]*starts by itself/);
@@ -957,11 +957,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     await page.until(`!document.querySelector('.next')`);
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the credits have the screen, the remote its bar');
-    await page.run(end);
-    await page.until(`document.activeElement?.matches('.next .yes')`);
-    assert.deepEqual(await page.run(`played`), [], 'a viewer who moved is asked again, and waited for');
-    await page.press('Enter');
-    assert.deepEqual(await page.run(`played`), [3]);
+    await page.run(`Object.assign(document.querySelector('video'), { muted: true }).play()`);
+    await page.run(`document.querySelector('.skip-pill').click()`);
+    await page.until(`played.length > 0`);
+    assert.deepEqual(await page.run(`[played, !!document.querySelector('.next')]`), [[3], false], 'credits skipped go on');
     await page.close();
   });
 
@@ -969,6 +968,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     eveningEnd = Math.floor(Date.now() / 1000) - 600;
     const page = await atCredits();
     assert.match(await page.run(`document.querySelector('.next').innerText`), /past your usual bedtime[^]*waits for your yes/);
+    await page.press('ArrowUp');
+    await page.until(`!document.querySelector('.next')`);
+    await page.run(end);
+    await page.until(`document.activeElement?.matches('.next .yes')`);
     await page.run(end);
     await sleep(200);
     assert.deepEqual(await page.run(`[played.length, !!document.querySelector('.next')]`), [0, true]);

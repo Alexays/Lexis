@@ -48,7 +48,7 @@
       usualMinute === null ? '' : translate(lang, 'player.nextWaits', { time: clock(usualMinute) }),
     ]
       .filter(Boolean)
-      .join(' ') || translate(lang, 'player.nextWaiting'),
+      .join(' '),
   );
 </script>
 

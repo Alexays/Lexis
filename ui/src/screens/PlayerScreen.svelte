@@ -88,10 +88,10 @@
   let mark = $state<{ back: boolean; speed: number } | null>(null);
   let barOnly = $state(false);
   // tvOS's question over the credits: another episode, else the verdict on a film nobody judged, then the proposal
-  // for after it. Asked once, as the credits begin; an episode sent back to its credits asks again at its end.
+  // for after it. Asked once, as the credits begin; an episode sent back to its credits goes on from its end.
   let asking = $state<'next' | 'verdict' | TitleItem | null>(null);
-  // the next episode starts without an answer, until the hour the evenings usually end or once the viewer moved
-  let nextWaits = $state(false);
+  // the next episode starts without an answer, until the hour the evenings usually end; null while that is read
+  let nextWaits = $state<boolean | null>(null);
   let usualEnd = $state<number | null>(null);
   let nextAskedAt = $state(0);
   let asked = false;
@@ -927,10 +927,9 @@
     ended = true;
     reportProgress('stopped', true);
     if (session.next_episode && sleep !== -1) {
-      if (asking === 'next' && !nextWaits) return playEpisode(session.next_episode);
-      nextWaits = true;
       if (!asked) void askNext();
-      else if (!asking) void setAsking('next');
+      else if (nextWaits === false) playEpisode(session.next_episode);
+      else if (nextWaits && !asking) void setAsking('next');
     } else {
       hudVisible = true;
       if (!session.next_episode && !asked) void ask(true);
@@ -945,6 +944,7 @@
   // asked past the hour the evenings usually end, or landing past it, the next episode waits for a yes
   async function askNext() {
     asked = true;
+    nextWaits = null;
     const id = session.session_id;
     const end = await api.evening().then((r) => r.ends_at, () => null);
     if (!asked || session.session_id !== id) return;
@@ -965,7 +965,7 @@
     else if (atEnd) await setAsking(r.after_this);
   }
 
-  // back to the whole picture; the question comes again at the end, and waits there
+  // back to the whole picture; at the end the next episode starts, or the question comes again past the usual hour
   function seeCredits() {
     if (!ended) void setAsking(null);
   }
@@ -1031,7 +1031,8 @@
     playError = '';
     statusBanner = '';
     asking = null;
-    asked = ended = nextWaits = false;
+    asked = ended = false;
+    nextWaits = null;
     waiting = true;
     lastReportedWall = 0;
     // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
@@ -1596,7 +1597,7 @@
       minute={nowMinute}
       speed={playbackSpeed}
       {usualEnd}
-      waits={nextWaits}
+      waits={nextWaits === true}
       elapsed={Math.min(1, (currentTime - nextAskedAt) / Math.max(1, duration - nextAskedAt))}
       pointed={pointed || upright.current}
       {clock}

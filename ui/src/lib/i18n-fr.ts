@@ -406,7 +406,6 @@ export default {
   'player.nextNo': "On s'arrête là",
   'player.nextAlone': 'Sans réponse, il se lance tout seul.',
   'player.nextWaits': 'Après {time}, Lexis attend votre oui.',
-  'player.nextWaiting': 'Lexis attend votre oui.',
   'player.creditsUp': 'Remontez pour voir le générique',
   'player.creditsSee': 'Voir le générique',
   'player.upNext': 'Ensuite',
