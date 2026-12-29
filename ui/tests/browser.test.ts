@@ -1312,9 +1312,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await quiet.close();
 
     scanProgress = { sources_total: 1, sources_done: 0, current_source: 'a' };
+    const held = Promise.withResolvers<void>();
+    caughtUp = held.promise;
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
     await reached('/api/sources/catch-up', ++asked);
+    const upNext = `[...document.querySelectorAll('.lane h2')].some((h) => h.textContent.trim() === 'Up Next')`;
+    assert.equal(await page.run(upNext), false);
+    queued = true;
+    libraryAt = ++hostChanges;
+    held.resolve();
+    await page.until(upNext);
     await page.close();
   });
 
