@@ -50,12 +50,17 @@
       .filter(Boolean)
       .join(' '),
   );
+  // this large, the series' own picture rather than the episode's out of focus
+  let pictures = $derived.by(() => {
+    const [own, series] = [still(episode), api.artworkUrl('backdrop', episode.title_id)];
+    return spoilers.hide && !episode.watched ? [series, own] : [own, series];
+  });
 </script>
 
 <div class="next">
   <div class="still">
     <img
-      use:picture={[still(episode), api.artworkUrl('backdrop', episode.title_id)]}
+      use:picture={pictures}
       alt=""
     />
   </div>

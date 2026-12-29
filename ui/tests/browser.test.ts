@@ -178,8 +178,8 @@ before(async () => {
               return void setTimeout(() => res.end(), chunk === true ? 0 : -chunk);
             }
             if (chunk) return void setTimeout(next, chunk);
-            // wide pictures read, posters missing
-            if (/^\/api\/artwork\/(thumb|still)\//.test(url.pathname)) {
+            // wide pictures read, title 1's backdrop too, posters missing
+            if (/^\/api\/artwork\/((thumb|still)\/|backdrop\/1$)/.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
             }
@@ -934,8 +934,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   // the credits of an episode, the film held still so the test says when it ends
-  const atCredits = async () => {
-    const page = await open('player&episode');
+  const atCredits = async (options = '') => {
+    const page = await open(`player&episode${options}`);
     await page.until(`document.querySelector('video')?.readyState >= 2`);
     await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 70; })()`);
     await page.until(`document.activeElement?.matches('.next .yes')`);
@@ -962,6 +962,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`played.length > 0`);
     assert.deepEqual(await page.run(`[played, !!document.querySelector('.next')]`), [[3], false], 'credits skipped go on');
     await page.close();
+  });
+
+  it('offers the next episode over the picture of its series, or its own where nothing is to be hidden', async () => {
+    for (const [shown, picture] of [['', /\/backdrop\/1$/], ['&spoilers', /\/still\/3$/]] as const) {
+      const page = await atCredits(shown);
+      await page.until(`document.querySelector('.next .still img').naturalWidth > 0`);
+      assert.match(await page.run(`document.querySelector('.next .still img').src`), picture);
+      await page.close();
+    }
   });
 
   it('waits for a yes past the usual hour, and stops on a no', async () => {
