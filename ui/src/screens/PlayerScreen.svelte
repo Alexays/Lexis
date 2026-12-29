@@ -249,6 +249,8 @@
   let pointed = $state(false);
   let lastTap = { at: -Infinity, side: 0 };
   let tapTimer: number | null = null;
+  // the seconds a run of taps at a side adds up to, drawn over that side until it rests
+  let leap = $state<{ back: boolean; secs: number } | null>(null);
 
   function onPointer(e: PointerEvent) {
     touch = e.pointerType !== 'mouse';
@@ -363,7 +365,13 @@
     lastTap = { at: e.timeStamp, side: third };
     if (tapTimer !== null) window.clearTimeout(tapTimer);
     tapTimer = null;
-    if (again) tap(third < 0);
+    if (again) {
+      const [back, from] = [third < 0, shownTime];
+      tap(back);
+      // less than ten seconds at an end of the film, and none past it
+      const moved = Math.round(Math.abs(shownTime - from));
+      if (moved > 0) leap = { back, secs: (leap?.back === back ? leap.secs : 0) + moved };
+    }
     // at the sides a second tap may follow
     else if (third !== 0) tapTimer = window.setTimeout(toggleHud, 300);
     else toggleHud();
@@ -983,6 +991,7 @@
   // the question takes the remote on its first answer; once it goes, the remote goes back to the bar
   async function setAsking(next: typeof asking) {
     asking = next;
+    leap = null;
     bumpHud();
     await tick();
     (containerEl?.querySelector<HTMLElement>('.ask .btn, .next .btn') ?? barEl)?.focus();
@@ -1332,10 +1341,10 @@
   }
 </script>
 
-{#snippet tenSeconds(back: boolean)}
+{#snippet tenSeconds(back: boolean, secs = 10)}
   <g transform={back ? 'matrix(-1 0 0 1 24 0)' : undefined}
-    ><path d="M12 1.5A10.5 10.5 0 1 1 3.4 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
-  ><text x="12" y="15.6">10</text>
+    ><path d="M12 1.5A10.5 10.5 0 1 0 20.6 6" /><path d="M9.6 -0.6L12.4 1.5L9.6 3.6" /></g
+  ><text x="12" y="15.6">{secs}</text>
 {/snippet}
 
 <!-- a skip is a ten-second arrow round its number, a scan a circled pair of triangles with its speed outside -->
@@ -1433,6 +1442,20 @@
   {/if}
 
   {#if waiting && !paused && !playError && asking !== 'next'}<Wait {lang} />{/if}
+
+  {#key leap}
+    {#if leap}
+      <div
+        class="leap"
+        class:back={leap.back}
+        class:further={leap.secs > 10}
+        aria-hidden="true"
+        onanimationend={(e) => e.target === e.currentTarget && (leap = null)}
+      >
+        <svg viewBox="-1 -1 26 26">{@render tenSeconds(leap.back, leap.secs)}</svg>
+      </div>
+    {/if}
+  {/key}
 
   {#if statusBanner}
     <div class="status-pill glass-raised" role="status" aria-live="polite">
@@ -1702,6 +1725,64 @@
     color: var(--white);
     background-color: var(--cue-bg);
     text-shadow: var(--cue-shadow);
+  }
+
+  /* only durations shrink where motion is reduced: a delay keeps it up long enough to read */
+  .leap {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 33.333%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    animation: leap-out var(--dur-overlay-out) 700ms ease-in both;
+  }
+
+  .leap.back {
+    right: auto;
+    left: 0;
+  }
+
+  .leap svg {
+    overflow: visible;
+    box-sizing: content-box;
+    width: 9rem;
+    height: 9rem;
+    padding: 5.5rem;
+    background: radial-gradient(closest-side, rgb(0 0 0 / 0.6), transparent);
+    color: var(--white);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    animation: leap-in 300ms var(--ease-calm);
+  }
+
+  /* a tap more finds the last one still drawn */
+  .leap.further svg {
+    animation-name: leap-further;
+  }
+
+  @keyframes leap-in {
+    from {
+      opacity: 0;
+      transform: scale(0.8);
+    }
+  }
+
+  @keyframes leap-further {
+    from {
+      transform: scale(0.88);
+    }
+  }
+
+  @keyframes leap-out {
+    to {
+      opacity: 0;
+    }
   }
 
   .hud,
@@ -1983,13 +2064,13 @@
   }
 
   .mark .fill,
-  .mark text {
+  :is(.mark, .leap) text {
     fill: currentColor;
     stroke: none;
   }
 
-  .mark text {
-    font-size: 0.5rem;
+  :is(.mark, .leap) text {
+    font-size: 8px;
     font-weight: 700;
     text-anchor: middle;
   }
@@ -2305,6 +2386,19 @@
       top: calc(var(--top) + 28.125vw - 2.5rem);
     }
 
+    .leap {
+      position: fixed;
+      z-index: 2;
+      top: var(--top);
+      height: 56.25vw;
+    }
+
+    .leap svg {
+      width: 5.5rem;
+      height: 5.5rem;
+      padding: 3rem;
+    }
+
     .player-root > :global(.goes-on) {
       translate: 0 calc(-100% - 0.7rem);
       padding: 0 6.4rem;
@@ -2580,6 +2674,11 @@
 
   /* no height for both: an open tab stands in the panel's place */
   @media (min-width: 601px) and (max-height: 500px) {
+    /* above the pill that skips an intro */
+    .leap {
+      height: 60%;
+    }
+
     .player-root {
       --foot: max(1.6rem, env(safe-area-inset-bottom));
     }

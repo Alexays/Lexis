@@ -2112,6 +2112,78 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('draws over the side tapped how far a run of taps goes, until it rests', async () => {
+    const video = `document.querySelector('video')`;
+    const at = async (width: number, height: number, down: number) => {
+      const page = await open('player&episode');
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.until(`innerWidth === ${width} && ${video}?.currentTime > 0`);
+      // the seconds, then where their middle is: across in sixths of the screen, and down the film
+      const y = await page.run<number>(`window.drawn = () => {
+        const at = document.querySelector('.leap svg');
+        if (!at) return '';
+        const [box, film] = [at, ${video}].map((e) => e.getBoundingClientRect());
+        return [at.textContent.trim(), ((box.left + box.width / 2) / innerWidth) * 6, (box.top + box.height / 2 - film.top) / film.height]
+          .map((n) => Math.round(n * 10) / 10).join(' ');
+      }; (({ top, height }) => top + height * ${down})(${video}.getBoundingClientRect())`);
+      const tap = (side: 'left' | 'right', times: number) =>
+        Promise.all(
+          Array.from({ length: times }).flatMap(() => [
+            page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: width * (side === 'left' ? 0.1 : 0.9), y }] }),
+            page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+          ]),
+        );
+      return { ...page, tap };
+    };
+    for (const [width, height, down] of [[375, 812, 0.5], [844, 390, 0.3]]) {
+      const phone = await at(width, height, down);
+      await phone.tap('right', 3);
+      await phone.until(`drawn() === '20 5 ${down}'`);
+      await phone.close();
+    }
+    const page = await at(1194, 834, 0.5);
+    const { tap } = page;
+    await tap('right', 1);
+    await sleep(350);
+    assert.equal(await page.run(`drawn()`), '', 'one tap is for the controls');
+    await tap('right', 2);
+    await page.until(`drawn() === '10 5 0.5'`);
+    await page.until(`!drawn()`);
+    await tap('right', 3);
+    await page.until(`drawn() === '20 5 0.5'`);
+    await tap('left', 2);
+    await page.until(`drawn() === '10 1 0.5'`);
+    await page.until(`!drawn()`);
+    await page.run(`${video}.pause(); ${video}.currentTime = 4`);
+    await page.until(`!${video}.seeking && document.querySelector('.scrubber').value === '4'`);
+    await tap('left', 3);
+    await page.until(`drawn() === '4 1 0.5'`);
+    await page.until(`!drawn()`);
+    await tap('left', 2);
+    await sleep(100);
+    assert.equal(await page.run(`drawn()`), '', 'nothing is left to go back');
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await page.run(`window.stood = new Promise((resolve) => {
+      let from = 0;
+      const look = (now) => {
+        if (drawn()) from ||= now;
+        else if (from) return resolve(now - from);
+        requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }); 0`);
+    await sleep(350);
+    await tap('right', 2);
+    assert.ok((await page.run<number>(`stood`)) > 400, 'without motion it stays long enough to read');
+    await page.run(`${video}.currentTime = 55; ${video}.play()`);
+    await page.until(`!${video}.seeking && ${video}.currentTime > 55`);
+    await tap('right', 2);
+    await page.until(`!!drawn()`);
+    await page.until(`!!document.querySelector('.offering')`);
+    assert.equal(await page.run(`drawn()`), '', 'it leaves the picture to the question');
+    await page.close();
+  });
+
   it("turns the system's sound where the host sets it, and leaves the film's own whole", async () => {
     systemSound = 0.8;
     const page = await open('player&clip');
