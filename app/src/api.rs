@@ -218,6 +218,8 @@ pub fn dispatch(
         ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
         #[cfg(target_os = "ios")]
         ("POST", ["api", "brightness"]) => handle_brightness(body),
+        #[cfg(target_os = "ios")]
+        ("POST", ["api", "volume"]) => handle_volume(body),
         ("POST", ["api", "stop"]) => handle_stop(ctx, body),
         ("GET", ["api", "media", session_id]) => handle_media_range(ctx, session_id, range_header),
         ("GET", ["api", "subtitles", session_id, idx_str]) => {
@@ -1512,6 +1514,21 @@ fn handle_brightness(body: &[u8]) -> ApiResponse {
             crate::brightness::restore();
             ApiResponse::ok(&json!({}))
         }
+        Err(resp) => resp,
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn handle_volume(body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Change {
+        by: f64,
+    }
+    match parse_body(body) {
+        Ok(Change { by }) => match crate::volume::change(by) {
+            Some(level) => ApiResponse::ok(&json!({ "level": level })),
+            None => ApiResponse::err(404, "not_found", "no slider of the system's"),
+        },
         Err(resp) => resp,
     }
 }

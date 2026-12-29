@@ -264,6 +264,9 @@ export function createApiClient(config: ApiClientConfig) {
     /** Lights the screen by `by`, a part of its whole range; the level it has then. */
     brightness: (by: number) => request<{ level: number }>('POST', '/api/brightness', { by }),
 
+    /** Turns the system's sound by `by`, a part of its whole range; the level it has then. */
+    volume: (by: number) => request<{ level: number }>('POST', '/api/volume', { by }),
+
     /** Gives the screen the user's own light back. */
     ownBrightness: () => request<unknown>('POST', '/api/brightness', {}),
 

@@ -101,6 +101,8 @@ const served: Record<string, number> = {};
 let hostChanges = 0;
 // set while a test plays a real clip: the home then holds it part way through
 let queued = false;
+// the system's sound, on a host that sets it
+let systemSound: number | null = null;
 // set while the home holds an episode of film 60 part way through: whether it was seen before
 let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number } | null = null;
 // what the next play says of what it plays, over a film's
@@ -276,6 +278,11 @@ before(async () => {
               const body = { ...detail, item: films[2], detail: { ...detail.detail, scores }, changes: 0, trailer: false, pending: !landed };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: [] } : body));
             }
+            if (url.pathname === '/api/volume' && systemSound !== null) {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => json(res, { level: (systemSound = Math.max(0, Math.min(1, systemSound! + JSON.parse(body).by))) }));
+            }
             if (url.pathname === '/api/brightness') {
               let body = '';
               req.on('data', (c) => (body += c));
@@ -444,7 +451,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
-    queuedEpisode = tonight = playerPrefs = scanProgress = null;
+    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = null;
     playing = {};
     seen = 4;
     leftDays = 35;
@@ -2070,17 +2077,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`Object.defineProperty(${video}, 'duration', { value: 120 }); ${video}.dispatchEvent(new Event('timeupdate'));
       window.sought = 0; ${video}.addEventListener('seeking', () => sought++)`);
     const before = posted.length;
-    const sound = () => page.run<number>(`Math.round(${video}.volume * 100) / 100`);
+    const sound = `Math.round(${video}.volume * 100) / 100`;
     await page.swipe([1500, 300], [1500, 624]);
-    assert.equal(await sound(), 0.5, 'half of the reach is half of the sound');
+    await page.until(`${sound} === 0.5`);
     await page.swipe([1500, 624], [1500, 300]);
-    assert.equal(await sound(), 1);
+    await page.until(`${sound} === 1`);
     assert.equal(posted.length, before, 'the light stays');
     await page.swipe([400, 300], [400, 624]);
     await page.until(`document.querySelector('.status-pill')?.innerText.includes('40')`);
     const light = posted.slice(before).map((p) => (p.body as { by: number }).by);
     assert.ok(Math.abs(light.reduce((a, b) => a + b, 0) + 0.5) < 0.001, `all of the way is asked for: ${light}`);
-    assert.equal(await sound(), 1, 'the sound stays');
+    assert.equal(await page.run(sound), 1, 'the sound stays');
     assert.ok(await page.run(`!${video}.paused && sought === 0`), 'the film goes on');
     await page.swipe([900, 400], [600, 400], 'touchCancel');
     await page.until(`!${video}.paused && !document.querySelector('.preview')`);
@@ -2090,6 +2097,29 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`window.ended = 0; ${video}.addEventListener('ended', () => ended++)`);
     await page.swipe([400, 400], [1400, 400]);
     await page.until(`ended === 1 && ${video}.ended`);
+    await page.close();
+  });
+
+  it("turns the system's sound where the host sets it, and leaves the film's own whole", async () => {
+    systemSound = 0.8;
+    const page = await open('player&clip');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    const says = (pct: number) => page.until(`document.querySelector('.status-pill')?.innerText.includes('${pct}')`);
+    await page.swipe([1500, 300], [1500, 624]);
+    await says(30);
+    assert.ok(Math.abs(systemSound - 0.3) < 0.001, `all of the way is asked for: ${systemSound}`);
+    await page.press('+');
+    await says(40);
+    await page.press('m');
+    await page.until(`${video}.muted`);
+    await page.press('m');
+    await says(40);
+    await page.press('m');
+    await page.until(`${video}.muted`);
+    await page.swipe([1500, 624], [1500, 300]);
+    await says(90);
+    assert.deepEqual(await page.run(`[${video}.volume, ${video}.muted]`), [1, false], 'a turn gives the film its sound back');
     await page.close();
   });
 

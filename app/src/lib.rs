@@ -11,3 +11,5 @@ pub mod start;
 #[cfg(all(feature = "stitch", not(one_process)))]
 pub mod stitch_host;
 pub mod store;
+#[cfg(target_os = "ios")]
+mod volume;

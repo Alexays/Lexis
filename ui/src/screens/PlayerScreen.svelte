@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api } from '../lib/api.ts';
+  import { api, type ApiError } from '../lib/api.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -77,8 +77,8 @@
   let waiting = $state(true);
   let currentTime = $state(0);
   let duration = $state(0);
-  let muted = $state(false);
-  let volume = $state(1);
+  let muted = false;
+  let volume = 1;
   let hudVisible = $state(true);
   // tvOS's remote on a playing film: a press skips 10 s, a hold scans faster every 8 ticks of 250 ms; a run lands as
   // one seek once the presses settle. The mark beside the time says which (speed 0 a skip); from a hidden overlay
@@ -262,13 +262,13 @@
   // the share of the picture's height that goes from none to all of the sound, or of the light
   const REACH = 0.6;
   // a finger sliding on the picture: across moves in the film, up and down the light on the left, the sound on the right
-  let grip: { x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | null; level: number } | null = null;
+  let grip: { x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | null } | null = null;
 
   function press(e: PointerEvent) {
     onPointer(e);
     grip = null;
     if (!touch || !e.isPrimary || e.target !== videoEl || upright.current || asking || playError) return;
-    grip = { x: e.clientX, y: e.clientY, at: e.timeStamp, way: null, level: muted ? 0 : volume };
+    grip = { x: e.clientX, y: e.clientY, at: e.timeStamp, way: null };
   }
 
   function drag(e: PointerEvent) {
@@ -281,9 +281,7 @@
       if (grip.way === 'film' && duration > 0) holdFilm();
     }
     Object.assign(grip, { x: e.clientX, y: e.clientY, at: e.timeStamp });
-    const up = -dy / (window.innerHeight * REACH);
-    if (grip.way === 'light') void lighten(up);
-    else if (grip.way === 'sound') setVolume((grip.level = Math.max(0, Math.min(1, grip.level + up))));
+    if (grip.way !== 'film') void turn(grip.way, -dy / (window.innerHeight * REACH));
     else if (sliding) {
       if (!hudVisible) barOnly = true;
       bumpHud();
@@ -299,28 +297,47 @@
     grip = null;
   }
 
-  // the light asked for while the host still sets the last
-  let lightBy = 0;
-  let lighting = false;
+  // the system's light and sound: how far each is yet to turn while the host still sets the last step
+  const turns = { light: { by: 0, busy: false }, sound: { by: 0, busy: false } };
   let lit = false;
+  // the host sets no sound of the system's: the film's own turns
+  let ownSound = false;
 
-  async function lighten(by: number) {
-    lightBy += by;
-    if (lighting) return;
-    lighting = true;
+  async function turn(way: 'light' | 'sound', by: number) {
+    if (way === 'sound' && ownSound) return turnFilm(by);
+    const step = turns[way];
+    step.by += by;
+    if (step.busy) return;
+    step.busy = true;
     try {
-      while (lightBy !== 0) {
-        const step = lightBy;
-        lightBy = 0;
-        const { level } = await api.brightness(step);
-        lit = true;
-        showStatus(translate(lang, 'player.brightness', { pct: Math.round(level * 100) }));
+      do {
+        const asked = step.by;
+        const { level } = await (way === 'light' ? api.brightness(asked) : api.volume(asked));
+        step.by -= asked;
+        if (way === 'light') lit = true;
+        else if (level > 0 && videoEl) videoEl.muted = muted = false;
+        showStatus(translate(lang, way === 'light' ? 'player.brightness' : 'player.volume', { pct: Math.round(level * 100) }));
+      } while (step.by !== 0);
+    } catch (error) {
+      if (way === 'sound' && (error as ApiError).status === 404) {
+        ownSound = true;
+        turnFilm(step.by);
       }
-    } catch {
-      // a host with no screen of its own to light
-      lightBy = 0;
+      step.by = 0;
     }
-    lighting = false;
+    step.busy = false;
+  }
+
+  function turnFilm(by: number) {
+    const v = videoEl;
+    if (!v) return;
+    v.volume = volume = Math.max(0, Math.min(1, (muted ? 0 : volume) + by));
+    v.muted = muted = volume === 0;
+    showStatus(
+      muted
+        ? translate(lang, 'player.muted')
+        : translate(lang, 'player.volume', { pct: Math.round(volume * 100) }),
+    );
   }
 
   let pinch = { at: -Infinity, by: 0 };
@@ -665,34 +682,10 @@
   function toggleMute() {
     const v = videoEl;
     if (!v) return;
-    v.muted = !v.muted;
-    muted = v.muted;
-    showStatus(
-      muted
-        ? translate(lang, 'player.muted')
-        : translate(lang, 'player.volume', { pct: Math.round(volume * 100) }),
-    );
+    v.muted = muted = !v.muted;
+    if (muted) showStatus(translate(lang, 'player.muted'));
+    else void turn('sound', 0);
     bumpHud();
-  }
-
-  function adjustVolume(delta: number) {
-    const base = muted ? 0 : volume;
-    setVolume(Math.max(0, Math.min(1, Math.round((base + delta) * 20) / 20)));
-    bumpHud();
-  }
-
-  function setVolume(next: number) {
-    const v = videoEl;
-    if (!v) return;
-    volume = next;
-    v.volume = next;
-    v.muted = next === 0;
-    muted = v.muted;
-    showStatus(
-      muted
-        ? translate(lang, 'player.muted')
-        : translate(lang, 'player.volume', { pct: Math.round(next * 100) }),
-    );
   }
 
   function cycleSubtitles() {
@@ -1199,12 +1192,14 @@
         }
         case '-':
           e.preventDefault();
-          adjustVolume(-0.1);
+          void turn('sound', -0.1);
+          bumpHud();
           break;
         case '=':
         case '+':
           e.preventDefault();
-          adjustVolume(0.1);
+          void turn('sound', 0.1);
+          bumpHud();
           break;
         case 'j':
         case 'J':
