@@ -17,6 +17,7 @@ import type {
   PersonDetail,
   PlayResponse,
   PlayStatsResponse,
+  PlexLink,
   PlexPollResponse,
   QueueItem,
   RecoStats,
@@ -328,7 +329,7 @@ export function createApiClient(config: ApiClientConfig) {
     /** Asks every source what is new, and answers the count the library last moved at. */
     catchUp: () => request<{ library: number }>('POST', '/api/sources/catch-up'),
 
-    plexPin: () => request<{ code: string; handle: string }>('POST', '/api/sources/plex/pin', {}),
+    plexPin: () => request<PlexLink>('POST', '/api/sources/plex/pin', {}),
     plexPoll: (handle: string) =>
       request<PlexPollResponse>('POST', '/api/sources/plex/poll', { handle }),
     plexChoose: (handle: string, choiceId: string, name: string) =>
@@ -339,6 +340,8 @@ export function createApiClient(config: ApiClientConfig) {
       }),
     plexCancel: (handle: string) =>
       request<{ ok: boolean }>('POST', '/api/sources/plex/cancel', { handle }),
+    /** Shows a page in the system's browser, where the host has one (`capabilities.browser`). */
+    openPage: (page: string) => request<{ ok: boolean }>('POST', '/api/open', { page }),
 
     setTmdbKey: (key: string) =>
       request<{ has_tmdb_key: boolean }>('POST', '/api/tmdb-key', { key }),

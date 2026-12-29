@@ -195,6 +195,8 @@ pub fn dispatch(
         ("POST", ["api", "sources", "plex", "poll"]) => handle_plex_poll(ctx, body),
         ("POST", ["api", "sources", "plex", "choose"]) => handle_plex_choose(ctx, body),
         ("POST", ["api", "sources", "plex", "cancel"]) => handle_plex_cancel(ctx, body),
+        #[cfg(all(feature = "stitch", any(target_os = "macos", target_os = "ios")))]
+        ("POST", ["api", "open"]) => handle_open(body),
         ("POST", ["api", "sources", "scan"]) => handle_sources_scan(ctx, body),
         ("POST", ["api", "sources", "catch-up"]) => {
             ApiResponse::ok(&json!({ "library": ctx.core.catch_up() }))
@@ -321,6 +323,7 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
             "stitch": cfg!(feature = "stitch"),
             "jitless": ctx.jitless,
             "app_source": cfg!(feature = "stitch"),
+            "browser": cfg!(all(feature = "stitch", any(target_os = "macos", target_os = "ios"))),
         }
     }))
 }
@@ -821,9 +824,54 @@ fn handle_sources_add(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
 
 fn handle_plex_pin(ctx: &Arc<AppContext>) -> ApiResponse {
     match ctx.core.link_start("plex".to_string()) {
-        Ok(link) => ApiResponse::ok(&link),
+        Ok(link) => ApiResponse::ok(&json!({
+            "code": link.code,
+            "handle": link.handle,
+            "qr": qr(&link.page),
+            "page": link.page,
+        })),
         Err(e) => ApiResponse::core_err(e),
     }
+}
+
+/// `text` as a QR code: its side in modules, and the dark ones as one SVG path, a run of a row at
+/// a time. None when it holds no such text.
+fn qr(text: &str) -> Option<serde_json::Value> {
+    use std::fmt::Write;
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).ok()?;
+    let size = code.size();
+    let mut path = String::new();
+    for y in 0..size {
+        let mut x = 0;
+        while x < size {
+            let run = (x..size).take_while(|&x| code.get_module(x, y)).count() as i32;
+            if run > 0 {
+                let _ = write!(path, "M{x} {y}h{run}v1h-{run}z");
+            }
+            x += run + 1;
+        }
+    }
+    Some(json!({ "size": size, "path": path }))
+}
+
+/// Shows a page in the system's browser.
+#[cfg(all(feature = "stitch", any(target_os = "macos", target_os = "ios")))]
+fn handle_open(body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Open {
+        page: String,
+    }
+    let Open { page } = match parse_body(body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    if !page.starts_with("https://") {
+        return ApiResponse::err(400, "invalid_request", "not a page of the web");
+    }
+    stitch_sdk::window::WindowApp::post(move || {
+        let _ = stitch_sdk::window::Shell::open_external(&page);
+    });
+    ApiResponse::ok(&json!({ "ok": true }))
 }
 
 #[derive(Deserialize)]
@@ -1672,3 +1720,35 @@ fn hex_val(b: u8) -> Option<u8> {
 
 #[allow(dead_code)]
 fn _assert_value_used(_: Value) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_qr_code_draws_every_dark_module_and_no_other() {
+        let page = "https://plex.tv/link/?pin=ABCD";
+        let drawn = qr(page).unwrap();
+        let code = qrcodegen::QrCode::encode_text(page, qrcodegen::QrCodeEcc::Low).unwrap();
+        let mut dark = vec![];
+        for run in drawn["path"].as_str().unwrap().split_terminator('z') {
+            let n: Vec<i32> = run
+                .split(|c: char| !c.is_ascii_digit())
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            let [x, y, long, 1, back] = n[..] else {
+                panic!("{run}")
+            };
+            assert_eq!(long, back);
+            dark.extend((x..x + long).map(|x| (x, y)));
+        }
+        let side = 0..code.size();
+        let all = side.clone().flat_map(|y| side.clone().map(move |x| (x, y)));
+        assert_eq!(drawn["size"], code.size());
+        assert!(
+            dark.into_iter()
+                .eq(all.filter(|&(x, y)| code.get_module(x, y)))
+        );
+        assert!(qr(&"a".repeat(3000)).is_none());
+    }
+}

@@ -1,14 +1,14 @@
 use super::module::{Choice, ChoicesState, LinkStart, LinkState, Setup, SourceModule, Values};
 use super::{
-    sought, ArtKind, ArtUrl, Catalogue, Entry, KindScore, Outlook, Pause, PlaybackState, ReadSeek,
-    ScoreKind, Source, SourceError, WatchSync,
+    ArtKind, ArtUrl, Catalogue, Entry, KindScore, Outlook, Pause, PlaybackState, ReadSeek,
+    ScoreKind, Source, SourceError, WatchSync, sought,
 };
 use crate::api::CoreError;
 use crate::index::db::Writer;
 use crate::index::scan::{ScanError, ScanStats};
 use crate::plex::client::{PlayState, PlexClient, PlexError};
 use crate::plex::identify;
-use crate::plex::sync::{measured, sync, SyncError};
+use crate::plex::sync::{SyncError, measured, sync};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -517,7 +517,8 @@ impl PlexModule {
         state.insert("pin_id".to_string(), pin_id);
         state.insert("account_base".to_string(), base.to_string());
         state.insert("client_id".to_string(), install_id.to_string());
-        Ok(LinkStart { code, state })
+        let page = format!("{PLEX_TV}/link/?pin={code}");
+        Ok(LinkStart { code, page, state })
     }
 
     fn link_poll_at(
@@ -993,11 +994,7 @@ impl RangeReader {
             return answer;
         }
         self.found = None;
-        if known {
-            self.ask(start, end)
-        } else {
-            answer
-        }
+        if known { self.ask(start, end) } else { answer }
     }
 
     /// Sends one range request and keeps its body open, retrying what fails
@@ -1229,7 +1226,7 @@ mod tests {
         assert_eq!(PlexModule.detail(&values), "http://nas.lan:32400");
     }
     use crate::index::db::Db;
-    use crate::plex::fake::{library, range_server, FakeServer, Reply, Req};
+    use crate::plex::fake::{FakeServer, Reply, Req, library, range_server};
 
     /// A fake `plex.tv`, wrapping `handler` in the one check every real
     /// `api/v2/*` endpoint makes before anything else: plex.tv answers a
@@ -2200,9 +2197,11 @@ mod tests {
             assert!(read == data);
             let asked = server.requests();
             assert_eq!(asked.len(), 2);
-            assert!(asked
-                .iter()
-                .all(|r| r.header("X-Plex-Token") == Some("tok")));
+            assert!(
+                asked
+                    .iter()
+                    .all(|r| r.header("X-Plex-Token") == Some("tok"))
+            );
             let sent = cdn.requests();
             assert_eq!(sent.len(), 3);
             assert!(sent.iter().all(|r| r.header("X-Plex-Token").is_none()));
@@ -2352,6 +2351,7 @@ mod tests {
         let m = PlexModule;
         let started = m.link_start_at(&server.base_url, "test-install").unwrap();
         assert_eq!(started.code, "ABCD");
+        assert_eq!(started.page, "https://plex.tv/link/?pin=ABCD");
 
         let (waiting, state) = m
             .link_poll_at(&server.base_url, "test-install", &started.state)
@@ -2566,9 +2566,11 @@ mod tests {
         }
         // the registry entry was consumed by the call that read Ready: a
         // repeat call with the same stale probe_id has nothing left to poll
-        assert!(PlexModule
-            .link_choices_at(&plextv.base_url, &state)
-            .is_err());
+        assert!(
+            PlexModule
+                .link_choices_at(&plextv.base_url, &state)
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
-use super::{on_thread, unix_now, CoreError, HostStore, LexisCore, SOURCES_KEY};
-use crate::source::module::{Choice, ChoicesState, LinkState};
+use super::{CoreError, HostStore, LexisCore, SOURCES_KEY, on_thread, unix_now};
 use crate::source::Source;
+use crate::source::module::{Choice, ChoicesState, LinkState};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -144,11 +144,13 @@ pub(super) struct LinkSession {
     state: crate::source::module::Values,
 }
 
-/// What `link_start` hands the viewer: the code to show, and the handle every
-/// later call in the same session names.
+/// What `link_start` hands the viewer: the code to show, the page that takes
+/// it, already filled in, and the handle every later call in the same session
+/// names.
 #[derive(Debug, Serialize, Deserialize, uniffi::Record)]
 pub struct Link {
     pub code: String,
+    pub page: String,
     pub handle: String,
 }
 
@@ -334,6 +336,7 @@ impl LexisCore {
         );
         Ok(Link {
             code: started.code,
+            page: started.page,
             handle,
         })
     }
@@ -343,10 +346,12 @@ impl LexisCore {
     /// with an error at its next ask. Never answers with a secret: only the
     /// module's own opaque state, carried forward, ever holds one.
     pub async fn link_wait(self: Arc<Self>, handle: String) -> Result<LinkState, CoreError> {
-        on_thread(move || loop {
-            match self.link_poll(&handle)? {
-                LinkState::Waiting => std::thread::sleep(LINK_POLL_EVERY),
-                done => return Ok(done),
+        on_thread(move || {
+            loop {
+                match self.link_poll(&handle)? {
+                    LinkState::Waiting => std::thread::sleep(LINK_POLL_EVERY),
+                    done => return Ok(done),
+                }
             }
         })
         .await
@@ -357,10 +362,12 @@ impl LexisCore {
     /// runs. An empty list is a real answer: the account holds nothing this
     /// module can add.
     pub async fn link_choices(self: Arc<Self>, handle: String) -> Result<Vec<Choice>, CoreError> {
-        on_thread(move || loop {
-            match self.link_choices_once(&handle)? {
-                ChoicesState::Probing => std::thread::sleep(CHOICES_POLL_EVERY),
-                ChoicesState::Ready { choices } => return Ok(choices),
+        on_thread(move || {
+            loop {
+                match self.link_choices_once(&handle)? {
+                    ChoicesState::Probing => std::thread::sleep(CHOICES_POLL_EVERY),
+                    ChoicesState::Ready { choices } => return Ok(choices),
+                }
             }
         })
         .await
@@ -1173,9 +1180,10 @@ mod tests {
         let core = LexisCore::new(cache.path().to_string_lossy().into_owned(), store).unwrap();
         assert!(wait(core.clone().link_wait("nope".into())).is_err());
         assert!(wait(core.clone().link_choices("nope".into())).is_err());
-        assert!(core
-            .add_from_choice("nope".into(), "x".into(), "y".into())
-            .is_err());
+        assert!(
+            core.add_from_choice("nope".into(), "x".into(), "y".into())
+                .is_err()
+        );
     }
 
     #[test]
@@ -1194,9 +1202,10 @@ mod tests {
         // naming the handle answers as it would for one the core never issued
         assert!(wait(core.clone().link_wait(link.handle.clone())).is_err());
         assert!(wait(core.clone().link_choices(link.handle.clone())).is_err());
-        assert!(core
-            .add_from_choice(link.handle.clone(), "only".into(), "Only choice".into())
-            .is_err());
+        assert!(
+            core.add_from_choice(link.handle.clone(), "only".into(), "Only choice".into())
+                .is_err()
+        );
 
         // idempotent: a second cancel, from a viewer who both pressed Cancel
         // and then left the step, costs nothing

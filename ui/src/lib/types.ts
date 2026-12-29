@@ -99,7 +99,7 @@ export interface BootstrapResponse {
   counts: { movies: number; shows: number };
   tmdb_attribution: string;
   health: { ok: boolean; active_playback: boolean };
-  capabilities: { stitch: boolean; jitless: boolean; app_source: boolean };
+  capabilities: { stitch: boolean; jitless: boolean; app_source: boolean; browser: boolean };
 }
 
 export interface TitleItem {
@@ -421,6 +421,14 @@ export interface PlexChoice {
   detail: string;
   reachable: boolean;
   nearby: boolean;
+}
+
+/** The code to enter, the page that takes it with it filled in, and that page as a QR code. */
+export interface PlexLink {
+  code: string;
+  page: string;
+  handle: string;
+  qr: { size: number; path: string } | null;
 }
 
 export interface PlexPollResponse {

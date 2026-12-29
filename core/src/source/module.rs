@@ -32,11 +32,12 @@ pub enum Setup {
     Link,
 }
 
-/// What `SourceModule::link_start` hands back: the code to show, and
-/// whatever the module needs remembered until the next call. Opaque to the
-/// core past this point.
+/// What `SourceModule::link_start` hands back: the code to show, the page that
+/// takes it, already filled in, and whatever the module needs remembered until
+/// the next call. Opaque to the core past this point.
 pub struct LinkStart {
     pub code: String,
+    pub page: String,
     pub state: Values,
 }
 

@@ -76,6 +76,7 @@ impl SourceModule for LinkTestModule {
     fn link_start(&self, _install_id: &str) -> Result<LinkStart, CoreError> {
         Ok(LinkStart {
             code: "TEST".to_string(),
+            page: String::new(),
             state: Values::new(),
         })
     }
@@ -130,6 +131,7 @@ impl SourceModule for ExpiredLinkTestModule {
     fn link_start(&self, _install_id: &str) -> Result<LinkStart, CoreError> {
         Ok(LinkStart {
             code: "GONE".to_string(),
+            page: String::new(),
             state: Values::new(),
         })
     }
@@ -164,6 +166,7 @@ impl SourceModule for WaitingLinkTestModule {
     fn link_start(&self, _install_id: &str) -> Result<LinkStart, CoreError> {
         Ok(LinkStart {
             code: "WAIT".to_string(),
+            page: String::new(),
             state: Values::new(),
         })
     }

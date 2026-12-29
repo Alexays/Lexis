@@ -256,6 +256,8 @@ before(async () => {
               res.setHeader('content-type', 'application/json');
               return void res.end(JSON.stringify(sources));
             }
+            if (url.pathname === '/api/sources/plex/pin')
+              return void json(res, { code: 'ABCD', page: 'https://plex.tv/link/?pin=ABCD', handle: 'h', qr: { size: 25, path: 'M0 0h7v1h-7zM18 0h7v1h-7z' } });
             if (url.pathname === '/api/sources/catch-up') return void caughtUp.then(() => json(res, { library: libraryAt }));
             // title 2's scores are still being asked for: they land once a held wait for changes is answered
             if (url.pathname === '/api/changes') {
@@ -282,7 +284,7 @@ before(async () => {
                 json(res, { level: 0.4 });
               });
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local', '/api/open'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -992,6 +994,30 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`window.first === true`);
     assert.deepEqual(posted.at(-1), { path: '/api/sources/local', body: { root: '/films', scan: true } });
     await page.close();
+  });
+
+  it('shows a Plex code to scan and to type, and opens its page where the host has a browser', async () => {
+    sources.sources = [];
+    const link = `[...document.querySelectorAll('.setting-card .btn')].find((b) => b.textContent.trim() === 'Connect a Plex Account')`;
+    const opener = `[...document.querySelectorAll('.setting-card .btn')].find((b) => b.textContent.trim() === 'Open plex.tv')`;
+    const tv = await open('settings&empty');
+    await tv.until(`!!${link}`);
+    await tv.run(`${link}.click()`);
+    await tv.until(`document.querySelector('.plex-code')?.textContent === 'ABCD'`);
+    assert.equal(await tv.run(`document.querySelector('.qr').getAttribute('viewBox')`), '-4 -4 33 33');
+    const [side, height] = await tv.run<number[]>(`(({ width, height }) => [width, height])(document.querySelector('.qr').getBoundingClientRect())`);
+    assert.ok(side > 300 && side === height, `${side} by ${height}`);
+    assert.equal(await tv.run(`!!${opener}`), false);
+    await tv.close();
+
+    const mac = await open('settings&empty&browser');
+    await mac.until(`!!${link}`);
+    await mac.run(`${link}.click()`);
+    await mac.until(`!!${opener}`);
+    await mac.run(`${opener}.click()`);
+    for (let i = 0; i < 100 && posted.at(-1)?.path !== '/api/open'; i++) await sleep(20);
+    assert.deepEqual(posted.at(-1), { path: '/api/open', body: { page: 'https://plex.tv/link/?pin=ABCD' } });
+    await mac.close();
   });
 
   it('closes a level of Settings on back, the remote on what opened it', async () => {

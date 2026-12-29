@@ -11,6 +11,7 @@
     Lang,
     LangChoice,
     PlexChoice,
+    PlexLink,
     SourceInfo,
     SourcesResponse,
     StepAsideReach,
@@ -47,8 +48,7 @@
   let busy = $state(false);
 
   // Plex PIN flow
-  let plexCode = $state('');
-  let plexHandle = $state('');
+  let plexLink = $state.raw<PlexLink | null>(null);
   let plexState = $state<'idle' | 'waiting' | 'probing' | 'choices' | 'expired'>('idle');
   let plexChoices = $state<PlexChoice[]>([]);
 
@@ -160,9 +160,7 @@
     actionError = '';
     plexChoices = [];
     try {
-      const link = await api.plexPin();
-      plexCode = link.code;
-      plexHandle = link.handle;
+      plexLink = await api.plexPin();
       plexState = 'waiting';
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
@@ -172,24 +170,20 @@
   }
 
   async function cancelPlexLink() {
-    const h = plexHandle;
-    plexHandle = '';
-    plexCode = '';
+    const link = plexLink;
+    plexLink = null;
     plexState = 'idle';
     plexChoices = [];
-    if (h) {
-      void api.plexCancel(h).catch(() => {});
-    }
+    if (link) void api.plexCancel(link.handle).catch(() => {});
   }
 
   async function choosePlexServer(choice: PlexChoice) {
-    if (!plexHandle) return;
+    if (!plexLink) return;
     busy = true;
     actionError = '';
     try {
-      await api.plexChoose(plexHandle, choice.id, choice.name);
-      plexHandle = '';
-      plexCode = '';
+      await api.plexChoose(plexLink.handle, choice.id, choice.name);
+      plexLink = null;
       plexState = 'idle';
       plexChoices = [];
       await sourcesChanged();
@@ -295,14 +289,14 @@
 
   // Bounded Plex PIN poll ONLY while linking is actively in progress (zero timer at idle)
   $effect(() => {
-    if (!plexHandle || (plexState !== 'waiting' && plexState !== 'probing')) return;
-    const handle = plexHandle;
+    if (!plexLink || (plexState !== 'waiting' && plexState !== 'probing')) return;
+    const { handle } = plexLink;
     const timer = window.setInterval(async () => {
       try {
         const res = await api.plexPoll(handle);
         if (res.state === 'expired') {
           plexState = 'expired';
-          plexHandle = '';
+          plexLink = null;
         } else if (res.state === 'linked') {
           if (res.choices_ready) {
             plexChoices = res.choices;
@@ -314,7 +308,7 @@
       } catch (err) {
         actionError = err instanceof Error ? err.message : String(err);
         plexState = 'idle';
-        plexHandle = '';
+        plexLink = null;
       }
     }, 2000);
     return () => window.clearInterval(timer);
@@ -472,13 +466,27 @@
               </button>
             {/each}
           {/if}
-        {:else}
+        {:else if plexLink}
+          {@const { code, page, qr } = plexLink}
           <p class="lead">{translate(lang, 'settings.plexInstruction')}</p>
-          <div class="plex-code t-tabular">{plexCode}</div>
+          <div class="plex-link">
+            {#if qr}
+              <!-- a reader needs four modules of white around the code -->
+              <svg class="qr" viewBox="-4 -4 {qr.size + 8} {qr.size + 8}" aria-hidden="true"><path d={qr.path} /></svg>
+            {/if}
+            <div class="plex-code t-tabular">{code}</div>
+          </div>
           <p class="muted">
             {translate(lang, plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting')}
           </p>
-          <button type="button" class="btn" onclick={cancelPlexLink}>{translate(lang, 'common.cancel')}</button>
+          <div class="actions">
+            {#if bootstrap?.capabilities.browser}
+              <button type="button" class="btn btn-primary" onclick={() => void api.openPage(page)}>
+                {translate(lang, 'settings.plexOpen')}
+              </button>
+            {/if}
+            <button type="button" class="btn" onclick={cancelPlexLink}>{translate(lang, 'common.cancel')}</button>
+          </div>
         {/if}
       </div>
     {/if}
@@ -770,6 +778,19 @@
   .lead {
     margin: 0;
     font-size: var(--type-body);
+  }
+
+  .plex-link {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s24) var(--s40);
+  }
+
+  .qr {
+    width: 22rem;
+    border-radius: var(--radius-card);
+    background: var(--white);
   }
 
   .plex-code {
