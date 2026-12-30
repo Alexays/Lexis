@@ -2877,7 +2877,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('says of a title what the host holds, whether a write is kept, though its server failed, or refused', async () => {
     const page = await open('app');
     await openFrom(page, 'Film 010');
-    chunks['/api/watch'] = true;
+    // refused once it was said
+    chunks['/api/watch'] = -500;
     const read = served['/api/detail/10'];
     await page.run(`${act('list')}.click()`);
     assert.ok(await page.run(`${act('list')}.matches('.on')`), 'said at once');
