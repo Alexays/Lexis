@@ -1,12 +1,9 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
   import { formatTimecode } from '../lib/format.ts';
-  import { drawFrame, frameReader } from '../lib/frameReader.ts';
+  import { frameReader } from '../lib/frameReader.ts';
 
   interface Props {
     src: string;
-    /** The film itself, whose picture is the first one there. */
-    film: HTMLVideoElement | null;
     /** Where the needle is, where it left from and where the film ends, in seconds. */
     at: number;
     from: number;
@@ -15,7 +12,7 @@
     on?: string;
   }
 
-  let { src, film, at, from, end, on }: Props = $props();
+  let { src, at, from, end, on }: Props = $props();
 
   /** The seconds between two pictures. */
   const EACH = 30;
@@ -83,13 +80,6 @@
       }
     }
 
-    untrack(() => {
-      if (!film || film.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || film.videoWidth === 0) return;
-      const { slot, k } = middle;
-      if (Math.round(film.currentTime / EACH) !== k) return;
-      drawFrame(canvases[slot], film, width(canvases[slot]));
-      held[slot] = { k, at: film.currentTime };
-    });
     $effect(() => {
       void at;
       void follow();

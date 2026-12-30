@@ -1482,6 +1482,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowRight');
     assert.deepEqual(await page.run(`[${hero}, ${glow}]`), ['Programme 2', own], 'as it was while the remote moves');
     await page.until(`${glow} === '' && getComputedStyle(document.querySelector('.behind img')).opacity === '1'`);
+    await page.press('ArrowRight');
+    await page.until(`!!document.querySelector('.behind img:not(.in)')`);
+    await page.press('ArrowLeft');
+    await page.until(`document.querySelectorAll('.behind img').length === 1 && getComputedStyle(document.querySelector('.behind img.in')).opacity === '1'`);
     await page.run(`void addEventListener('transitionend', (e) => (window.faded ||= e.target.matches('.behind img:not(.in)')), true)`);
     await page.press('ArrowRight');
     await page.until(`!document.querySelector('.behind img')`);
@@ -4135,6 +4139,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     await page.until(hidden);
     assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12, 3); thumb('touchmove', 200, 3, 50); needle()`), [true, true], 'a swipe has not to be made twice');
+    await page.press('Escape');
+    await page.run(`thumb('touchend'); thumb('touchstart')`);
+    await page.until(`!document.querySelector('video').paused && !document.querySelector('.preview')`);
     await page.close();
   });
 

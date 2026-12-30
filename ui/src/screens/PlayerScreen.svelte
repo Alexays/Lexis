@@ -114,6 +114,8 @@
   const pace = swipe();
   // the frame of a needle that moves by itself, coasting or on its way back
   let gliding = 0;
+  // what the end of a glide owes, paid at once by a finger that stops it
+  let owed: (() => void) | undefined;
   let preview = $state<ScrubPreview>();
   // the picture under the needle grown over the film, until the film shows the same
   let landingEl = $state<HTMLCanvasElement | null>(null);
@@ -399,6 +401,7 @@
     if (sliding && resumes) void videoEl?.play().catch(() => {});
     slides = null;
     cancelAnimationFrame(gliding);
+    owed = undefined;
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     if (holdTimer !== null) {
       window.clearInterval(holdTimer);
@@ -413,6 +416,7 @@
   function startSlide(pressed: boolean) {
     // as a finger put down on something that scrolls
     cancelAnimationFrame(gliding);
+    owed?.();
     slides = pressed ? null : { by: 0, needs: hudVisible ? 0 : BRUSH * window.innerWidth };
   }
 
@@ -447,13 +451,14 @@
 
   function glide(to: number, ms: number, then?: () => void) {
     cancelAnimationFrame(gliding);
+    owed = then;
     const from = shownTime;
     const start = performance.now();
     const step = (now: number) => {
       const left = calm ? 0 : 1 - Math.max(0, Math.min(1, (now - start) / ms));
       scrub = to + (from - to) * left ** 3;
       if (left > 0) gliding = requestAnimationFrame(step);
-      else then?.();
+      else owed?.();
     };
     step(start);
   }
@@ -475,6 +480,7 @@
 
   function moveScrub(delta: number) {
     cancelAnimationFrame(gliding);
+    owed = undefined;
     const max = Number.isFinite(videoEl?.duration) ? (videoEl?.duration ?? 0) : duration;
     // not open yet
     if (max <= 0) return;
@@ -1503,7 +1509,7 @@
       />
     {/each}
   </video>
-  <canvas bind:this={landingEl} class={`landing zoom-${zoomMode}`} class:shown={landing} aria-hidden="true"></canvas>
+  <canvas bind:this={landingEl} class={`landing zoom-${zoomMode}`} class:shown={landing && asking !== 'next'} aria-hidden="true"></canvas>
 
   {#if upright.current}
     <img class="glow" use:picture={[api.artworkUrl('backdrop', session.title_id)]} alt="" />
@@ -1637,7 +1643,6 @@
           {#if previewing}<ScrubPreview
               bind:this={preview}
               src={mediaSrc}
-              film={videoEl}
               at={shownTime}
               from={currentTime}
               end={duration}

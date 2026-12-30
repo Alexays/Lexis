@@ -185,7 +185,12 @@
       () => {
         rested = id;
         if (!picture) clear();
-        else if (picture !== pictures.at(-1)?.src) pictures = [...pictures.filter((p) => p.seen), { src: picture }];
+        else {
+          const last = pictures.at(-1);
+          if (picture !== last?.src) pictures = [...pictures.filter((p) => p.seen), { src: picture }];
+          // back on it while it was fading out
+          else if (last.seen) ready = last;
+        }
       },
       untrack(() => rested) ? STILL : 0,
     );

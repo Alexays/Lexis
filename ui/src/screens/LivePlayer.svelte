@@ -139,6 +139,8 @@
       }
       shown = 'banner';
       const on = streams.at(-1);
+      // asked for as it was being given up
+      if (on?.ended) return tune();
       if (on?.preview) {
         on.preview = false;
         void api.liveWatched(on.channel.id).catch(() => {});
