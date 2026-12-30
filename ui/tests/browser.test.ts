@@ -5126,6 +5126,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const pair = `[...document.querySelectorAll('video')].map((v) => [v.paused || !v.currentTime, v.muted])`;
     await sleep(500);
     assert.deepEqual(await page.run(pair), [[false, false], [true, true]]);
+    assert.equal(await page.run(`getComputedStyle(document.querySelectorAll('video')[1]).backgroundColor`), 'rgba(0, 0, 0, 0)', 'the one on is seen through it');
     assert.deepEqual(stopped(from), []);
     media.resolve();
     await page.until(airs('c6'));

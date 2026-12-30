@@ -522,10 +522,6 @@
     transition: transform var(--dur-backdrop) var(--ease-calm);
   }
 
-  .full video {
-    background: #000;
-  }
-
   /* where the picture of its programme stood */
   .player-root:not(.full) video {
     transform: scale(0.82);
