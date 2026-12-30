@@ -1776,6 +1776,147 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  const waits = `document.querySelector('dialog[open]:has(> .back)')`;
+  const stopped = (from: number) => posted.slice(from).filter((p) => p.path === '/api/stop').map((p) => (p.body as { session_id: string }).session_id);
+
+  it('says a film is awaited once that lasts, and gives it up on back: its session is stopped, and opens nothing', async () => {
+    const page = await open('app');
+    await openFrom(page, 'Film 010');
+    const hold = async () => {
+      const play = Promise.withResolvers<void>();
+      chunks['/api/play'] = play.promise;
+      const before = posted.length;
+      const plays = (served['/api/play'] ?? 0) + 1;
+      await page.press('Enter');
+      await reached('/api/play', plays);
+      return async () => {
+        play.resolve();
+        for (let i = 0; i < 40 && !stopped(before).length; i++) await sleep(50);
+        assert.deepEqual(stopped(before), [`s${plays}`], 'the session that comes late is stopped');
+        await page.run(answered);
+        assert.equal(await page.run(`!!document.querySelector('.player-root')`), false);
+      };
+    };
+
+    // left before anything is drawn, the page stays
+    let late = await hold();
+    await page.press('Escape');
+    await late();
+    assert.equal(await page.run(focusKey), 'detail:play');
+
+    await page.run(`window.waited = 0; window.asked = performance.now();
+      new MutationObserver(() => ${waits} && (waited ||= performance.now() - asked)).observe(document.body, { subtree: true, childList: true, attributes: true }); true`);
+    late = await hold();
+    await page.until(`!!${waits}`);
+    assert.ok(await page.run(`waited >= 290`), 'not of a film that comes at once');
+    await page.until(`${waits}.getAnimations().length === 0`);
+    const got = await page.run(`(() => {
+      const r = ${waits}.getBoundingClientRect();
+      return [r.width === innerWidth && r.height === innerHeight, getComputedStyle(${waits}).backgroundColor, !!${waits}.querySelector('.wait'), ${waits}.textContent.trim(), document.activeElement === ${waits}];
+    })()`);
+    assert.deepEqual(got, [true, 'rgb(0, 0, 0)', true, '', true], 'black, the ring, no word, and the remote on nothing');
+    // nothing but Back does anything
+    await page.press('ArrowDown');
+    await page.press('Enter');
+    await page.press('Escape');
+    await page.until(`!${waits} && ${focusKey} === 'detail:play'`);
+    await late();
+
+    // a finger's Back
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    late = await hold();
+    await page.until(`!!${waits}`);
+    const [x, y] = await page.run<number[]>(`(() => { const r = ${waits}.querySelector('.back').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    await page.swipe([x, y], [x, y]);
+    await page.until(`!${waits}`);
+    await late();
+    assert.ok(await page.run(act('play')), 'the page is still there');
+    await page.close();
+  });
+
+  it('goes from the wait to the player with its ring turning on, and shows none for a film that comes at once', async () => {
+    stream = '/tests/browser/clip.webm';
+    const page = await open('app');
+    await openFrom(page, 'Film 010');
+    const media = Promise.withResolvers<void>();
+    chunks['/tests/browser/clip.webm'] = media.promise;
+    chunks['/api/play'] = 500;
+    // the turn of the ring as each frame draws it
+    await page.run(`window.rings = []; window.waited = false; (function look() {
+      const ring = document.querySelector('.wait');
+      waited ||= !!${waits};
+      if (waited) rings.push(ring && getComputedStyle(ring).opacity === '1' ? ring.getAnimations().at(-1).effect.getComputedTiming().progress : null);
+      if (rings.length < 400) requestAnimationFrame(look);
+    })()`);
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('.player-root') && !${waits}`);
+    await sleep(300);
+    const rings = await page.run<(number | null)[]>(`rings.splice(0, 400)`);
+    const seen = rings.slice(rings.findIndex((r) => r !== null)) as number[];
+    assert.ok(seen.length > 10 && !seen.includes(null as never), 'never gone');
+    const steps = seen.slice(1).map((r, i) => (r - seen[i] + 1) % 1);
+    assert.ok(Math.max(...steps) < 0.4, `it goes on from where it was: ${Math.max(...steps)}`);
+    media.resolve();
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    await page.press('Escape');
+    if (await page.run(`!!document.querySelector('.player-root')`)) await page.press('Escape');
+    await page.until(`${focusKey} === 'detail:play'`);
+
+    delete chunks['/api/play'];
+    await page.run(`waited = false; rings.length = 0; true`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    assert.equal(await page.run(`waited`), false);
+    await page.close();
+  });
+
+  it('waits over the player for one more episode and for a new try, back leaving the wait alone', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    stream = '/tests/browser/long.webm';
+    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    await openFrom(page, 'Film 010');
+    await page.press('Enter');
+    await page.until(`document.querySelector('video')?.readyState >= 2`);
+    const giveUp = async () => {
+      const play = Promise.withResolvers<void>();
+      chunks['/api/play'] = play.promise;
+      await page.press('Enter');
+      await page.until(`!!${waits}`);
+      const before = posted.length;
+      await page.press('Escape');
+      await page.until(`!${waits}`);
+      play.resolve();
+      for (let i = 0; i < 40 && !stopped(before).length; i++) await sleep(50);
+      assert.equal(stopped(before).length, 1);
+      assert.ok(await page.run(`!!document.querySelector('.player-root')`), 'the player stays');
+    };
+    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 70; })()`);
+    await page.until(`document.activeElement?.matches('.next .yes')`);
+    await giveUp();
+    assert.ok(await page.run(`document.activeElement.matches('.next .yes')`), 'back on the answer');
+
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('error'))`);
+    await page.until(`document.activeElement?.textContent.trim() === 'Try Again'`);
+    await giveUp();
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Try Again');
+
+    // refused, it says so over the player, and the words go by themselves
+    chunks['/api/play'] = -500;
+    await page.press('Enter');
+    await page.until(`!!${waits}`);
+    const toast = `document.querySelector('.toast')`;
+    await page.until(`!!${toast}`);
+    assert.equal(await page.run(waits), null);
+    assert.equal(await page.run(`${toast}.querySelector('span').textContent`), 'This title could not be played. Check that your server or folder is reachable.');
+    assert.ok(await page.run(`(() => { const r = ${toast}.getBoundingClientRect(); return ${toast}.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`), 'over the player');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Try Again');
+    const gone = await page.run<number[]>(`(() => { const [a] = ${toast}.getAnimations(); const { delay } = a.effect.getTiming(); a.currentTime = delay - 200; return [delay, Number(getComputedStyle(${toast}).opacity)]; })()`);
+    assert.deepEqual(gone, [8000, 1]);
+    await page.until(`!${toast}`);
+    await page.close();
+  });
+
   it('leads the home with the film just left, as a poster, with the remote kept on its card', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);

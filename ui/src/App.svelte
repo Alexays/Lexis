@@ -43,6 +43,7 @@
   let SettingsScreen = $state.raw<typeof import('./screens/SettingsScreen.svelte').default>();
   let StatsScreen = $state.raw<typeof import('./screens/StatsScreen.svelte').default>();
   let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
+  let Opening = $state.raw<typeof import('./components/Opening.svelte').default>();
   let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
   let Trailer = $state.raw<typeof import('./components/Trailer.svelte').default>();
   const later = {
@@ -50,7 +51,11 @@
     person: () => import('./screens/PersonScreen.svelte'),
     row: () => import('./screens/RowScreen.svelte'),
   };
-  const loadPlayer = () => import('./screens/PlayerScreen.svelte').then((m) => (PlayerScreen = m.default));
+  async function loadPlayer() {
+    const [wait, player] = await Promise.all([import('./components/Opening.svelte'), import('./screens/PlayerScreen.svelte')]);
+    Opening = wait.default;
+    PlayerScreen = player.default;
+  }
   const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
   const loadTrailer = () => import('./components/Trailer.svelte').then((m) => (Trailer = m.default));
   async function loadSettings() {
@@ -106,6 +111,7 @@
 
   // a title pressed on the Top Shelf of an Apple TV takes the place of what was on the screen
   async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
+    opened();
     playSession = trailer = null;
     await selectTab('home');
     openTitle(title_id);
@@ -195,27 +201,41 @@
     pushRoute({ name: 'row', title, reason });
   }
 
-  // a second press while the first is being answered starts nothing
-  let starting = false;
+  // The film being opened: a second press meanwhile starts nothing, and one given up is no longer it.
+  let starting = $state.raw<object | null>(null);
+  // its wait has lasted, and hidden the page
+  let waited = $state(false);
+  let wait = $state<{ close: () => void }>();
+
   async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) {
     if (starting) return;
-    starting = true;
+    const own = (starting = {});
+    waited = false;
     playErrorToast = '';
     if (!playSession) leave();
     try {
       // the player first: a session is started only for a player that can show it
       if (!PlayerScreen) await loadPlayer();
+      if (starting !== own) return;
       chunkFailed = false;
       if (surface) void api.recordLaunch(titleId, surface).catch(() => {});
       const res = await api.play({ titleId, fileId });
+      if (starting !== own) return void api.stop({ sessionId: res.session_id }).then(catchUp, catchUp);
+      opened();
       playSession = startMs === undefined ? res : { ...res, start_ms: startMs };
-    } catch (err) {
-      if (PlayerScreen) playErrorToast = err instanceof Error ? err.message : String(err);
-      else chunkFailed = true;
+    } catch {
       void catchUp();
-    } finally {
-      starting = false;
+      if (starting !== own) return;
+      opened();
+      if (PlayerScreen) playErrorToast = translate(lang, 'player.failed');
+      else chunkFailed = true;
     }
+  }
+
+  // answered, or given up
+  function opened() {
+    wait?.close();
+    starting = null;
   }
 
   async function onTrailer(titleId: number) {
@@ -274,7 +294,7 @@
   function onHashChange() {
     if (location.hash !== '#settings') return;
     history.replaceState(history.state, '', location.pathname + location.search);
-    if (playSession === null && trailer === null) void selectTab('settings');
+    if (!playSession && !trailer && !starting) void selectTab('settings');
   }
   onHashChange();
 
@@ -298,15 +318,22 @@
   <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
 {/snippet}
 
+<!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
+{#snippet back(act: () => void)}
+  <button type="button" class="back glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={act}>
+    <Icon name="back" />
+  </button>
+{/snippet}
+
 <div class="app-shell">
   {#if playErrorToast || chunkFailed}
-    <div class="toast glass-raised" role="alert">
+    <div class="toast glass-raised" role="alert" onanimationend={() => (playErrorToast = '', chunkFailed = false)}>
       <span>{chunkFailed ? translate(lang, 'common.notLoaded') : playErrorToast}</span>
       <button type="button" class="chip" onclick={() => (playErrorToast = '', chunkFailed = false)}>×</button>
     </div>
   {/if}
 
-  <main class="stage" hidden={playSession !== null} style:--ink={lit?.ink} style:--light={lit?.glow}>
+  <main class="stage" class:covered={waited} hidden={playSession !== null} style:--ink={lit?.ink} style:--light={lit?.glow}>
     <Backdrop behind={top.behind} bind:light />
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
     <div hidden={stack.length > 1}>
@@ -315,10 +342,7 @@
     {#if stack.length > 1}
       <!-- what scrolls under the button goes dark first -->
       <div class="edge"></div>
-      <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
-      <button type="button" class="back glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={goBack}>
-        <Icon name="back" />
-      </button>
+      {@render back(goBack)}
     {/if}
     {#each stack as { id, route, behind }, i (id)}
       <div class="level" hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
@@ -390,6 +414,11 @@
     />
   {/if}
 
+  <!-- before the player, whose ring goes on from this one -->
+  {#if starting && Opening}
+    <Opening {lang} {back} bind:this={wait} bind:shown={waited} onGiveUp={opened} />
+  {/if}
+
   {#if playSession && PlayerScreen}
     <PlayerScreen
       {lang}
@@ -415,6 +444,11 @@
     transition: display var(--dur-overlay-out) allow-discrete;
   }
 
+  /* a wait has hidden it already */
+  .covered {
+    transition: none;
+  }
+
   /* over the picture two screens share, the words of one give way to the other's */
   .level {
     animation: appear var(--dur-overlay-out) ease-out;
@@ -433,6 +467,12 @@
     animation: darken linear both;
     animation-timeline: scroll(root);
     animation-range: 0 8rem;
+  }
+
+  @keyframes leave {
+    to {
+      opacity: 0;
+    }
   }
 
   @keyframes darken {
@@ -472,7 +512,10 @@
     position: fixed;
     bottom: 1.5rem;
     right: var(--gutter);
-    z-index: 90;
+    /* over the player */
+    z-index: 110;
+    /* it goes by itself, once read */
+    animation: leave var(--dur-overlay-out) 8s forwards;
     padding: 1rem 1rem 1rem 1.75rem;
     display: flex;
     align-items: center;
