@@ -1254,7 +1254,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`Object.assign(document.querySelector('video'), { muted: true }).play()`);
     await page.until(`document.querySelector('video').currentTime > 0`);
     await page.run(`document.querySelector('video').playbackRate = 0.1`);
+    const foot = `innerHeight - document.querySelector('.skip-pill').getBoundingClientRect().bottom`;
+    assert.ok((await page.run<number>(foot)) > 200, 'over the controls');
     await page.until(`!!document.querySelector('.hud.hidden') && document.activeElement.matches('.skip-pill')`);
+    await page.until(`Math.abs(${foot} - 64) < 2`);
     await page.press('Enter');
     await page.until(`document.querySelector('video').currentTime >= 2 && !document.querySelector('.skip-pill')`);
     await page.until(`document.activeElement.matches('input[type="range"]')`);

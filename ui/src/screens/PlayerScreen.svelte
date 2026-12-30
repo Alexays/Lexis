@@ -72,6 +72,7 @@
   let videoEl = $state<VideoWithTracks | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
   let panelEl = $state<HTMLDivElement | null>(null);
+  let panelHeight = $state(0);
 
   let playing = $state(false);
   // a pause the viewer made, marked beside the time played as tvOS does; not a film still loading or ended
@@ -1562,6 +1563,7 @@
         <button
           type="button"
           class="skip-pill btn btn-primary"
+          style:--panel={`${panelHeight}px`}
           onclick={() => activeSkip && seekTo(activeSkip.win.end_secs)}
         >
           {translate(
@@ -1575,7 +1577,7 @@
         </button>
       {/if}
 
-      <div class="panel" bind:this={panelEl}>
+      <div class="panel" bind:this={panelEl} bind:clientHeight={panelHeight}>
         <div class="heading">
           <!-- a film's name is its logo -->
           {#if session.subtitle === null && !upright.current}
@@ -2212,6 +2214,20 @@
     .hud.bar-only :is(.heading, .icons, .transport) {
       visibility: hidden;
     }
+
+    /* and they stay away until it has faded, or come back at once */
+    .hud :is(.heading, .icons, .transport) {
+      transition: none;
+    }
+
+    .hud.hidden :is(.heading, .icons, .transport) {
+      transition: visibility 0s 400ms;
+    }
+
+    /* the pill has the corner while the controls are away */
+    .hud.hidden .skip-pill {
+      translate: 0 calc(var(--panel) + var(--s24));
+    }
   }
 
   /* its place is the pictures' */
@@ -2334,10 +2350,12 @@
 
   .skip-pill {
     flex: none;
-    background: var(--glass);
-    backdrop-filter: var(--glass-blur);
-    -webkit-backdrop-filter: var(--glass-blur);
+    background: var(--glass), rgb(var(--ink) / 0.66);
     box-shadow: var(--glass-edge);
+    animation: rise var(--dur-open) var(--ease-calm);
+    transition:
+      translate 350ms var(--ease-calm), transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus),
+      scale var(--dur-focus) ease-out, background-color var(--dur-ground) ease-out;
   }
 
   .ask {
