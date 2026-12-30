@@ -244,10 +244,11 @@
     if (!slid) return;
     const { page, x, y } = slid;
     slid = null;
+    const from = top;
     // left, it fades where the finger let it go
     page.style.cssText = page.style.transform && `transform: ${page.style.transform}`;
     if (e.type === 'pointerup' && e.clientX - x > Math.max(60, Math.abs(e.clientY - y))) pressBack();
-    if (left === null) page.removeAttribute('style');
+    if (top === from) page.removeAttribute('style');
   }
 
   function openTitle(titleId: number, surface?: LaunchSurface) {
@@ -454,7 +455,7 @@
         hidden={!shown}
         inert={!shown}
         style:top={shown ? null : `${top.scrollY - scrollY}px`}
-        ontransitionend={(e) => e.target === e.currentTarget && !shown && (left = null)}
+        ontransitionend={(e) => (e.target as Element).parentElement === e.currentTarget && !shown && (left = null)}
         use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown }}
       >
         {#if route.name === 'home'}
@@ -582,16 +583,23 @@
     position: absolute;
     left: 0;
     right: 0;
-    will-change: opacity;
   }
 
+  /* what is in it fades, and not itself: the engine plays an opacity that moves alone off the page's thread */
   .level[hidden],
   .tabs[hidden] {
-    opacity: 0;
-    transition: opacity 180ms ease-out, display 180ms allow-discrete;
+    transition: display 180ms allow-discrete;
   }
 
-  .tabs {
+  .level[hidden] > :global(*),
+  .tabs[hidden] > :global(*) {
+    opacity: 0;
+    will-change: opacity;
+    animation: none;
+    transition: opacity 180ms ease-out;
+  }
+
+  .tabs > :global(*) {
     animation: appear var(--dur-overlay-out) ease-out;
   }
 

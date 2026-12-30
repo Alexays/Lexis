@@ -2,15 +2,32 @@ import { tick } from 'svelte';
 
 const OPEN = 600;
 const CLOSE = 430;
+/** How long the screen left fades (App.svelte). */
+const FADE = 180;
 const OUT = 'cubic-bezier(0.25, 1, 0.5, 1)';
 
 /** The picture on its way between a card and the whole screen. */
 let shot: HTMLElement | undefined;
-/** The title being opened, until its page has its words. */
-let coming: { at: number; logo: HTMLElement | null } | undefined;
+/** The title being opened, until its page has its words: where its lettering stood, `ratio` the shape of that one. */
+let coming: { at: number; logo?: HTMLElement; ratio: number; was?: ReturnType<typeof lettering> } | undefined;
+/** The lettering that glides away, hidden where it stood. */
+let taken: HTMLElement | undefined;
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const level = () => document.querySelector<HTMLElement>('.level:not([hidden])');
+
+/** Plays animations of theme.css once: the engine plays those of style, and not a script's, off the page's thread. */
+function play(el: HTMLElement, animation: string, from = 'none', done = () => {}) {
+  el.style.setProperty('--from', from);
+  el.style.animation = animation;
+  el.addEventListener('animationend', function end(e) {
+    if (e.target !== el) return;
+    el.removeEventListener('animationend', end);
+    // and not again each time its screen comes back
+    el.style.animation = 'none';
+    done();
+  });
+}
 
 /** The card of a title on the screen shown, the one under the remote first. */
 function cardOf(titleId: number): HTMLElement | undefined {
@@ -39,15 +56,18 @@ function pictureOf(card: HTMLElement | undefined) {
 function travel({ img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, back: boolean) {
   shot?.remove();
   const page = level();
-  const fall = document.querySelector('.backdrop > .fall');
-  const to = fall?.getBoundingClientRect();
-  if (!page || !fall || !to?.width) return;
-  const s = Math.max(box.width / to.width, box.height / to.height);
-  const x = (to.width - box.width / s) / 2;
-  const y = (to.height - box.height / s) / 2;
+  const fall = document.querySelector<HTMLElement>('.backdrop > .fall');
+  if (!page || !fall?.offsetWidth) return;
+  // the head of the screen, even where the backdrop has scrolled away with a page
+  const [w, h] = [fall.offsetWidth, fall.offsetHeight];
+  const s = Math.max(box.width / w, box.height / h);
+  const x = (w - box.width / s) / 2;
+  const y = (h - box.height / s) / 2;
 
   const copy = new Image();
   copy.crossOrigin = 'anonymous';
+  // larger than on its card, it is decoded again: with its first frame, not after
+  copy.decoding = 'sync';
   copy.src = img.src;
   const moved = Array.from({ length: 4 }, () => document.createElement('div'));
   moved.reduce((inner, outer) => (outer.append(inner), outer));
@@ -56,28 +76,23 @@ function travel({ img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, 
   const [, right, left, whole] = moved;
   right.style.borderRadius = left.style.borderRadius = `${round / s}px`;
   whole.className = 'shot';
-  whole.style.cssText = `left: ${to.left}px; top: ${to.top}px; width: ${to.width}px; height: ${to.height}px`;
+  whole.style.cssText = `left: 0; top: 0; width: ${w}px; height: ${h}px`;
 
-  const timing: KeyframeAnimationOptions = {
-    duration: back ? CLOSE : OPEN,
-    easing: back ? 'cubic-bezier(0.35, 0, 0.35, 1)' : OUT,
-    direction: back ? 'reverse' : 'normal',
-    fill: 'both',
-  };
-  const from = [
-    `translate(${-x}px, ${-y}px)`,
-    `translate(${2 * x}px, ${2 * y}px)`,
-    `translate(${-x}px, ${-y}px)`,
-    `translate(${box.left - to.left - x * s}px, ${box.top - to.top - y * s}px) scale(${s})`,
-  ];
-  moved.forEach((el, i) => el.animate([{ transform: from[i] }, { transform: 'none' }], timing));
-  shade.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+  const timing = back ? `${CLOSE}ms cubic-bezier(0.35, 0, 0.35, 1) reverse both` : `${OPEN}ms ${OUT} both`;
+  play(right, `grow ${timing}`, `translate(${2 * x}px, ${2 * y}px)`);
+  play(moved[0], `grow ${timing}`, `translate(${-x}px, ${-y}px)`);
+  play(left, `grow ${timing}`, `translate(${-x}px, ${-y}px)`);
+  play(shade, `appear ${timing}`);
   // the backdrop's own picture ends as the backdrop, but for its corners; a poster gives way to it on the way
-  const [held, gone] = img.naturalWidth > img.naturalHeight ? [back ? 1 : 0.6, 1] : [0.1, 0.5];
-  whole.animate([{ opacity: 1 }, { opacity: 1, offset: held }, { opacity: held === 1 ? 1 : 0, offset: gone }, { opacity: held === 1 ? 1 : 0 }], { ...timing, easing: 'linear' }).onfinish = () => {
+  const melt = img.naturalWidth <= img.naturalHeight ? 'melt-early' : back ? '' : 'melt';
+  const fades = melt && `, ${melt} ${back ? `${CLOSE}ms linear reverse` : `${OPEN}ms linear`} both`;
+  whole.onanimationend = (e) => {
+    if (e.target !== whole || e.animationName !== 'grow') return;
     whole.remove();
-    page.style.removeProperty('isolation');
+    if (shot === whole) page.style.removeProperty('isolation');
   };
+  whole.style.setProperty('--from', `translate(${box.left - x * s}px, ${box.top - y * s}px) scale(${s})`);
+  whole.style.animation = `grow ${timing}${fades}`;
   shot = whole;
   // over the screen of the cards, whatever that one stacks, and under the words of the title's page
   if (back) {
@@ -88,26 +103,36 @@ function travel({ img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, 
 
 /** Called as a title is opened, before its page is: `behindId` is the title behind the screen left. */
 export async function opening(titleId: number, behindId: number | null): Promise<void> {
+  giveBack();
   if (still()) return;
   const card = cardOf(titleId);
   const from = pictureOf(card);
-  const logo = card?.querySelector<HTMLElement>('.logo') ?? (behindId === titleId ? level()?.querySelector<HTMLElement>('.hero .logo') : null) ?? null;
-  coming = { at: performance.now(), logo };
+  const logo = card?.querySelector<HTMLElement>('.logo') ?? (behindId === titleId ? level()?.querySelector<HTMLElement>('.hero .logo') : null);
+  const drawn = logo?.querySelector('img');
+  const ratio = drawn ? drawn.naturalWidth / drawn.naturalHeight : 1;
+  coming = { at: performance.now(), ratio, ...(logo && ratio > 0 && { logo, was: lettering(logo, ratio) }) };
   await tick();
-  if (from) travel(from, false);
+  if (from) return travel(from, false);
   // no card to grow from: the picture comes forward by itself
-  else document.querySelector('.backdrop')?.animate([{ transform: 'scale(1.1)' }, { transform: 'none' }], { duration: OPEN, easing: OUT });
+  const backdrop = document.querySelector<HTMLElement>('.backdrop');
+  if (backdrop) play(backdrop, `grow ${OPEN}ms ${OUT}`, 'scale(1.1)');
 }
 
 /** Called as a title's page is left, once the remote is back on its card. */
 export async function closing(titleId: number): Promise<void> {
   coming = undefined;
+  giveBack();
   shot?.remove();
   if (still()) return;
   // the card opens under the remote first
   await tick();
   const to = pictureOf(cardOf(titleId));
   if (to) travel(to, true);
+}
+
+function giveBack() {
+  taken?.style.removeProperty('visibility');
+  taken = undefined;
 }
 
 /** Where a title's lettering stands, and how large it is drawn: by the width of its picture, or its type. */
@@ -125,23 +150,22 @@ export function arrives(head: HTMLElement): void {
   const spent = performance.now() - from.at;
   // read late, it fades in as any screen does
   if (spent > OPEN) return;
-  const rise = (el: Element, i: number, by = 'translateY(2.125rem)') =>
-    el.animate([{ opacity: 0, transform: by }, { opacity: 1, transform: 'none' }], { duration: 380, delay: Math.max(0, 135 + 55 * i - spent), easing: OUT, fill: 'backwards' });
   // its lines come one by one, in place of its fade
-  head.animate([{ opacity: 1 }, { opacity: 1 }], 250);
+  head.style.animationDuration = '1ms';
+  setTimeout(() => head.style.removeProperty('animation-duration'), OPEN);
+  const rise = (el: HTMLElement, i: number, by = 'translateY(2.125rem)') =>
+    play(el, `arrive 380ms ${OUT} ${Math.max(0, 135 + 55 * i - spent)}ms backwards`, by);
 
-  const [logo, ...lines] = [...head.querySelectorAll('.words > *, .seasons')] as HTMLElement[];
-  const drawn = from.logo?.querySelector('img');
-  if (from.logo && (!drawn || drawn.naturalWidth)) {
-    const ratio = drawn ? drawn.naturalWidth / drawn.naturalHeight : 1;
-    const was = lettering(from.logo, ratio);
-    const box = lettering(logo, ratio);
+  const [logo, ...lines] = [...head.querySelectorAll<HTMLElement>('.words > *, .seasons')];
+  if (from.logo && from.was) {
+    const box = lettering(logo, from.ratio);
     logo.style.transformOrigin = 'left bottom';
-    logo.animate([{ transform: `translate(${was.left - box.left}px, ${was.bottom - box.bottom}px) scale(${was.size / box.size})` }, { transform: 'none' }], { duration: OPEN - spent, easing: OUT });
-    from.logo!.style.visibility = 'hidden';
-    setTimeout(() => from.logo!.style.removeProperty('visibility'), OPEN);
+    play(logo, `grow ${OPEN - spent}ms ${OUT}`, `translate(${from.was.left - box.left}px, ${from.was.bottom - box.bottom}px) scale(${from.was.size / box.size})`);
+    taken = from.logo;
+    taken.style.visibility = 'hidden';
+    setTimeout(giveBack, FADE);
   } else rise(logo, 0);
   lines.forEach((line, i) => rise(line, i + 1));
-  const rail = head.querySelector('.episodes');
+  const rail = head.querySelector<HTMLElement>('.episodes');
   if (rail) rise(rail, lines.length + 1, 'translateX(5.625rem)');
 }

@@ -216,6 +216,42 @@ img {
   }
 }
 
+/* a title's page out of its card (lib/opening.ts): from where each part says it was */
+@keyframes grow {
+  from {
+    transform: var(--from);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: var(--from);
+  }
+}
+
+@keyframes melt {
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes melt-early {
+  10% {
+    opacity: 1;
+  }
+  50%,
+  to {
+    opacity: 0;
+  }
+}
+
 /* what a screen is made of fades in as it is made, once read, and as its level is shown again: a level faded whole
    would come empty, and hold what stands behind a video over it */
 :where(.level > * > *) {

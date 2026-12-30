@@ -3719,7 +3719,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const goesOn = `for (const a of document.querySelector('.shot').getAnimations({ subtree: true })) a.play()`;
     const card = await page.run<number[]>(box(`${lane}.querySelector('.view')`));
 
-    await page.run(`${lane}.click()`);
+    await page.run(`window.said = document.querySelector('.hero'); ${lane}.click()`);
     await page.until(`!!document.querySelector('.shot')`);
     near(await at(0), card);
     near(await at(599), [0, 0, 1920, 1080]);
@@ -3735,6 +3735,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(goesOn);
     await page.until(`!document.querySelector('.shot') && document.querySelectorAll('.level').length === 1`);
     assert.equal(await page.run(`document.activeElement === ${lane} && ${lane}.matches('.open') && !document.querySelector('.level').style.isolation`), true);
+    assert.equal(await page.run(`said.isConnected && getComputedStyle(said.querySelector('.logo')).visibility`), 'visible', 'what the lane says of it stayed there');
 
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await page.run(`window.shots = 0; new MutationObserver(() => document.querySelector('.shot') && shots++).observe(document.querySelector('main'), { childList: true }); ${lane}.click()`);

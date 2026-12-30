@@ -144,7 +144,7 @@
   }
 
   function onFocusIn(e: FocusEvent) {
-    if (!(e.target instanceof Element) || !root?.offsetParent || !e.target.matches(':focus-visible')) return;
+    if (!(e.target instanceof Element) || !root || root.closest('[hidden]') || !e.target.matches(':focus-visible')) return;
     const at = e.target.closest<HTMLElement>('[data-lane]');
     lane = at ? Number(at.dataset.lane) : -1;
     if (!at) now = Date.now();
@@ -157,7 +157,7 @@
 
   // A page scrolled by anything but the remote leaves its lane: the title held over it goes too.
   function onScrollEnd() {
-    if (lane < 0 || !root?.offsetParent) return;
+    if (lane < 0 || !root || root.closest('[hidden]')) return;
     const top = document.activeElement?.closest('.lane')?.getBoundingClientRect().top;
     if (top === undefined || Math.abs(top / innerHeight - 0.58) > 0.05) lane = -1;
   }
