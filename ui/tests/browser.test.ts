@@ -118,6 +118,7 @@ function channels() {
 // what a test of the list has the host hold in their place, when it is to be read again, and its guide under way
 let lineup: ReturnType<typeof channels> | null = null;
 let liveUntil: number | null = null;
+let logosAway = false;
 let guideRead = Promise.resolve();
 // the sessions the channels were opened in, and the stream of one that is no long clip
 const sessions = new Set<string>();
@@ -261,6 +262,7 @@ before(async () => {
               return void json(res, { url: `${streams[channel[1]] ?? '/tests/browser/long.webm'}?session=${session}`, session_id: session, is_stitch_source: false });
             }
             if (playlist && url.pathname.startsWith('/api/artwork/channel/')) {
+              if (logosAway) return void res.writeHead(502).end();
               res.setHeader('content-type', 'image/svg+xml');
               // every other one square
               const tall = Number(url.pathname.replace(/\D/g, '')) % 2 === 0;
@@ -1343,6 +1345,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(await page.run(`${tile(0)}.querySelector('img').offsetHeight < ${tile(0)}.offsetHeight`));
     // the long name is cut in its row, which is no wider for it
     assert.ok(await page.run(`(() => { const n = ${row(4)}.querySelector('.name'); return n.scrollWidth > n.clientWidth && document.documentElement.scrollWidth === innerWidth; })()`));
+    await page.close();
+  });
+
+  it('asks again for a logo that did not come, once a while has gone and its row is drawn again', async () => {
+    logosAway = true;
+    const page = await openChannels('&remote');
+    const there = `${names}.includes('Channel 6')`;
+    const tile = `document.querySelectorAll('.list .tile')[${names}.indexOf('Channel 6')]`;
+    await page.until(`${tile}?.textContent.trim() === 'C6'`);
+    logosAway = false;
+    await page.run(`(() => { const now = Date.now; Date.now = () => now() + 61_000; })()`);
+    await page.run(`scrollTo(0, 9e5)`);
+    await page.until(`!${there}`);
+    await page.run(`scrollTo(0, 0)`);
+    await page.until(`${there} && ${tile}.querySelector('img')?.naturalHeight > 0`);
     await page.close();
   });
 

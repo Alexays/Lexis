@@ -6,8 +6,11 @@
 
   export { logo, star };
 
-  // the logos that are missing, and those drawn in ink too dark for a dark tile
-  const looks = new SvelteMap<string, 'missing' | 'dark'>();
+  // the logos drawn in ink too dark for a dark tile, and when those that did not come were asked for: a row drawn
+  // again later asks again
+  const dark = new SvelteMap<string, boolean>();
+  const missed = new SvelteMap<string, number>();
+  const AGAIN = 60_000;
 
   /** What is on and what comes next at `at`, which the list may have been read before. */
   export function airing({ now, next }: Channel, at: number): { on: Programme | null; then: Programme | null } {
@@ -183,16 +186,16 @@
 {/snippet}
 
 {#snippet logo(channel: Channel)}
-  <span class="tile" class:pale={looks.get(channel.id) === 'dark'} aria-hidden="true">
-    {#if channel.logo && looks.get(channel.id) !== 'missing'}
+  <span class="tile" class:pale={dark.get(channel.id)} aria-hidden="true">
+    {#if channel.logo && Date.now() - (missed.get(channel.id) ?? 0) > AGAIN}
       {#key channel.id}
         <img
           src={api.artworkUrl('channel', channel.id)}
           alt=""
           crossorigin="anonymous"
           decoding="async"
-          onload={(e) => isDark(e.currentTarget as HTMLImageElement) && looks.set(channel.id, 'dark')}
-          onerror={() => looks.set(channel.id, 'missing')}
+          onload={(e) => isDark(e.currentTarget as HTMLImageElement) && dark.set(channel.id, true)}
+          onerror={() => missed.set(channel.id, Date.now())}
         />
       {/key}
     {:else}
