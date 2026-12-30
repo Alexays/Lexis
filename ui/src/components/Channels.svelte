@@ -47,8 +47,7 @@
 
   // in rem, as every length: a row, and the heading some have above them
   const narrow = new MediaQuery('max-width: 900px');
-  let stacked = $derived(over || narrow.current);
-  let row = $derived(stacked ? 8 : 6.5);
+  let row = $derived(narrow.current ? 8.5 : 6.5);
   const HEAD = 5;
 
   let list = $state<HTMLElement>();
@@ -62,15 +61,15 @@
     const heads = new Map<number, string>();
     const tops: number[] = [];
     let y = 0;
-    let last: Channel | undefined;
+    let above: Channel | undefined;
     for (const c of channels) {
-      if (last ? last.favourite !== c.favourite || (!c.favourite && last.group !== c.group) : c.favourite || c.group !== null) {
+      if (above ? above.favourite !== c.favourite || (!c.favourite && above.group !== c.group) : c.favourite || c.group !== null) {
         heads.set(tops.length, c.favourite ? say(lang, 'live.favourites') : (c.group ?? say(lang, 'live.others')));
         y += HEAD;
       }
       tops.push(y);
       y += row;
-      last = c;
+      above = c;
     }
     return { heads, tops, height: y };
   });
@@ -152,12 +151,14 @@
   }
 
   // the remote starts on the channel watched last, and is taken to it once another one was watched
+  let last = $derived(current);
   $effect.pre(() => {
-    const id = current;
+    const id = last;
     untrack(() => {
       const i = Math.max(0, channels.findIndex((c) => c.id === id));
-      if (list?.contains(document.activeElement) || (over && !list)) void go(i, 'instant');
-      else at = i;
+      if (list?.contains(document.activeElement) || (over && !list)) return void go(i, 'instant');
+      at = i;
+      rested();
     });
   });
 
@@ -200,11 +201,10 @@
   </span>
 {/snippet}
 
-<div class="channels" class:over class:stacked>
+<div class="channels" class:over>
   <div
     class="list"
-    role="group"
-    aria-label={say(lang, 'live.channels')}
+    role="none"
     data-focus-section="current"
     style:height={`${plan.height}rem`}
     bind:this={list}
@@ -225,22 +225,24 @@
           onpointerenter={(e) => e.pointerType === 'mouse' && stand(i)}
         >
           {@render logo(channel)}
-          <span class="words" class:bare={!on}>
-            <span class="name">
-              {#if channel.id === current}<Icon name="play" />{/if}
-              {channel.name}
+          <span class="about">
+            <span class="words" class:bare={!on}>
+              <span class="name">
+                {#if channel.id === current}<Icon name="play" />{/if}
+                {channel.name}
+              </span>
+              <span class="on">{on ? on.title : channel.group}</span>
             </span>
-            <span class="on">{on ? on.title : channel.group}</span>
+            {#if on || then}
+              <span class="when t-tabular">
+                {#if on}
+                  <span class="bar"><span style:width={`${gone(on, now)}%`}></span></span>
+                  <span>{say(lang, 'live.until', { time: clock(lang, on.stop) })}</span>
+                {/if}
+                {#if then}<span class="then">{say(lang, 'live.next', { title: then.title })}</span>{/if}
+              </span>
+            {/if}
           </span>
-          {#if on || then}
-            <span class="when t-tabular">
-              {#if on}
-                <span class="bar"><span style:width={`${gone(on, now)}%`}></span></span>
-                <span class="end">{say(lang, 'live.until', { time: clock(lang, on.stop) })}</span>
-              {/if}
-              {#if then}<span class="then">{say(lang, 'live.next', { title: then.title })}</span>{/if}
-            </span>
-          {/if}
         </button>
         {#if onKeep}
           <button
@@ -312,13 +314,14 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 7.5rem;
-    height: 4.5rem;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--radius-badge);
+    --w: var(--tile, 7.5rem);
+    width: var(--w);
+    height: calc(var(--w) * 0.6);
+    padding: calc(var(--w) * 0.07) calc(var(--w) * 0.1);
+    border-radius: calc(var(--w) * 0.075);
     background: var(--bg-2);
     font-family: var(--font-display);
-    font-size: 1.75rem;
+    font-size: calc(var(--w) * 0.23);
     font-weight: 700;
     color: var(--text-muted);
   }
@@ -331,6 +334,14 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
+  }
+
+  .about {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s24);
   }
 
   .words {
@@ -430,5 +441,51 @@
 
   .keep:has(.on) {
     color: var(--white);
+  }
+
+  /* what is left of a programme under its title, and no panel telling more of a row */
+  @media (max-width: 900px) {
+    .row[aria-current] {
+      background: none;
+    }
+
+    .about {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.375rem;
+    }
+
+    .words {
+      flex: none;
+    }
+
+    .when {
+      width: auto;
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .then {
+      grid-column: auto;
+    }
+
+    .bar {
+      order: 1;
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .list {
+      margin-left: -1rem;
+    }
+
+    .row {
+      gap: 1.25rem;
+      padding-right: 0.5rem;
+    }
+
+    .keep {
+      margin: 0 -1.25rem 0 0;
+    }
   }
 </style>
