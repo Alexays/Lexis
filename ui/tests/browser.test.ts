@@ -3882,6 +3882,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(await names(), ['Film 032, Watch again', 'Film 040', 'Film 041']);
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'home:others', 'the remote stays for another turn');
     await page.press('Enter');
+    await reached('/api/tonight/defer', deferred + 1);
     await sleep(100);
     assert.equal(served['/api/tonight/defer'], deferred + 1, 'only the safe bet is passed on, once');
     // around the deck, back to the first three
