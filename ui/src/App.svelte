@@ -543,9 +543,11 @@
     transition: none;
   }
 
-  /* over the picture two screens share, the words of one give way to the other's */
+  .covered ~ :global(.player-root) {
+    animation: none;
+  }
+
   .level {
-    animation: appear var(--dur-overlay-out) ease-out;
     transition: transform var(--dur-overlay-out) var(--ease-calm);
   }
 

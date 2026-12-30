@@ -218,6 +218,17 @@ img {
   }
 }
 
+/* what a screen is made of fades in as it is made, once read, and as its level is shown again: a level faded whole
+   would come empty, and hold what stands behind a video over it */
+:where(.level > * > *) {
+  animation: appear var(--dur-overlay-out) ease-out;
+}
+
+/* a picture that was waited for (lib/picture.ts); a card's wide one has its own fade */
+img.enters:where(:not(.view > *)) {
+  animation: appear 160ms ease-out;
+}
+
 /* words for a wait, said only of one that lasts */
 .late {
   animation: appear var(--dur-overlay-out) 400ms backwards;

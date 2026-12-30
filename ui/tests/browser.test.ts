@@ -2786,6 +2786,121 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('fades in what a page says once it is read, again on the way back to it, and not when it is read again', async () => {
+    const page = await open('app');
+    await page.until(`!!${named('Film 010')}`);
+    await page.run(`${named('Film 010')}.focus()`);
+    detailMs = 400;
+    // what is seen of an element, through all that holds it
+    await page.run(`window.seen = (el) => { let o = 1; for (; el; el = el.parentElement) o *= getComputedStyle(el).opacity; return o; };
+      window.watch = (find) => { window.path = []; (function look() { const el = find(); if (el?.getClientRects().length) path.push(seen(el)); if (path.length < 40) requestAnimationFrame(look); })(); }`);
+    await page.run(`watch(() => document.querySelector('.detail-screen .play'))`);
+    await page.press('Enter');
+    await page.until(`path.length === 40`);
+    const opened = await page.run<number[]>(`path`);
+    assert.ok(opened[0] < 0.3, `it comes in from nothing: ${opened[0]}`);
+    assert.ok(opened.every((o, i) => !i || o >= opened[i - 1]) && opened.at(-1) === 1, 'once');
+    assert.equal(await page.run(`getComputedStyle(${level}).animationName`), 'none', 'a level faded whole would hold what stands behind a video over it');
+    detailMs = 0;
+    await page.run(`watch(() => document.querySelector('.detail-screen .play'))`);
+    await page.run(`${act('list')}.click()`);
+    await page.until(`path.length === 40`);
+    assert.deepEqual(await page.run(`[...new Set(path)]`), [1], 'a page read again stays');
+    await page.run(`watch(() => document.querySelector('.hero h1'))`);
+    await page.press('Escape');
+    await page.until(`path.length === 40`);
+    const back = await page.run<number[]>(`path`);
+    assert.ok(back[0] < 0.3 && back.every((o, i) => !i || o >= back[i - 1]) && back.at(-1) === 1, 'the words of the home come back once too');
+    // over the title held there, whose entrance ends without playing it again
+    await page.press('ArrowUp');
+    await page.until(`!document.querySelector('.hero')`);
+    await page.press('ArrowDown');
+    await page.until(`!!document.querySelector('.hero.enters')`);
+    await page.run(`watch(() => document.querySelector('.hero h1'))`);
+    await page.until(`path.length === 40 && !document.querySelector('.hero.enters')`);
+    await page.run(`watch(() => document.querySelector('.hero h1'))`);
+    await page.until(`path.length === 40`);
+    assert.deepEqual(await page.run(`[...new Set(path)]`), [1]);
+    await page.close();
+  });
+
+  it('goes back up to the bar by a scroll, at once with reduced motion', async () => {
+    const page = await open('app');
+    const deep = `document.querySelector('[data-lane="2"] .card')`;
+    await page.until(`!!${deep}`);
+    for (const still of [false, true]) {
+      if (still) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await page.run(`${deep}.focus(); ${deep}.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+      assert.ok(await page.run(`scrollY > innerHeight`));
+      await page.run(`window.path = new Set(); addEventListener('scroll', () => path.add(Math.round(scrollY)))`);
+      await page.press('Escape');
+      assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
+      await page.until(`scrollY === 0`);
+      await sleep(100);
+      const path = await page.run<number[]>(`[...path]`);
+      if (still) assert.deepEqual(path, [0]);
+      else assert.ok(path.length > 5 && path.every((y) => y <= 1080), `${path}`);
+    }
+    await page.close();
+  });
+
+  it('fades the picture behind the screens out as it is let go, and never shows an old one again', async () => {
+    rows[0].items = films.slice(0, 12);
+    const page = await open('app');
+    await page.until(`!!${named('Film 001')}`);
+    const drop = `document.querySelector('.backdrop')`;
+    const pictures = `[...${drop}.querySelectorAll('img')].map((i) => i.src.split('/').at(-1)).join()`;
+    const whole = `${drop}.getClientRects().length > 0 && getComputedStyle(${drop}).opacity === '1' && ${pictures} === '1'`;
+    // frames of the picture of title 1 as it goes
+    const goes = async (leave: () => Promise<unknown>) => {
+      await page.until(whole);
+      await page.run(`window.path = []; (function look() { path.push(${drop}.hidden ? 0 : Number(getComputedStyle(${drop}).opacity)); if (path.at(-1)) requestAnimationFrame(look); })()`);
+      await leave();
+      await page.until(`path.at(-1) === 0`);
+      const path = await page.run<number[]>(`path`);
+      assert.ok(path.filter((o) => o > 0 && o < 1).length > 5 && path.every((o, i) => !i || o <= path[i - 1]), `${path}`);
+      await page.until(`${drop}.hidden && ${pictures} === ''`);
+    };
+    await page.run(`${named('Film 001')}.focus()`);
+    // to a title with none, and back
+    await goes(() => page.press('ArrowRight'));
+    await page.press('ArrowLeft');
+    await goes(() => page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).click()`));
+    await page.close();
+  });
+
+  it('fades in a picture that was waited for, draws one that was not at once, and lets the deal of its card end', async () => {
+    leftDays = 1;
+    const page = await open('detail&title=60&spoilers');
+    await page.until(`document.querySelectorAll('.episode').length === 4`);
+    for (const [season, late] of [[0, false], [1, true]] as const) {
+      // the clock the wait is told by, stopped or a second further each time it is read
+      await page.run(`(() => { let now = 0; performance.now = () => (now += ${late ? 1000 : 0}); })()`);
+      await page.run(`window.faded = []; window.look ??= document.addEventListener('load', ({ target }) => { if (target.matches?.('.episode img')) setTimeout(() => faded.push(target.classList.contains('enters'))); }, true) ?? true`);
+      await page.run(`document.querySelectorAll('.season')[${season}].focus()`);
+      await page.until(`faded.length >= 2`);
+      assert.deepEqual(await page.run(`[...new Set(faded)]`), [late]);
+      await page.until(`!document.querySelector('.enters')`);
+    }
+    await page.close();
+
+    const home = Promise.withResolvers<void>();
+    homeRead = home.promise;
+    const app = await open('app');
+    await app.run(`new MutationObserver((_, o) => {
+      const choice = document.querySelector('.choice.enters');
+      if (!choice) return;
+      o.disconnect();
+      choice.querySelector('img').dispatchEvent(new AnimationEvent('animationend', { bubbles: true }));
+      window.dealt = [choice.classList.contains('enters')];
+      choice.addEventListener('animationend', () => dealt.push(choice.classList.contains('enters')));
+    }).observe(document.body, { childList: true, subtree: true })`);
+    home.resolve();
+    await app.until(`window.dealt?.length === 2`);
+    assert.deepEqual(await app.run(`dealt`), [true, false]);
+    await app.close();
+  });
+
   it('opens a title over another, and comes back to the card left', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);

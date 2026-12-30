@@ -489,7 +489,7 @@
                 onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
               >
                 <span class="still highlight leans">
-                  <span class="plate" aria-hidden="true">{ep.episode ?? ''}</span>
+                  <span class="plate late" aria-hidden="true">{ep.episode ?? ''}</span>
                   <img use:picture={[still(ep)]} alt="" loading="lazy" />
                   {#if ep.watched}
                     <span class="seen" role="img" aria-label={translate(lang, 'detail.seen')}><Icon name="check" /></span>
