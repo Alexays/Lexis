@@ -552,11 +552,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('reads a summary whole until back, with no button of its own', async () => {
     const page = await open('detail&title=4');
     await page.until(`!!document.querySelector('.overview:enabled')`);
-    await page.run(`document.querySelector('.overview').click()`);
+    const moves = `[...new Set(document.querySelector('.reader').getAnimations({ subtree: true }).map((a) => a.transitionProperty ?? a.animationName))].sort().join()`;
+    assert.equal(await page.run(`document.querySelector('.overview').click(); ${moves}`), 'opacity,rise', 'its ground fades in, its words rise');
     assert.ok(await page.run(`document.querySelector('.reader').open`));
     assert.equal(await page.run(`document.querySelector('.reader button')`), null, 'select has nothing to press');
+    await page.until(`${moves} === ''`);
+    await page.run(`document.querySelector('.reader').addEventListener('close', (e) => (window.shut = [getComputedStyle(e.target).display, ${moves}].join(' ')))`);
     await page.press('Escape');
     assert.equal(await page.run(`document.querySelector('.reader').open`), false, 'back closes it');
+    await page.until(`window.shut === 'block display,opacity' && getComputedStyle(document.querySelector('.reader')).display === 'none'`);
     await page.close();
   });
 
@@ -565,7 +569,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.overview:enabled')`);
     await page.run(`document.querySelector('.overview').focus()`);
     await page.press(' ');
-    await page.until(`document.querySelector('.reader').open`);
+    await page.until(`document.querySelector('.reader').open && document.querySelector('.reader').getAnimations({ subtree: true }).length === 0`);
     const got = await page.run<{ focused: boolean; outline: string; top: number }>(`(() => {
       const r = document.querySelector('.reader');
       return { focused: r.matches(':focus-visible'), outline: getComputedStyle(r).outlineStyle, top: r.querySelector('h2').getBoundingClientRect().top };

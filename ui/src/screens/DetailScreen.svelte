@@ -608,7 +608,11 @@
     color: var(--text-secondary);
   }
 
+  /* fixed and over the buttons by itself: closed, it is out of the top layer while it fades */
   .reader {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
     width: 100vw;
     max-width: none;
     height: 100vh;
@@ -620,6 +624,26 @@
     color: var(--text);
     font-size: var(--type-body);
     line-height: 2.5rem;
+    transition: opacity var(--dur-overlay-out) ease-out, display var(--dur-overlay-out) allow-discrete;
+  }
+
+  .reader:not([open]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @starting-style {
+    .reader[open] {
+      opacity: 0;
+    }
+  }
+
+  .reader[open] > * {
+    animation: rise var(--dur-open) var(--ease-calm);
+  }
+
+  .reader::backdrop {
+    background: transparent;
   }
 
   .reader h2 {
