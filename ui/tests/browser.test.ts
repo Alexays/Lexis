@@ -2098,7 +2098,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`${sound} === 1`);
     assert.equal(posted.length, before, 'the light stays');
     await page.swipe([400, 300], [400, 624]);
-    await page.until(`document.querySelector('.status-pill')?.innerText.includes('40')`);
+    await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Brightness 40%'`);
     const light = posted.slice(before).map((p) => (p.body as { by: number }).by);
     assert.ok(Math.abs(light.reduce((a, b) => a + b, 0) + 0.5) < 0.001, `all of the way is asked for: ${light}`);
     assert.equal(await page.run(sound), 1, 'the sound stays');
@@ -2249,7 +2249,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('player&clip');
     const video = `document.querySelector('video')`;
     await page.until(`${video}?.currentTime > 0`);
-    const says = (pct: number) => page.until(`document.querySelector('.status-pill')?.innerText.includes('${pct}')`);
+    const says = (pct: number) => page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Volume ${pct}%' && document.querySelector('.gauge > span').style.width === '${pct}%'`);
     await page.swipe([1500, 300], [1500, 624]);
     await says(30);
     assert.ok(Math.abs(systemSound - 0.3) < 0.001, `all of the way is asked for: ${systemSound}`);

@@ -130,7 +130,8 @@
   let playError = $state('');
   let playErrorDetail = $state('');
   let failEl = $state<HTMLDivElement | null>(null);
-  let statusBanner = $state('');
+  // words over the film, or a level being turned, as a bar the words are the name of
+  let status = $state<{ text: string; level?: number; icon?: IconName } | null>(null);
 
   let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
@@ -154,7 +155,7 @@
   let streamMBps = $state<number | null>(null);
 
   let hideHudTimer: number | null = null;
-  let statusBannerTimer: number | null = null;
+  let statusTimer: number | null = null;
   let lastReportedWall = 0;
   let stopped: Promise<{ ticket?: number }> | null = null;
   let autoAudioApplied = false;
@@ -245,8 +246,8 @@
 
   // the last pointer was a finger: it shows and hides the controls, where a mouse pauses
   let touch = false;
-  // a mouse or a finger was used, so the way out is drawn; a remote has its own
-  let pointed = $state(false);
+  // a finger can touch the screen, or a mouse was used, so the way out is drawn; a remote has its own
+  let pointed = $state(window.matchMedia('(any-pointer: coarse)').matches);
   let lastTap = { at: -Infinity, side: 0 };
   let tapTimer: number | null = null;
   // the seconds a run of taps at a side adds up to, drawn over that side until it rests
@@ -322,7 +323,7 @@
         step.by -= asked;
         if (way === 'light') lit = true;
         else if (level > 0 && videoEl) videoEl.muted = muted = false;
-        showStatus(translate(lang, way === 'light' ? 'player.brightness' : 'player.volume', { pct: Math.round(level * 100) }));
+        showLevel(way, level);
       } while (step.by !== 0);
     } catch (error) {
       if (way === 'sound' && (error as ApiError).status === 404) {
@@ -339,11 +340,7 @@
     if (!v) return;
     v.volume = volume = Math.max(0, Math.min(1, (muted ? 0 : volume) + by));
     v.muted = muted = volume === 0;
-    showStatus(
-      muted
-        ? translate(lang, 'player.muted')
-        : translate(lang, 'player.volume', { pct: Math.round(volume * 100) }),
-    );
+    showLevel('sound', volume);
   }
 
   let pinch = { at: -Infinity, by: 0 };
@@ -582,16 +579,20 @@
     }
   }
 
-  function showStatus(text: string) {
-    statusBanner = text;
-    if (statusBannerTimer !== null) {
-      window.clearTimeout(statusBannerTimer);
-      statusBannerTimer = null;
-    }
-    statusBannerTimer = window.setTimeout(() => {
-      statusBanner = '';
-      statusBannerTimer = null;
-    }, 1800);
+  function showStatus(shown: typeof status, stays = false) {
+    status = shown;
+    if (statusTimer !== null) window.clearTimeout(statusTimer);
+    statusTimer = stays
+      ? null
+      : window.setTimeout(() => {
+          status = null;
+          statusTimer = null;
+        }, 1800);
+  }
+
+  function showLevel(way: 'light' | 'sound', level: number) {
+    const words = way === 'light' ? 'player.brightness' : level > 0 ? 'player.volume' : 'player.muted';
+    showStatus({ text: translate(lang, words, { pct: Math.round(level * 100) }), level, icon: way === 'light' ? 'sun' : 'sound' });
   }
 
   function reportProgress(state: 'playing' | 'paused' | 'stopped', force = false) {
@@ -670,7 +671,7 @@
   function setSubtitleOffset(seconds: number) {
     subtitleOffset = clampSubtitleOffset(seconds);
     applyOffsetToTextTracks();
-    showStatus(translate(lang, 'player.subtitleSyncToast', { offset: formatSubtitleOffset(subtitleOffset, lang) }));
+    showStatus({ text: translate(lang, 'player.subtitleSyncToast', { offset: formatSubtitleOffset(subtitleOffset, lang) }) });
     bumpHud();
   }
 
@@ -687,7 +688,7 @@
   }
 
   function setZoomMode(mode: ZoomMode) {
-    showStatus(translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }));
+    showStatus({ text: translate(lang, 'player.zoomToast', { mode: zoomLabel(mode) }) });
     setPref({ zoomMode: mode });
   }
 
@@ -695,7 +696,7 @@
     const v = videoEl;
     if (!v) return;
     v.muted = muted = !v.muted;
-    if (muted) showStatus(translate(lang, 'player.muted'));
+    if (muted) showLevel('sound', 0);
     else void turn('sound', 0);
     bumpHud();
   }
@@ -706,7 +707,7 @@
     const full = textTracks.filter((t) => !isForced(t));
     const next = full.findIndex((t) => t.showing) + 1;
     if (full.length > 0) selectSubtitle(full[next]?.index ?? null);
-    showStatus(`${translate(lang, 'player.subtitles')}: ${trackNames(full, lang)[next] ?? translate(lang, 'player.subtitlesOff')}`);
+    showStatus({ text: `${translate(lang, 'player.subtitles')}: ${trackNames(full, lang)[next] ?? translate(lang, 'player.subtitlesOff')}` });
     bumpHud();
   }
 
@@ -715,7 +716,7 @@
     if (audioTracks.length === 0) return;
     const next = (audioTracks.findIndex((t) => t.enabled) + 1) % audioTracks.length;
     selectAudio(audioTracks[next].index);
-    showStatus(`${translate(lang, 'player.spoken')}: ${trackNames(audioTracks, lang)[next]}`);
+    showStatus({ text: `${translate(lang, 'player.spoken')}: ${trackNames(audioTracks, lang)[next]}` });
     bumpHud();
   }
 
@@ -1047,7 +1048,7 @@
     autoAudioApplied = false;
     subtitleOffset = 0;
     playError = '';
-    statusBanner = '';
+    status = null;
     asking = null;
     asked = ended = false;
     nextWaits = null;
@@ -1313,7 +1314,7 @@
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
-      if (statusBannerTimer !== null) window.clearTimeout(statusBannerTimer);
+      if (statusTimer !== null) window.clearTimeout(statusTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
       if (tapTimer !== null) window.clearTimeout(tapTimer);
       cancelScrub();
@@ -1373,7 +1374,7 @@
 {/snippet}
 
 <!-- for a pointer or a finger alone: the remote acts on the bar, and a press leaves the focus there -->
-{#snippet pointerButton(name: string, label: string, icon: IconName, act: () => void, tenBack?: boolean)}
+{#snippet pointerButton(name: string, label: string, icon: IconName | { back: boolean }, act: () => void)}
   <button
     type="button"
     class={`round lit ${name}`}
@@ -1381,7 +1382,7 @@
     aria-label={translate(lang, label)}
     onmousedown={(e) => e.preventDefault()}
     onclick={act}
-    >{#if tenBack !== undefined && upright.current}<svg class="ten" viewBox="-1 -1 26 26" aria-hidden="true">{@render tenSeconds(tenBack)}</svg>{:else}<Icon name={icon} />{/if}</button
+    >{#if typeof icon === 'string'}<Icon name={icon} />{:else}<svg class="ten" viewBox="-1 -1 26 26" aria-hidden="true">{@render tenSeconds(icon.back)}</svg>{/if}</button
   >
 {/snippet}
 
@@ -1466,9 +1467,14 @@
     {/if}
   {/key}
 
-  {#if statusBanner}
-    <div class="status-pill glass-raised" role="status" aria-live="polite">
-      {statusBanner}
+  {#if status}
+    <div class="status-pill glass-raised" role="status" aria-live="polite" aria-label={status.text}>
+      {#if status.icon}
+        <Icon name={status.icon} />
+        <span class="gauge"><span style:width={`${(status.level ?? 0) * 100}%`}></span></span>
+      {:else}
+        {status.text}
+      {/if}
     </div>
   {/if}
 
@@ -1532,9 +1538,9 @@
         </div>
 
         <div class="transport">
-          {@render pointerButton('', 'player.skipBack', 'rewind', () => tap(true), true)}
+          {@render pointerButton('', 'player.skipBack', { back: true }, () => tap(true))}
           {@render pointerButton(playing ? 'toggle' : 'toggle play', playing ? 'player.pause' : 'player.play', playing ? 'pause' : 'play', togglePlay)}
-          {@render pointerButton('', 'player.skipForward', 'forward', () => tap(false), false)}
+          {@render pointerButton('', 'player.skipForward', { back: false }, () => tap(false))}
         </div>
 
         {#if !asking && !upright.current}
@@ -2086,12 +2092,12 @@
   }
 
   .mark .fill,
-  :is(.mark, .leap) text {
+  :is(.mark, .leap, .ten) text {
     fill: currentColor;
     stroke: none;
   }
 
-  :is(.mark, .leap) text {
+  :is(.mark, .leap, .ten) text {
     font-size: 8px;
     font-weight: 700;
     text-anchor: middle;
@@ -2127,8 +2133,12 @@
   }
 
   .ten {
+    overflow: visible;
+    width: 3.375rem;
+    height: 3.375rem;
     fill: none;
     stroke: currentColor;
+    stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
@@ -2298,21 +2308,40 @@
   }
 
   .status-pill {
+    --icon: 2.25rem;
     position: absolute;
-    top: 4.5rem;
+    top: 3.5rem;
     left: 50%;
     transform: translateX(-50%);
     z-index: 19;
-    padding: 0.5rem 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    min-height: 4.5rem;
+    padding: 0 1.75rem;
     border-radius: var(--radius-pill);
-    font-size: 1.25rem;
+    font-size: 1.75rem;
     white-space: nowrap;
     color: var(--white);
     pointer-events: none;
   }
 
+  .gauge {
+    width: 20rem;
+    height: 0.75rem;
+    border-radius: 0.375rem;
+    background: rgb(255 255 255 / 0.3);
+    overflow: hidden;
+  }
+
+  .gauge > span {
+    display: block;
+    height: 100%;
+    background: var(--white);
+  }
+
   /* tablets and phones on their side: everything within a finger's reach */
-  @media (max-width: 1199px) {
+  @media (max-width: 1199px), (any-pointer: coarse) {
     .player-root {
       --foot: max(2.5rem, env(safe-area-inset-bottom));
       --under: 18rem;
@@ -2556,18 +2585,9 @@
       height: 4.4rem;
     }
 
-    .transport .round .ten {
+    .ten {
       width: 100%;
       height: 100%;
-      stroke-width: 1.5;
-    }
-
-    .ten :global(text) {
-      font-size: 0.8rem;
-      font-weight: 700;
-      text-anchor: middle;
-      fill: currentColor;
-      stroke: none;
     }
 
     .transport .toggle {

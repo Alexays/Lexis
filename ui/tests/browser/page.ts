@@ -80,7 +80,7 @@ if (screen === 'app') {
     skip_marks: [],
     next_episode: null,
     media: null,
-    // a red, green, blue then white second
+    // a red, green, blue then white second, or two minutes
     ...(new URLSearchParams(location.search).has('clip') && {
       url: `/tests/browser/${new URLSearchParams(location.search).has('long') ? 'long' : 'clip'}.webm`,
       intro: new URLSearchParams(location.search).has('intro') ? { start_secs: 0, end_secs: 2 } : null,
