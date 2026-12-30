@@ -1113,6 +1113,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     sources.sources = [];
     const page = await open('settings&empty');
     await page.until(`document.activeElement?.textContent.trim() === 'Connect a Plex Account'`);
+    await page.run(answered);
     await page.run(`[...document.querySelectorAll('.kinds .chip')].at(-1).click()`);
     await page.run(`(() => { const f = document.querySelector('.field'); f.value = '/films'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.run(`document.querySelector('.setting-card [type="submit"]').click()`);
@@ -1413,9 +1414,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('asks the host what is new once at a time, and once more for the returns meanwhile', async () => {
     const held = Promise.withResolvers<void>();
     caughtUp = held.promise;
-    const before = served['/api/sources/catch-up'] ?? 0;
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
+    // read once the page closed before has no request left on its way
+    const before = served['/api/sources/catch-up'] ?? 0;
     await page.run(comeBack);
     await reached('/api/sources/catch-up', before + 1);
     for (let i = 0; i < 3; i++) await page.run(comeBack);
