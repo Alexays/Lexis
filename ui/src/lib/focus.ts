@@ -162,11 +162,16 @@ function keepFocus(changes: MutationRecord[]): void {
   if (!item.isConnected || changes.some(back)) returnTo(held);
 }
 
-/** Where a rail stands with each of its cards brought to its start, or as near it as the rail's end lets it. */
-function railStops(rail: HTMLElement, cards: HTMLElement[]): number[] {
-  const pitch = cards[0].offsetWidth + parseFloat(getComputedStyle(rail).columnGap);
+/** How far from the edge of the screen stands the card before the one under the remote: room for its ring. */
+const EDGE = 24;
+
+/** Where a rail stands for each of its cards: the one before it whole on its left, as far as the rail's end lets it. */
+export function railStops(rail: HTMLElement): number[] {
+  const cards = [...rail.children] as HTMLElement[];
+  const { columnGap, paddingLeft } = getComputedStyle(rail);
+  const pitch = cards[0].offsetWidth + parseFloat(columnGap);
   const end = rail.scrollWidth - rail.clientWidth;
-  return cards.map((_, i) => Math.min(i * pitch, end));
+  return cards.map((_, i) => (i ? Math.min((i - 1) * pitch + parseFloat(paddingLeft) - EDGE, end) : 0));
 }
 
 /** Between two rows of a grid: what stands beside the gap enters either of them. */
@@ -256,7 +261,7 @@ export function moveSpatialFocus(
   let next = !vertical || pickBestCandidate(origin, [{ item: entry, rect: entry.getBoundingClientRect() }], direction) ? entry : picked;
   const into = next.closest<HTMLElement>('[data-rail]');
   const cards = into ? ([...into.children] as HTMLElement[]) : [];
-  const stops = into ? railStops(into, cards) : [];
+  const stops = into ? railStops(into) : [];
   // up and down leave a rail where it stands: it is entered on a card it does not move for
   if (vertical && into && !into.contains(active)) {
     const off = stops.map((stop) => Math.abs(stop - into.scrollLeft));
@@ -272,7 +277,7 @@ export function moveSpatialFocus(
   const tall = box.height > window.innerHeight - 2 * OVERSCAN;
   const block = tall ? (direction === 'up' ? 'end' : 'start') : box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
   next.scrollIntoView({ block, inline: 'nearest', behavior });
-  // a rail brings the card to its start, where it stands once those moved aside are back
+  // to its own stop, where it stands once those moved aside are back
   if (into && next.parentElement === into) into.scrollTo({ left: stops[cards.indexOf(next)], behavior });
   return true;
 }

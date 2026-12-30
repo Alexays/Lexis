@@ -3419,10 +3419,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`);
     await page.press('ArrowRight');
     await page.until(`document.activeElement.matches('.open') && path.length === 60`);
-    assert.equal(await page.run(`path[0] - path.at(-1)`), 218, 'one card further');
+    assert.equal(await page.run(`path[0] - path.at(-1)`), 64, 'the card before it whole');
     assert.ok(await page.run(`path.every((left, i) => !i || left <= path[i - 1])`), 'and one way only');
     for (let i = 0; i < 2; i++) await page.press('ArrowRight');
-    await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 88`);
+    await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 242`);
+    assert.equal(await page.run(`document.activeElement.previousElementSibling.getBoundingClientRect().left`), 24, 'the one before it whole, its ring too');
+    await page.press('ArrowLeft');
+    assert.ok(await page.run(`document.activeElement.getBoundingClientRect().left >= 24`), 'a step back is never off the screen');
+    await page.press('ArrowRight');
+    await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 242`);
     await page.press('ArrowDown');
     assert.equal(await page.run(column(1)), 0, 'down lands under it');
     await page.until(`document.querySelector('.bar').getBoundingClientRect().bottom <= 0`);
@@ -3499,7 +3504,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       assert.equal(await page.run(on), `${lane}:0`);
     }
     const settled = `(async () => { const r = document.querySelector('[data-lane="2"] .rail'); for (let x = -1; x !== r.scrollLeft; ) { x = r.scrollLeft; await new Promise((f) => setTimeout(f, 60)); } return r.scrollLeft; })()`;
-    assert.equal(await page.run(settled), 218);
+    assert.equal(await page.run(settled), 64);
     await down();
     assert.equal(await page.run(on), '2:1', 'a lane is found where it was left');
     for (let i = 0; i < 11; i++) await page.press('ArrowRight');
@@ -4279,9 +4284,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.run(`${seasons}[0].focus()`);
       await page.until(`document.querySelectorAll('.episode').length === 24`);
       const card = `document.querySelectorAll('.episode')[${start - 1}]`;
-      await page.until(`Math.abs(${card}.getBoundingClientRect().left - document.querySelector('.seasons').getBoundingClientRect().left) < 60`);
+      const before = `Math.round(${card}.previousElementSibling.getBoundingClientRect().left)`;
+      await page.until(`${before} === 24`);
       await page.press('ArrowDown');
       assert.equal(await page.run(`document.activeElement === ${card}`), true, `episode ${start}`);
+      await sleep(300);
+      assert.equal(await page.run(before), 24, 'its rail stood where the remote finds it');
       await page.close();
     }
   });

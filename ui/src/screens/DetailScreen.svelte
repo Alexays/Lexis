@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { screenRead } from '../lib/focus.ts';
+  import { railStops, screenRead } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
@@ -301,7 +301,7 @@
 
   let playSurface = $derived<LaunchSurface>(originSurface ?? { surface: 'detail' });
 
-  // A season opens where it is taken up, that episode at the rail's start, its own name in sight.
+  // A season opens where it is taken up, its rail standing as the remote finds it, its own name in sight.
   let seasonBar = $state<HTMLElement>();
   let episodeRail = $state<HTMLElement>();
   $effect(() => {
@@ -309,8 +309,7 @@
     const current = seasonBar?.querySelector<HTMLElement>('[aria-current="true"]');
     if (seasonBar && current) seasonBar.scrollLeft = current.offsetLeft - (seasonBar.clientWidth - current.offsetWidth) / 2;
     const card = episodeRail?.querySelector<HTMLElement>('[aria-current="true"]');
-    const first = episodeRail?.firstElementChild as HTMLElement | null | undefined;
-    if (episodeRail && first) episodeRail.scrollLeft = card ? card.offsetLeft - first.offsetLeft : 0;
+    if (episodeRail) episodeRail.scrollLeft = card ? railStops(episodeRail)[[...episodeRail.children].indexOf(card)] : 0;
   });
 
   // The picture steps back once the sections, brought up by the remote or the scroll, are read over it.
