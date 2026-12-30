@@ -260,6 +260,8 @@ pub struct QueueItem {
     pub episode_name: String,
     /// The resume file was seen before: it is being watched again.
     pub watched: bool,
+    /// The file of the title seen last, whose picture tells nothing new.
+    pub seen_file_id: Option<i64>,
 }
 
 /// A mood worth a press, and the first titles behind it.
@@ -399,7 +401,10 @@ impl LexisCore {
         let mut parts = db
             .conn()
             .prepare_cached(
-                "SELECT f.season, f.episode, COALESCE(e.title, ''), COALESCE(w.watched, 0)
+                "SELECT f.season, f.episode, COALESCE(e.title, ''), COALESCE(w.watched, 0),
+                   (SELECT s.id FROM files s JOIN watch_state v ON v.file_id = s.id
+                    WHERE s.title_id = f.title_id AND v.watched = 1
+                    ORDER BY v.updated_at DESC, s.season DESC, s.episode DESC LIMIT 1)
                  FROM files f
                  LEFT JOIN episode_meta e ON e.file_id = f.id
                  LEFT JOIN watch_state w ON w.file_id = f.id WHERE f.id = ?1",
@@ -408,10 +413,12 @@ impl LexisCore {
         crate::index::queries::up_next(&db, limit, unix_now())?
             .into_iter()
             .map(|q| {
-                let (season, episode, episode_name, watched) = match q.resume_file_id {
+                let (season, episode, episode_name, watched, seen_file_id) = match q.resume_file_id
+                {
                     Some(id) => parts
                         .query_row([id], |r| {
-                            Ok((r.get(0)?, r.get(1)?, episode_name(r.get(2)?), r.get(3)?))
+                            let name = episode_name(r.get(2)?);
+                            Ok((r.get(0)?, r.get(1)?, name, r.get(3)?, r.get(4)?))
                         })
                         .optional()
                         .map_err(crate::index::db::IndexError::from)?
@@ -427,6 +434,7 @@ impl LexisCore {
                     episode,
                     episode_name,
                     watched,
+                    seen_file_id,
                 })
             })
             .collect()
@@ -470,6 +478,30 @@ mod tests {
         report(950.0).unwrap();
         report(300.0).unwrap();
         assert!(queued());
+    }
+
+    #[test]
+    fn the_queue_says_which_episode_was_seen_last() {
+        use crate::source::PlaybackState;
+        let media = show_dir();
+        let cache = tempfile::tempdir().unwrap();
+        let (core, show) = scanned_show(&media, &cache);
+        let report = |file, at| {
+            core.report_playback(file, at, 1000.0, PlaybackState::Playing)
+                .unwrap()
+        };
+        let queued = || core.queue(1).unwrap().remove(0);
+        let first = core.up_next(show).unwrap().unwrap().file_id;
+
+        report(first, 300.0);
+        assert_eq!(queued().seen_file_id, None);
+        report(first, 950.0);
+        let next = queued();
+        assert_ne!(next.resume_file_id, Some(first));
+        assert_eq!((next.watched, next.seen_file_id), (false, Some(first)));
+        // still so once the next one is under way
+        report(next.resume_file_id.unwrap(), 300.0);
+        assert_eq!(queued().seen_file_id, Some(first));
     }
 
     #[test]

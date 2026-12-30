@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { api } from '../lib/api.ts';
   import { formatEpisodeCode } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { queue } from '../lib/queue.svelte.ts';
-  import { spoilers, still } from '../lib/spoilers.svelte.ts';
+  import { spoilers } from '../lib/spoilers.svelte.ts';
   import type { Lang, SagaPlace, TitleItem } from '../lib/types.ts';
   import PosterCard from './PosterCard.svelte';
 
@@ -37,12 +38,14 @@
     const place = places[idx];
     const q = queue.of.get(item.id);
     const masked = spoilers.hide && !q?.watched;
+    // an episode not to be told of leaves its place to the one seen last, unless the viewer is part way through it
+    const pictured = masked && !q?.position_secs ? q?.seen_file_id : q?.resume_file_id;
     return {
       words: [
         masked ? '' : q?.episode_name,
         place ? `${place.name}, ${place.position}/${place.size}` : q && formatEpisodeCode(q.season, q.episode, lang),
       ].filter((line) => !!line) as string[],
-      still: q?.resume_file_id && item.kind === 'show' ? still({ file_id: q.resume_file_id, watched: q.watched }) : undefined,
+      still: pictured && item.kind === 'show' ? api.artworkUrl('still', pictured) : undefined,
     };
   }
 </script>

@@ -110,7 +110,7 @@ let queued = false;
 // the system's sound, on a host that sets it
 let systemSound: number | null = null;
 // set while the home holds an episode of film 60 part way through: whether it was seen before
-let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number } | null = null;
+let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number; position_secs?: number; seen_file_id?: number } | null = null;
 // what the next play says of what it plays, over a film's
 let playing = {};
 // what the next play answers: its stream and the host's resume point
@@ -145,7 +145,7 @@ let scanProgress: unknown = null;
 let rowFilms: typeof films = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
 const chunks: Record<string, true | number | Promise<void>> = {};
-const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null, episode_name: '' };
+const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null, episode_name: '', seen_file_id: null };
 const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
 // a card of the evening the core deals
 const card = (id: number, role = 'safe_bet') => ({
@@ -3145,7 +3145,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   })()`;
   const onSeries = async () => {
     leftDays = 2;
-    queuedEpisode = { watched: false };
+    queuedEpisode = { watched: false, position_secs: 0, seen_file_id: 6003 };
     stream = '/tests/browser/long.webm';
     playing = { title_id: 60, file_id: 6004, subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
     const page = await open('app');
@@ -3158,7 +3158,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     return page;
   };
 
-  it('shows an episode just seen in clear, though its still could not be read before, and the next one on the home', async () => {
+  it('shows an episode just seen in clear, though its still could not be read before, and on the home over the next one', async () => {
     chunks['/api/artwork/still/6004'] = true;
     const page = await onSeries();
     await page.until(`${third}.querySelector('img').getClientRects().length === 0`);
@@ -3167,14 +3167,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     delete chunks['/api/artwork/still/6004'];
     seen = 5;
-    queuedEpisode = { watched: false, resume_file_id: 6005, episode: 4 };
+    queuedEpisode = { watched: false, resume_file_id: 6005, episode: 4, position_secs: 0, seen_file_id: 6004 };
     for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) await page.press('Escape');
     await page.until(`${third}?.classList.contains('watched')`);
     await page.until(clear(`${third}.querySelector('.still img')`));
     assert.match(await page.run(`${third}.textContent`), /3\. Part 4/);
     await page.press('Escape');
     await page.until(`document.querySelector('[data-lane="0"] .scene .words')?.textContent.includes('S02E04')`);
-    await page.until(`document.querySelector('[data-lane="0"] .scene img').src.startsWith('data:')`);
+    await page.until(clear(`document.querySelector('[data-lane="0"] .scene img')`));
+    assert.match(await page.run(`document.querySelector('[data-lane="0"] .scene img').src`), /\/still\/6004$/);
     await page.close();
   });
 
@@ -3200,16 +3201,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
-  it('shows on the home an episode being seen again in clear, one not seen blurred', async () => {
-    for (const watched of [true, false]) {
-      queuedEpisode = { watched };
+  it('never blurs a card of the home: an episode seen or started is itself, the next one is the one seen last, else the series', async () => {
+    for (const [episode, picture] of [
+      [{ watched: true, position_secs: 0 }, 'still/6004'],
+      [{ watched: false }, 'still/6004'],
+      [{ watched: false, position_secs: 0, seen_file_id: 6003 }, 'still/6003'],
+      [{ watched: false, position_secs: 0 }, 'thumb/60'],
+    ] as const) {
+      queuedEpisode = episode;
       const page = await open('app');
       const card = `document.querySelector('[data-lane="0"] .card')`;
       await page.until(`!!${card}`);
       await page.run(`${card}.focus()`);
       await page.until(`${card}.querySelector('.scene img')?.naturalWidth > 0`);
-      assert.equal(await page.run(clear(`${card}.querySelector('.scene img')`)), watched);
-      assert.equal(await page.run(`${card}.querySelector('.scene .words').textContent.includes('Part 4')`), watched);
+      assert.equal(await page.run(`${card}.querySelector('.scene img').src.split('/artwork/')[1]`), picture);
+      assert.equal(await page.run(`${card}.querySelector('.scene .words').textContent.includes('Part 4')`), episode.watched, 'its name is told once seen');
       await page.close();
     }
   });
