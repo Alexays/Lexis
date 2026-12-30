@@ -1265,7 +1265,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app');
     await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
     await page.run(`document.querySelector('.bar .tab:last-child').click()`);
-    const state = `document.querySelector('[data-opens="live"] .state')?.textContent`;
+    const state = `document.querySelector('[data-opens="live"] .end')?.firstElementChild.textContent`;
     await page.until(`${state} === 'The program guide is on its way'`);
     assert.equal(await page.run(`document.querySelector('[data-opens="live"] .err-inline').textContent`), 'The playlist did not answer the last time.');
     playlist = { ...kept, guide: 'failed' };
@@ -1285,7 +1285,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     sources.sources = shownSources;
     const both = await open('app');
     await both.until(`document.querySelectorAll('.bar .tab').length === 4`);
-    await sleep(300);
+    await both.until(`performance.getEntriesByType('resource').some((r) => r.name.includes('/LivePlayer.svelte'))`);
     assert.equal(await both.run(shown), 'Home');
     await both.close();
   });

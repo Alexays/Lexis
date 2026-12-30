@@ -689,7 +689,7 @@
             {#if playlist.error}<span class="err-inline">{say(lang, 'settings.liveNotRead')}</span>{/if}
           </span>
           <span class="words end">
-            <span class="state">{say(lang, `settings.guide.${playlist.guide}`)}</span>
+            <span class="muted">{say(lang, `settings.guide.${playlist.guide}`)}</span>
             <span class="muted">{channels(playlist)}</span>
           </span>
         </button>
@@ -764,6 +764,11 @@
   h2,
   p {
     margin: 0;
+  }
+
+  h1 {
+    overflow-wrap: anywhere;
+    text-wrap: balance;
   }
 
   .settings-screen {
@@ -852,6 +857,12 @@
     font-weight: 550;
     letter-spacing: -0.014em;
     color: var(--text);
+  }
+
+  .source .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .state {
@@ -982,6 +993,10 @@
     .segmented .chip {
       flex: 1 1 auto;
       padding-inline: 1rem;
+    }
+
+    .kinds .chip {
+      padding-inline: 0.5rem;
     }
   }
 </style>
