@@ -1431,6 +1431,7 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "filetime",
+ "flate2",
  "futures-channel",
  "futures-executor",
  "libc",

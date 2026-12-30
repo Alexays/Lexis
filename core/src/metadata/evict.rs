@@ -70,6 +70,7 @@ pub struct Asked {
     pub logo: HashSet<String>,
     pub face: HashSet<String>,
     pub still: HashSet<String>,
+    pub channel: HashSet<String>,
 }
 
 impl Asked {
@@ -80,6 +81,7 @@ impl Asked {
             "logo" => self.logo.contains(size),
             "face" => self.face.contains(size),
             "still" => self.still.contains(size),
+            "channel" => self.channel.contains(size),
             _ => false,
         }
     }
@@ -340,12 +342,12 @@ impl ArtworkCache {
 /// (kind, size). None for anything else in the directory.
 ///
 /// The id is a title's for `poster`, `backdrop` and `logo`, a person's for
-/// `face` and a file's for `still`. The three namespaces share their numbers
-/// and never collide, because the kind sits between the number and the size
-/// and is what is matched on.
+/// `face`, a file's for `still` and a live channel's for `channel`. The
+/// namespaces share their numbers and never collide, because the kind sits
+/// between the number and the size and is what is matched on.
 ///
 /// The extension belongs to the kind and says nothing about the format: a
-/// logo goes under `png` and the other two under `jpg` whatever bytes the
+/// logo goes under `png` and the others under `jpg` whatever bytes the
 /// server sent, so a logo written as a jpeg by some older build answers
 /// nothing this build would ask for and goes. A name this cannot parse is one
 /// the sweep deletes, so a kind or an extension added to `artwork_file` and
@@ -359,7 +361,7 @@ fn parse(name: &str) -> Option<(&str, &str)> {
     id.parse::<i64>().ok()?;
     let drawable = match kind {
         "poster" | "backdrop" | "face" | "still" => ext == "jpg",
-        "logo" => ext == "png",
+        "logo" | "channel" => ext == "png",
         _ => false,
     };
     drawable.then_some((kind, size))
@@ -456,6 +458,7 @@ mod tests {
             logo: HashSet::from(["w500".to_string()]),
             face: HashSet::from(["w185".to_string()]),
             still: HashSet::from(["640".to_string()]),
+            channel: HashSet::from(["own".to_string()]),
         }
     }
 
@@ -623,6 +626,7 @@ mod tests {
         write(dir.path(), "4-poster-408.jpg", POSTER);
         write(dir.path(), "5-backdrop-3840.jpg", BACKDROP);
         write(dir.path(), "6-poster-408.jpg.part", POSTER);
+        write(dir.path(), "7-channel-own_1a2b3c4d.png", LOGO);
 
         let cache = ArtworkCache::new(dir.path().to_path_buf());
         // free space enough that nothing is over budget: only the stale go
@@ -630,7 +634,12 @@ mod tests {
         assert_eq!(swept.deleted, 4);
         assert_eq!(
             names(dir.path()),
-            ["4-poster-408.jpg", "5-backdrop-3840.jpg", ACCESS_FILE]
+            [
+                "4-poster-408.jpg",
+                "5-backdrop-3840.jpg",
+                "7-channel-own_1a2b3c4d.png",
+                ACCESS_FILE
+            ]
         );
     }
 

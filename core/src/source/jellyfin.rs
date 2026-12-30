@@ -635,8 +635,8 @@ impl Catalogue for JellyfinSource {
                     width: 0,
                 };
             }
-            ArtKind::Face => {
-                debug_assert!(false, "a catalogue was asked for a face");
+            ArtKind::Face | ArtKind::Channel => {
+                debug_assert!(false, "a catalogue was asked for a {kind:?}");
                 POSTER_WIDTH
             }
         };
@@ -657,7 +657,7 @@ impl Catalogue for JellyfinSource {
             ArtKind::Backdrop => BACKDROP_WIDTH,
             ArtKind::Thumb => THUMB_WIDTH,
             ArtKind::Still => STILL_WIDTH,
-            ArtKind::Logo | ArtKind::Face => 0,
+            ArtKind::Logo | ArtKind::Face | ArtKind::Channel => 0,
         }
     }
 

@@ -26,6 +26,9 @@ const ARTWORK_IDLE: Duration = Duration::from_secs(5);
 /// simultaneous transcodes than it will do well.
 const ARTWORK_FETCHERS: usize = 4;
 
+/// The size segment of a live channel's logo, which comes in the one size its provider made.
+pub(super) const CHANNEL_SIZE: &str = "own";
+
 #[uniffi::export]
 impl LexisCore {
     /// The local path of this title's poster, downloading it on first ask.
@@ -542,6 +545,7 @@ impl LexisCore {
         asked.logo.insert(tmdb_size(TMDB_LOGO_BASE).to_string());
         // and a face is TMDB's the same way, at the one size a rail draws
         asked.face.insert(tmdb_size(TMDB_PROFILE_BASE).to_string());
+        asked.channel.insert(CHANNEL_SIZE.to_string());
         let ids: Vec<String> = self
             .configs
             .lock()
@@ -714,7 +718,7 @@ enum Job {
 
 /// The cache key, and the only thing that keeps the two images of one title
 /// from overwriting each other.
-fn artwork_name(title_id: i64, kind: ArtKind) -> String {
+pub(super) fn artwork_name(title_id: i64, kind: ArtKind) -> String {
     match kind {
         // the thumb and the hero share this: the size segment `artwork_file`
         // appends is what keeps them two files
@@ -725,6 +729,8 @@ fn artwork_name(title_id: i64, kind: ArtKind) -> String {
         ArtKind::Face => format!("{title_id}-face"),
         // and here it is a file's: see `ArtKind::Still`
         ArtKind::Still => format!("{title_id}-still"),
+        // and here it is a live channel's: see `ArtKind::Channel`
+        ArtKind::Channel => format!("{title_id}-channel"),
     }
 }
 
@@ -966,10 +972,11 @@ fn tmdb_base(kind: ArtKind) -> &'static str {
         ArtKind::Backdrop => TMDB_BACKDROP_BASE,
         ArtKind::Logo => TMDB_LOGO_BASE,
         ArtKind::Face => TMDB_PROFILE_BASE,
-        // a still is the catalogue's, so `artwork` answers one before any CDN
-        // base is looked at: reaching here is a bug
-        ArtKind::Still => {
-            debug_assert!(false, "TMDB was asked for a still");
+        // a still is the catalogue's and a channel's logo its playlist's, so
+        // `artwork` answers one before any CDN base is looked at: reaching here
+        // is a bug
+        ArtKind::Still | ArtKind::Channel => {
+            debug_assert!(false, "TMDB was asked for a {kind:?}");
             TMDB_THUMB_BASE
         }
     }
@@ -994,6 +1001,10 @@ impl LexisCore {
         // so it reads its path from its own row before the branch below
         if kind == ArtKind::Still {
             return self.still_artwork(title_id);
+        }
+        // and a channel is no row at all
+        if kind == ArtKind::Channel {
+            return self.channel_artwork(title_id);
         }
         let (row, source_ids) = {
             let db = self.read_db.lock();

@@ -221,6 +221,9 @@ pub enum ArtKind {
     /// per-episode still from anywhere else would be a request per season of
     /// every show for a picture the server already holds.
     Still,
+    /// The logo of a live channel, whose id is the number beside it. Never a catalogue's nor TMDB's:
+    /// the viewer's playlist or its guide gives its whole address.
+    Channel,
 }
 
 impl ArtKind {

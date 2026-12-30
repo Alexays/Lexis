@@ -2,11 +2,13 @@
 //! offset. The thread that reads does all the work.
 
 mod feed;
+pub(crate) mod m3u;
 mod mp4;
 mod playlist;
 #[cfg(test)]
 mod tests;
 mod ts;
+pub(crate) mod xmltv;
 
 use crate::ffi::LexisStream;
 use crate::source::{sought, Outlook, SourceError};

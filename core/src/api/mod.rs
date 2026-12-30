@@ -18,6 +18,7 @@ pub mod ask;
 pub mod detail;
 pub mod episodes;
 pub mod library;
+pub mod live;
 pub mod passes;
 pub mod rows;
 pub mod scan;
@@ -100,6 +101,10 @@ const MAX_WATCHLIST: usize = 500;
 /// What was chosen to hear and read for each title (`language_key`). Some 60 bytes for each one a
 /// viewer ever chose for.
 const LANGUAGES_KEY: &str = "languages.v1";
+/// The playlist of live television: its address, which may hold a password, the favourite channels
+/// and the last one watched. An id takes 17 bytes: 4 KB when full.
+const LIVE_KEY: &str = "live.v1";
+const MAX_FAVOURITES: usize = 200;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct SourceStatus {
@@ -325,6 +330,8 @@ pub struct LexisCore {
     /// Whether the week's trending is being asked TMDB about, so a second
     /// `start_pass` meanwhile starts no second fetch.
     trending: AtomicBool,
+    /// Live television, empty until a route of it is asked.
+    live: live::LiveTv,
     /// This instance's own strong handle, recovered by a method whose
     /// background thread must keep the core alive for as long as it runs,
     /// whether or not the caller keeps its own reference around. Set once, by
@@ -500,6 +507,7 @@ impl LexisCore {
             library_at: AtomicU64::new(0),
             warming: OnceLock::new(),
             trending: AtomicBool::new(false),
+            live: live::LiveTv::default(),
             writeback: watch::WritebackMailbox::default(),
             taste_refresh: taste::TasteWorker::default(),
             ambient: Mutex::new(None),

@@ -1467,7 +1467,7 @@ fn civil(local: i64) -> (i64, u32, u32) {
 /// The day number of a civil date, the inverse of `civil`. A day past the end
 /// of its month runs on into the next, which is where a 29 February lands on
 /// a year that has none.
-fn days_of(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_of(year: i64, month: u32, day: u32) -> i64 {
     let year = year - i64::from(month <= 2);
     let era = year.div_euclid(400);
     let yoe = year.rem_euclid(400);

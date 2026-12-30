@@ -22,6 +22,7 @@ path = "src/bin/replay.rs"
 # the defaults reach for CUDA and Metal, which this process has no use for.
 candle-core = { version = "0.9", default-features = false }
 candle-nn = { version = "0.9", default-features = false }
+flate2 = "1"
 # the oneshot an async export awaits its worker thread through: the foreign
 # side polls the future itself, so no async runtime is linked
 futures-channel = { version = "0.3", default-features = false, features = ["std"] }

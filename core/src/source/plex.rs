@@ -156,9 +156,9 @@ impl Catalogue for PlexSource {
                 };
             }
             // a face is keyed by a person, not by a title, so no row of this
-            // catalogue's ever names one
-            ArtKind::Face => {
-                debug_assert!(false, "a catalogue was asked for a face");
+            // catalogue's ever names one, no more than a channel
+            ArtKind::Face | ArtKind::Channel => {
+                debug_assert!(false, "a catalogue was asked for a {kind:?}");
                 (POSTER_WIDTH, POSTER_HEIGHT)
             }
         };
@@ -179,8 +179,8 @@ impl Catalogue for PlexSource {
                 debug_assert!(false, "a catalogue was asked for a logo width");
                 0
             }
-            ArtKind::Face => {
-                debug_assert!(false, "a catalogue was asked for a face width");
+            ArtKind::Face | ArtKind::Channel => {
+                debug_assert!(false, "a catalogue was asked for a {kind:?} width");
                 0
             }
         }
