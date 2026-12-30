@@ -97,6 +97,32 @@ const sources = {
   queued_writes: 0,
 };
 
+// a playlist of 30 made-up channels in four groups: some without a logo, some without a guide, one with a long name
+const kept = { host: 'tv.example.com', channels: 30, read_at: 1, error: null as string | null, guide: 'ready' };
+let playlist: typeof kept | null = null;
+let lastChannel: string | null = null;
+function channels() {
+  const hour = Math.floor(Date.now() / 3_600_000) * 3600;
+  return Array.from({ length: 30 }, (_, i) => ({
+    id: `c${i}`,
+    number: i + 1,
+    name: i === 4 ? 'The Very Long Channel Name That Goes On and On Past the End of Its Row' : `Channel ${i + 1}`,
+    group: ['General', 'Films', 'Sport', 'Music'][Math.floor(i / 8)],
+    favourite: i < 3,
+    logo: i % 3 !== 1,
+    now: i % 5 === 3 ? null : { title: `Programme ${i + 1}`, start: hour, stop: hour + 3600 },
+    next: i % 5 === 3 ? null : { title: `Programme ${i + 1}, the Next One`, start: hour + 3600, stop: hour + 7200 },
+  }));
+}
+
+// what a test of the list has the host hold in their place, when it is to be read again, and its guide under way
+let lineup: ReturnType<typeof channels> | null = null;
+let liveUntil: number | null = null;
+let guideRead = Promise.resolve();
+// the sessions the channels were opened in, and the stream of one that is no long clip
+const sessions = new Set<string>();
+let streams: Record<string, string> = {};
+
 const reads = { detail: 0, changes: 0 };
 const posted: { path: string; body: unknown }[] = [];
 let landed = false;
@@ -196,13 +222,55 @@ before(async () => {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200"><path d="M0 0h800v200H0z"/></svg>');
             }
+            if (url.pathname === '/api/live/list' && req.method === 'POST') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                const { address } = JSON.parse(body);
+                posted.push({ path: url.pathname, body: { address } });
+                const refused = /empty|unreachable/.exec(address);
+                if (refused) res.statusCode = 422;
+                else playlist = kept;
+                json(res, refused ? { error: `list_${refused[0]}`, message: 'tv.example.com' } : playlist);
+              });
+            }
+            if (url.pathname === '/api/live/list' && req.method === 'DELETE') return void json(res, { ok: !(playlist = null) });
+            if (playlist && url.pathname === '/api/live/list') return void json(res, playlist);
+            if (playlist && url.pathname === '/api/live') {
+              if (url.searchParams.has('wait')) await guideRead;
+              return void json(res, { channels: lineup ?? channels(), last: lastChannel, until: liveUntil, guide: playlist.guide });
+            }
+            const channel = /^\/api\/live\/(\w+)(\/\w+)?$/.exec(url.pathname);
+            if (playlist && channel) {
+              const { now, next } = (lineup ?? channels()).find((c) => c.id === channel[1])!;
+              if (channel[2] === '/favourite') {
+                let body = '';
+                req.on('data', (c) => (body += c));
+                return void req.on('end', () => {
+                  const { on } = JSON.parse(body);
+                  posted.push({ path: url.pathname, body: { on } });
+                  if (lineup) lineup = lineup.map((c) => (c.id === channel[1] ? { ...c, favourite: on } : c)).sort((a, b) => Number(b.favourite) - Number(a.favourite) || a.number - b.number);
+                  json(res, { ok: true });
+                });
+              }
+              if (!channel[2]) return void json(res, { programmes: [now, next].filter((p) => p).map((p) => ({ ...p, summary: `What ${p!.title} is about.` })) });
+              // a session of its own per play, its stream named by it
+              const session = `${lastChannel = channel[1]}${sessions.has(channel[1]) ? `.${sessions.size}` : ''}`;
+              sessions.add(session);
+              posted.push({ path: url.pathname, body: null });
+              return void json(res, { url: `${streams[channel[1]] ?? '/tests/browser/long.webm'}?session=${session}`, session_id: session, is_stitch_source: false });
+            }
+            if (playlist && url.pathname.startsWith('/api/artwork/channel/')) {
+              res.setHeader('content-type', 'image/svg+xml');
+              return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect x="10" y="25" width="140" height="40" rx="8" fill="#5b8def"/></svg>');
+            }
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms.filter((f) => marks.get(f.id)?.in_watchlist !== false) });
             if (playerPrefs && url.pathname === '/api/bootstrap') {
               const asked = shelfAsks;
               shelfAsks = null;
-              return void json(res, { language: 'en', sources: shownSources, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false }, asked });
+              return void json(res, { language: 'en', sources: sources.sources, live: !!playlist, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false }, asked });
             }
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
               return void json(res, { language: 'en', sources: shownSources, library: libraryAt });
@@ -505,6 +573,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     homeUntil = FAR;
     eveningEnd = null;
     sources.sources = shownSources;
+    playlist = lastChannel = lineup = liveUntil = null;
+    sessions.clear();
+    streams = {};
+    guideRead = Promise.resolve();
     for (const k of Object.keys(chunks)) delete chunks[k];
   });
 
@@ -1109,16 +1181,152 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  const pickKind = (name: string) => `[...document.querySelectorAll('.kinds .chip')].find((c) => c.textContent.trim() === '${name}').click()`;
+  const submitField = (value: string) => `(() => {
+    const f = document.querySelector('.field');
+    f.value = '${value}';
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    return new Promise(requestAnimationFrame).then(() => document.querySelector('.setting-card [type="submit"]').click());
+  })()`;
+
   it('opens Settings on the add form while there is no source, and leaves once the first is in', async () => {
     sources.sources = [];
     const page = await open('settings&empty');
     await page.until(`document.activeElement?.textContent.trim() === 'Connect a Plex Account'`);
     await page.run(answered);
-    await page.run(`[...document.querySelectorAll('.kinds .chip')].at(-1).click()`);
-    await page.run(`(() => { const f = document.querySelector('.field'); f.value = '/films'; f.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await page.run(`document.querySelector('.setting-card [type="submit"]').click()`);
-    await page.until(`window.first === true`);
+    await page.run(pickKind('Local Files'));
+    await page.run(submitField('/films'));
+    await page.until(`window.landed === 'home'`);
     assert.deepEqual(posted.at(-1), { path: '/api/sources/local', body: { root: '/films', scan: true } });
+    await page.close();
+  });
+
+  const tabs = `[...document.querySelectorAll('.bar .tab')].map((t) => t.textContent.trim())`;
+  const liveAsked = () => Object.entries(served).filter(([path]) => /^\/api\/live|\/(Live\w+|Channels)\.svelte|liveWords/.test(path)).reduce((sum, [, n]) => sum + n, 0);
+
+  it('knows nothing of live television without a playlist', async () => {
+    playerPrefs = {};
+    const before = liveAsked();
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.until(`performance.getEntriesByType('resource').some((r) => r.name.includes('/PlayerScreen.svelte'))`);
+    await page.run(`document.querySelector('.bar .tab:last-child').click()`);
+    await page.until(`!!document.querySelector('.source .state')`);
+    await sleep(300);
+    assert.deepEqual(await page.run(tabs), ['Home', 'Explore', 'Settings']);
+    assert.equal(await page.run(`document.querySelectorAll('.source:not(.door)').length`), 1);
+    assert.equal(liveAsked(), before, 'nothing of it is asked for');
+    await page.close();
+  });
+
+  it('adds a playlist once its address holds one, opens its tab, and takes it away with it', async () => {
+    playerPrefs = {};
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.bar .tab:last-child').click()`);
+    await page.until(`!!document.querySelector('[data-opens="add"]')`);
+    await page.run(`document.querySelector('[data-opens="add"]').click()`);
+    await page.run(pickKind('Live TV'));
+    for (const [address, words] of [
+      ['unreachable', 'This address does not answer. Check it, then try again.'],
+      ['empty', 'This address holds no channels. Enter that of an M3U playlist.'],
+    ]) {
+      await page.run(submitField(`https://tv.example.com/${address}.m3u`));
+      await page.until(`document.querySelector('.setting-card [role="alert"]')?.textContent === '${words}'`);
+    }
+    assert.deepEqual(await page.run(tabs), ['Home', 'Explore', 'Settings'], 'nothing is kept');
+    await page.run(submitField('https://tv.example.com/list.m3u'));
+    await page.until(`document.querySelector('.bar [aria-current="page"]')?.textContent.trim() === 'Live'`);
+    assert.deepEqual(posted.at(-1), { path: '/api/live/list', body: { address: 'https://tv.example.com/list.m3u' } });
+    assert.deepEqual(await page.run(tabs), ['Home', 'Live', 'Explore', 'Settings']);
+
+    await page.run(`document.querySelector('.bar .tab:last-child').click()`);
+    await page.until(`!!document.querySelector('[data-opens="live"]')`);
+    const row = `[...document.querySelectorAll('[data-opens="live"] .words > *')].map((w) => w.textContent.trim())`;
+    assert.deepEqual(await page.run(row), ['tv.example.com', 'Live TV', 'Program guide up to date', '30 channels']);
+    await page.run(`document.querySelector('[data-opens="live"]').click()`);
+    const remove = `[...document.querySelectorAll('.actions .btn')].at(-1)`;
+    await page.until(`document.activeElement === ${remove}`);
+    await page.press('Enter');
+    assert.equal(await page.run(`${remove}.textContent.trim()`), 'Press again to remove');
+    assert.ok(playlist, 'one press removes nothing');
+    await page.press('Enter');
+    await page.until(`!document.querySelector('[data-opens="live"]') && !!document.querySelector('[data-opens="add"]')`);
+    assert.equal(playlist, null);
+    assert.deepEqual(await page.run(tabs), ['Home', 'Explore', 'Settings']);
+    await page.close();
+  });
+
+  it('says how the guide goes, and that the playlist did not answer', async () => {
+    playerPrefs = {};
+    playlist = { ...kept, guide: 'loading', error: 'tv.example.com' };
+    const guide = Promise.withResolvers<void>();
+    chunks['/api/live'] = guide.promise;
+    const page = await open('app');
+    await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
+    await page.run(`document.querySelector('.bar .tab:last-child').click()`);
+    const state = `document.querySelector('[data-opens="live"] .state')?.textContent`;
+    await page.until(`${state} === 'The program guide is on its way'`);
+    assert.equal(await page.run(`document.querySelector('[data-opens="live"] .err-inline').textContent`), 'The playlist did not answer the last time.');
+    playlist = { ...kept, guide: 'failed' };
+    guide.resolve();
+    await page.until(`${state} === 'The program guide does not answer'`);
+    await page.close();
+  });
+
+  it('opens on the channels when there is no source, and on the home as soon as there is one', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    const shown = `document.querySelector('.bar [aria-current="page"]')?.textContent.trim()`;
+    sources.sources = [];
+    const alone = await open('app');
+    await alone.until(`${shown} === 'Live'`);
+    await alone.close();
+    sources.sources = shownSources;
+    const both = await open('app');
+    await both.until(`document.querySelectorAll('.bar .tab').length === 4`);
+    await sleep(300);
+    assert.equal(await both.run(shown), 'Home');
+    await both.close();
+  });
+
+  const channelOn = `document.querySelector('main').hidden && document.querySelector('video')?.currentTime > 0`;
+  async function openChannel() {
+    playerPrefs = {};
+    playlist = kept;
+    const page = await open('app');
+    await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
+    await page.run(`document.querySelectorAll('.bar .tab')[1].click()`);
+    await page.until(`!!document.querySelector('.channels .row')`);
+    await page.run(`[...document.querySelectorAll('.channels .row')].find((r) => r.textContent.includes('Channel 9')).focus()`);
+    await page.press('Enter');
+    await page.until(channelOn);
+    return page;
+  }
+
+  it('lands back on the row a channel was opened from, and keeps its page when Settings are asked for from the menu', async () => {
+    const page = await openChannel();
+    await page.run(`location.hash = '#settings'`);
+    await page.until(`location.hash === ''`);
+    await sleep(300);
+    assert.ok(await page.run(channelOn), 'the channel keeps the screen');
+    for (let i = 0; i < 4 && (await page.run(`document.querySelector('main').hidden`)); i++) {
+      await page.press('Escape');
+      await sleep(300);
+    }
+    await page.until(`!document.querySelector('main').hidden && document.activeElement.textContent.includes('Channel 9')`);
+    assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Live');
+    await page.close();
+  });
+
+  it('leaves a channel for a film pressed on the Top Shelf, its session ended', async () => {
+    stream = '/tests/browser/clip.webm';
+    const page = await openChannel();
+    const before = posted.length;
+    shelfAsks = { title_id: 30, play: true };
+    await page.run(`void lexisAsked()`);
+    await page.until(`!!document.querySelector('.scrubber')`);
+    assert.deepEqual(stopped(before), ['c8']);
     await page.close();
   });
 

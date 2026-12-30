@@ -25,6 +25,7 @@ import {
   trackNames,
 } from '../src/lib/format.ts';
 import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
+import { WORDS as liveWords } from '../src/lib/liveWords.ts';
 import { WORDS as settingsWords } from '../src/lib/settingsWords.ts';
 
 await loadCatalog('fr');
@@ -45,7 +46,7 @@ import type { Lang } from '../src/lib/types.ts';
 
 describe('i18n EN/FR catalog parity', () => {
   it('has identical key sets in English and French with non-empty values', () => {
-    for (const words of [{ en: CATALOG.en, fr }, settingsWords] as Record<Lang, Record<string, string>>[]) {
+    for (const words of [{ en: CATALOG.en, fr }, settingsWords, liveWords] as Record<Lang, Record<string, string>>[]) {
       const enKeys = Object.keys(words.en).sort();
       const frKeys = Object.keys(words.fr).sort();
       assert.deepEqual(enKeys, frKeys);

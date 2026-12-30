@@ -5,14 +5,17 @@
 
   interface Props {
     lang: Lang;
+    /** A playlist of channels is kept. */
+    live?: boolean;
     activeTab: TopTab;
     onSelectTab: (tab: TopTab) => void;
   }
 
-  let { lang, activeTab, onSelectTab }: Props = $props();
+  let { lang, live, activeTab, onSelectTab }: Props = $props();
 
   const TABS: { id: TopTab; labelKey: string; icon: IconName }[] = [
     { id: 'home', labelKey: 'nav.home', icon: 'home' },
+    { id: 'live', labelKey: 'nav.live', icon: 'screen' },
     { id: 'find', labelKey: 'nav.find', icon: 'search' },
     { id: 'settings', labelKey: 'nav.settings', icon: 'sliders' },
   ];
@@ -30,7 +33,7 @@
 <!-- The bar scrolls away with its screen; on a phone the tabs stay at the foot. -->
 <header class="bar" data-focus-section="current">
   <nav class="pill glass-panel">
-    {#each TABS as tab (tab.id)}
+    {#each TABS.filter((tab) => live || tab.id !== 'live') as tab (tab.id)}
       <button
         type="button"
         class="tab lit"

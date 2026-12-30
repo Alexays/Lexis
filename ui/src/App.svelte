@@ -11,6 +11,7 @@
   import { attachSpatialNavigation, levelBack, placeOf, returnTo, type Place } from './lib/focus.ts';
   import type {
     BootstrapResponse,
+    Channel,
     HomeReason,
     Lang,
     LangChoice,
@@ -29,6 +30,8 @@
   let lang = $state<Lang>('en');
   let activeTab = $state<TopTab>('home');
   let playSession = $state<PlayResponse | null>(null);
+  // the channel on, which its player zaps from by itself
+  let channel = $state.raw<Channel | null>(null);
   let playErrorToast = $state('');
   // the trailer over its title's page, from the press that asks the host for it
   let trailer = $state.raw<ReturnType<typeof api.trailer> | null>(null);
@@ -46,6 +49,7 @@
   let Opening = $state.raw<typeof import('./components/Opening.svelte').default>();
   let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
   let Trailer = $state.raw<typeof import('./components/Trailer.svelte').default>();
+  let LivePlayer = $state.raw<typeof import('./screens/LivePlayer.svelte').default>();
   const later = {
     find: () => import('./screens/FindScreen.svelte'),
     person: () => import('./screens/PersonScreen.svelte'),
@@ -58,6 +62,8 @@
   }
   const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
   const loadTrailer = () => import('./components/Trailer.svelte').then((m) => (Trailer = m.default));
+  const loadLive = () => import('./screens/LiveScreen.svelte');
+  const loadLivePlayer = () => import('./screens/LivePlayer.svelte').then((m) => (LivePlayer = m.default));
   async function loadSettings() {
     const [settings, stats] = await Promise.all([
       import('./screens/SettingsScreen.svelte'),
@@ -88,11 +94,15 @@
   let light = $state<Light | null>(null);
   let lit = $derived(top.behind.titleId === null ? null : light);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
+  let live = $derived(bootstrap?.live ?? false);
+  // a film or a channel has the screen, over the stage
+  let playing = $derived(playSession !== null || channel !== null);
   let scanning = $derived(bootstrap?.scan_progress !== null && bootstrap?.scan_progress !== undefined);
 
   async function refreshBootstrap() {
     try {
       const data = await api.bootstrap();
+      const launch = !bootstrap;
       bootstrap = data;
       spoilers.hide = data.prefs?.hide_spoilers !== false;
       Object.assign(playerPrefs, sanitizePlayerPrefs(data.prefs?.player));
@@ -104,6 +114,8 @@
       // answered once the scan under way ends
       if (data.scan_progress) void catchUp();
       if (data.asked) await openAsked(data.asked);
+      // with channels alone, the home has nothing to show
+      else if (launch && live && !hasSources && selecting === 'home') await selectTab('live');
     } catch {
       // Keep running with defaults if bootstrap fails transiently
     }
@@ -112,7 +124,7 @@
   // a title pressed on the Top Shelf of an Apple TV takes the place of what was on the screen
   async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
     opened();
-    playSession = trailer = null;
+    playSession = trailer = channel = null;
     await selectTab('home');
     openTitle(title_id);
     if (play) await startPlayback(title_id);
@@ -275,6 +287,22 @@
     trailer = api.trailer(titleId);
   }
 
+  async function playChannel(picked: Channel) {
+    leave();
+    try {
+      if (!LivePlayer) await loadLivePlayer();
+      chunkFailed = false;
+      channel = picked;
+    } catch {
+      chunkFailed = true;
+    }
+  }
+
+  function closeChannel() {
+    channel = null;
+    void land();
+  }
+
   function closePlayer(stopped: Promise<{ ticket?: number }>) {
     playSession = null;
     void land();
@@ -304,27 +332,34 @@
     asking = false;
   }
 
-  $effect(() => {
-    void refreshBootstrap();
+  function atIdle(loads: (() => Promise<unknown>)[]) {
     const idle = requestIdleCallback(() => {
-      for (const load of [...Object.values(later), loadPlayer, loadActions, loadTrailer]) void load().catch(() => {});
+      for (const load of loads) void load().catch(() => {});
     });
     return () => cancelIdleCallback(idle);
+  }
+
+  $effect(() => {
+    void refreshBootstrap();
+    return atIdle([...Object.values(later), loadPlayer, loadActions, loadTrailer]);
+  });
+  $effect(() => {
+    if (live) return atIdle([loadLive, loadLivePlayer]);
   });
 
   // the app menu's Settings (Cmd+,) comes as #settings: a move to it, or a load on it (asked during
-  // the launch, or a reload); a film or a trailer playing keeps the screen
+  // the launch, or a reload); a film, a channel or a trailer playing keeps the screen
   function onHashChange() {
     if (location.hash !== '#settings') return;
     history.replaceState(history.state, '', location.pathname + location.search);
-    if (!playSession && !trailer && !starting) void selectTab('settings');
+    if (!playing && !trailer && !starting) void selectTab('settings');
   }
   onHashChange();
 
   $effect(() => {
     return attachSpatialNavigation({
       onBack: goBack,
-      isPlayerOpen: () => playSession !== null,
+      isPlayerOpen: () => playing,
       onPlay: (id) => void startPlayback(id),
     });
   });
@@ -356,11 +391,11 @@
     </div>
   {/if}
 
-  <main class="stage" class:covered={waited} hidden={playSession !== null} style:--ink={lit?.ink} style:--light={lit?.glow}>
+  <main class="stage" class:covered={waited} hidden={playing} style:--ink={lit?.ink} style:--light={lit?.glow}>
     <Backdrop behind={top.behind} bind:light />
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
     <div hidden={stack.length > 1}>
-      <TopNav {lang} {activeTab} onSelectTab={selectTab} />
+      <TopNav {lang} {live} {activeTab} onSelectTab={selectTab} />
     </div>
     {#if stack.length > 1}
       <!-- what scrolls under the button goes dark first -->
@@ -381,6 +416,10 @@
             onOpenSettings={() => selectTab('settings')}
             {behind}
           />
+        {:else if route.name === 'live'}
+          {#await loadLive() then { default: LiveScreen }}
+            <LiveScreen {lang} onPlay={playChannel} playing={channel !== null} />
+          {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'find'}
           {#await later.find() then { default: FindScreen }}
             <FindScreen {lang} {changes} onOpenTitle={openTitle} />
@@ -394,7 +433,7 @@
             onChangeLang={changeLang}
             onRefreshBootstrap={refreshBootstrap}
             onOpenStats={() => pushRoute({ name: 'stats' })}
-            onFirstSource={() => selectTab('home')}
+            onSelectTab={selectTab}
           />
         {:else if route.name === 'detail'}
           <DetailScreen
@@ -453,6 +492,10 @@
       onStopped={catchUp}
       onClose={closePlayer}
     />
+  {/if}
+
+  {#if channel && LivePlayer}
+    <LivePlayer {lang} {channel} onClose={closeChannel} />
   {/if}
 </div>
 

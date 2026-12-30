@@ -1,6 +1,7 @@
 // The French catalog, loaded only once the interface is in French.
 export default {
   'nav.home': 'Accueil',
+  'nav.live': 'En direct',
   'nav.find': 'Explorer',
   'nav.settings': 'Réglages',
   'nav.watchlist': 'Ma liste',

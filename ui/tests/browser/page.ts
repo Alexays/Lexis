@@ -1,6 +1,8 @@
 // A screen mounted alone in a real browser, its API answered by the test server.
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import '../../src/lib/theme.css';
+import { api } from '../../src/lib/api.ts';
 import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
 import { loadCatalog } from '../../src/lib/i18n.ts';
 import { spoilers } from '../../src/lib/spoilers.svelte.ts';
@@ -42,6 +44,30 @@ if (screen === 'app') {
 } else if (screen === 'row') {
   const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');
   mount(RowScreen, { target: level(), props: { lang: 'en', title: 'Saga', reason: { type: 'watchlist' }, onOpenTitle: () => {} } });
+} else if (screen === 'live') {
+  const { default: LiveScreen } = await import('../../src/screens/LiveScreen.svelte');
+  const query = new URLSearchParams(location.search);
+  const lang = query.get('lang') === 'fr' ? 'fr' : 'en';
+  await loadCatalog(lang);
+  // the channels pressed land in window.watched, and window.watching(on) covers the screen or gives it back
+  const watched: string[] = [];
+  const props = new SvelteMap<string, boolean>([['playing', false]]);
+  Object.assign(window, { watched, watching: (on: boolean) => props.set('playing', on) });
+  mount(TopNav, { target: document.body, props: { lang, live: true, activeTab: 'live', onSelectTab: () => {} } });
+  mount(LiveScreen, { target: level(), props: { lang, onPlay: ({ id }) => watched.push(id), get playing() { return props.get('playing')!; } } });
+} else if (screen === 'channel') {
+  const { default: LivePlayer } = await import('../../src/screens/LivePlayer.svelte');
+  const query = new URLSearchParams(location.search);
+  const lang = query.get('lang') === 'fr' ? 'fr' : 'en';
+  await loadCatalog(lang);
+  const { channels } = await api.live();
+  // leaving it takes it away, as the app does, and is counted in window.exits
+  const onClose = () => {
+    (window as unknown as { exits: number }).exits++;
+    void unmount(player);
+  };
+  const player = mount(LivePlayer, { target: document.body, props: { lang, channel: channels[Number(query.get('at') ?? 5)], onClose } });
+  Object.assign(window, { exits: 0 });
 } else if (screen === 'person') {
   mount(PersonScreen, { target: level(), props: { lang: 'en', personName: new URLSearchParams(location.search).get('person') ?? 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
@@ -54,12 +80,12 @@ if (screen === 'app') {
   const onOpenStats = () => (window as unknown as { stats: number }).stats++;
   // a host following the system's language; the choices made land in window.picked
   const system = new URLSearchParams(location.search).has('system');
-  // no source yet, the first one added counted in window.first
+  // no source yet, the tab the first one added opens in window.landed
   const empty = new URLSearchParams(location.search).has('empty');
   const bootstrap = system || empty ? ({ language: 'system', step_aside_reach: 'default', prefs: { language: 'system', dolby_vision: true, hide_spoilers: true }, sources: empty ? [] : [{}], capabilities: { browser: new URLSearchParams(location.search).has('browser') } } as never) : null;
-  const onFirstSource = () => ((window as unknown as { first?: boolean }).first = true);
+  const onSelectTab = (tab: string) => ((window as unknown as { landed?: string }).landed = tab);
   const onChangeLang = (l: string) => (window as unknown as { picked: string[] }).picked.push(l);
-  const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats, onFirstSource };
+  const props = { lang: 'en' as const, bootstrap, onChangeLang, onRefreshBootstrap: async () => {}, onOpenStats, onSelectTab };
   const { default: SettingsScreen } = await import('../../src/screens/SettingsScreen.svelte');
   mount(SettingsScreen, { target: document.body, props });
 } else if (screen === 'player') {
@@ -111,6 +137,6 @@ if (screen !== 'app') attachSpatialNavigation({
     (window as unknown as { backs: number }).backs++;
     return false;
   },
-  isPlayerOpen: () => screen === 'player',
+  isPlayerOpen: () => screen === 'player' || screen === 'channel',
   onPlay: () => {},
 });

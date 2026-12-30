@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { api } from '../lib/api.ts';
+  import { api, ApiError } from '../lib/api.ts';
   import { sectionEntry } from '../lib/focus.ts';
   import { formatRelativeTime } from '../lib/format.ts';
   import { say } from '../lib/settingsWords.ts';
@@ -10,11 +10,13 @@
     BootstrapResponse,
     Lang,
     LangChoice,
+    LivePlaylist,
     PlexChoice,
     PlexLink,
     SourceInfo,
     SourcesResponse,
     StepAsideReach,
+    TopTab,
   } from '../lib/types.ts';
 
   interface Props {
@@ -23,11 +25,11 @@
     onChangeLang: (choice: LangChoice) => void;
     onRefreshBootstrap: () => Promise<void>;
     onOpenStats: () => void;
-    /** The library's first source is in: its films land on the home. */
-    onFirstSource: () => void;
+    /** What was just added first shows on that tab. */
+    onSelectTab: (tab: TopTab) => void;
   }
 
-  let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats, onFirstSource }: Props = $props();
+  let { lang, bootstrap, onChangeLang, onRefreshBootstrap, onOpenStats, onSelectTab }: Props = $props();
 
   // the system first and chosen until a language is pinned, as tvOS offers them
   let language = $derived<LangChoice>(bootstrap?.prefs.language ?? lang);
@@ -37,9 +39,9 @@
     ['en', 'English'],
   ]);
 
-  // the page itself at null, else what is open over it: 'add', 'advanced', or the id of a source
-  let depth = $state<string | null>(untrack(() => (bootstrap?.sources.length === 0 ? 'add' : null)));
-  let kind = $state<'plex' | 'jellyfin' | 'local'>('plex');
+  // the page itself at null, else what is open over it: 'add', 'advanced', 'live', or the id of a source
+  let depth = $state<string | null>(untrack(() => (bootstrap?.sources.length === 0 && !bootstrap.live ? 'add' : null)));
+  let kind = $state<'plex' | 'jellyfin' | 'local' | 'live'>('plex');
 
   let sourcesData = $state<SourcesResponse | null>(null);
   let localPath = $state('');
@@ -60,6 +62,11 @@
   let jfError = $state('');
   let jfConnecting = $state(false);
 
+  // Live television
+  let playlist = $state.raw<LivePlaylist | null>(null);
+  let liveAddress = $state('');
+  let liveError = $state('');
+
   // TMDB & Recommendations
   let tmdbInput = $state('');
   let tmdbSaved = $state(false);
@@ -72,10 +79,14 @@
     }
   }
 
-  async function sourcesChanged() {
-    const first = sourcesData?.sources.length === 0;
+  async function sourceAdded() {
+    if (sourcesData?.sources.length !== 0) return sourcesChanged();
     await onRefreshBootstrap();
-    if (first) return onFirstSource();
+    onSelectTab('home');
+  }
+
+  async function sourcesChanged() {
+    await onRefreshBootstrap();
     await go(null);
     await loadSources();
   }
@@ -89,7 +100,7 @@
     try {
       await api.addLocalSource(root, true);
       localPath = '';
-      await sourcesChanged();
+      await sourceAdded();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -116,11 +127,27 @@
       jfUsername = '';
       jfPassword = '';
       jfApiKey = '';
-      await sourcesChanged();
+      await sourceAdded();
     } catch (err) {
       jfError = err instanceof Error ? err.message : String(err);
     } finally {
       jfConnecting = false;
+    }
+  }
+
+  async function addLive(e: Event) {
+    e.preventDefault();
+    busy = true;
+    liveError = '';
+    try {
+      await api.setLiveList(liveAddress.trim());
+      await onRefreshBootstrap();
+      onSelectTab('live');
+    } catch (err) {
+      const empty = err instanceof ApiError && err.code === 'list_empty';
+      liveError = say(lang, empty ? 'settings.liveEmpty' : 'settings.liveUnreachable');
+    } finally {
+      busy = false;
     }
   }
 
@@ -138,7 +165,7 @@
     }
   }
 
-  async function removeSource(id: string) {
+  async function remove(id: string, forget: (id: string) => Promise<unknown>) {
     if (armedRemoveId !== id) {
       armedRemoveId = id;
       return;
@@ -146,7 +173,7 @@
     busy = true;
     actionError = '';
     try {
-      await api.removeSource(id);
+      await forget(id);
       await sourcesChanged();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
@@ -186,7 +213,7 @@
       plexLink = null;
       plexState = 'idle';
       plexChoices = [];
-      await sourcesChanged();
+      await sourceAdded();
     } catch (err) {
       actionError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -257,6 +284,8 @@
       : say(lang, 'settings.neverScanned');
   }
 
+  const channels = (list: LivePlaylist) => say(lang, 'settings.channels', { n: list.channels.toLocaleString(lang) });
+
   let pageEl = $state<HTMLElement>();
 
   // a level lands the focus on its first control, a return on what opened the level it leaves
@@ -285,6 +314,26 @@
   // Initial load on mount
   $effect(() => {
     void loadSources();
+  });
+
+  // the playlist, read again once its guide is in
+  let live = $derived(bootstrap?.live);
+  $effect(() => {
+    if (!live) return;
+    let shown = true;
+    void (async () => {
+      for (;;) {
+        const list = await api.liveList();
+        if (!shown) return;
+        playlist = list;
+        if (list.guide !== 'loading') return;
+        await api.live(true);
+      }
+    })().catch(() => {});
+    return () => {
+      shown = false;
+      playlist = null;
+    };
   });
 
   // Bounded Plex PIN poll ONLY while linking is actively in progress (zero timer at idle)
@@ -346,6 +395,13 @@
   </button>
 {/snippet}
 
+<!-- takes two presses -->
+{#snippet removal(id: string, forget: (id: string) => Promise<unknown>)}
+  <button type="button" class="btn" class:btn-danger={armedRemoveId === id} onclick={() => remove(id, forget)}>
+    {say(lang, armedRemoveId === id ? 'settings.removeArmed' : 'settings.remove')}
+  </button>
+{/snippet}
+
 <!-- one labelled row of a settings card: the picked word stands on a lighter pill -->
 {#snippet setting(label: string, caption: string, options: string[][], selected: string | undefined, pick: (value: string) => void)}
   <div class="setting" data-focus-section="current">
@@ -379,7 +435,7 @@
   {#if depth === 'add'}
     <h1 class="t-title">{say(lang, 'settings.addSource')}</h1>
     <div class="segmented kinds" role="group" aria-label={say(lang, 'settings.addSourceKind')}>
-      {#each ['plex', 'jellyfin', 'local'] as const as k (k)}
+      {#each ['plex', 'jellyfin', 'local', 'live'] as const as k (k)}
         <button type="button" class="chip" class:active={kind === k} aria-current={kind === k || undefined} onclick={() => (kind = k)}>
           {say(lang, `sourceModule.${k}.label`)}
         </button>
@@ -447,6 +503,24 @@
             : say(lang, 'settings.jellyfinConnect')}
         </button>
       </form>
+    {:else if kind === 'live'}
+      <form class="setting-card" onsubmit={addLive}>
+        <p class="muted">{say(lang, 'settings.liveHint')}</p>
+        {#if liveError}
+          <p class="err-inline" role="alert">{liveError}</p>
+        {/if}
+        <input
+          class="field"
+          type="url"
+          bind:value={liveAddress}
+          aria-label={say(lang, 'settings.liveAddress')}
+          placeholder="https://example.com/channels.m3u"
+          autocomplete="off"
+        />
+        <button type="submit" class="btn btn-primary" disabled={busy || !liveAddress.trim()}>
+          {say(lang, busy ? 'settings.jellyfinConnecting' : 'settings.add')}
+        </button>
+      </form>
     {:else}
       <div class="setting-card">
         {#if plexState === 'idle' || plexState === 'expired'}
@@ -502,10 +576,17 @@
       <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
         {say(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
       </button>
-      <button type="button" class="btn" class:btn-danger={armedRemoveId === openSource.id} onclick={() => openSource && removeSource(openSource.id)}>
-        {say(lang, armedRemoveId === openSource.id ? 'settings.removeArmed' : 'settings.remove')}
-      </button>
+      {@render removal(openSource.id, api.removeSource)}
     </div>
+  {:else if depth === 'live' && playlist}
+    <h1 class="t-title">{playlist.host}</h1>
+    <p class="muted">{channels(playlist)}</p>
+    <p class="muted">{say(lang, `settings.guide.${playlist.guide}`)}</p>
+    <p class="muted">{say(lang, 'settings.lastScan', { when: formatRelativeTime(playlist.read_at, lang) })}</p>
+    {#if playlist.error}
+      <p class="err-inline">{say(lang, 'settings.liveNotRead')}</p>
+    {/if}
+    <div class="actions">{@render removal('live', api.forgetLiveList)}</div>
   {:else if depth === 'advanced'}
     <h1 class="t-title">{say(lang, 'settings.advanced')}</h1>
     <div class="setting-card">
@@ -599,6 +680,20 @@
           </span>
         </button>
       {/each}
+      {#if playlist}
+        <button type="button" class="source ringed" class:failed={playlist.error} data-opens="live" onclick={() => go('live')}>
+          <span class="well"><Icon name="screen" /></span>
+          <span class="words">
+            <span class="name">{playlist.host}</span>
+            <span class="muted">{say(lang, 'sourceModule.live.label')}</span>
+            {#if playlist.error}<span class="err-inline">{say(lang, 'settings.liveNotRead')}</span>{/if}
+          </span>
+          <span class="words end">
+            <span class="state">{say(lang, `settings.guide.${playlist.guide}`)}</span>
+            <span class="muted">{channels(playlist)}</span>
+          </span>
+        </button>
+      {/if}
       <div class="actions">
         <button type="button" class="btn" data-opens="add" onclick={() => go('add')}>
           <Icon name="plus" />

@@ -8,6 +8,7 @@ import type { Lang } from './types.ts';
 export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> } = {
   en: {
     'nav.home': 'Home',
+    'nav.live': 'Live',
     'nav.find': 'Explore',
     'nav.settings': 'Settings',
     'nav.watchlist': 'My List',
