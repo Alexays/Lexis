@@ -195,7 +195,8 @@ before(async () => {
   vite = await createServer({
     root,
     logLevel: 'silent',
-    cacheDir: 'node_modules/.cache/browser-test-vite',
+    // parts of the suite run at once share no cache
+    cacheDir: `node_modules/.cache/browser-test-vite${process.env.PART ?? ''}`,
     optimizeDeps: { noDiscovery: true, include: [] },
     server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false },
     plugins: [
