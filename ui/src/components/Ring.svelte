@@ -37,6 +37,14 @@
     animation: appear 400ms backwards, turn 1s linear infinite;
   }
 
+  /* a ring that stands still says that all has stopped */
+  @media (prefers-reduced-motion: reduce) {
+    .wait {
+      animation-duration: 400ms, 1s !important;
+      animation-iteration-count: 1, infinite !important;
+    }
+  }
+
   @keyframes turn {
     to {
       transform: rotate(1turn);

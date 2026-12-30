@@ -250,6 +250,8 @@
   let starting = $state.raw<object | null>(null);
   // its wait has lasted, and hidden the page
   let waited = $state(false);
+  // the film on came out of such a wait, over a page already dark
+  let covered = $state(false);
   let wait = $state<{ close: () => void }>();
 
   async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) {
@@ -267,6 +269,7 @@
       const res = await api.play({ titleId, fileId });
       if (starting !== own) return void api.stop({ sessionId: res.session_id }).then(catchUp, catchUp);
       opened();
+      if (!playSession) covered = waited;
       playSession = startMs === undefined ? res : { ...res, start_ms: startMs };
     } catch {
       void catchUp();
@@ -408,13 +411,13 @@
 
 <div class="app-shell">
   {#if playErrorToast || chunkFailed}
-    <div class="toast glass-raised" role="alert" onanimationend={() => (playErrorToast = '', chunkFailed = false)}>
+    <div class="toast glass-raised" role="alert" onanimationend={(e) => e.animationName.endsWith('leave') && (playErrorToast = '', chunkFailed = false)}>
       <span>{chunkFailed ? translate(lang, 'common.notLoaded') : playErrorToast}</span>
       <button type="button" class="chip" onclick={() => (playErrorToast = '', chunkFailed = false)}>×</button>
     </div>
   {/if}
 
-  <main class="stage" class:covered={waited} hidden={playing} style:--ink={lit?.ink} style:--light={lit?.glow}>
+  <main class="stage" class:covered={covered && playSession !== null} hidden={playing} style:--ink={light?.ink} style:--light={light?.glow}>
     <Backdrop behind={top.behind} bind:light />
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
     <div hidden={stack.length > 1}>
@@ -534,7 +537,7 @@
     transition: display var(--dur-overlay-out) allow-discrete;
   }
 
-  /* a wait has hidden it already */
+  /* a wait has hidden it already, and its ring goes on in the player */
   .covered {
     transition: none;
   }
@@ -617,16 +620,16 @@
 
   .toast {
     position: fixed;
-    bottom: 1.5rem;
+    top: var(--overscan);
     right: var(--gutter);
     /* over the player */
     z-index: 110;
     /* it goes by itself, once read */
-    animation: leave var(--dur-overlay-out) 8s forwards;
+    animation: leave var(--dur-overlay-out) 8s forwards, appear var(--dur-overlay-out) ease-out;
     padding: 1rem 1rem 1rem 1.75rem;
     display: flex;
     align-items: center;
     gap: 1.25rem;
-    font-size: 1.375rem;
+    font-size: var(--type-caption);
   }
 </style>

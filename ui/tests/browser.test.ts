@@ -2893,7 +2893,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`window.rings = []; window.waited = false; (function look() {
       const ring = document.querySelector('.wait');
       waited ||= !!${waits};
-      if (waited) rings.push(ring && getComputedStyle(ring).opacity === '1' ? ring.getAnimations().at(-1).effect.getComputedTiming().progress : null);
+      let seen = ring ? 1 : 0;
+      for (let el = ring; el; el = el.parentElement) seen *= getComputedStyle(el).opacity;
+      if (waited) rings.push(seen > 0.99 ? ring.getAnimations().at(-1).effect.getComputedTiming().progress : null);
       if (rings.length < 400) requestAnimationFrame(look);
     })()`);
     await page.press('Enter');
@@ -2915,6 +2917,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     assert.equal(await page.run(`waited`), false);
+    assert.equal(await page.run(`getComputedStyle(document.querySelector('.player-root')).animationName.endsWith('appear')`), true, 'a film that comes at once fades in over its page');
+    await page.close();
+  });
+
+  it('keeps the ring of a wait turning, and nothing else, with reduced motion', async () => {
+    const page = await open('app');
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await openFrom(page, 'Film 010');
+    const play = Promise.withResolvers<void>();
+    chunks['/api/play'] = play.promise;
+    await page.press('Enter');
+    await page.until(`!!${waits}`);
+    const turn = `getComputedStyle(${waits}.querySelector('.wait')).transform`;
+    const from = await page.run(turn);
+    await sleep(700);
+    assert.notEqual(await page.run(turn), from);
+    await page.press('Escape');
+    play.resolve();
+    await page.until(`!${waits}`);
+    assert.equal(await page.run(`[...document.querySelectorAll('.tonight, .lane')].every((el) => getComputedStyle(el).transitionDelay === '0s')`), true, 'and nothing waits for a motion that is not made');
     await page.close();
   });
 
@@ -2961,7 +2983,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${toast}.querySelector('span').textContent`), 'This title could not be played. Check that your server or folder is reachable.');
     assert.ok(await page.run(`(() => { const r = ${toast}.getBoundingClientRect(); return ${toast}.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`), 'over the player');
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Try Again');
-    const gone = await page.run<number[]>(`(() => { const [a] = ${toast}.getAnimations(); const { delay } = a.effect.getTiming(); a.currentTime = delay - 200; return [delay, Number(getComputedStyle(${toast}).opacity)]; })()`);
+    const [top, right] = await page.run<number[]>(`(() => { const r = ${toast}.getBoundingClientRect(); return [r.top, innerWidth - r.right]; })()`);
+    assert.deepEqual([top, right], [60, 88], 'clear of the overscan inset, off the buttons of a page');
+    const gone = await page.run<number[]>(`(() => { const [a, entry] = ${toast}.getAnimations(); entry.finish(); const { delay } = a.effect.getTiming(); a.currentTime = delay - 200; return [delay, Number(getComputedStyle(${toast}).opacity)]; })()`);
     assert.deepEqual(gone, [8000, 1]);
     await page.until(`!${toast}`);
 
