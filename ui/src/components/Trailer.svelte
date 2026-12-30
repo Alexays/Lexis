@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Lang } from '../lib/types.ts';
+  import Icon from './Icon.svelte';
   import Wait from './Wait.svelte';
 
   interface Props {
@@ -21,6 +22,25 @@
   let waiting = $state(true);
   let paused = $state(false);
   let failed = false;
+
+  // where it is, told while it is paused and a while after a skip
+  const TOLD = 1500;
+  let skipped = $state(false);
+  let at = $state(0);
+  let telling = 0;
+  let told = $derived(paused || skipped);
+
+  function tell() {
+    if (told && video) at = video.currentTime / video.duration || 0;
+  }
+
+  function skip(by: number) {
+    video!.currentTime += by;
+    skipped = true;
+    tell();
+    clearTimeout(telling);
+    telling = window.setTimeout(() => (skipped = false), TOLD);
+  }
 
   function fail() {
     failed = true;
@@ -48,8 +68,8 @@
       if (e.repeat) return;
       if (video.paused) void video.play().catch(() => {});
       else video.pause();
-    } else if (e.key === 'ArrowLeft') video.currentTime -= SKIP;
-    else if (e.key === 'ArrowRight') video.currentTime += SKIP;
+    } else if (e.key === 'ArrowLeft') skip(-SKIP);
+    else if (e.key === 'ArrowRight') skip(SKIP);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -75,7 +95,11 @@
       autoplay
       playsinline
       onplay={() => (paused = false)}
-      onpause={() => (paused = true)}
+      onpause={() => {
+        paused = true;
+        tell();
+      }}
+      ontimeupdate={tell}
       onwaiting={() => (waiting = true)}
       oncanplay={() => (waiting = false)}
       onended={() => dialog?.close()}
@@ -83,6 +107,10 @@
     ></video>
   {:catch}{/await}
   {#if waiting && !paused}<Wait {lang} />{/if}
+  <div class="place" class:told aria-hidden="true">
+    <Icon name={paused ? 'pause' : 'play'} />
+    <span class="track"><span class="fill" style:transform={`scaleX(${at})`}></span></span>
+  </div>
 </dialog>
 
 <style>
@@ -106,5 +134,38 @@
   video {
     width: 100vw;
     height: 100vh;
+  }
+
+  .place {
+    --icon: 2rem;
+    position: absolute;
+    inset: auto 0 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s24);
+    padding: 6rem var(--gutter) var(--overscan);
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.6), transparent);
+    color: var(--white);
+    opacity: 0;
+    transition: opacity var(--dur-focus) ease-out;
+  }
+
+  .told {
+    opacity: 1;
+  }
+
+  .track {
+    flex: 1;
+    height: 0.5rem;
+    border-radius: var(--radius-pill);
+    background: rgb(255 255 255 / 0.26);
+    overflow: hidden;
+  }
+
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--white);
+    transform-origin: left;
   }
 </style>
