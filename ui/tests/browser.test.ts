@@ -5286,7 +5286,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     for (const key of ['ArrowLeft', 'Escape']) {
       await page.press('ArrowLeft');
       await page.run(`void dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true }))`);
-      await page.until(`!!document.querySelector('.zapper')`);
+      // whole: one still coming in goes in no time
+      await page.until(`getComputedStyle(document.querySelector('.zapper') ?? document.body).opacity === '1' && !!document.querySelector('.zapper')`);
       assert.equal(await page.run(`${pressed(key)}.then(() => document.querySelector('.zapper')?.inert)`), true, 'it fades out');
       await page.until(`!document.querySelector('.zapper')`);
     }
