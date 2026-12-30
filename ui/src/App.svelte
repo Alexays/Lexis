@@ -200,7 +200,9 @@
     const tab = document.querySelector<HTMLElement>('.bar [aria-current="page"]');
     if (!tab || tab.contains(document.activeElement)) return false;
     tab.focus({ preventScroll: true });
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    // the last screen of the way alone is scrolled through: a long grid would fly by
+    if (window.scrollY > innerHeight) window.scrollTo({ top: innerHeight, behavior: 'instant' });
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     return true;
   }
 
