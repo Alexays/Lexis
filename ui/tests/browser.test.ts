@@ -757,11 +757,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(await page.run(`document.activeElement.matches('.title')`), 'down from any word');
     await page.press('Enter');
     await page.until(`document.activeElement?.classList.contains('key')`);
+    await page.run(`window.sentence = document.querySelector('.find-screen .title-grid'); true`);
     await page.press('f');
-    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 24`);
+    await page.until(`document.querySelectorAll('.search-screen .title-grid [data-focus-key]').length === 24`);
     assert.equal(asks.at(-1)?.asked, 'initial,f');
+    const read = () => asks.filter((a) => a.asked === 'kind,movie').length;
+    const before = read();
     await page.press('Escape');
     await page.until(`document.activeElement?.matches('.title')`);
+    assert.ok(await page.run(`sentence.isConnected && sentence.getClientRects().length > 0 && sentence.querySelectorAll('.card').length === 24`), 'the titles of the sentence are there at once');
+    await sleep(300);
+    assert.equal(read(), before, 'and are not read again');
     await page.close();
   });
 
@@ -2234,6 +2240,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     } finally {
       detail.detail = own;
     }
+  });
+
+  it('keeps the titles of a letter until the words that follow it are answered', async () => {
+    const answer = Promise.withResolvers<void>();
+    chunks['/api/search'] = answer.promise;
+    const page = await open('search&remote');
+    await page.until(`document.activeElement?.classList.contains('key')`);
+    await page.press('f');
+    await page.until(`document.querySelectorAll('.title-grid .card').length === 24`);
+    await page.run(`window.grid = document.querySelector('.title-grid'); true`);
+    await page.press('i');
+    await sleep(400);
+    assert.ok(await page.run(`grid.isConnected && !document.querySelector('.chip-row')`));
+    answer.resolve();
+    await page.until(`!grid.isConnected && document.querySelector('.group-head')?.textContent === 'Titles'`);
+    await page.press('Backspace');
+    await page.until(`document.querySelectorAll('.title-grid .card').length === 24`);
+    await page.press('Backspace');
+    await page.until(`!document.querySelector('.title-grid') && !!document.querySelector('.chip-row')`);
+    await page.close();
   });
 
   it('draws the trailer, the tone and the saga a title has', async () => {

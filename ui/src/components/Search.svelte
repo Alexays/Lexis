@@ -50,6 +50,8 @@
 
   let query = $state('');
   let symbols = $state(false);
+  /** One letter typed alone is the index, every title beginning with it by name: shown until words are answered. */
+  let letter = $state('');
   /** The query the results on screen belong to, not the one being typed. */
   let ran = $state('');
   let results = $state<SearchResults | null>(null);
@@ -104,6 +106,7 @@
     const typed = query.trim();
     keepable = false;
     if (typed.length < 2) {
+      letter = /[\p{L}\d]/u.test(typed) ? typed : '';
       results = live = null;
       ask = null;
       error = '';
@@ -139,6 +142,7 @@
     error = failed;
     keepable = !!found && found.hits.length > 0 && !found.relaxed || !!early;
     ran = typed;
+    letter = '';
     pending = false;
     void land();
     if (early !== undefined) return;
@@ -276,8 +280,6 @@
     return list;
   });
 
-  // one letter alone is the index: every title beginning with it, by name
-  let letter = $derived(/^[\p{L}\d]$/u.test(query.trim()) ? query.trim() : '');
   let lettered = $derived({ initial: letter });
   let asked = $derived(ran !== '');
   let ideas = $derived(ask?.items.slice(0, 16) ?? []);

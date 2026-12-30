@@ -152,37 +152,37 @@
       <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
     {/await}
   </div>
-{:else}
-  <div class="find-screen">
-    <div class="words" data-focus-section="head">
-      {#each parts as part, i (i)}
-        <Menu label={part.label} trigger="word lit" items={part.items}>
-          {part.label}
-          <Icon name="open" />
-        </Menu>
-      {/each}
-    </div>
-    <!-- a section across the screen: down from any word finds the search -->
-    <div class="found" data-focus-section>
-      <p class="count t-tabular">
-        {#if first}{translate(lang, `find.count.${kind}`, { n: first.total.toLocaleString(lang) })}{/if}
-      </p>
-      <button type="button" class="title lit" bind:this={button} onclick={() => (searching = true)}>
-        <Icon name="search" />
-        {translate(lang, 'find.title')}
-      </button>
-    </div>
-
-    <TitleGrid {lang} {find} {changes} {onOpenTitle} onList={(page) => (first = { ...first, ...page })}>
-      {#snippet empty()}
-        <div class="empty">
-          <h2 class="t-headline">{translate(lang, narrowed ? 'find.nothing' : 'library.emptyTitle')}</h2>
-          <p>{translate(lang, narrowed ? 'find.nothingHint' : 'library.emptyBody')}</p>
-        </div>
-      {/snippet}
-    </TitleGrid>
-  </div>
 {/if}
+<!-- kept under the search, which gives it back as it was -->
+<div class="find-screen" hidden={searching}>
+  <div class="words" data-focus-section="head">
+    {#each parts as part, i (i)}
+      <Menu label={part.label} trigger="word lit" items={part.items}>
+        {part.label}
+        <Icon name="open" />
+      </Menu>
+    {/each}
+  </div>
+  <!-- a section across the screen: down from any word finds the search -->
+  <div class="found" data-focus-section>
+    <p class="count t-tabular">
+      {#if first}{translate(lang, `find.count.${kind}`, { n: first.total.toLocaleString(lang) })}{/if}
+    </p>
+    <button type="button" class="title lit" bind:this={button} onclick={() => (searching = true)}>
+      <Icon name="search" />
+      {translate(lang, 'find.title')}
+    </button>
+  </div>
+
+  <TitleGrid {lang} {find} {changes} {onOpenTitle} onList={(page) => (first = { ...first, ...page })}>
+    {#snippet empty()}
+      <div class="empty">
+        <h2 class="t-headline">{translate(lang, narrowed ? 'find.nothing' : 'library.emptyTitle')}</h2>
+        <p>{translate(lang, narrowed ? 'find.nothingHint' : 'library.emptyBody')}</p>
+      </div>
+    {/snippet}
+  </TitleGrid>
+</div>
 
 <style>
   .find-screen {
