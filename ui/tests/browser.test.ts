@@ -2461,6 +2461,41 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('finds a card open on the way back from its page, and leaves it open under its menu', async () => {
+    const page = await open('app&remote');
+    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
+    await page.run(`document.querySelector('.choice').focus()`);
+    await page.press('ArrowDown');
+    await page.press('ArrowRight');
+    const card = `document.querySelectorAll('main > div:not([hidden]) [data-lane="0"] .card')`;
+    const stands = `(() => {
+      const [, at, next] = ${card};
+      return [at.matches('.open'), next.getBoundingClientRect().left - at.getBoundingClientRect().left, getComputedStyle(at.querySelector('.door')).transform, getComputedStyle(at.querySelector('.view')).opacity].join();
+    })()`;
+    const open_ = 'true,538,none,1';
+    await page.until(`${stands} === '${open_}'`);
+    await page.press('Enter');
+    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+    // every picture drawn of the home from its first
+    await page.run(`(() => {
+      window.drawn = [];
+      const look = () => { ${card}.length && drawn.push(${stands}); drawn.length < 20 && requestAnimationFrame(look); };
+      look();
+    })()`);
+    await page.press('Escape');
+    await page.until(`drawn.length === 20`);
+    assert.deepEqual(await page.run(`[...new Set(drawn)]`), [open_]);
+    await page.press('Enter', 700);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    assert.equal(await page.run(stands), open_, 'under its menu');
+    await page.press('Escape');
+    await page.until(`!document.querySelector('dialog[open]')`);
+    assert.equal(await page.run(stands), open_);
+    await page.press('ArrowRight');
+    await page.until(`!${card}[1].matches('.open') && ${card}[2].matches('.open')`);
+    await page.close();
+  });
+
   it('ends a lane on See All only where opening it shows more', async () => {
     rows[1].more = false;
     try {

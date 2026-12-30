@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatDuration } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -49,22 +50,34 @@
   let open = $state(false);
 
   // A card opens once the remote rests on it. Along a rail already open the wide place passes from card to card at
-  // once: one opens as the other closes, and those after them only follow the rail.
+  // once: one opens as the other closes, and those after them only follow the rail. The remote back from another
+  // screen finds its card open.
   const REST = 180;
   let resting = 0;
 
-  function focused(e: FocusEvent) {
+  async function focused(e: FocusEvent) {
     onFocusItem?.(item);
     const card = e.currentTarget as HTMLElement;
     if (!opens || !card.matches(':focus-visible')) return;
     const from = e.relatedTarget as Element | null;
-    if (from?.matches('.open') && from.parentElement === card.parentElement) open = true;
-    else resting = window.setTimeout(() => (open = true), REST);
+    const rail = card.parentElement!;
+    if (from) {
+      if (from.matches('.open') && from.parentElement === rail) open = true;
+      else resting = window.setTimeout(() => (open = true), REST);
+      return;
+    }
+    rail.classList.add('found');
+    open = true;
+    await tick();
+    // styled without its transitions before it has them again
+    void card.offsetWidth;
+    rail.classList.remove('found');
   }
 
-  function blurred() {
+  function blurred(e: FocusEvent) {
     clearTimeout(resting);
-    open = false;
+    // it stays open under its own menu
+    if (!(e.relatedTarget as Element | null)?.closest('dialog')) open = false;
   }
 
   async function decoded(img: HTMLImageElement) {
@@ -168,6 +181,10 @@
     position: relative;
     height: var(--poster-h);
     transition: transform var(--dur-open) var(--ease-calm), scale var(--dur-focus) ease-out;
+  }
+
+  :global(.rail.found *) {
+    transition: none !important;
   }
 
   /* each card of the rail stacks by itself: the ring stays over the shadow of the next one, which lies over the glow
