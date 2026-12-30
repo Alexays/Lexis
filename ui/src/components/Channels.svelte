@@ -128,8 +128,6 @@
     resting = window.setTimeout(rested, REST);
   }
 
-  const here = () => list?.querySelector<HTMLElement>('.row[aria-current]');
-
   const glide = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
 
   // one the remote lands on is brought to the screen; from afar at once, never through the thousands between
@@ -146,7 +144,7 @@
   async function go(i: number, behavior: ScrollBehavior) {
     at = i;
     await tick();
-    const el = here();
+    const el = list?.querySelector<HTMLElement>('.row[aria-current]');
     el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: 'center', behavior });
   }
