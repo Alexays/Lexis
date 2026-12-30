@@ -170,6 +170,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'detail.inList': 'In My List',
     'detail.markWatched': 'Mark as Watched',
     'detail.seen': 'Watched',
+    'detail.unseen': 'Unwatched',
     'detail.seenCount': 'Watched {count} times',
     'detail.more': 'More',
     'detail.verdict': 'Your Rating',

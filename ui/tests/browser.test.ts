@@ -2200,6 +2200,42 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('says whether a title was watched in one word, on a button that keeps its width', async () => {
+    const page = await open('detail');
+    const button = `document.querySelector('[data-focus-key="detail:watched"]')`;
+    const said = `[${button}.innerText.trim(), ${button}.getAttribute('aria-label')]`;
+    await page.until(`!!${button}`);
+    assert.deepEqual(await page.run(said), ['Unwatched', 'Mark as Watched']);
+    const wide = await page.run(`${button}.offsetWidth`);
+    await page.run(`${button}.focus()`);
+    await page.press('Enter');
+    await page.until(`${button}.innerText.trim() === 'Watched'`);
+    assert.equal(await page.run(`${button}.offsetWidth`), wide);
+    await page.close();
+  });
+
+  it('lists the copies of a film in a menu wide enough to tell them apart, its button still lit', async () => {
+    const own = detail.detail;
+    const media = { video_resolution: '4k', video_codec: 'hevc', dynamic_range: 'dolby_vision', audio_codec: 'truehd', audio_channels: 8, atmos: true, audio_languages: [], subtitle_languages: [] };
+    detail.detail = { ...own, versions: [1, 2].map((file_id) => ({ file_id, edition: '', size_bytes: 6e10 / file_id, runtime_secs: 7980, media })) } as never;
+    try {
+      const page = await open('detail&remote');
+      const more = `document.querySelector('[data-focus-key="detail:more"]')`;
+      await page.until(`!!${more}`);
+      const rest = await page.run(`getComputedStyle(${more}).backgroundColor`);
+      await page.run(`${more}.focus()`);
+      await page.press('Enter');
+      await page.until(`!!document.querySelector('dialog[open]')`);
+      const copies = await page.run<string[]>(`[...document.querySelectorAll('dialog[open] .option')].slice(0, 2).map((o) => o.textContent.trim())`);
+      assert.equal(copies[0], '4K\u00a0· Dolby Vision\u00a0· Atmos\u00a0· HEVC\u00a0· 60\u00a0GB\u00a0· 2h\u00a013m');
+      assert.equal(await page.run(`document.querySelector('dialog[open]').offsetWidth`), 640);
+      assert.notEqual(await page.run(`getComputedStyle(${more}).backgroundColor`), rest, 'the menu hangs from it');
+      await page.close();
+    } finally {
+      detail.detail = own;
+    }
+  });
+
   it('draws the trailer, the tone and the saga a title has', async () => {
     const page = await open('detail');
     const rails = `Object.fromEntries([...document.querySelectorAll('.below .row-band')].map((r) => [r.querySelector('h2').textContent, [...r.querySelectorAll('.card')].map((c) => c.getAttribute('aria-label'))]))`;

@@ -211,6 +211,9 @@
       .slice(0, 20);
   });
 
+  // a line never starts on the dot
+  const DOT = '\u00a0· ';
+
   // The details section in reading order: the people, the tone, then what the file holds.
   let facts = $derived.by(() => {
     if (!data) return [];
@@ -236,7 +239,7 @@
     if (m) {
       fact('screen', 'detail.video', mediaBadges(m).filter((b) => b !== 'Atmos' && !/^\d\.\d$/.test(b)).join(', '));
       const layout = m.audio_channels === 1 ? 'Mono' : m.audio_channels === 2 ? 'Stereo' : m.audio_channels > 2 ? `${m.audio_channels - 1}.1` : '';
-      fact('sound', 'detail.sound', [m.atmos ? 'Dolby Atmos' : '', [m.audio_codec.toUpperCase(), layout].filter(Boolean).join(' ')].filter(Boolean).join('  ·  '));
+      fact('sound', 'detail.sound', [m.atmos ? 'Dolby Atmos' : '', [m.audio_codec.toUpperCase(), layout].filter(Boolean).join(' ')].filter(Boolean).join(DOT));
       const language = new Intl.DisplayNames(lang, { type: 'language' });
       const languages = (codes: string[]) =>
         codes
@@ -261,9 +264,9 @@
   });
 
   function versionLabel(v: DetailResponse['detail']['versions'][number]): string {
-    return [v.edition, ...mediaBadges(v.media), formatFileSize(v.size_bytes, lang), v.runtime_secs > 0 ? formatDuration(v.runtime_secs, lang) : '']
+    return [v.edition, ...mediaBadges(v.media), ...[formatFileSize(v.size_bytes, lang), formatDuration(v.runtime_secs, lang)].map((s) => s.replaceAll(' ', '\u00a0'))]
       .filter(Boolean)
-      .join('  ·  ');
+      .join(DOT);
   }
 
   // Everything not done every time: the start of a title left off, the copy to play, the verdict, tonight.
@@ -376,7 +379,7 @@
           <p class="starring">{data.detail.cast.slice(0, 3).map((p) => p.name).join(', ')}</p>
         {/if}
 
-        <div class="actions" data-focus-section="head">
+        <div class="actions" class:copies={data.detail.versions.length > 1} data-focus-section="head">
           {#if startFile !== null}
             {@const file = startFile}
             <!-- svelte-ignore a11y_autofocus -->
@@ -445,7 +448,11 @@
             }}
           >
             <Icon name={data.detail.watched ? 'check' : 'eye'} />
-            <span class="name">{translate(lang, 'detail.seen')}</span>
+            <!-- as wide as either word: the button beside it stays where it is -->
+            <span class="name state">
+              <span class:off={data.detail.watched}>{translate(lang, 'detail.unseen')}</span>
+              <span class:off={!data.detail.watched}>{translate(lang, 'detail.seen')}</span>
+            </span>
           </button>
           <Menu label={translate(lang, 'detail.more')} trigger="act lit" focusKey="detail:more" items={moreItems}>
             <Icon name="more" />
@@ -758,7 +765,25 @@
     opacity: 0.7;
   }
 
-  .actions :global(.act.on) {
+  /* its menu reads each copy on a line or two */
+  .copies {
+    --menu-w: 40rem;
+  }
+
+  .state {
+    display: grid;
+    justify-items: center;
+  }
+
+  .state > * {
+    grid-area: 1 / 1;
+  }
+
+  .off {
+    visibility: hidden;
+  }
+
+  .actions :global(.act:is(.on, [aria-expanded='true'])) {
     background: rgb(255 255 255 / 0.26);
   }
 

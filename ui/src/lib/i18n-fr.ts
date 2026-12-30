@@ -163,6 +163,7 @@ export default {
   'detail.inList': 'Dans ma liste',
   'detail.markWatched': 'Marquer comme vu',
   'detail.seen': 'Vu',
+  'detail.unseen': 'Non vu',
   'detail.seenCount': 'Vu {count} fois',
   'detail.more': 'Plus',
   'detail.verdict': 'Votre avis',
