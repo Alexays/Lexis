@@ -1,5 +1,5 @@
 //! A test pattern and a tone in six segments of a second, as MPEG-TS and as fragmented MP4, served
-//! the ways a channel can be.
+//! the ways a channel can be. Each ends with `other.ts`, as only another coding ends a stream.
 
 use super::{mp4, open, Sample, Unit, KEPT, PICTURE, SOUND, TICKS};
 use crate::ffi::LexisStream;
@@ -7,8 +7,9 @@ use crate::plex::fake::{FakeServer, Reply};
 use crate::source::{Outlook, SourceError};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,6 +40,12 @@ const INIT: &[u8] = clip!("init.mp4");
 const OTHER: &[u8] = clip!("other.ts");
 /// How long a picture and a frame of sound of the clips last.
 const LASTS: [i64; 2] = [9000, 1920];
+/// A packet that only takes room.
+const NOTHING: [u8; 188] = {
+    let mut packet = [0xff; 188];
+    (packet[0], packet[1], packet[3]) = (0x47, 0x1f, 0x10);
+    packet
+};
 
 /// A server whose answer is by the path, the query, and how many times the path was asked before.
 fn server(answer: impl Fn(&str, &str, usize) -> Reply + Send + Sync + 'static) -> FakeServer {
@@ -128,45 +135,43 @@ fn later(ts: &[u8], by: i64) -> Vec<u8> {
     ts
 }
 
-/// `ts` with a kind of stream of its table of programs told as another.
+/// The packets of `ts` that hold its table of streams.
+fn tables(ts: &mut [u8]) -> impl Iterator<Item = &mut [u8; 188]> {
+    let packets = ts.as_chunks_mut::<188>().0.iter_mut();
+    packets.filter(|p| p[1] & 0x1f == 0x10 && p[2] == 0)
+}
+
+/// `ts` with a kind of stream of its table of streams told as another.
 fn told_as(ts: &[u8], kind: u8, other: u8) -> Vec<u8> {
     let mut ts = ts.to_vec();
-    for packet in ts
-        .as_chunks_mut::<188>()
-        .0
-        .iter_mut()
-        .filter(|p| p[1] & 0x1f == 0x10 && p[2] == 0)
-    {
-        let at = packet
-            .windows(2)
-            .position(|two| two == [kind, 0xe1])
-            .unwrap();
-        packet[at] = other;
+    for packet in tables(&mut ts) {
+        let at = packet.windows(2).position(|two| two == [kind, 0xe1]);
+        packet[at.unwrap()] = other;
+        let end = 5 + usize::from(packet[7]) + 3 - 4;
+        let mut crc = u32::MAX;
+        for bit in (5 * 8..end * 8).map(|at| u32::from(packet[at / 8] >> (7 - at % 8) & 1)) {
+            crc = crc << 1 ^ if crc >> 31 == bit { 0 } else { 0x04c1_1db7 };
+        }
+        packet[end..end + 4].copy_from_slice(&crc.to_be_bytes());
     }
     ts
 }
 
-/// Reads a channel until its end, and tells the outlook of each failure on the way.
-fn watch(stream: &mut LexisStream) -> (Vec<u8>, Vec<Outlook>) {
-    let (mut file, mut failures) = (Vec::new(), Vec::new());
+/// Reads a channel until its end, or a failure.
+fn watch(stream: &mut LexisStream) -> (Vec<u8>, io::Result<usize>) {
+    let mut file = Vec::new();
     let mut block = vec![0; 64 << 10];
     loop {
         match stream.read_some(file.len() as u64, &mut block) {
-            Ok(0) => return (file, failures),
-            Ok(count) => file.extend_from_slice(&block[..count]),
-            Err(e) => {
-                failures.push(Outlook::of(&e));
-                if Outlook::of(&e) == Outlook::Definite || failures.len() == 9 {
-                    return (file, failures);
-                }
-            }
+            Ok(count @ 1..) => file.extend_from_slice(&block[..count]),
+            end => return (file, end),
         }
     }
 }
 
 fn play(url: &str) -> Vec<u8> {
-    let (file, failures) = watch(&mut open(url).unwrap_or_else(|e| panic!("{e}")));
-    assert!(failures.is_empty(), "{failures:?}");
+    let (file, end) = watch(&mut open(url).unwrap_or_else(|e| panic!("{e}")));
+    end.unwrap();
     file
 }
 
@@ -175,19 +180,20 @@ fn tracks(file: &[u8]) -> (Vec<mp4::Entry>, [Vec<Sample>; 2]) {
     let (mut entries, mut samples) = (Vec::new(), [Vec::new(), Vec::new()]);
     let mut segments = mp4::Segments::default();
     let mut units = Vec::new();
-    segments.start(file, true, &mut units).unwrap();
-    assert_eq!(segments.read(file, &mut units).unwrap(), file.len());
+    segments.start(file, [true; 2], &mut units).unwrap();
+    segments.read(file, &mut units).unwrap();
     for unit in units {
         match unit {
             Unit::Entry(_, entry) => entries.push(entry),
             Unit::Sample(kind, sample) => samples[kind].push(sample),
+            Unit::Unread(why) => panic!("{why}"),
         }
     }
     (entries, samples)
 }
 
 /// Checks that a file has the pictures of some clips and the sound of others, all but a few at the
-/// ends of a stretch, without a hole and as together as in the clips.
+/// ends of a stretch, without a hole, each picture in its time and as together as in the clips.
 fn assert_plays(file: &[u8], clips: [&[usize]; 2]) {
     let (_, got) = tracks(file);
     let mut shifts = [HashMap::new(), HashMap::new()];
@@ -200,12 +206,14 @@ fn assert_plays(file: &[u8], clips: [&[usize]; 2]) {
                     left += 1;
                     continue;
                 };
+                assert!(next.shown >= next.decode);
                 shifts[kind].insert(n, next.shown - sample.shown);
                 let step = last.map_or(LASTS[kind], |last: i64| next.decode - last);
                 last = Some(next.decode);
                 let hole = step - LASTS[kind];
                 assert!(
-                    (-2..=LASTS[PICTURE] + LASTS[SOUND]).contains(&hole) || clips[0] != clips[1],
+                    (-LASTS[kind] / 4..=LASTS[PICTURE] + LASTS[SOUND]).contains(&hole)
+                        || clips[0] != clips[1],
                     "a hole of {hole} in {n}"
                 );
             }
@@ -216,6 +224,10 @@ fn assert_plays(file: &[u8], clips: [&[usize]; 2]) {
             "{left} samples of {kind} are not there"
         );
     }
+    let mut shown: Vec<i64> = got[PICTURE].iter().map(|picture| picture.shown).collect();
+    shown.sort_unstable();
+    let steps = shown.windows(2).map(|two| two[1] - two[0]);
+    assert!(steps.min().unwrap() >= LASTS[PICTURE] - 2);
     for (n, sound) in &shifts[SOUND] {
         let apart = shifts[PICTURE].get(n).unwrap_or(sound) - sound;
         assert!(apart.abs() <= 2, "clip {n} has its sound {apart} apart");
@@ -237,7 +249,7 @@ fn a_channel_starts_near_its_end_and_goes_on_as_its_playlist_does() {
             told.lock().push(Instant::now());
             match n {
                 0 | 1 => playlist(70, "0.ts 1.ts 2.ts 3.ts"),
-                _ => playlist(72, "2.ts 3.ts 4.ts 5.ts #EXT-X-ENDLIST"),
+                _ => playlist(72, "2.ts 3.ts 4.ts 5.ts other.ts"),
             }
         }
         _ => clip(path),
@@ -245,8 +257,8 @@ fn a_channel_starts_near_its_end_and_goes_on_as_its_playlist_does() {
     let mut stream = open(&format!("{}/live", server.base_url)).unwrap();
     assert_eq!(stream.size().unwrap(), 1 << 62);
     assert_eq!(asked(&server), ["/live", "/1.ts"]);
-    let (file, failures) = watch(&mut stream);
-    assert!(failures.is_empty(), "{failures:?}");
+    let (file, end) = watch(&mut stream);
+    end.unwrap();
     assert_plays(&file, [&[1, 2, 3, 4, 5]; 2]);
     assert_eq!(tracks(&file).1[PICTURE][0].decode, 0);
     let times = times.lock();
@@ -280,17 +292,17 @@ fn a_master_playlist_gives_the_largest_picture_that_is_read_wherever_it_is() {
         ("/tv/list/live", "session=1") => playlist(
             9,
             &format!(
-                "seg/2?a=b/c.d 3?a=http://x {there}/4.ts //{}/5 #EXT-X-ENDLIST",
+                "seg/3?a=b/c.d 4?a=http://x {there}/5.ts //{}/other",
                 there.trim_start_matches("http://")
             ),
         ),
-        ("/tv/list/seg/2", _) => panic!("too far from the end"),
-        ("/tv/list/3", "a=http://x") => clip(path),
+        ("/tv/list/seg/3", _) => panic!("too far from the end"),
+        ("/tv/list/4", "a=http://x") => clip(path),
         _ => Reply::status(404),
     }
     });
     let file = play(&format!("{}/channel?key=1", server.base_url));
-    assert_plays(&file, [&[3, 4, 5]; 2]);
+    assert_plays(&file, [&[4, 5]; 2]);
 }
 
 #[test]
@@ -306,12 +318,12 @@ fn sound_apart_from_the_picture_is_played_with_it() {
             ),
             "/picture/live" | "/sound/live" => {
                 let clips = [1, 2, 3, 4].map(|n| format!("{n}.{kind}")).join(" ");
-                playlist(3, &format!("{map} {clips} #EXT-X-ENDLIST"))
+                playlist(3, &format!("{map} {clips} other.ts"))
             }
             _ => clip(path),
         });
         let file = play(&format!("{}/master", server.base_url));
-        assert_plays(&file, [&[2, 3, 4]; 2]);
+        assert_plays(&file, [&[3, 4]; 2]);
         assert!(asked(&server).contains(&format!("/sound/4.{kind}")));
     }
 }
@@ -319,20 +331,17 @@ fn sound_apart_from_the_picture_is_played_with_it() {
 #[test]
 fn segments_of_mp4_give_the_file_those_of_mpeg_ts_do() {
     let server = server(|path, _, _| match path {
-        "/live" => playlist(
-            0,
-            "#EXT-X-MAP:URI=\"init.mp4\" 3.m4s 4.m4s 5.m4s #EXT-X-ENDLIST",
-        ),
+        "/live" => playlist(0, "#EXT-X-MAP:URI=\"init.mp4\" 4.m4s 5.m4s other.ts"),
         _ => clip(path),
     });
     let file = play(&format!("{}/live", server.base_url));
-    assert_plays(&file, [&[3, 4, 5]; 2]);
+    assert_plays(&file, [&[4, 5]; 2]);
 }
 
 #[test]
 fn he_aac_is_told_by_the_frequency_it_is_heard_at() {
     let server = server(|path, _, _| match path {
-        "/live" => playlist(0, "other.ts #EXT-X-ENDLIST"),
+        "/live" => playlist(0, "other.ts 0.ts"),
         _ => clip(path),
     });
     let (entries, [pictures, sounds]) = tracks(&play(&format!("{}/live", server.base_url)));
@@ -360,10 +369,7 @@ fn a_playlist_that_goes_back_and_forth_between_two_servers_is_followed_on_one() 
         ("/live", 1) => playlist(41, &dated("b", "+0100", 1, 0..=3)),
         ("/live", 2) => playlist(179_000_001, &dated("a", "Z", 0, 1..=4)),
         ("/live", 3) => playlist(43, &dated("b", "+0100", 1, 2..=5)),
-        ("/live", _) => playlist(
-            179_000_003,
-            &(dated("a", "Z", 0, 3..=5) + " #EXT-X-ENDLIST"),
-        ),
+        ("/live", _) => playlist(179_000_003, &(dated("a", "Z", 0, 3..=5) + " a/other.ts")),
         _ => clip(path),
     });
     let file = play(&format!("{}/live", server.base_url));
@@ -395,7 +401,7 @@ fn a_server_that_replaces_another_goes_on_at_the_same_date() {
         playlist(
             40,
             "b/0.ts b/1.ts #EXT-X-PROGRAM-DATE-TIME:2026-01-01T01:00:00.1+01:00 b/2.ts b/3.ts b/4.ts \
-             b/5.ts #EXT-X-ENDLIST",
+             b/5.ts b/other.ts",
         )
     });
     assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
@@ -403,13 +409,13 @@ fn a_server_that_replaces_another_goes_on_at_the_same_date() {
 
 #[test]
 fn a_server_that_starts_again_is_entered_near_its_end() {
-    let file = replaced(|| playlist(0, "b/0.ts b/3.ts b/4.ts b/5.ts #EXT-X-ENDLIST"));
-    assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
+    let file = replaced(|| playlist(0, "b/3.ts b/4.ts b/5.ts b/other.ts"));
+    assert_plays(&file, [&[0, 1, 2, 4, 5]; 2]);
 }
 
 #[test]
 fn segments_that_fell_out_of_the_playlist_are_left() {
-    let file = replaced(|| playlist(179_000_005, "a/5.ts #EXT-X-ENDLIST"));
+    let file = replaced(|| playlist(179_000_005, "a/5.ts a/other.ts"));
     assert_plays(&file, [&[0, 1, 2, 5]; 2]);
 }
 
@@ -421,7 +427,7 @@ fn a_segment_under_another_query_or_in_a_new_session_is_the_same() {
         ("/one/live", 0) => playlist(5, "/0.ts?s=1 /1.ts?s=1 /2.ts?s=1"),
         ("/one/live", 1) => playlist(5, "/0.ts?s=2 /1.ts?s=2 /2.ts?s=2 /3.ts?s=2"),
         ("/one/live", _) => Reply::status(403),
-        ("/two/live", _) => playlist(0, "/2.ts?s=3 /3.ts?s=3 /4.ts?s=3 /5.ts?s=3 #EXT-X-ENDLIST"),
+        ("/two/live", _) => playlist(0, "/2.ts?s=3 /3.ts?s=3 /4.ts?s=3 /5.ts?s=3 /other.ts?s=3"),
         _ if query.is_empty() => Reply::status(403),
         _ => clip(path),
     });
@@ -430,134 +436,299 @@ fn a_segment_under_another_query_or_in_a_new_session_is_the_same() {
     let segments = asked(&server)
         .into_iter()
         .filter(|path| path.ends_with(".ts"));
-    assert_eq!(segments.count(), 6);
+    assert_eq!(segments.count(), 7);
 }
 
-/// Serves the last three segments, each as `change` makes it.
-fn changed(change: fn(usize) -> Reply) -> (Vec<u8>, Vec<Outlook>) {
-    let server = server(move |path, _, _| match path {
-        "/live" => playlist(
-            0,
-            "3.ts #EXT-X-DISCONTINUITY 4.ts #EXT-X-DISCONTINUITY 5.ts #EXT-X-ENDLIST",
-        ),
-        _ => change(path[1..2].parse().unwrap()),
+/// Serves the six segments, the last three later, `answer` in place of what it answers.
+fn channel(answer: impl Fn(&str, usize) -> Option<Reply> + Send + Sync + 'static) -> Vec<u8> {
+    let server = server(move |path, _, n| {
+        answer(path, n).unwrap_or_else(|| match (path, n) {
+            ("/live", 0) => playlist(0, "0.ts 1.ts 2.ts"),
+            ("/live", _) => playlist(0, "0.ts 1.ts 2.ts 3.ts 4.ts 5.ts other.ts"),
+            _ => clip(path),
+        })
     });
-    let mut stream = open(&format!("{}/live", server.base_url)).unwrap();
-    watch(&mut stream)
+    play(&format!("{}/live", server.base_url))
+}
+
+/// Serves the six segments, each as `change` makes it.
+fn changed(change: impl Fn(usize) -> Vec<u8> + Send + Sync + 'static) -> Vec<u8> {
+    channel(move |path, _| Some(body(change(path[1..2].parse().ok()?))))
+}
+
+/// All clips but one.
+fn but(left: usize) -> Vec<usize> {
+    (0..6).filter(|&n| n != left).collect()
 }
 
 #[test]
 fn a_clock_that_wraps_or_jumps_does_not_show() {
-    // the second picture of segment 4 is the first after the wrap
-    let wraps = changed(|n| body(later(TS[n], (1 << 33) - 504_000 - 9000)));
-    let jumps = changed(|n| body(later(TS[n], [0, 0, 0, 1 << 20, 5 << 30, -400_000][n])));
-    for (file, failures) in [wraps, jumps] {
-        assert!(failures.is_empty(), "{failures:?}");
-        assert_plays(&file, [&[3, 4, 5]; 2]);
+    let by: [fn(usize) -> i64; 4] = [
+        // the second picture of segment 4 is the first after the wrap
+        |_| (1 << 33) - 504_000 - 9000,
+        |n| [0, 0, 0, 1 << 20, 5 << 30, -400_000][n],
+        // three tenths of a second back
+        |n| if n < 3 { 0 } else { -27_000 },
+        // and a tenth forward
+        |n| if n < 3 { 0 } else { 10_000 },
+    ];
+    for by in by {
+        assert_plays(
+            &changed(move |n| later(TS[n], by(n))),
+            [&[0, 1, 2, 3, 4, 5]; 2],
+        );
     }
 }
 
+/// One segment that is not whole, at the start of a channel and later: only it is not played. The
+/// others are so long that their pictures come well before their sound.
 #[test]
-fn a_segment_that_is_not_there_is_left() {
-    let gone = changed(|n| {
-        if n == 4 {
-            Reply::status(404)
-        } else {
-            body(TS[n])
+fn a_segment_that_is_not_whole_is_left() {
+    let damages: [(&str, fn(&[u8]) -> Option<Vec<u8>>); 8] = [
+        ("missing", |_| None),
+        ("empty", |_| Some(Vec::new())),
+        ("a page", |_| {
+            Some(b"<!DOCTYPE html><html></html>".repeat(99))
+        }),
+        ("noise", |ts| {
+            Some(ts.iter().map(|byte| byte ^ 0x5a).collect())
+        }),
+        ("without its start", |ts| Some(ts[1000..].to_vec())),
+        ("cut", |ts| Some(ts[..ts.len() / 2 + 33].to_vec())),
+        ("with a scrambled packet", |ts| {
+            let mut ts = ts.to_vec();
+            let mut packets = ts.as_chunks_mut::<188>().0.iter_mut();
+            packets.rfind(|p| p[1..3] == [1, 0]).unwrap()[3] |= 0xc0;
+            Some(ts)
+        }),
+        ("with a damaged table", |ts| {
+            let mut ts = ts.to_vec();
+            for packet in tables(&mut ts) {
+                let at = packet.windows(2).position(|two| two == [0x1b, 0xe1]);
+                packet[at.unwrap()] = 0x24;
+            }
+            Some(ts)
+        }),
+    ];
+    std::thread::scope(|scope| {
+        for (name, damage) in damages {
+            for at in [0, 1, 2, 3, 4] {
+                scope.spawn(move || {
+                    println!("{name}, segment {at}");
+                    let file = channel(move |path, _| {
+                        let n: usize = path[1..2].parse().ok()?;
+                        let (pictures, rest) = TS[n].split_at(10 * 188);
+                        let ts = if n == at {
+                            damage(TS[n])
+                        } else {
+                            Some([pictures, &NOTHING.repeat(400)[..], rest].concat())
+                        };
+                        Some(ts.map_or_else(|| Reply::status(404), body))
+                    });
+                    assert_plays(&file, [&but(at); 2]);
+                });
+            }
         }
     });
-    assert_eq!(gone.1, []);
-    assert_plays(&gone.0, [&[3, 5]; 2]);
-    let broken = changed(|n| {
-        if n == 4 {
-            Reply::status(500)
-        } else {
-            body(TS[n])
+}
+
+#[test]
+fn a_segment_that_comes_the_third_time_is_played() {
+    let file = channel(|path, n| match (path, n) {
+        ("/3.ts", 0) => Some(Reply::status(502)),
+        ("/3.ts", 1) => Some(body("busy")),
+        _ => None,
+    });
+    assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
+}
+
+/// A server of clips on connections that stay, where `answer` is given that of segment 4 to answer on
+/// and how many times it was asked for, and tells whether it stays.
+fn failing(answer: fn(&mut TcpStream, usize) -> bool) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut times = 0;
+        for mut socket in listener.incoming().flatten() {
+            let mut request = [0; 2048];
+            while socket.read(&mut request).is_ok_and(|count| count > 0) {
+                let stays = if request.starts_with(b"GET /4") {
+                    times += 1;
+                    answer(&mut socket, times - 1)
+                } else {
+                    whole(&mut socket, TS[3])
+                };
+                if !stays {
+                    break;
+                }
+            }
         }
     });
-    assert_eq!(broken.1, [Outlook::Passing; 2]);
-    assert_plays(&broken.0, [&[3, 5]; 2]);
+    address
+}
+
+/// Answers with a body as long as `clip`, and tells whether that went well.
+fn whole(socket: &mut TcpStream, clip: &[u8]) -> bool {
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", TS[3].len());
+    socket.write_all(&[head.as_bytes(), clip].concat()).is_ok()
+}
+
+#[test]
+fn a_server_that_stops_answering_is_not_waited_for() {
+    assert_eq!(TS[3].len(), TS[4].len());
+    let all = [0, 1, 2, 3, 4, 5];
+    let faults: [(fn(&mut TcpStream, usize) -> bool, &[usize]); 4] = [
+        // says nothing on a connection used before
+        (
+            |socket, n| match n {
+                0 => socket.read(&mut [0]).is_err(),
+                _ => whole(socket, TS[4]),
+            },
+            &all,
+        ),
+        // gives a byte now and then
+        (
+            |socket, n| {
+                if n > 0 {
+                    return whole(socket, TS[4]);
+                }
+                whole(socket, &[]);
+                while socket.write_all(&[0x47]).is_ok() {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                false
+            },
+            &all,
+        ),
+        // closes in the middle, sooner each time
+        (
+            |socket, n| {
+                whole(socket, &TS[4][..4000 - 1000 * n]);
+                false
+            },
+            &[0, 1, 2, 3, 5],
+        ),
+        // goes on for ever
+        (
+            |socket, _| {
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                while socket.write_all(&[0; 1 << 16]).is_ok() {}
+                false
+            },
+            &[0, 1, 2, 3, 5],
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (fault, clips) in faults {
+            scope.spawn(move || {
+                let there = failing(fault);
+                let file = channel(move |path, n| {
+                    let list = format!("0.ts 1.ts 2.ts {there}/3 {there}/4 5.ts other.ts");
+                    (path == "/live" && n > 0).then(|| playlist(0, &list))
+                });
+                assert_plays(&file, [clips; 2]);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_playlist_that_fails_or_ends_has_nothing_new_yet() {
+    let answers: [fn() -> Reply; 5] = [
+        || body(""),
+        || body("<html>busy</html>"),
+        || Reply::status(404),
+        || Reply::status(503),
+        || playlist(0, "0.ts 1.ts 2.ts #EXT-X-ENDLIST"),
+    ];
+    std::thread::scope(|scope| {
+        for answer in answers {
+            scope.spawn(move || {
+                let file = channel(move |path, n| (path == "/live" && n == 1).then(answer));
+                assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
+            });
+        }
+    });
+}
+
+/// The path is the same for all, and the number for the first of each server.
+#[test]
+fn segments_told_apart_by_their_query_alone_are_all_played() {
+    let server = server(|path, query, n| match (path, n) {
+        ("/live", 0) => playlist(7, "s?n=0 s?n=1 s?n=2"),
+        ("/live", 1) => playlist(8, "s?n=1 s?n=2 s?n=3"),
+        ("/live", _) => playlist(0, "s?n=2 s?n=3 s?n=4 s?n=5 s?n=other"),
+        _ => clip(query),
+    });
+    let file = play(&format!("{}/live", server.base_url));
+    assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
 }
 
 #[test]
 fn a_track_that_stops_for_a_while_is_a_hole_in_it() {
+    // 6 is a stream of private data
     for (kind, stream) in [(PICTURE, 0x1b), (SOUND, 0x0f)] {
-        // 6 is a stream of private data
-        let changed = match stream {
-            0x1b => changed(|n| {
-                if n == 4 {
-                    body(told_as(TS[n], 0x1b, 6))
-                } else {
-                    body(TS[n])
-                }
-            }),
-            _ => changed(|n| {
-                if n == 4 {
-                    body(told_as(TS[n], 0x0f, 6))
-                } else {
-                    body(TS[n])
-                }
-            }),
-        };
-        assert_eq!(changed.1, []);
-        let mut clips: [&[usize]; 2] = [&[3, 4, 5]; 2];
-        clips[kind] = &[3, 5];
-        assert_plays(&changed.0, clips);
+        for at in [0, 3] {
+            let file = changed(move |n| match n {
+                _ if n == at => told_as(TS[n], stream, 6),
+                _ => TS[n].to_vec(),
+            });
+            let but = but(at);
+            let mut clips: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 5]; 2];
+            clips[kind] = &but;
+            if at == 0 {
+                // the file starts with a picture
+                clips[SOUND] = &but;
+            }
+            assert_plays(&file, clips);
+        }
     }
 }
 
+/// The playlist of the sound fails, or stands still, until the picture of what it lacks has come.
 #[test]
-fn a_change_of_settings_ends_the_stream_after_what_was_before() {
-    let (file, failures) = changed(|n| if n == 5 { body(OTHER) } else { body(TS[n]) });
-    assert_eq!(failures, []);
-    assert_plays(&file, [&[3, 4]; 2]);
-}
-
-#[test]
-fn a_read_goes_on_from_the_same_byte_after_a_failure() {
-    // sends half of a segment and closes, then the rest
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let cuts = format!("http://{}/4.ts", listener.local_addr().unwrap());
-    let cutting = std::thread::spawn(move || {
-        let half = TS[4].len() / 2 + 7;
-        let mut request = [0; 2048];
-        let (mut socket, _) = listener.accept().unwrap();
-        assert!(socket.read(&mut request).unwrap() > 0);
-        let length = TS[4].len();
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n"
-        )
-        .unwrap();
-        socket.write_all(&TS[4][..half]).unwrap();
-        drop(socket);
-        let (mut socket, _) = listener.accept().unwrap();
-        let count = socket.read(&mut request).unwrap();
-        let asked = String::from_utf8_lossy(&request[..count]).to_lowercase();
-        assert!(
-            asked.contains(&format!("range: bytes={half}-\r\n")),
-            "{asked}"
-        );
-        let length = length - half;
-        write!(
-            socket,
-            "HTTP/1.1 206 Partial Content\r\nContent-Length: {length}\r\n\r\n"
-        )
-        .unwrap();
-        socket.write_all(&TS[4][half..]).unwrap();
+fn the_picture_goes_on_without_its_sound_which_joins_it_again() {
+    std::thread::scope(|scope| {
+        for fails in [true, false] {
+            scope.spawn(move || {
+                // 1 once pictures came alone, 2 once their sound did
+                let stage = Arc::new(AtomicUsize::new(0));
+                let reached = stage.clone();
+                let server = server(move |path, _, n| {
+                    match (path, n.min(1) + reached.load(Ordering::Relaxed)) {
+                        ("/master", _) => body(
+                            "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"sound/live\"\n\
+                             #EXT-X-STREAM-INF:BANDWIDTH=9,AUDIO=\"a\"\npicture/live\n",
+                        ),
+                        ("/sound/live", 1) if fails => Reply::status(404),
+                        ("/picture/live", 0) | ("/sound/live", 0 | 1) => {
+                            playlist(0, "0.ts 1.ts 2.ts")
+                        }
+                        ("/picture/live", 1) => playlist(0, "0.ts 1.ts 2.ts 3.ts 4.ts"),
+                        ("/picture/live", 3) => playlist(0, "3.ts 4.ts 5.ts other.ts"),
+                        ("/picture/live" | "/sound/live", _) => playlist(0, "2.ts 3.ts 4.ts 5.ts"),
+                        _ => clip(path),
+                    }
+                });
+                let mut stream = open(&format!("{}/master", server.base_url)).unwrap();
+                let mut file = Vec::new();
+                let mut block = vec![0; 64 << 10];
+                while let count @ 1.. = stream.read_some(file.len() as u64, &mut block).unwrap() {
+                    file.extend_from_slice(&block[..count]);
+                    let ends = tracks(&file)
+                        .1
+                        .map(|samples| samples.last().unwrap().decode);
+                    if ends[SOUND] > 11 * TICKS / 2 {
+                        stage.store(2, Ordering::Relaxed);
+                    } else if ends[PICTURE] > 4 * TICKS {
+                        let before = stage.fetch_max(1, Ordering::Relaxed);
+                        assert!(before == 1 || ends[SOUND] < 7 * TICKS / 2);
+                    }
+                }
+                assert_plays(&file, [&[0, 1, 2, 3, 4, 5]; 2]);
+            });
+        }
     });
-    let server = server(move |path, _, n| match (path, n) {
-        ("/live", 0) => playlist(0, "1.ts 2.ts 3.ts"),
-        ("/live", 1) => Reply::status(503),
-        ("/live", _) => playlist(1, &format!("2.ts 3.ts {cuts} 5.ts #EXT-X-ENDLIST")),
-        ("/5.ts", 0) => Reply::status(502),
-        _ => clip(path),
-    });
-    let (file, failures) = watch(&mut open(&format!("{}/live", server.base_url)).unwrap());
-    cutting.join().unwrap();
-    // the playlist once at its own address, which is the channel's, and the segment
-    assert_eq!(failures, [Outlook::Passing; 2]);
-    assert_plays(&file, [&[1, 2, 3, 4, 5]; 2]);
 }
 
 /// Why a channel is not opened, `segment` being all it has.
@@ -586,10 +757,9 @@ fn what_is_not_played_is_refused_by_its_name() {
         (told_as(TS[0], 0x1b, 0x02), "MPEG-2 picture"),
         (told_as(TS[0], 0x0f, 0x03), "MPEG sound"),
         (scrambled, "encrypted"),
-        (b"<html><body>".to_vec(), "broken MP4"),
-        (Vec::new(), "nothing to play"),
+        (b"<html><body>".to_vec(), "damaged"),
     ] {
-        let refusal = refusal(|| playlist(0, "0.ts #EXT-X-ENDLIST"), segment);
+        let refusal = refusal(|| playlist(0, "0.ts"), segment);
         assert!(refusal.contains(why), "{refusal}");
     }
     for (live, why) in [
@@ -626,8 +796,10 @@ fn a_server_that_is_not_there_is_no_refusal() {
 
 #[test]
 fn only_the_last_bytes_read_are_kept() {
-    let server = server(|path, _, _| match path {
-        "/live" => playlist(0, "1.ts 2.ts 3.ts #EXT-X-ENDLIST"),
+    let server = server(|path, _, n| match path {
+        "/live" if n == 0 => playlist(0, "1.ts 2.ts 3.ts"),
+        "/live" => playlist(0, "1.ts 2.ts 3.ts other.ts"),
+        "/other.ts" => clip(path),
         // a quarter of an hour each
         _ => body((0..900).fold(Vec::new(), |mut all, n| {
             let at = path[1..2].parse::<i64>().unwrap() * 900 + n;
@@ -638,8 +810,8 @@ fn only_the_last_bytes_read_are_kept() {
     let mut stream = open(&format!("{}/live", server.base_url)).unwrap();
     let mut past = vec![0; 1000];
     assert!(stream.read_at(1 << 40, &mut past).is_err());
-    let (file, failures) = watch(&mut stream);
-    assert_eq!(failures, []);
+    let (file, end) = watch(&mut stream);
+    end.unwrap();
     assert!(file.len() > 2 * KEPT, "{}", file.len());
     let behind = file.len() - KEPT;
     assert_eq!(stream.read_at(behind as u64, &mut past).unwrap(), 1000);
@@ -651,22 +823,25 @@ fn only_the_last_bytes_read_are_kept() {
 /// end, and what it gives can be read.
 #[test]
 fn damaged_segments_do_no_harm() {
-    let server = server(|path, _, _| {
+    const CHANNELS: usize = 80;
+    let damaging = |path: &str, _: &str, n: usize| {
         let (mut seed, name) = path[1..]
             .split_once('/')
             .map(|(n, name)| (n.parse::<u64>().unwrap(), name))
             .unwrap();
         let kind = ["ts", "m4s"][seed as usize % 2];
+        if ["other.ts", "5.ts"].contains(&name) {
+            return clip(path);
+        }
         if name == "live" {
+            // for a channel that starts with `other.ts`
+            let end = if n == 0 { "" } else { "5.ts" };
             let map = if kind == "ts" {
                 ""
             } else {
                 "#EXT-X-MAP:URI=\"init.mp4\" "
             };
-            return playlist(
-                0,
-                &format!("{map}0.{kind} 1.{kind} 2.{kind} #EXT-X-ENDLIST"),
-            );
+            return playlist(0, &format!("{map}0.{kind} 1.{kind} other.ts {end}"));
         }
         let mut clip = clip(path);
         seed = seed << 8 | u64::from(name.as_bytes()[0]);
@@ -691,15 +866,23 @@ fn damaged_segments_do_no_harm() {
             clip.body.truncate(next(4000));
         }
         clip
-    });
-    let mut opened = 0;
-    for seed in 0..1200 {
-        if let Ok(mut stream) = open(&format!("{}/{seed}/live", server.base_url)) {
-            opened += 1;
-            let (file, _) = watch(&mut stream);
-            tracks(&file);
+    };
+    let opened = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for first in 0..CHANNELS {
+            let opened = &opened;
+            scope.spawn(move || {
+                let server = server(damaging);
+                for seed in (first..1200).step_by(CHANNELS) {
+                    if let Ok(mut stream) = open(&format!("{}/{seed}/live", server.base_url)) {
+                        opened.fetch_add(1, Ordering::Relaxed);
+                        tracks(&watch(&mut stream).0);
+                    }
+                }
+            });
         }
-    }
+    });
+    let opened = opened.into_inner();
     assert!((200..1200).contains(&opened), "{opened}");
 }
 
@@ -720,7 +903,7 @@ fn damaged_playlists_do_no_harm() {
         Some((n, "live")) => {
             let lines = &lines[n.parse::<usize>().unwrap()];
             body(format!(
-                "#EXTM3U\n#EXT-X-TARGETDURATION:{huge}\n{lines}#EXT-X-ENDLIST"
+                "#EXTM3U\n#EXT-X-TARGETDURATION:{huge}\n{lines}other.ts\n"
             ))
         }
         _ => clip(path),

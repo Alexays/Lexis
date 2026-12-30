@@ -1,6 +1,6 @@
 //! Fragmented MP4 (ISO/IEC 14496-12): the segments that come so, and the file this writes.
 
-use super::{Sample, Unit, MOST_SAMPLES, PICTURE, SOUND, TICKS};
+use super::{Sample, Unit, PICTURE, SOUND, TICKS};
 use std::io;
 
 /// The sampling frequencies of AAC by their index (ISO/IEC 14496-3 table 1.18).
@@ -8,8 +8,8 @@ pub const RATES: [u32; 13] = [
     96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
     7_350,
 ];
-/// No box of a segment is this large.
-const MOST: u64 = 64 << 20;
+/// No segment has as many samples.
+const MOST_SAMPLES: usize = 1 << 16;
 /// The sample flags of one that depends on others.
 const NON_SYNC: u32 = 0x1_0000;
 
@@ -282,9 +282,8 @@ pub fn start(out: &mut Vec<u8>, entries: [Option<&Entry>; 2]) {
     });
 }
 
-/// Writes the fragment `number`: of each track, when its samples decode, less `offset`, and those
-/// samples, each with how long it lasts.
-pub fn fragment(out: &mut Vec<u8>, number: u32, offset: i64, tracks: [&[(Sample, i64)]; 2]) {
+/// Writes the fragment `number`: the samples of each track, that follow each other.
+pub fn fragment(out: &mut Vec<u8>, number: u32, tracks: [&[Sample]; 2]) {
     const ENTRY: usize = 16;
     let heads = tracks.map(|samples| match samples.len() {
         0 => 0,
@@ -294,18 +293,18 @@ pub fn fragment(out: &mut Vec<u8>, number: u32, offset: i64, tracks: [&[(Sample,
     put(out, b"moof", |out| {
         put(out, b"mfhd", |out| words(out, &[0, number]));
         for (id, samples) in (1..).zip(tracks) {
-            let Some((first, _)) = samples.first() else {
+            let Some(first) = samples.first() else {
                 continue;
             };
             put(out, b"traf", |out| {
                 put(out, b"tfhd", |out| words(out, &[0x2_0000, id]));
                 put(out, b"tfdt", |out| {
                     words(out, &[0x100_0000]);
-                    out.extend_from_slice(&(first.decode - offset).to_be_bytes());
+                    out.extend_from_slice(&first.decode.to_be_bytes());
                 });
                 put(out, b"trun", |out| {
                     words(out, &[0x100_0f01, samples.len() as u32, data as u32]);
-                    for (sample, lasts) in samples {
+                    for sample in samples {
                         let flags = if sample.key {
                             0x200_0000
                         } else {
@@ -315,7 +314,12 @@ pub fn fragment(out: &mut Vec<u8>, number: u32, offset: i64, tracks: [&[(Sample,
                         let size = sample.data.len();
                         words(
                             out,
-                            &[*lasts as u32, size as u32, flags, shift.cast_unsigned()],
+                            &[
+                                sample.lasts as u32,
+                                size as u32,
+                                flags,
+                                shift.cast_unsigned(),
+                            ],
                         );
                         data += size;
                     }
@@ -324,7 +328,7 @@ pub fn fragment(out: &mut Vec<u8>, number: u32, offset: i64, tracks: [&[(Sample,
         }
     });
     put(out, b"mdat", |out| {
-        for (sample, _) in tracks.into_iter().flatten() {
+        for sample in tracks.into_iter().flatten() {
             out.extend_from_slice(&sample.data);
         }
     });
@@ -348,28 +352,27 @@ pub struct Segments {
 
 impl Segments {
     /// Reads an initialization section.
-    pub fn start(&mut self, bytes: &[u8], sound: bool, out: &mut Vec<Unit>) -> io::Result<()> {
+    pub fn start(&mut self, bytes: &[u8], kinds: [bool; 2], out: &mut Vec<Unit>) -> io::Result<()> {
         let broken = || io::Error::other("the channel's MP4 segments have no header this reads");
         let moov = child(bytes, b"moov").ok_or_else(broken)?;
         let movie = (child(moov, b"mvhd").and_then(clock)).ok_or_else(broken)?;
         self.tracks.clear();
         for (_, trak) in boxes(moov).filter(|(kind, _)| kind == b"trak") {
             let (mut track, entry) = track(trak, movie).ok_or_else(broken)?;
-            let kind: &[u8] = entry.get(4..8).unwrap_or_default();
-            match (track.kind, kind) {
-                (PICTURE, b"avc1" | b"avc3") | (SOUND, b"mp4a") => {}
-                (PICTURE | SOUND, b"encv" | b"enca") => {
-                    return Err(io::Error::other("the channel is encrypted"));
-                }
-                (SOUND, _) if !sound => continue,
-                (PICTURE | SOUND, _) => {
-                    let name = String::from_utf8_lossy(kind);
-                    return Err(io::Error::other(format!("the channel is coded in {name}")));
-                }
-                _ => continue,
-            }
-            if track.kind == SOUND && !sound || self.tracks.iter().any(|t| t.kind == track.kind) {
+            if kinds.get(track.kind) != Some(&true)
+                || self.tracks.iter().any(|t| t.kind == track.kind)
+            {
                 continue;
+            }
+            match (track.kind, entry.get(4..8).unwrap_or_default()) {
+                (PICTURE, b"avc1" | b"avc3") | (SOUND, b"mp4a") => {}
+                (_, b"encv" | b"enca") => {
+                    out.push(Unit::Unread("the channel is encrypted".into()));
+                }
+                (_, kind) => {
+                    let name = String::from_utf8_lossy(kind);
+                    out.push(Unit::Unread(format!("the channel is coded in {name}")));
+                }
             }
             for (_, trex) in boxes(child(moov, b"mvex").unwrap_or_default()) {
                 if word(trex, 4) == Some(track.id) {
@@ -382,35 +385,28 @@ impl Segments {
         Ok(())
     }
 
-    /// Reads the whole fragments of `bytes`, and tells how many bytes they are.
-    pub fn read(&self, bytes: &[u8], out: &mut Vec<Unit>) -> io::Result<usize> {
+    /// Reads a segment.
+    pub fn read(&self, bytes: &[u8], out: &mut Vec<Unit>) -> io::Result<()> {
         let broken = || io::Error::other("the channel sends broken MP4 segments");
-        let mut at = 0;
-        while let Some((kind, _, mut size)) = header(&bytes[at..]) {
-            if kind == *b"moof" && size < MOST {
-                match bytes.get(at + size as usize..).and_then(header) {
-                    Some((_, _, data)) => size = size.saturating_add(data),
-                    None => break,
-                }
-            }
-            if size > MOST {
-                return Err(broken());
-            }
-            let Some(whole) = bytes.get(at..at + size as usize) else {
-                break;
-            };
+        let mut left = bytes;
+        while !left.is_empty() {
+            let (kind, head, size) = header(left).ok_or_else(broken)?;
+            let (whole, rest) = left.split_at_checked(size as usize).ok_or_else(broken)?;
             if kind == *b"moof" {
-                for (_, traf) in boxes(child(whole, b"moof").unwrap_or_default()) {
-                    self.samples(whole, traf, out).ok_or_else(broken)?;
+                for (_, traf) in boxes(&whole[head..]) {
+                    self.samples(left, traf, out).ok_or_else(broken)?;
                 }
             }
-            at += size as usize;
+            left = rest;
         }
-        Ok(at)
+        if out.is_empty() {
+            return Err(broken());
+        }
+        Ok(())
     }
 
-    /// The samples of a track's part of the fragment `whole`.
-    fn samples(&self, whole: &[u8], traf: &[u8], out: &mut Vec<Unit>) -> Option<()> {
+    /// The samples of a track's part of the fragment `bytes` start with.
+    fn samples(&self, bytes: &[u8], traf: &[u8], out: &mut Vec<Unit>) -> Option<()> {
         let Some(tfhd) = child(traf, b"tfhd") else {
             return Some(());
         };
@@ -464,12 +460,15 @@ impl Segments {
                 let flags = field(0x400, first.take().unwrap_or(defaults[2]))?;
                 let shift = field(0x800, 0)?.cast_signed();
                 let end = data.checked_add(size)?;
-                let bytes = whole.get(data..end)?.to_vec();
+                let bytes = bytes.get(data..end)?.to_vec();
                 let shown = ticks(i128::from(decode) + i128::from(shift));
+                let next = decode.wrapping_add(lasts.into());
+                let (decodes, lasts) = (ticks(decode.into()), ticks(next.into()));
+                let lasts = lasts.wrapping_sub(decodes);
                 let key = track.kind == SOUND || flags & NON_SYNC == 0;
-                let sample = Sample::new(ticks(decode.into()), shown, key, bytes);
+                let sample = Sample::new(decodes, shown, lasts, key, bytes);
                 out.push(Unit::Sample(track.kind, sample));
-                decode = decode.wrapping_add(lasts.into());
+                decode = next;
                 data = end;
             }
         }

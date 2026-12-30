@@ -16,7 +16,6 @@ pub struct Segment<'a> {
 
 pub struct Media<'a> {
     pub target: Duration,
-    pub ended: bool,
     pub segments: Vec<Segment<'a>>,
 }
 
@@ -77,7 +76,6 @@ pub fn media(text: &str) -> io::Result<Media<'_>> {
     }
     let mut media = Media {
         target: Duration::from_secs(1),
-        ended: false,
         segments: Vec::new(),
     };
     let (mut number, mut length, mut date, mut map) = (0u64, 0, None, None);
@@ -107,7 +105,6 @@ pub fn media(text: &str) -> io::Result<Media<'_>> {
             "#EXT-X-KEY" if attribute(value, "METHOD") != Some("NONE") => {
                 return Err(io::Error::other("the channel is encrypted"));
             }
-            "#EXT-X-ENDLIST" => media.ended = true,
             _ if !line.starts_with('#') => {
                 media.segments.push(Segment {
                     address: line,

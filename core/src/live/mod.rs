@@ -12,7 +12,7 @@ pub(crate) mod xmltv;
 
 use crate::ffi::LexisStream;
 use crate::source::{sought, Outlook, SourceError};
-use feed::{Feed, Step};
+use feed::Feed;
 use mp4::Entry;
 use std::collections::VecDeque;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -22,107 +22,85 @@ use std::time::{Duration, Instant};
 const END: u64 = 1 << 62;
 /// What is kept before the position read, and how far past what is held one may be asked for.
 const KEPT: usize = 4 << 20;
-/// How long a read goes on without a byte to give.
+/// How long a read goes on while no segment gives anything.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A second of the clock of MPEG-TS, the file's too.
 const TICKS: i64 = 90_000;
 const PICTURE: usize = 0;
 const SOUND: usize = 1;
-/// Samples of a track further apart than this are of two stretches of the channel.
+/// Samples of a track further apart than this do not follow each other. No fragment is longer.
 const GAP: i64 = TICKS / 2;
-/// How long a track goes on without the other, and how many samples and bytes of it are then held.
-const ALONE: i64 = 30 * TICKS;
-const MOST_SAMPLES: usize = 4096;
-const MOST_BYTES: usize = 64 << 20;
+/// How much of one track is waited with for the other before the file starts without it.
+const ALONE: i64 = 12 * TICKS;
+const MOST_ALONE: usize = 64 << 20;
 
 /// What a segment holds.
 enum Unit {
     /// How the samples to come of a track are coded.
     Entry(usize, Entry),
     Sample(usize, Sample),
+    /// What comes is whole, and coded in a way this does not read.
+    Unread(String),
 }
 
-/// A picture or a frame of sound: when it decodes and when it is shown, and whether a decoder can
-/// start with it.
+/// A picture or a frame of sound: when it decodes, when it is shown and how long it lasts, 0 for not
+/// told, and whether a decoder can start with it.
 struct Sample {
     decode: i64,
     shown: i64,
+    lasts: i64,
     key: bool,
-    /// Whether it does not follow the one before it, and is not placed in the file yet.
-    apart: bool,
     data: Vec<u8>,
 }
 
 impl Sample {
-    fn new(decode: i64, shown: i64, key: bool, data: Vec<u8>) -> Sample {
+    /// One on the source's clock, which has 33 bits.
+    fn new(decode: i64, shown: i64, lasts: i64, key: bool, data: Vec<u8>) -> Sample {
+        let delay = signed(shown.wrapping_sub(decode)).clamp(-2 * TICKS, 2 * TICKS);
+        let decode = decode & ((1 << 33) - 1);
         Sample {
             decode,
-            shown,
+            shown: decode + delay,
+            lasts: lasts.clamp(0, GAP),
             key,
-            apart: false,
             data,
         }
     }
 }
 
+/// How far apart two times of the source's clock are.
+fn signed(time: i64) -> i64 {
+    time << 31 >> 31
+}
+
 #[derive(Default)]
 struct Track {
     entry: Option<Entry>,
-    /// The samples not written yet, on the source's clock.
-    queue: VecDeque<Sample>,
-    /// When the last sample that came decodes.
+    /// The samples without a place in the file yet, on the source's clock, and when the last that
+    /// came decodes.
+    came: VecDeque<Sample>,
     last: Option<i64>,
-    /// How long after it decodes the first sample of the stretch being written is shown.
-    delay: i64,
-    /// How long the last sample written lasts, and where the file ends by the times its samples
-    /// decode and by those they are shown.
+    /// Those with one that are not written yet.
+    placed: Vec<Sample>,
+    /// When the next sample may decode at the earliest.
+    next: i64,
+    /// How long the last sample lasts, and where the track ends by the times its samples decode and by
+    /// those they are shown.
     lasts: i64,
     end: i64,
     shown: i64,
-    /// Whether a sample came since the segment began.
-    came: bool,
-    /// Whether its last segment had none.
-    silent: bool,
-    /// Whether what comes next does not fit the file.
-    over: bool,
-}
-
-impl Track {
-    /// How many samples follow each other from the first, the time they are all shown until, and
-    /// whether more of them may come: `None` while the first has no place in the file.
-    fn stretch(&self) -> Option<(usize, i64, bool)> {
-        self.queue.front().filter(|first| !first.apart)?;
-        let next = (self.queue.iter().skip(1)).position(|sample| sample.apart);
-        let count = next.map_or(self.queue.len(), |next| next + 1);
-        let more = next.is_none() && self.awaited();
-        let last = self.queue[count - 1].decode + self.delay;
-        let until = if more { last } else { last + self.lasts.max(1) };
-        Some((count, until, more))
-    }
-
-    /// Has the first sample follow what is written.
-    fn join(&mut self) {
-        if let Some(first) = self.queue.front_mut() {
-            first.apart = false;
-            self.delay = first.shown - first.decode;
-        }
-    }
-
-    /// Whether more is to come before a stretch of it can be placed.
-    fn awaited(&self) -> bool {
-        !self.silent && !self.over
-    }
 }
 
 struct Live {
     /// The picture's, and the sound's when it has its own.
     feeds: Vec<Feed>,
     tracks: [Track; 2],
-    /// What the file's clock takes from the source's.
-    offset: i64,
+    /// What the file's clock takes from the source's, once there is a sample.
+    offset: Option<i64>,
     /// How many fragments were written.
     written: u32,
+    /// Whether the channel goes on in a way that does not fit the file.
     over: bool,
     /// The bytes of the file from `start` on.
     held: Vec<u8>,
@@ -131,28 +109,26 @@ struct Live {
 }
 
 /// Opens the channel of the HLS playlist at `url`: H.264 up to 1080p and AAC, in MPEG-TS or
-/// fragmented MP4. The stream ends where the channel's coding changes, to be opened again.
+/// fragmented MP4. The stream ends only where the channel's coding changes, to be opened again.
 pub fn open(url: &str) -> Result<LexisStream, SourceError> {
-    let mut live = Live {
-        feeds: vec![Feed::new(url)],
-        tracks: Default::default(),
-        offset: 0,
-        written: 0,
-        over: false,
-        held: Vec::new(),
-        start: 0,
-        pos: 0,
-    };
-    let opened = live.feeds[0].follow().and_then(|()| {
-        let sound = live.feeds[0].sound();
-        live.feeds.extend(sound);
-        live.fill()
+    let mut picture = Feed::new(url);
+    picture.step();
+    let opened = picture.failed.take().map_or(Ok(()), Err).and_then(|()| {
+        let sound = picture.sound();
+        let mut live = Live {
+            feeds: [picture].into_iter().chain(sound).collect(),
+            tracks: Default::default(),
+            offset: None,
+            written: 0,
+            over: false,
+            held: Vec::new(),
+            start: 0,
+            pos: 0,
+        };
+        live.fill().map(|()| live)
     });
     match opened {
-        Ok(()) if live.held.is_empty() => Err(SourceError::Refused(
-            "the channel has nothing to play".into(),
-        )),
-        Ok(()) => Ok(LexisStream::from_reader(Box::new(live))),
+        Ok(live) => Ok(LexisStream::from_reader(Box::new(live))),
         Err(e) if Outlook::of(&e) == Outlook::Definite => Err(SourceError::Refused(e.to_string())),
         Err(e) => Err(e.into()),
     }
@@ -161,196 +137,212 @@ pub fn open(url: &str) -> Result<LexisStream, SourceError> {
 impl Live {
     /// Goes on until the byte at the position is held, or the channel is over.
     fn fill(&mut self) -> io::Result<()> {
-        let since = Instant::now();
+        let mut since = Instant::now();
         while self.pos >= self.start + self.held.len() as u64 && !self.over {
-            if since.elapsed() >= PATIENCE {
-                let why = io::Error::other("the channel sends nothing more");
-                return Err(Outlook::Passing.error(why));
+            let nothing = self.written == 0
+                && self.tracks.iter().all(|track| track.came.is_empty())
+                && self.feeds.iter().all(Feed::spent);
+            if nothing || since.elapsed() >= PATIENCE {
+                let failed = self.feeds.iter_mut().find_map(|feed| feed.failed.take());
+                return Err(match failed {
+                    Some(e) if nothing || Outlook::of(&e) == Outlook::Away => e,
+                    _ if nothing => io::Error::other("the channel has nothing to play"),
+                    _ => Outlook::Passing.error(io::Error::other("the channel sends nothing more")),
+                });
             }
-            self.advance()?;
+            let at = self.turn();
+            std::thread::sleep(
+                self.feeds[at]
+                    .due()
+                    .saturating_duration_since(Instant::now()),
+            );
+            if self.advance(at)? && self.written > 0 {
+                since = Instant::now();
+            }
         }
         Ok(())
     }
 
-    /// Has the feed that is behind the other take a step, and writes what comes of it.
-    fn advance(&mut self) -> io::Result<()> {
-        let sound_with_picture = self.feeds.len() == 1;
-        let behind = |kind: usize| {
-            let track = &self.tracks[kind];
-            let stretches = track.queue.iter().filter(|sample| sample.apart).count();
-            (track.over, stretches, track.last)
-        };
-        let at = usize::from(!sound_with_picture && behind(SOUND) < behind(PICTURE));
-        let mut units = Vec::new();
-        let step = self.feeds[at].step(sound_with_picture || at == SOUND, &mut units)?;
-        let over = matches!(step, Step::End);
+    /// The feed to take a step: the picture's until the sound is behind it, unless the other can
+    /// sooner.
+    fn turn(&self) -> usize {
+        let due = |at: usize| self.feeds.get(at).map(Feed::due);
+        let first = usize::from(self.feeds.len() > 1 && self.ahead() > GAP);
+        match due(1 - first) {
+            Some(other) if due(first) > Some(other.max(Instant::now())) => 1 - first,
+            _ => first,
+        }
+    }
+
+    /// How far the picture that came is ahead of the sound, 0 when they are on two clocks.
+    fn ahead(&self) -> i64 {
+        match self.tracks.each_ref().map(|track| track.last) {
+            [Some(picture), Some(sound)] => {
+                Some(signed(picture - sound)).filter(|ahead| ahead.abs() < 60 * TICKS)
+            }
+            [Some(_), None] => Some(i64::MAX),
+            _ => None,
+        }
+        .unwrap_or(0)
+    }
+
+    /// Has a feed take a step, writes what can be of what came, and tells whether something did.
+    fn advance(&mut self, at: usize) -> io::Result<bool> {
+        let units = self.feeds[at].step();
+        let some = !units.is_empty();
         for unit in units {
             match unit {
-                Unit::Entry(PICTURE, _) | Unit::Sample(PICTURE, _) if at == SOUND => {}
-                Unit::Entry(kind, entry) => {
-                    let track = &mut self.tracks[kind];
-                    if self.written == 0 && track.entry.is_none() {
-                        track.entry = Some(entry);
-                    } else if track.entry != Some(entry) {
-                        track.over = true;
-                    }
+                Unit::Sample(kind, sample) => {
+                    self.tracks[kind].last = Some(sample.decode);
+                    self.tracks[kind].came.push_back(sample);
                 }
-                Unit::Sample(kind, sample) => self.take(kind, sample),
+                Unit::Entry(kind, entry) if self.tracks[kind].entry.as_ref() == Some(&entry) => {}
+                Unit::Entry(kind, entry) if self.written == 0 => {
+                    self.tracks[kind].came.clear();
+                    self.tracks[kind].entry = Some(entry);
+                }
+                Unit::Unread(why) if self.written == 0 => return Err(io::Error::other(why)),
+                Unit::Entry(..) | Unit::Unread(_) => {
+                    self.over = true;
+                    break;
+                }
             }
         }
-        let fed = match step {
-            Step::Missed(e) if self.written == 0 => return Err(e),
-            Step::More => 0..0,
-            _ if sound_with_picture => 0..2,
-            _ => at..at + 1,
+        if self.over || self.ready() {
+            self.place();
+            self.write();
+        }
+        Ok(some)
+    }
+
+    /// Whether what came is enough to be placed: of both tracks, unless one has long been alone at the
+    /// start of the file, or its feed stands still later.
+    fn ready(&self) -> bool {
+        let [picture, sound] = &self.tracks;
+        if self.written == 0 {
+            let alone = |Track { came, .. }: &Track| {
+                let ends = came.front().zip(came.back());
+                ends.is_some_and(|(first, last)| signed(last.decode - first.decode) >= ALONE)
+                    || came.iter().map(|sample| sample.data.len()).sum::<usize>() >= MOST_ALONE
+            };
+            let both = picture.came.iter().any(|picture| picture.key) && !sound.came.is_empty();
+            return both || alone(picture) || alone(sound);
+        }
+        let [pictures, sounds] = &self.feeds[..] else {
+            return true;
         };
-        for track in &mut self.tracks[fed] {
-            track.silent = !std::mem::take(&mut track.came);
-            track.over |= over;
-        }
-        self.write();
-        Ok(())
+        (pictures.still() || !picture.came.is_empty()) && (sounds.still() || self.ahead() <= GAP)
     }
 
-    /// Queues a sample, its times on a clock that does not wrap.
-    fn take(&mut self, kind: usize, mut sample: Sample) {
-        // the clock has 33 bits
-        let signed = |time: i64| time << 31 >> 31;
-        let near = self.tracks[kind]
-            .last
-            .or(self.tracks[1 - kind].last)
-            .unwrap_or(0);
-        let track = &mut self.tracks[kind];
-        if track.over {
-            return;
-        }
-        let decode = near + signed(sample.decode.wrapping_sub(near));
-        sample.shown = decode + signed(sample.shown.wrapping_sub(sample.decode));
-        sample.decode = decode;
-        let step = track.last.map(|last| decode - last);
-        match step.filter(|step| step.abs() <= GAP) {
-            // sound the segment before had
-            Some(..=0) if kind == SOUND => return,
-            Some(step) => sample.decode += (1 - step).max(0),
-            None if !sample.key => return,
-            None => sample.apart = true,
-        }
-        track.last = Some(sample.decode);
-        track.came = true;
-        track.silent = false;
-        track.queue.push_back(sample);
+    /// Where the file ends.
+    fn end(&self) -> i64 {
+        self.tracks[PICTURE].shown.max(self.tracks[SOUND].shown)
     }
 
-    /// Writes what the tracks have up to one instant, so that the file holds as much of each.
-    fn write(&mut self) {
-        while !self.over && self.place() {
-            let stretches = self.tracks.each_ref().map(Track::stretch);
-            let reaches = |open: bool| {
-                (stretches.iter().flatten())
-                    .filter(move |(.., more)| *more == open)
-                    .map(|(_, reach, _)| *reach)
-            };
-            // where the first track to end does, once the other is there
-            let last = (self.tracks.iter().zip(stretches))
-                .filter(|(track, _)| track.over)
-                .map(|(track, stretch)| {
-                    stretch.map_or(track.shown + self.offset, |(_, reach, _)| reach)
-                })
-                .min()
-                .filter(|&last| reaches(true).all(|reach| reach >= last));
-            let until = match reaches(true).min() {
-                Some(reach) => last.unwrap_or(reach),
-                None => reaches(false).max().unwrap_or(0),
-            };
-            let mut parts = [Vec::new(), Vec::new()];
-            for ((track, part), stretch) in (self.tracks.iter_mut().zip(&mut parts)).zip(stretches)
-            {
-                let until = until - track.delay;
-                for left in (0..stretch.map_or(0, |(count, ..)| count)).rev() {
-                    let Some(sample) = track.queue.pop_front_if(|sample| sample.decode < until)
-                    else {
-                        break;
-                    };
-                    if left > 0 {
-                        track.lasts = track.queue[0].decode - sample.decode;
-                    }
-                    track.end = sample.decode - self.offset + track.lasts;
-                    track.shown = track.shown.max(sample.shown - self.offset + track.lasts);
-                    part.push((sample, track.lasts));
+    /// When a sample decodes on the file's clock: long before the file while that has none.
+    fn time(&self, sample: &Sample) -> i64 {
+        let end = self.end();
+        end + signed(sample.decode - self.offset.unwrap_or(sample.decode + ALONE) - end)
+    }
+
+    /// Whether a sample goes on from its track, or leaves a hole in it where the file has the other.
+    fn fits(&self, kind: usize, sample: &Sample) -> bool {
+        let track = &self.tracks[kind];
+        // a clock is not exact to the tick
+        let from = track.next.max(track.end - track.lasts / 4);
+        (from..=self.end() + GAP).contains(&self.time(sample))
+    }
+
+    /// Gives what came its place in the file. The clock is the picture's, and the sound's only where no
+    /// picture comes: one that jumps goes on from where the file ends.
+    fn place(&mut self) {
+        let came = self.tracks.each_mut();
+        let [pictures, mut sounds] = came.map(|track| std::mem::take(&mut track.came));
+        let mut led = false;
+        for picture in pictures {
+            let step = self.time(&picture) - self.tracks[PICTURE].end;
+            if !picture.key && step.abs() > GAP {
+                continue;
+            }
+            if picture.key && (step > GAP || !self.fits(PICTURE, &picture)) {
+                // the sound may go on by the clock as it was
+                while let Some(sound) = sounds.pop_front_if(|sound| {
+                    self.fits(SOUND, sound) && self.time(sound) <= self.tracks[SOUND].end + GAP
+                }) {
+                    self.put(SOUND, sound);
+                }
+                if !self.fits(PICTURE, &picture) {
+                    let start = self.end() - (picture.shown - picture.decode);
+                    let start = start.max(self.tracks[PICTURE].end);
+                    self.offset = Some(picture.decode - start);
                 }
             }
-            self.over = last.is_some();
-            if parts.iter().all(Vec::is_empty) {
-                break;
+            self.put(PICTURE, picture);
+            led = true;
+        }
+        for sound in sounds {
+            if !self.fits(SOUND, &sound) {
+                let step = self.time(&sound) - self.tracks[SOUND].end;
+                if led || (-GAP..=0).contains(&step) {
+                    continue;
+                }
+                self.offset = Some(sound.decode - self.end());
             }
+            self.put(SOUND, sound);
+        }
+    }
+
+    /// Places a sample at its time, or as soon as it may be.
+    fn put(&mut self, kind: usize, mut sample: Sample) {
+        let time = self.time(&sample);
+        let track = &mut self.tracks[kind];
+        sample.shown += time - sample.decode;
+        sample.decode = time.max(track.next);
+        let count = track.placed.len();
+        if let Some(last) = track.placed.last_mut() {
+            let step = sample.decode - last.decode;
+            if step <= GAP {
+                last.lasts = step;
+                // a much longer one has a hole
+                if count == 1 || step <= 2 * track.lasts {
+                    track.lasts = step;
+                }
+            }
+        }
+        if sample.lasts > 0 {
+            track.lasts = sample.lasts;
+        }
+        sample.lasts = track.lasts;
+        track.next = sample.decode + 1;
+        track.end = sample.decode + track.lasts;
+        track.shown = track.shown.max(sample.shown + track.lasts);
+        track.placed.push(sample);
+    }
+
+    /// Writes what has its place, both tracks side by side.
+    fn write(&mut self) {
+        let placed = (self.tracks.each_mut()).map(|track| std::mem::take(&mut track.placed));
+        let mut left = placed.each_ref().map(|samples| &samples[..]);
+        while let Some(from) = (left.iter().filter_map(|samples| samples.first()))
+            .map(|sample| sample.decode)
+            .min()
+        {
             if self.written == 0 {
                 let entries = self.tracks.each_ref().map(|track| track.entry.as_ref());
                 mp4::start(&mut self.held, entries);
             }
             self.written += 1;
-            mp4::fragment(
-                &mut self.held,
-                self.written,
-                self.offset,
-                [&parts[0], &parts[1]],
-            );
+            let parts = left.map(|samples| {
+                samples.split_at(samples.partition_point(|sample| sample.decode < from + GAP))
+            });
+            mp4::fragment(&mut self.held, self.written, parts.map(|(part, _)| part));
+            left = parts.map(|(_, left)| left);
         }
-        self.over |= self.tracks.iter().any(|Track { queue, .. }| {
-            queue.len() > MOST_SAMPLES
-                || queue.iter().map(|sample| sample.data.len()).sum::<usize>() > MOST_BYTES
-        });
         let read = (self.pos - self.start) as usize;
         if read > 2 * KEPT {
             self.held.drain(..read - KEPT);
             self.start = self.pos - KEPT as u64;
         }
-    }
-
-    /// Gives the next stretches their place, and tells whether there is one to write: a track that is
-    /// alone to be apart has a hole, and two that are go on together from where the file is.
-    fn place(&mut self) -> bool {
-        let [picture, sound] = &mut self.tracks;
-        if picture.stretch().is_none() && sound.stretch().is_none() {
-            let awaited = |track: &Track| track.queue.is_empty() && track.awaited();
-            if awaited(picture) || awaited(sound) {
-                return false;
-            }
-            let ends = picture.shown.max(sound.end);
-            let Some(offset) = (picture.queue.front())
-                .map(|first| (first.decode - picture.end).min(first.shown - ends))
-                .or(sound.queue.front().map(|first| first.decode - ends))
-            else {
-                return self.tracks.iter().any(|track| track.over);
-            };
-            let sounding = sound.awaited();
-            // sound from before that picture goes where there is none yet
-            while (sound.queue.front()).is_some_and(|first| first.decode - offset < sound.end) {
-                match sound.queue.get_mut(1) {
-                    Some(next) => next.apart = true,
-                    None if sounding => return false,
-                    None => sound.last = None,
-                }
-                sound.queue.pop_front();
-            }
-            self.offset = offset;
-            picture.join();
-            sound.join();
-            return true;
-        }
-        for (track, other) in [(0, 1), (1, 0)] {
-            let Some((_, reach, _)) = self.tracks[other].stretch() else {
-                continue;
-            };
-            let track = &mut self.tracks[track];
-            if let Some(first) = track.queue.front().filter(|first| first.apart) {
-                let (at, reach) = (first.shown - self.offset, reach - self.offset);
-                self.over |= reach - track.shown > ALONE;
-                if (track.shown..=reach).contains(&at) {
-                    track.join();
-                }
-            }
-        }
-        true
     }
 }
 

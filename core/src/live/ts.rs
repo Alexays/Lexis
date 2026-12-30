@@ -1,4 +1,4 @@
-//! MPEG-TS (ISO/IEC 13818-1) with H.264 and AAC in ADTS, read a packet at a time.
+//! MPEG-TS (ISO/IEC 13818-1) with H.264 and AAC in ADTS.
 
 use super::mp4::{self, Entry};
 use super::{Sample, Unit, PICTURE, SOUND, TICKS};
@@ -12,7 +12,7 @@ const MOST: usize = 8 << 20;
 /// How many parameter sets of a kind an MP4 file can hold.
 const MOST_SETS: usize = 31;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Ts {
     pmt: Option<u16>,
     section: Vec<u8>,
@@ -26,7 +26,7 @@ pub struct Ts {
     heard: Option<i64>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Stream {
     pid: Option<u16>,
     /// The PES packet being read.
@@ -34,25 +34,25 @@ struct Stream {
 }
 
 impl Ts {
-    /// Forgets what the bytes to come do not go on from.
-    pub fn leave(&mut self) {
-        self.streams
-            .iter_mut()
-            .for_each(|stream| stream.pes.clear());
+    /// Gives the last picture, whole as its segment was, and forgets what the next segment does not go
+    /// on from.
+    pub fn leave(&mut self, out: &mut Vec<Unit>) {
+        let _ = self.packet(PICTURE, out);
+        self.streams[SOUND].pes.clear();
         self.cut.clear();
         self.heard = None;
     }
 
-    /// Reads the whole packets of `bytes`, those of the sound when `sound`, and tells how many bytes
-    /// they are.
-    pub fn read(&mut self, bytes: &[u8], sound: bool, out: &mut Vec<Unit>) -> io::Result<usize> {
-        let mut at = 0;
-        while let Some(packet) = bytes.get(at..at + PACKET) {
-            if packet[0] != SYNC {
-                at += 1;
-                continue;
-            }
-            at += PACKET;
+    /// Reads a segment, the tracks of `kinds`. One that is not whole packets, or has some that cannot be
+    /// read, is damaged.
+    pub fn read(&mut self, bytes: &[u8], kinds: [bool; 2], out: &mut Vec<Unit>) -> io::Result<()> {
+        let damaged = || io::Error::other("the channel sends damaged segments");
+        let (packets, rest) = bytes.as_chunks::<PACKET>();
+        if !rest.is_empty() || packets.iter().any(|packet| packet[0] != SYNC) {
+            return Err(damaged());
+        }
+        let (mut clear, mut scrambled) = (false, false);
+        for packet in packets {
             let pid = u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff;
             let starts = packet[1] & 0x40 != 0;
             let head = match packet[3] >> 4 & 3 {
@@ -64,13 +64,16 @@ impl Ts {
                 continue;
             };
             if pid == 0 || self.pmt == Some(pid) {
-                self.table(pid, starts, payload, sound)?;
+                self.table(pid, starts, payload, kinds, out)
+                    .ok_or_else(damaged)?;
             } else if let Some(kind) = self.streams.iter().position(|s| s.pid == Some(pid)) {
                 if packet[3] >> 6 != 0 {
-                    return Err(io::Error::other("the channel is encrypted"));
+                    scrambled = true;
+                    continue;
                 }
+                clear = true;
                 if starts {
-                    self.packet(kind, out)?;
+                    self.packet(kind, out).ok_or_else(damaged)?;
                 }
                 let pes = &mut self.streams[kind].pes;
                 if (starts || !pes.is_empty()) && pes.len() < MOST {
@@ -80,16 +83,29 @@ impl Ts {
                 if let [_, _, _, _, high, low, ..] = pes[..] {
                     let length = usize::from(u16::from_be_bytes([high, low]));
                     if length > 0 && pes.len() >= 6 + length {
-                        self.packet(kind, out)?;
+                        self.packet(kind, out).ok_or_else(damaged)?;
                     }
                 }
             }
         }
-        Ok(at.min(bytes.len()))
+        if scrambled && !clear {
+            out.push(Unit::Unread("the channel is encrypted".into()));
+        } else if scrambled || !clear && out.is_empty() {
+            return Err(damaged());
+        }
+        Ok(())
     }
 
-    /// A part of the table of programs, or of the one of the first program's streams.
-    fn table(&mut self, pid: u16, starts: bool, payload: &[u8], sound: bool) -> io::Result<()> {
+    /// A part of the table of programs, or of the one of the first program's streams: `None` for one
+    /// that is damaged.
+    fn table(
+        &mut self,
+        pid: u16,
+        starts: bool,
+        payload: &[u8],
+        kinds: [bool; 2],
+        out: &mut Vec<Unit>,
+    ) -> Option<()> {
         if starts {
             let skip = 1 + usize::from(payload[0]);
             self.section = payload.get(skip..).unwrap_or_default().to_vec();
@@ -102,10 +118,19 @@ impl Ts {
                 *self.section.get(at + 1)?,
             ])))
         };
-        let Some(table) = length(1).and_then(|length| self.section.get(..(3 + length).max(4) - 4))
+        let Some(table) = length(1)
+            .and_then(|length| self.section.get(..3 + length))
+            .filter(|table| table[0] == if pid == 0 { 0 } else { 2 })
         else {
-            return Ok(());
+            return Some(());
         };
+        // its last bytes make the CRC of it all 0
+        let crc = table.iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte) << 24, |crc, _| {
+                (crc << 1) ^ ((crc >> 31) * 0x04c1_1db7)
+            })
+        });
+        let (table, _) = table.split_last_chunk::<4>().filter(|_| crc == 0)?;
         let pid_at = |at: usize| {
             Some(u16::from_be_bytes([
                 table.get(at)? & 0x1f,
@@ -116,7 +141,7 @@ impl Ts {
             let (programs, _) = table.get(8..).unwrap_or_default().as_chunks::<4>();
             let first = (programs.iter()).position(|program| program[..2] != [0, 0]);
             self.pmt = first.and_then(|at| pid_at(10 + 4 * at));
-        } else if table.first() == Some(&2) {
+        } else {
             let mut at = 12 + length(10).unwrap_or(0);
             let (mut pids, mut other) = ([None; 2], None);
             while let (Some(&kind), Some(pid)) = (table.get(at), pid_at(at + 1)) {
@@ -133,34 +158,31 @@ impl Ts {
                 at += 5 + length(at + 3).unwrap_or(0);
             }
             if let Some((kind, name)) = other.filter(|&(kind, _)| pids[kind].is_none()) {
-                if kind == PICTURE || sound {
+                if kinds[kind] {
                     let kind = ["picture", "sound"][kind];
-                    return Err(io::Error::other(format!("the channel has {name} {kind}")));
+                    out.push(Unit::Unread(format!("the channel has {name} {kind}")));
                 }
             }
-            if !sound {
-                pids[SOUND] = None;
-            }
-            for (stream, pid) in self.streams.iter_mut().zip(pids) {
-                stream.pid = pid;
+            for (kind, stream) in self.streams.iter_mut().enumerate() {
+                stream.pid = pids[kind].filter(|_| kinds[kind]);
             }
         }
         self.section.clear();
-        Ok(())
+        Some(())
     }
 
-    /// Gives the samples of the PES packet read of a stream.
-    fn packet(&mut self, kind: usize, out: &mut Vec<Unit>) -> io::Result<()> {
+    /// Gives the samples of the PES packet read of a stream: `None` for a picture that is damaged.
+    fn packet(&mut self, kind: usize, out: &mut Vec<Unit>) -> Option<()> {
         let pes = std::mem::take(&mut self.streams[kind].pes);
         let [0, 0, 1, _, high, low, _, flags, head, ..] = pes[..] else {
-            return Ok(());
+            return Some(());
         };
         let end = match usize::from(u16::from_be_bytes([high, low])) {
             0 => pes.len(),
             length => pes.len().min(6 + length),
         };
         let Some(payload) = pes.get(9 + usize::from(head)..end) else {
-            return Ok(());
+            return Some(());
         };
         let time = |at: usize| {
             let [a, b, c, d, e] = *pes.get(at..)?.first_chunk()?;
@@ -169,13 +191,12 @@ impl Ts {
         };
         let shown = (flags & 0x80 != 0).then(|| time(9)).flatten();
         if kind == SOUND {
-            return self.sound(payload, shown, out);
-        }
-        if let Some(shown) = shown {
+            self.sound(payload, shown, out);
+        } else if let Some(shown) = shown {
             let decode = (flags & 0x40 != 0).then(|| time(14)).flatten();
             self.picture(payload, decode.unwrap_or(shown), shown, out)?;
         }
-        Ok(())
+        Some(())
     }
 
     /// A picture: its NAL units, each after its length instead of a start code.
@@ -185,7 +206,7 @@ impl Ts {
         decode: i64,
         shown: i64,
         out: &mut Vec<Unit>,
-    ) -> io::Result<()> {
+    ) -> Option<()> {
         let mut data = Vec::with_capacity(stream.len() + 16);
         let mut sets = [Vec::new(), Vec::new()];
         let mut key = false;
@@ -216,24 +237,20 @@ impl Ts {
             }
         }
         if !same && sets.iter().all(|sets| !sets.is_empty()) {
-            let entry = Entry::avc(&sets[0], &sets[1])
-                .ok_or_else(|| io::Error::other("the channel's picture has broken settings"))?;
-            out.push(Unit::Entry(PICTURE, entry));
+            out.push(Unit::Entry(PICTURE, Entry::avc(&sets[0], &sets[1])?));
             self.sets = sets;
         }
         if !data.is_empty() && !self.sets[0].is_empty() {
-            out.push(Unit::Sample(PICTURE, Sample::new(decode, shown, key, data)));
+            out.push(Unit::Sample(
+                PICTURE,
+                Sample::new(decode, shown, 0, key, data),
+            ));
         }
-        Ok(())
+        Some(())
     }
 
     /// Frames of sound, the first that starts in `payload` heard at `shown`.
-    fn sound(
-        &mut self,
-        payload: &[u8],
-        mut shown: Option<i64>,
-        out: &mut Vec<Unit>,
-    ) -> io::Result<()> {
+    fn sound(&mut self, payload: &[u8], mut shown: Option<i64>, out: &mut Vec<Unit>) {
         let starts = self.cut.len();
         let mut bytes = std::mem::take(&mut self.cut);
         bytes.extend_from_slice(payload);
@@ -264,9 +281,9 @@ impl Ts {
             let coded = [b & 0xfd, c & 0xc0];
             if self.coded != Some(coded) {
                 if b >> 6 != 1 || b & 1 == 0 && c >> 6 == 0 {
-                    return Err(io::Error::other(
-                        "the channel's sound is not AAC-LC or HE-AAC",
-                    ));
+                    let why = "the channel's sound is not AAC-LC or HE-AAC";
+                    out.push(Unit::Unread(why.into()));
+                    return;
                 }
                 self.coded = Some(coded);
                 out.push(Unit::Entry(
@@ -275,16 +292,14 @@ impl Ts {
                 ));
             }
             if let Some(time) = &mut self.heard {
-                out.push(Unit::Sample(
-                    SOUND,
-                    Sample::new(*time, *time, true, frame.to_vec()),
-                ));
-                *time += 1024 * TICKS / i64::from(rate);
+                let lasts = 1024 * TICKS / i64::from(rate);
+                let sample = Sample::new(*time, *time, lasts, true, frame.to_vec());
+                out.push(Unit::Sample(SOUND, sample));
+                *time += lasts;
             }
             at = end;
         }
         self.cut = bytes.split_off(at);
-        Ok(())
     }
 }
 

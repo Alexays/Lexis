@@ -1,4 +1,4 @@
-//! One playlist followed: which segment comes next, and its bytes.
+//! One playlist followed: which segment comes next, and what it holds.
 
 use super::{mp4, playlist, ts, Unit, PICTURE, SOUND};
 use crate::plex::client::STREAM_READ_TIMEOUT;
@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 const MOST_PLAYLIST: u64 = 8 << 20;
 const MOST_MAP: u64 = 1 << 20;
-/// What is read of a segment at a time.
-const CHUNK: u64 = 64 << 10;
+const MOST_SEGMENT: u64 = 64 << 20;
 /// How many segments before the end of its playlist a channel starts.
 const BEHIND: usize = 3;
-/// How many times a segment is asked while the server fails, before the next one.
+/// How many times a segment is asked for before it is left, when the one before it came.
 const TRIES: u8 = 3;
+/// The longest pause after a failure, or after a playlist with nothing new.
+const MOST_PAUSE: Duration = Duration::from_secs(5);
 /// How many target durations a playlist without the last segment taken is another server's, before
 /// it is the channel's.
 const PATIENCE: u32 = 3;
@@ -22,8 +23,7 @@ const PATIENCE: u32 = 3;
 /// A segment by what tells it from the others.
 #[derive(Clone)]
 struct Place {
-    /// Its address without the origin and the query, which may hold a session.
-    path: String,
+    address: String,
     number: u64,
     /// The date it ends at.
     end: Option<i64>,
@@ -31,7 +31,6 @@ struct Place {
 
 struct Listed {
     place: Place,
-    address: String,
     map: Option<String>,
 }
 
@@ -40,65 +39,51 @@ pub struct Feed {
     /// The channel's own address, and that of the playlist it led to.
     channel: String,
     address: String,
-    kind: usize,
+    /// Which tracks it gives.
+    kinds: [bool; 2],
     /// Where the sound is, when it is not with the picture.
     sound: Option<String>,
-    /// The last segment taken.
+    /// The last segment taken or left, and those after it.
     last: Option<Place>,
     listed: VecDeque<Listed>,
-    /// When the playlist was last asked for, how long it stays good, and when it last had a segment
-    /// more.
-    asked: Option<Instant>,
-    good: Duration,
+    /// How long a segment lasts at most.
+    target: Duration,
+    /// When the playlist is to be asked for again, when the next segment is, and when there last was
+    /// a new one.
+    ask: Instant,
+    rest: Instant,
     news: Option<Instant>,
-    ended: bool,
-    segment: Option<Listed>,
+    /// How many times in a row it gave nothing, why it last failed, and how many more times the next
+    /// segment is asked for.
+    misses: u32,
+    pub failed: Option<io::Error>,
     tries: u8,
-    body: Option<Box<dyn Read + Send + Sync>>,
-    /// How much of the segment came, whether in packets, and what of it is not read yet.
-    came: u64,
-    packets: bool,
-    bytes: Vec<u8>,
+    /// The initialization section `mp4` knows.
     map: Option<String>,
     ts: ts::Ts,
     mp4: mp4::Segments,
 }
 
-/// What a step of a feed came to.
-pub enum Step {
-    More,
-    /// A segment is over.
-    Segment,
-    /// Or left, for that failure.
-    Missed(io::Error),
-    /// The channel is over.
-    End,
-}
-
 impl Feed {
     pub fn new(channel: &str) -> Feed {
         let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(10))
-            .timeout_read(STREAM_READ_TIMEOUT)
+            .timeout_connect(STREAM_READ_TIMEOUT)
             .build();
         Feed {
             agent,
             channel: channel.to_string(),
             address: channel.to_string(),
-            kind: PICTURE,
+            kinds: [true; 2],
             sound: None,
             last: None,
             listed: VecDeque::new(),
-            asked: None,
-            good: Duration::ZERO,
+            target: Duration::ZERO,
+            ask: Instant::now(),
+            rest: Instant::now(),
             news: None,
-            ended: false,
-            segment: None,
-            tries: 0,
-            body: None,
-            came: 0,
-            packets: false,
-            bytes: Vec::new(),
+            misses: 0,
+            failed: None,
+            tries: 1,
             map: None,
             ts: ts::Ts::default(),
             mp4: mp4::Segments::default(),
@@ -106,197 +91,194 @@ impl Feed {
     }
 
     /// The feed of the sound that is not with this picture, from where the picture starts.
-    pub fn sound(&self) -> Option<Feed> {
+    pub fn sound(&mut self) -> Option<Feed> {
+        let address = self.sound.clone()?;
+        self.kinds[SOUND] = false;
         Some(Feed {
             agent: self.agent.clone(),
-            address: self.sound.clone()?,
-            kind: SOUND,
+            address,
+            kinds: [false, true],
             last: self.last.clone(),
             ..Feed::new(&self.channel)
         })
     }
 
-    /// One thing more: the playlist again, the wait for it, a segment's start or its next bytes, with
-    /// their sound when `sound`.
-    pub fn step(&mut self, sound: bool, out: &mut Vec<Unit>) -> io::Result<Step> {
-        let Some(segment) = &self.segment else {
-            let left = (self.asked).map_or(Duration::ZERO, |asked| {
-                self.good.saturating_sub(asked.elapsed())
-            });
-            if left.is_zero() && !self.ended {
-                self.follow()?;
-            } else if let Some(next) = self.listed.pop_front() {
-                self.last = Some(next.place.clone());
-                self.segment = Some(next);
-                (self.tries, self.came) = (0, 0);
-                self.bytes.clear();
-            } else if self.ended {
-                return Ok(Step::End);
-            } else {
-                std::thread::sleep(left);
-            }
-            return Ok(Step::More);
-        };
-        let Some(body) = &mut self.body else {
-            if segment.map != self.map {
-                if let Some(map) = &segment.map {
-                    match self.load(map, MOST_MAP) {
-                        Ok((bytes, _)) => self.mp4.start(&bytes, sound, out)?,
-                        Err(e) => return self.miss(e),
-                    }
-                }
-                self.map.clone_from(&segment.map);
-            }
-            let mut request = self.agent.get(&segment.address);
-            if self.came > 0 {
-                request = request.set("Range", &format!("bytes={}-", self.came));
-            }
-            match request.call() {
-                Ok(response) => {
-                    let whole = response.status() != 206;
-                    let mut body = response.into_reader();
-                    if whole {
-                        let mut had = body.by_ref().take(self.came);
-                        io::copy(&mut had, &mut io::sink()).map_err(cut)?;
-                    }
-                    self.body = Some(body);
-                    return Ok(Step::More);
-                }
-                Err(e) => return self.miss(failure(e)),
-            }
-        };
-        let held = self.bytes.len();
-        let read = body.take(CHUNK).read_to_end(&mut self.bytes);
-        let more = (self.bytes.len() - held) as u64;
-        if self.came == 0 {
-            self.packets = self.bytes.first() == Some(&ts::SYNC);
+    /// When a step is worth taking.
+    pub fn due(&self) -> Instant {
+        match self.listed.is_empty() {
+            true => self.ask,
+            false => self.rest,
         }
-        self.came += more;
-        match read {
-            Err(e) if more == 0 => {
-                self.body = None;
-                return self.miss(cut(e));
-            }
-            Err(_) => self.body = None,
-            Ok(0) => {
-                (self.body, self.segment) = (None, None);
-                return Ok(Step::Segment);
-            }
-            Ok(_) => {}
-        }
-        let used = match self.packets {
-            true => self.ts.read(&self.bytes, sound, out)?,
-            false => self.mp4.read(&self.bytes, out)?,
-        };
-        self.bytes.drain(..used);
-        Ok(Step::More)
     }
 
-    /// Leaves the segment when it is not there, or not after a few tries.
-    fn miss(&mut self, e: io::Error) -> io::Result<Step> {
-        let outlook = Outlook::of(&e);
-        self.tries += u8::from(outlook == Outlook::Passing);
-        if outlook != Outlook::Definite && self.tries < TRIES {
-            return Err(e);
-        }
-        self.segment = None;
-        self.ts.leave();
-        Ok(Step::Missed(e))
+    /// Whether it gave nothing the last time.
+    pub fn still(&self) -> bool {
+        self.misses > 0
     }
 
-    /// Asks for the playlist and lists the segments that come after the last one taken.
-    pub fn follow(&mut self) -> io::Result<()> {
+    /// Whether that was all it had.
+    pub fn spent(&self) -> bool {
+        self.still() && self.listed.is_empty()
+    }
+
+    /// Asks for the next segment, or for the playlist, and gives what came of it. No failure is the
+    /// channel's end: the playlist is asked for again later, and a segment a few times.
+    pub fn step(&mut self) -> Vec<Unit> {
+        let now = Instant::now();
+        if self.listed.is_empty() || self.ask <= now {
+            self.ask = match self.list() {
+                Ok(true) => now + self.target,
+                Ok(false) => self.miss(None, self.target / 2),
+                Err(e) => {
+                    // the address the channel led to may have been a session's
+                    self.address.clone_from(&self.channel);
+                    self.miss(Some(e), self.target / 2)
+                }
+            };
+            return Vec::new();
+        }
+        let units = match self.segment() {
+            Ok(units) => {
+                (self.misses, self.failed, self.tries) = (0, None, TRIES);
+                units
+            }
+            Err(e) => {
+                self.rest = self.miss(Some(e), self.target / 4);
+                self.tries -= 1;
+                if self.tries > 0 {
+                    return Vec::new();
+                }
+                // the next one is not given as long, until one comes
+                (self.rest, self.tries) = (now, 1);
+                let mut units = Vec::new();
+                self.ts.leave(&mut units);
+                units
+            }
+        };
+        self.last = self.listed.pop_front().map(|segment| segment.place);
+        units
+    }
+
+    /// Counts a time without anything, and tells when the next is, later each time.
+    fn miss(&mut self, failed: Option<io::Error>, pause: Duration) -> Instant {
+        self.failed = failed;
+        self.misses += 1;
+        Instant::now() + (pause * self.misses).min(MOST_PAUSE)
+    }
+
+    /// What the next segment holds: all of it, or a failure that leaves everything as it was.
+    fn segment(&mut self) -> io::Result<Vec<Unit>> {
+        let Listed { place, map } = &self.listed[0];
+        let mut units = Vec::new();
+        if *map != self.map {
+            self.map = None;
+            if let Some(map) = map {
+                let (bytes, _) = self.load(map, MOST_MAP)?;
+                self.mp4.start(&bytes, self.kinds, &mut units)?;
+            }
+        }
+        let (bytes, _) = self.load(&place.address, MOST_SEGMENT)?;
+        let mut ts = self.ts.clone();
+        match map {
+            Some(_) if bytes.first() != Some(&ts::SYNC) => self.mp4.read(&bytes, &mut units)?,
+            _ => ts.read(&bytes, self.kinds, &mut units)?,
+        }
+        self.ts = ts;
+        self.map.clone_from(map);
+        Ok(units)
+    }
+
+    /// Asks for the playlist and lists the segments that come after the last one taken: tells whether
+    /// there are.
+    fn list(&mut self) -> io::Result<bool> {
         let asked = Instant::now();
         let (text, from) = self.playlist()?;
         let media = playlist::media(&text)?;
-        self.asked = Some(asked);
-        self.good = media.target / 2;
-        let place = |segment: &playlist::Segment| {
-            let address = playlist::join(&from, segment.address);
-            Place {
-                path: playlist::path(&address).to_string(),
-                number: segment.number,
-                end: segment.date.map(|date| date + segment.length),
-            }
+        self.target = media.target;
+        let address = |segment: &playlist::Segment| playlist::join(&from, segment.address);
+        let place = |segment: &playlist::Segment| Place {
+            address: address(segment),
+            number: segment.number,
+            end: segment.date.map(|date| date + segment.length),
         };
         let segments = &media.segments;
         let lost = self
             .news
             .is_none_or(|news| news.elapsed() >= PATIENCE * media.target);
         let found = self.last.as_ref().and_then(|last| {
+            let find = |is: &dyn Fn(&playlist::Segment) -> bool| segments.iter().rposition(is);
+            // without the origin and the query, which may hold a session
+            let path = |s: &playlist::Segment| {
+                playlist::path(&address(s)) == playlist::path(&last.address)
+            };
+            let same = |s: &playlist::Segment| s.number == last.number;
             let apart = |s: &playlist::Segment| Some((s.date? + s.length - last.end?).abs());
             let near = |s: &playlist::Segment| apart(s).is_some_and(|apart| apart <= s.length / 2);
-            (segments.iter().rposition(|s| place(s).path == last.path))
-                .or_else(|| {
-                    let same = |s: &playlist::Segment| s.number == last.number;
-                    segments
-                        .iter()
-                        .rposition(|s| same(s) && (near(s) || apart(s).is_none()))
-                })
-                .or_else(|| segments.iter().rposition(|s| lost && near(s)))
+            let at = find(&path);
+            // a path that repeats is not enough
+            let at = match at.and_then(|at| at.checked_sub(1)) {
+                Some(before) if path(&segments[before]) => {
+                    find(&|s| same(s) && path(s)).or_else(|| find(&|s| address(s) == last.address))
+                }
+                _ => at,
+            };
+            at.or_else(|| find(&|s| same(s) && (near(s) || apart(s).is_none())))
+                .or_else(|| find(&|s| lost && near(s)))
         });
         let next = match found {
             Some(at) => at + 1,
             None if lost => segments.len().saturating_sub(BEHIND),
-            None => return Ok(()),
+            None => return Ok(false),
         };
         if let Some(before) = next.checked_sub(1) {
             self.last = Some(place(&segments[before]));
         }
-        self.ended = media.ended;
         self.listed = (segments[next..].iter())
             .map(|segment| Listed {
                 place: place(segment),
-                address: playlist::join(&from, segment.address),
                 map: segment.map.map(|map| playlist::join(&from, map)),
             })
             .collect();
-        if !self.listed.is_empty() {
-            self.news = Some(asked);
-            self.good = media.target;
+        if self.listed.is_empty() {
+            return Ok(false);
         }
-        Ok(())
+        self.news = Some(asked);
+        Ok(true)
     }
 
-    /// The text of the playlist and where it was found, from the channel's own address again once
-    /// that fails: it may have been a session's.
+    /// The text of the playlist and where it was found.
     fn playlist(&mut self) -> io::Result<(String, String)> {
-        let mut failed = io::Error::other("the channel's playlists only name each other");
-        for _ in 0..4 {
-            match self.load(&self.address, MOST_PLAYLIST) {
-                Ok((bytes, from)) => {
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    if !playlist::is_master(&text) {
-                        self.address.clone_from(&from);
-                        return Ok((text, from));
-                    }
-                    let (picture, sound) = playlist::choose(&text)?;
-                    let sound = sound.map(|sound| playlist::join(&from, sound));
-                    self.address = match self.kind {
-                        PICTURE => playlist::join(&from, picture),
-                        _ => sound.clone().unwrap_or_default(),
-                    };
-                    self.sound = sound;
-                }
-                Err(e) if self.address == self.channel => return Err(e),
-                Err(e) => {
-                    failed = e;
-                    self.address.clone_from(&self.channel);
-                }
+        for _ in 0..3 {
+            let (bytes, from) = self.load(&self.address, MOST_PLAYLIST)?;
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if !playlist::is_master(&text) {
+                self.address.clone_from(&from);
+                return Ok((text, from));
             }
+            let (picture, sound) = playlist::choose(&text)?;
+            let sound = sound.map(|sound| playlist::join(&from, sound));
+            self.address = match self.kinds[PICTURE] {
+                true => playlist::join(&from, picture),
+                false => sound.clone().unwrap_or_default(),
+            };
+            self.sound = sound;
         }
-        Err(failed)
+        Err(io::Error::other(
+            "the channel's playlists only name each other",
+        ))
     }
 
-    /// All of a small file, and the address it was found at.
+    /// All of a file, and the address it was found at. The time is that of the whole request: a read
+    /// timeout does not hold on a connection used again, nor against a byte now and then.
     fn load(&self, address: &str, most: u64) -> io::Result<(Vec<u8>, String)> {
-        let request = self.agent.get(address).timeout(STREAM_READ_TIMEOUT);
+        let time = STREAM_READ_TIMEOUT.max(self.target);
+        let request = self.agent.get(address).timeout(time);
         let response = request.call().map_err(failure)?;
         let from = response.get_url().to_string();
         let mut bytes = Vec::new();
         (response.into_reader().take(most).read_to_end(&mut bytes)).map_err(cut)?;
         if bytes.len() as u64 == most {
-            return Err(io::Error::other("the channel's playlist has no end"));
+            return Err(io::Error::other("the channel sends a file without an end"));
         }
         Ok((bytes, from))
     }
