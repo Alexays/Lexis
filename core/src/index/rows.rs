@@ -182,8 +182,7 @@ pub enum ClubTheme {
 pub struct Row {
     pub reason: Reason,
     pub items: Vec<TitleRow>,
-    /// Whether opening the row shows more than it carries: its generator
-    /// filled every place it was given, so `row_items` has a deeper list.
+    /// Whether opening the row shows a title it does not carry (`row_items`).
     pub more: bool,
     /// Where each title stands in its saga, beside `items`; empty on every
     /// row but `Sagas`.
@@ -794,7 +793,8 @@ pub fn browse_rows(
     // the day is the only thing here that is not the data: a shelf holds
     // still while the viewer looks at it, and is dealt again tomorrow
     let epoch = (now + i64::from(tz_offset_secs)).div_euclid(86_400);
-    let mut pool = candidates(db, now, epoch, tz_offset_secs, ROW_LIMIT)?;
+    // one past what a row carries tells a row that ends there from one that goes on
+    let mut pool = candidates(db, now, epoch, tz_offset_secs, ROW_LIMIT + 1)?;
     // The kind is cut here rather than in twenty queries. Most rows hold one
     // kind already, having been built from a collection or a person's credits,
     // and a row that loses half its items to the cut still has a shelf's
@@ -814,6 +814,7 @@ pub fn browse_rows(
     };
     let passed = db.passed_over(now - PASSED_OVER_SECS)?;
     for candidate in &mut pool {
+        let whole = candidate.items.len();
         let fact = matches!(
             candidate.reason,
             Reason::RecentlyAdded | Reason::Watchlist | Reason::Popular { .. }
@@ -835,20 +836,17 @@ pub fn browse_rows(
                 .filter(|(t, _)| keep(t))
                 .unzip();
         }
-        // both kinds are read deep so a tab of one still fills its row
-        if candidate.reason == Reason::RecentlyAdded {
-            candidate.items.truncate(ROW_LIMIT as usize);
-        }
+        // cut after the filter above, so a title already on the home is
+        // replaced rather than taking the row down
+        let most = match candidate.reason {
+            Reason::CineClub { .. } => CLUB_TITLES,
+            _ => ROW_LIMIT as usize,
+        };
+        candidate.items.truncate(most);
+        candidate.places.truncate(most);
+        candidate.more = candidate.items.len() < whole;
     }
     pool.retain(|c| c.items.len() >= floor(&c.reason));
-    // the club is dealt deep and cut here, after the filter above, so a
-    // title already on the home is replaced rather than taking the row down
-    for candidate in pool.iter_mut() {
-        if matches!(candidate.reason, Reason::CineClub { .. }) {
-            candidate.more = candidate.items.len() > CLUB_TITLES;
-            candidate.items.truncate(CLUB_TITLES);
-        }
-    }
     let mut rows = select(pool);
 
     // A row that is a fact about the shelf leads with what the taste would
@@ -1355,7 +1353,7 @@ fn offer(
     pool.push(Candidate {
         chapter: chapter(&reason),
         reason,
-        more: items.len() >= ROW_LIMIT as usize,
+        more: false,
         items,
         places: Vec::new(),
         place,
@@ -3916,17 +3914,38 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_it_has_more_only_when_it_is_full() {
+    fn a_row_says_it_has_more_only_when_opening_it_shows_more() {
         let db = home();
-        let rows = browse_rows(&db, None, NOW, 0, &HashSet::new()).unwrap();
-        assert!(rows.iter().any(|r| r.more));
-        for row in &rows {
-            assert_eq!(
-                row.more,
-                row.items.len() >= ROW_LIMIT as usize,
-                "{:?}",
-                row.reason
-            );
+        let above = browse_rows(&db, None, NOW, 0, &HashSet::new()).unwrap()[0].items[0].id;
+        for shown in [HashSet::new(), HashSet::from([above])] {
+            let rows = browse_rows(&db, None, NOW, 0, &shown).unwrap();
+            assert!(rows.iter().any(|r| r.more) && rows.iter().any(|r| !r.more));
+            for row in &rows {
+                let whole = row_items(&db, &row.reason, NOW, 0).unwrap();
+                assert_eq!(
+                    row.more,
+                    whole.iter().any(|t| !row.items.contains(t)),
+                    "{:?}: {} of {}",
+                    row.reason,
+                    row.items.len(),
+                    whole.len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_of_exactly_a_row_has_no_more() {
+        let db = Db::open_in_memory().unwrap();
+        for i in 0..=ROW_LIMIT as i64 {
+            let id = db
+                .upsert_title(MediaKind::Movie, &format!("Film {i}"), None)
+                .unwrap();
+            file(&db, id, &format!("Movies/{i}.mkv"));
+            db.set_watchlisted(id, true, i).unwrap();
+            let rows = browse_rows(&db, None, NOW, 0, &HashSet::new()).unwrap();
+            let list = rows.iter().find(|r| r.reason == Reason::Watchlist).unwrap();
+            assert_eq!(list.more, i == ROW_LIMIT as i64, "{} listed", i + 1);
         }
     }
 

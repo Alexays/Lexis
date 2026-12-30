@@ -155,6 +155,7 @@ export interface SagaPlace {
 export interface HomeRow {
   reason: HomeReason;
   items: TitleItem[];
+  /** Opening it shows a title it does not carry. */
   more: boolean;
   places: SagaPlace[];
 }
@@ -211,6 +212,7 @@ export interface HomeResponse {
   /** When the evening it was read for is over, or the next one starts, in unix seconds. */
   until: number;
   queue: QueueItem[];
+  queue_more: boolean;
   review: TitleItem[];
   artwork_settled: number;
   /** The host's changes count this home was read at. */

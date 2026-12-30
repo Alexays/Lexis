@@ -342,7 +342,10 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         Err(e) => return ApiResponse::core_err(e),
     };
     let tonight = ctx.core.tonight(tz).ok().flatten();
-    let queue = ctx.core.queue(20).unwrap_or_default();
+    // one past the lane tells whether opening it shows more
+    let mut queue = ctx.core.queue(21).unwrap_or_default();
+    let queue_more = queue.len() > 20;
+    queue.truncate(20);
     let review = ctx.core.evening_review(tz).unwrap_or_default();
 
     ApiResponse::ok(&json!({
@@ -352,6 +355,7 @@ fn handle_home(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiRes
         "tonight": tonight,
         "until": until,
         "queue": queue,
+        "queue_more": queue_more,
         "review": review,
         "artwork_settled": ctx.core.artwork_settled(),
     }))

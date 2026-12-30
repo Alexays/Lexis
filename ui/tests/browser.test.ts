@@ -146,7 +146,7 @@ let rowFilms: typeof films = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
 const chunks: Record<string, true | number | Promise<void>> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null, episode_name: '', seen_file_id: null };
-const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: false, places: [] }));
+const rows = [10, 30, 50].map((at) => ({ reason: { type: 'recently_added' }, items: films.slice(at, at + 12), more: true, places: [] }));
 // a card of the evening the core deals
 const card = (id: number, role = 'safe_bet') => ({
   item: { ...films[id], first_file_id: id }, role, seed: '', runtime_secs: 0, episode: false, closeness: 0,
@@ -211,8 +211,8 @@ before(async () => {
                 rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
               const listed = films.filter((f) => marks.get(f.id)?.in_watchlist);
-              const list = listed.length ? [{ reason: { type: 'watchlist' }, items: listed, more: false, places: [] }] : [];
-              const home = { changes: hostChanges, until: homeUntil, rows: [...list, ...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
+              const list = listed.length ? [{ reason: { type: 'watchlist' }, items: listed, more: true, places: [] }] : [];
+              const home = { changes: hostChanges, until: homeUntil, rows: [...list, ...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], queue_more: queued, review: reviewed ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -2459,6 +2459,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(await page.run(`document.activeElement === document.querySelector('.choice')`), 'and up again on the left choice');
     await page.until(`window.scrollY === 0`);
     await page.close();
+  });
+
+  it('ends a lane on See All only where opening it shows more', async () => {
+    rows[1].more = false;
+    try {
+      const page = await open('app');
+      await page.until(`document.querySelectorAll('[data-lane]').length === 3`);
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('[data-lane]')].map((l) => !!l.querySelector('.see-all'))`), [true, false, true]);
+      await page.close();
+    } finally {
+      rows[1].more = true;
+    }
   });
 
   it('climbs through the lanes without moving one sideways, however soon after a step along one or from its end', async () => {

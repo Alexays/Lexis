@@ -305,6 +305,7 @@
     subtitle?: string;
     reason: HomeReason;
     items: TitleItem[];
+    more: boolean;
     places?: SagaPlace[];
     key: string;
     open: (item: TitleItem) => void;
@@ -319,6 +320,7 @@
         title: translate(lang, 'row.upNext'),
         reason: { type: 'up_next' },
         items: home.queue.map((q) => q.item),
+        more: home.queue_more,
         key: 'home:queue',
         open: (item) => onOpenTitle(item.id, { surface: 'queue' }),
       });
@@ -331,6 +333,7 @@
         subtitle: heading.subtitle,
         reason: row.reason,
         items: row.items,
+        more: row.more,
         places: row.places,
         // its reason and not its place, which another coming in above takes
         key: `home:${JSON.stringify(row.reason)}`,
@@ -460,7 +463,7 @@
             focusPrefix={l.key}
             onOpen={l.open}
             onFocusItem={selectHero}
-            onSeeAll={() => onOpenRow(l.title, l.reason)}
+            onSeeAll={l.more ? () => onOpenRow(l.title, l.reason) : undefined}
           />
         </div>
       {/each}
