@@ -36,6 +36,8 @@ pub struct SearchResult {
     pub release_date: String,
     #[serde(default, deserialize_with = "null_as_default")]
     pub first_air_date: String,
+    #[serde(default)]
+    pub backdrop_path: Option<String>,
 }
 
 /// Movie and TV details share every field we read.

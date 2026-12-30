@@ -2,6 +2,8 @@
 
 use super::m3u::{is_http, text, Channel};
 use crate::index::rows::days_of;
+use crate::index::MediaKind;
+use crate::metadata::enrich::normalize;
 use flate2::bufread::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,50 @@ const PROLOGUE: usize = 64;
 const TITLE: usize = 200;
 const SUMMARY: usize = 300;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Genre {
+    Film,
+    Series,
+    Sport,
+    Kids,
+    News,
+}
+
+impl Genre {
+    /// What TMDB may know it as.
+    pub fn kind(self) -> Option<MediaKind> {
+        match self {
+            Genre::Film => Some(MediaKind::Movie),
+            Genre::Series => Some(MediaKind::Show),
+            _ => None,
+        }
+    }
+
+    /// The first that a category names, in French or in English.
+    fn of(category: &str) -> Option<Genre> {
+        normalize(category).split(' ').find_map(|word| {
+            Some(match word {
+                "film" | "films" | "movie" | "movies" | "cinema" | "telefilm" | "telefilms" => {
+                    Genre::Film
+                }
+                "serie" | "series" | "feuilleton" | "feuilletons" | "sitcom" | "soap" => {
+                    Genre::Series
+                }
+                "sport" | "sports" | "sportif" | "sportive" | "football" | "soccer" | "rugby"
+                | "tennis" | "basketball" | "handball" | "volleyball" | "baseball" | "hockey"
+                | "cyclisme" | "cycling" | "athletisme" | "athletics" | "golf" | "boxe"
+                | "boxing" => Genre::Sport,
+                "jeunesse" | "enfants" | "kids" | "children" | "dessin" | "dessins" | "cartoon"
+                | "cartoons" | "animation" => Genre::Kids,
+                "info" | "infos" | "information" | "informations" | "news" | "journal"
+                | "actualite" | "actualites" => Genre::News,
+                _ => return None,
+            })
+        })
+    }
+}
+
 /// `stop` is 0 only while its guide is read, when that does not tell it.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Programme {
@@ -27,12 +73,20 @@ pub struct Programme {
     pub start: i64,
     pub stop: i64,
     pub summary: Option<String>,
+    /// A guide kept without it does not read, and is asked for again.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub genre: Option<Genre>,
+    /// When it was made.
+    pub year: Option<u16>,
+    /// The address of its picture, which may hold a password.
+    pub icon: Option<String>,
 }
 
 impl Programme {
     /// About how many bytes it takes.
     fn size(&self) -> usize {
-        size_of::<Self>() + self.title.len() + self.summary.as_ref().map_or(0, String::len)
+        let texts = self.summary.iter().chain(&self.icon);
+        size_of::<Self>() + self.title.len() + texts.map(String::len).sum::<usize>()
     }
 }
 
@@ -124,6 +178,8 @@ impl Guide {
         let mut programme: Option<(String, Programme)> = None;
         // what the element says, when it is one to keep
         let mut words: Option<String> = None;
+        // a rating has icons of its own
+        let mut rated = false;
         let mut before = Some(0);
         while self.held < room && pieces.next()? {
             let raw = pieces.tag.strip_prefix(b"![CDATA[");
@@ -155,7 +211,12 @@ impl Guide {
                     channel = attribute(&text(tag), "id").map(|id| (id, Found::default()));
                 }
                 (b"icon", false) => {
-                    if let Some((_, Found { icon, .. })) = &mut channel {
+                    let icon = match (&mut channel, &mut programme) {
+                        (Some((_, channel)), _) => Some(&mut channel.icon),
+                        (_, Some((_, programme))) if !rated => Some(&mut programme.icon),
+                        _ => None,
+                    };
+                    if let Some(icon) = icon {
                         let told = || {
                             attribute(&text(tag), "src")
                                 .filter(|src| is_http(src) && src.len() < ICON)
@@ -163,7 +224,9 @@ impl Guide {
                         *icon = icon.take().or_else(told);
                     }
                 }
+                (b"rating" | b"star-rating", _) => rated = !ends && !tag.ends_with(b"/"),
                 (b"programme", false) => {
+                    rated = false;
                     let tag = text(tag);
                     let at = |name| time(&attribute(&tag, name)?);
                     programme = attribute(&tag, "channel")
@@ -179,7 +242,7 @@ impl Guide {
                             Some((id, programme))
                         });
                 }
-                (b"display-name" | b"title" | b"desc", false) => {
+                (b"display-name" | b"title" | b"desc" | b"category" | b"date", false) => {
                     let kept = channel.is_some() || programme.is_some();
                     words = (kept && !tag.ends_with(b"/")).then(String::new);
                 }
@@ -191,14 +254,26 @@ impl Guide {
                         }
                     }
                 }
-                (b"title" | b"desc", true) => {
+                (b"title" | b"desc" | b"category" | b"date", true) => {
                     if let (Some(words), Some((_, programme))) = (words.take(), &mut programme) {
                         // the first is in the guide's own language
-                        if name == b"desc" {
-                            let summary = || Some(cut(&words, SUMMARY)).filter(|s| !s.is_empty());
-                            programme.summary = programme.summary.take().or_else(summary);
-                        } else if programme.title.is_empty() {
-                            programme.title = cut(&words, TITLE);
+                        match name {
+                            b"desc" => {
+                                let summary =
+                                    || Some(cut(&words, SUMMARY)).filter(|s| !s.is_empty());
+                                programme.summary = programme.summary.take().or_else(summary);
+                            }
+                            b"category" => {
+                                programme.genre = programme.genre.or_else(|| Genre::of(&words));
+                            }
+                            b"date" => {
+                                programme.year =
+                                    words.trim().get(..4).and_then(|year| year.parse().ok());
+                            }
+                            _ if programme.title.is_empty() => {
+                                programme.title = cut(&words, TITLE);
+                            }
+                            _ => {}
                         }
                     }
                 }

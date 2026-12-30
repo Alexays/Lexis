@@ -90,8 +90,10 @@ pub fn artwork_file(
     };
 
     // written aside and renamed: a download cut in half would otherwise be
-    // served as the poster for as long as the cache lives
-    let part = dir.join(format!("{stem}{size}.{ext}.part"));
+    // served as the poster for as long as the cache lives. Two threads may
+    // bring the same image, each in a file of its own
+    let by = std::thread::current().id();
+    let part = dir.join(format!("{stem}{size}.{ext}.{by:?}.part"));
     std::fs::write(&part, &bytes).map_err(|e| {
         let _ = std::fs::remove_file(&part);
         ArtworkError::Io(e.to_string())

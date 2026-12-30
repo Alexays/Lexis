@@ -226,10 +226,19 @@ pub fn dispatch(
             ctx.core.forget_live_source();
             ApiResponse::ok(&json!({ "ok": true }))
         }
+        ("GET", ["api", "live", "guide"]) => handle_live_guide(ctx, query),
+        ("GET", ["api", "live", "find"]) => {
+            let words = query.get("q").map_or("", String::as_str);
+            ApiResponse::ok(&ctx.core.find_live(words))
+        }
         ("GET", ["api", "live", id]) => handle_live_programmes(ctx, id),
         ("POST", ["api", "live", id, "favourite"]) => handle_live_favourite(ctx, id, body),
-        ("POST", ["api", "live", id, "play"]) => handle_live_play(ctx, id),
+        ("POST", ["api", "live", id, "play"]) => handle_live_play(ctx, id, body),
+        ("POST", ["api", "live", id, "watched"]) => handle_live_watched(ctx, id),
 
+        ("GET", ["api", "artwork", "programme", channel, start]) => {
+            handle_programme_artwork(ctx, channel, start, if_none_match)
+        }
         ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id, if_none_match),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
@@ -1219,7 +1228,30 @@ fn handle_artwork(
         Err(resp) => return resp,
     };
 
-    let path_str = match ctx.core.artwork_file(id, kind) {
+    serve_artwork(ctx, ctx.core.artwork_file(id, kind), if_none_match)
+}
+
+fn handle_programme_artwork(
+    ctx: &Arc<AppContext>,
+    channel: &str,
+    start: &str,
+    if_none_match: Option<&str>,
+) -> ApiResponse {
+    match (parse_i64(channel, "channel"), parse_i64(start, "start")) {
+        (Ok(channel), Ok(start)) => {
+            let found = ctx.core.programme_artwork(channel, start);
+            serve_artwork(ctx, found, if_none_match)
+        }
+        (Err(resp), _) | (_, Err(resp)) => resp,
+    }
+}
+
+fn serve_artwork(
+    ctx: &Arc<AppContext>,
+    found: Result<Option<String>, CoreError>,
+    if_none_match: Option<&str>,
+) -> ApiResponse {
+    let path_str = match found {
         Ok(Some(p)) => p,
         Ok(None) => return ApiResponse::err(404, "artwork_missing", "no artwork available"),
         Err(e) => return ApiResponse::core_err(e),
@@ -1236,7 +1268,7 @@ fn handle_artwork(
     };
     let content_type = match resolved.extension().and_then(|e| e.to_str()) {
         // a page takes any other image for what its bytes are, but not a drawing
-        Some("png") if kind == ArtKind::Channel && is_drawing(&resolved) => DRAWING,
+        Some("png") if is_drawing(&resolved) => DRAWING,
         Some("png") => "image/png",
         Some("webp") => "image/webp",
         _ => "image/jpeg",
@@ -1401,6 +1433,29 @@ fn handle_live_programmes(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     }
 }
 
+fn handle_live_guide(ctx: &Arc<AppContext>, query: &HashMap<String, String>) -> ApiResponse {
+    let (Some(from), Some(to)) = (query_i64(query, "from"), query_i64(query, "to")) else {
+        return ApiResponse::err(400, "invalid_param", "from and to are needed");
+    };
+    let channels = query.get("channels").map_or("", String::as_str);
+    let ids = channels.split(',').filter_map(|id| id.parse().ok());
+    match ctx.core.live_guide(ids, from, to) {
+        Ok(channels) => ApiResponse::ok(&json!({ "channels": channels })),
+        Err(e) => ApiResponse::core_err(e),
+    }
+}
+
+fn handle_live_watched(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
+    let id = match parse_i64(id_str, "channel") {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match ctx.core.live_watched(id) {
+        Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
+        Err(e) => ApiResponse::core_err(e),
+    }
+}
+
 fn handle_live_favourite(ctx: &Arc<AppContext>, id_str: &str, body: &[u8]) -> ApiResponse {
     #[derive(Deserialize)]
     struct Favourite {
@@ -1422,9 +1477,18 @@ fn handle_live_favourite(ctx: &Arc<AppContext>, id_str: &str, body: &[u8]) -> Ap
 
 /// Opens a channel on a thread of its own: one that does not answer holds neither the transition nor,
 /// once another play is asked for, this one of the few threads that answer the page.
-fn handle_live_play(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
+fn handle_live_play(ctx: &Arc<AppContext>, id_str: &str, body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Play {
+        #[serde(default)]
+        preview: bool,
+    }
     let id = match parse_i64(id_str, "channel") {
         Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let Play { preview } = match parse_body(body) {
+        Ok(play) => play,
         Err(resp) => return resp,
     };
     let superseded = || ApiResponse::err(409, "superseded", "another play took its place");
@@ -1443,8 +1507,9 @@ fn handle_live_play(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     }
     // no title of the library has this id
     let opened = start_session(ctx, 0, None, || stream, Vec::new(), false);
-    if opened.is_ok() {
-        ctx.core.live_watched(id);
+    if opened.is_ok() && !preview {
+        // a channel that left the playlist as it opened is no last one
+        let _ = ctx.core.live_watched(id);
     }
     unfiled(opened)
 }

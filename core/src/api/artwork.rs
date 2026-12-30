@@ -11,7 +11,7 @@ use crate::metadata::trailer::{trailer, TrailerError, RECHECK_SECS as TRAILER_RE
 use crate::source::ArtKind;
 use parking_lot::{Condvar, Mutex};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -26,7 +26,8 @@ const ARTWORK_IDLE: Duration = Duration::from_secs(5);
 /// simultaneous transcodes than it will do well.
 const ARTWORK_FETCHERS: usize = 4;
 
-/// The size segment of a live channel's logo, which comes in the one size its provider made.
+/// The size segment of a live channel's logo and of a guide's picture, which come in the one size
+/// their provider made.
 pub(super) const CHANNEL_SIZE: &str = "own";
 
 #[uniffi::export]
@@ -47,9 +48,28 @@ impl LexisCore {
 
 impl LexisCore {
     /// Resolves any artwork kind (`Poster`, `Thumb`, `Backdrop`, `Logo`, `Face`,
-    /// `Still`) to its local cached path, fetching on demand when absent.
+    /// `Still`, `Channel`) to its local cached path, fetching on demand when absent.
     pub fn artwork_file(&self, id: i64, kind: ArtKind) -> Result<Option<String>, CoreError> {
-        self.artwork(id, kind)
+        let path = self.artwork(id, kind)?;
+        self.artwork_served(path.as_deref());
+        Ok(path)
+    }
+
+    /// Counts an image given to a page, which is what a sweep ranks them by.
+    pub(super) fn artwork_served(&self, path: Option<&str>) {
+        if let Some(name) = path.and_then(|path| Path::new(path).file_name()) {
+            self.artwork.cache.hit(&name.to_string_lossy());
+        }
+    }
+
+    /// Counts an image a page's own request brought, and has the cache swept when that is due.
+    pub(super) fn artwork_brought(&self, path: &Path) {
+        let bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.artwork.cache.wrote(&name, bytes);
+        if self.artwork.cache.due() {
+            self.ask_sweep();
+        }
     }
 
     /// The artwork cache directory inside `cache_dir`.
@@ -450,7 +470,12 @@ impl LexisCore {
     /// Holds the artwork thread while something else owns the network,
     /// playback above all. What is already queued stays queued.
     pub fn pause_artwork(&self, paused: bool) {
-        self.artwork.work.lock().paused = paused;
+        let mut work = self.artwork.work.lock();
+        work.paused = paused;
+        if !paused {
+            self.start_artwork(&mut work);
+        }
+        drop(work);
         self.artwork.woken.notify_all();
     }
 }
@@ -546,6 +571,11 @@ impl LexisCore {
         // and a face is TMDB's the same way, at the one size a rail draws
         asked.face.insert(tmdb_size(TMDB_PROFILE_BASE).to_string());
         asked.channel.insert(CHANNEL_SIZE.to_string());
+        // a programme's picture is the guide's own or TMDB's
+        asked.programme.insert(CHANNEL_SIZE.to_string());
+        asked
+            .programme
+            .insert(tmdb_size(TMDB_THUMB_BASE).to_string());
         let ids: Vec<String> = self
             .configs
             .lock()
@@ -659,9 +689,9 @@ fn fetch_artwork(core: Weak<LexisCore>) {
                     }
                 }
                 let waited = this.artwork.woken.wait_for(&mut work, ARTWORK_IDLE);
-                if waited.timed_out() && !work.sweep && (work.paused || work.wanted.is_empty()) {
-                    // nothing to do for a whole idle stretch: the next ask
-                    // starts a thread again
+                if waited.timed_out() && (work.paused || (!work.sweep && work.wanted.is_empty())) {
+                    // nothing to do for a whole idle stretch: the next ask or
+                    // the end of the pause starts a thread again
                     work.working -= 1;
                     return;
                 }
@@ -692,13 +722,7 @@ fn fetch_artwork(core: Weak<LexisCore>) {
         }
         drop(answered);
         if let Ok(Some(path)) = &fetched {
-            let path = std::path::Path::new(path);
-            let bytes = std::fs::metadata(path).map_or(0, |m| m.len());
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            this.artwork.cache.wrote(&name, bytes);
-            if this.artwork.cache.due() {
-                this.ask_sweep();
-            }
+            this.artwork_brought(Path::new(path));
         }
         {
             let mut work = this.artwork.work.lock();
@@ -746,7 +770,7 @@ pub(super) fn sized(size: &str, path: &str) -> String {
     format!("{size}_{:08x}", hash as u32)
 }
 
-fn tmdb_size(base: &str) -> &str {
+pub(super) fn tmdb_size(base: &str) -> &str {
     base.rsplit('/').next().unwrap_or(base)
 }
 
@@ -1480,6 +1504,9 @@ mod tests {
         for name in stale {
             std::fs::write(art.join(name), vec![7u8; 4096]).unwrap();
         }
+        let part = std::fs::File::open(art.join("14-poster-408.jpg.part")).unwrap();
+        let yesterday = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+        part.set_modified(yesterday).unwrap();
         // and one at the size this build does ask for, which must survive: the
         // sweep deletes every name it cannot place, so a logo the size list
         // forgot would be thrown away as fast as it is fetched

@@ -22,6 +22,7 @@
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// What share of the space it could have the cache may hold, as a divisor.
 /// This is the one figure here that is a judgement rather than a measurement:
@@ -52,6 +53,15 @@ const AGE: f32 = 0.5;
 /// a tile the viewer is looking at.
 const HELD_ASKS: u64 = 256;
 
+/// How long a programme's picture is kept: the guide it is drawn in covers a day and a half.
+const PROGRAMME_AGE: Duration = Duration::from_secs(3 * 24 * 3600);
+
+/// How often what is too old is looked for in a process that goes on.
+const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
+
+/// How long a temporary file may still be the one a download writes.
+const WRITING: Duration = Duration::from_secs(3600);
+
 /// The hit counts, beside the images they count. In the artwork directory on
 /// purpose: a tvOS purge takes `Library/Caches` whole, so it takes this with
 /// the files it describes rather than leaving a census of a directory that is
@@ -71,6 +81,7 @@ pub struct Asked {
     pub face: HashSet<String>,
     pub still: HashSet<String>,
     pub channel: HashSet<String>,
+    pub programme: HashSet<String>,
 }
 
 impl Asked {
@@ -82,6 +93,7 @@ impl Asked {
             "face" => self.face.contains(size),
             "still" => self.still.contains(size),
             "channel" => self.channel.contains(size),
+            "programme" => self.programme.contains(size),
             _ => false,
         }
     }
@@ -134,7 +146,7 @@ struct State {
     /// could not reach it: a directory that is all held is over budget and
     /// stays over, and must not put the sweep in a loop with itself.
     sweep_at: u64,
-    swept: bool,
+    swept: Option<Instant>,
     /// The record on disk has been folded in. Once per process, at the first
     /// sweep, because reading it is file IO and the sweep is the part of this
     /// that is allowed to do file IO.
@@ -189,12 +201,12 @@ impl ArtworkCache {
         state.seen.entry(name.to_string()).or_default().ask = ask;
     }
 
-    /// Whether a sweep is worth running: over budget, or never swept at all.
+    /// Whether a sweep is worth running: over budget, or not swept for a day.
     /// The first one is what reclaims the files older builds left behind, so
     /// it happens whether or not anything is over budget.
     pub fn due(&self) -> bool {
         let state = self.state.lock();
-        !state.swept || state.bytes > state.sweep_at
+        state.swept.is_none_or(|at| at.elapsed() > SWEEP_EVERY) || state.bytes > state.sweep_at
     }
 
     /// Reclaims what nothing serves and, if the directory is still over
@@ -244,7 +256,15 @@ impl ArtworkCache {
                 if !meta.is_file() {
                     continue;
                 }
+                let modified = meta.modified().ok();
+                let age = modified
+                    .and_then(|at| at.elapsed().ok())
+                    .unwrap_or_default();
+                if name.ends_with(".part") && age < WRITING {
+                    continue;
+                }
                 let stale = match parse(&name) {
+                    Some(("programme", _)) if age > PROGRAMME_AGE => true,
                     Some((kind, size)) => asked.is_some_and(|a| !a.holds(kind, size)),
                     // a half-written temporary a dead process left, or a name
                     // an older build wrote: nothing on this build serves it
@@ -260,9 +280,7 @@ impl ArtworkCache {
                 let seen = seen.get(&name);
                 entries.push(Entry {
                     bytes: meta.len(),
-                    mtime: meta
-                        .modified()
-                        .ok()
+                    mtime: modified
                         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                         .map_or(0, |d| d.as_secs() as i64),
                     hits: seen.map_or(0.0, |s| s.hits),
@@ -313,11 +331,11 @@ impl ArtworkCache {
             seen.ask = seen.ask.max(fresh.ask);
         }
         state.seen = seen;
-        // no fetch runs while a sweep does (see `api::library`), so nothing
-        // was written into the directory while this ran
+        // what a page's own request fetched while this ran is counted by the
+        // next sweep
         state.bytes = swept.bytes;
         state.sweep_at = budget.max(swept.bytes);
-        state.swept = true;
+        state.swept = Some(Instant::now());
         swept
     }
 
@@ -342,7 +360,8 @@ impl ArtworkCache {
 /// (kind, size). None for anything else in the directory.
 ///
 /// The id is a title's for `poster`, `backdrop` and `logo`, a person's for
-/// `face`, a file's for `still` and a live channel's for `channel`. The
+/// `face`, a file's for `still`, a live channel's for `channel`, and for
+/// `programme` the channel's or, of a TMDB picture, the TMDB title's. The
 /// namespaces share their numbers and never collide, because the kind sits
 /// between the number and the size and is what is matched on.
 ///
@@ -361,7 +380,7 @@ fn parse(name: &str) -> Option<(&str, &str)> {
     id.parse::<i64>().ok()?;
     let drawable = match kind {
         "poster" | "backdrop" | "face" | "still" => ext == "jpg",
-        "logo" | "channel" => ext == "png",
+        "logo" | "channel" | "programme" => ext == "png",
         _ => false,
     };
     drawable.then_some((kind, size))
@@ -459,6 +478,7 @@ mod tests {
             face: HashSet::from(["w185".to_string()]),
             still: HashSet::from(["640".to_string()]),
             channel: HashSet::from(["own".to_string()]),
+            programme: HashSet::from(["own".to_string(), "w780".to_string()]),
         }
     }
 
@@ -627,17 +647,33 @@ mod tests {
         write(dir.path(), "5-backdrop-3840.jpg", BACKDROP);
         write(dir.path(), "6-poster-408.jpg.part", POSTER);
         write(dir.path(), "7-channel-own_1a2b3c4d.png", LOGO);
+        write(dir.path(), "7-programme-own_1a2b3c4d.png", LOGO);
+        write(dir.path(), "8-programme-w780_1a2b3c4d.png", LOGO);
+        write(dir.path(), "9-poster-408.jpg.part", POSTER);
+        // a dead process's temporary, and programmes of days ago
+        for (name, days) in [
+            ("6-poster-408.jpg.part", 1),
+            ("4-poster-408.jpg", 30),
+            ("7-programme-own_1a2b3c4d.png", 4),
+            ("8-programme-w780_1a2b3c4d.png", 2),
+        ] {
+            let file = std::fs::File::open(dir.path().join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - SWEEP_EVERY * days)
+                .unwrap();
+        }
 
         let cache = ArtworkCache::new(dir.path().to_path_buf());
         // free space enough that nothing is over budget: only the stale go
         let swept = cache.sweep(Some(&asked()), Some(u64::MAX / 8));
-        assert_eq!(swept.deleted, 4);
+        assert_eq!(swept.deleted, 5);
         assert_eq!(
             names(dir.path()),
             [
                 "4-poster-408.jpg",
                 "5-backdrop-3840.jpg",
                 "7-channel-own_1a2b3c4d.png",
+                "8-programme-w780_1a2b3c4d.png",
+                "9-poster-408.jpg.part",
                 ACCESS_FILE
             ]
         );

@@ -636,7 +636,7 @@ fn search_match(client: &TmdbClient, title: &PendingTitle) -> Result<Option<i64>
 /// wrong id attaches a stranger's saga and a stranger's similar list, and both
 /// go straight onto the screen (spec: Recommendations), which is worse for the
 /// viewer than a title TMDB never placed.
-fn pick<'a>(
+pub(crate) fn pick<'a>(
     name: &str,
     year: Option<u16>,
     kind: MediaKind,

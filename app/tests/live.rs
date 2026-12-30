@@ -16,6 +16,8 @@ const PLAYLIST: &str = "#EXTM3U x-tvg-url=\"/guide.xml\"\n\
     #EXTINF:-1,Gone\n/gone.m3u8\n";
 const SEGMENT: &[u8] = include_bytes!("../../core/src/live/clips/0.ts");
 
+const PICTURE: &str = "GIF89a picture";
+
 /// Serves one channel that plays, one that never answers, how often it was asked for, and one that is
 /// not there.
 fn provider() -> (String, Arc<AtomicUsize>) {
@@ -30,11 +32,17 @@ fn provider() -> (String, Arc<AtomicUsize>) {
                 "/list" => PLAYLIST.into(),
                 "/films" => b"#EXTM3U\n#EXTINF:1,Film\n/film.mp4\n".to_vec(),
                 "/guide.xml" => {
-                    b"<tv><programme channel=\"one\" start=\"20200101\" stop=\"20990101\">\
-                      <title>Always</title><desc>All of it.</desc></programme></tv>"
-                        .to_vec()
+                    let host = request.headers().iter().find(|h| h.field.equiv("Host"));
+                    let host = host.unwrap().value.as_str();
+                    format!(
+                        "<tv><programme channel=\"one\" start=\"20200101\" stop=\"20990101\">\
+                         <title>Always</title><desc>All of it.</desc><category>News</category>\
+                         <icon src=\"http://{host}/always.jpg?password=sesame\"/></programme></tv>"
+                    )
+                    .into_bytes()
                 }
-                "/one.png" => b"a logo".to_vec(),
+                "/always.jpg" => PICTURE.into(),
+                "/one.png" => b"GIF89a logo".to_vec(),
                 "/one.m3u8" => {
                     b"#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n0.ts\n#EXT-X-ENDLIST\n".to_vec()
                 }
@@ -156,7 +164,9 @@ fn a_playlist_is_kept_listed_and_forgotten() {
     let list = h.get("/api/live?wait=1");
     assert_eq!(h.get("/api/live/list")["guide"], json!("ready"));
     let id = list["channels"][0]["id"].as_str().unwrap();
-    let always = json!({ "title": "Always", "start": 1577836800, "stop": 4070908800i64 });
+    let always = json!({
+        "title": "Always", "start": 1577836800, "stop": 4070908800i64, "genre": "news", "picture": true,
+    });
     assert_eq!(
         list["channels"][0],
         json!({
@@ -174,20 +184,43 @@ fn a_playlist_is_kept_listed_and_forgotten() {
     let silent = list["channels"][1]["id"].as_str().unwrap();
     let path = format!("/api/live/{silent}/favourite");
     assert_eq!(h.post(&path, json!({ "on": true })), json!({ "ok": true }));
-    assert_eq!(h.get("/api/live")["channels"][0]["name"], json!("Silent"));
+    let listed = h.get("/api/live");
+    assert_eq!(
+        (
+            &listed["channels"][0]["name"],
+            &listed["channels"][1]["favourite"]
+        ),
+        (&json!("One"), &json!(true))
+    );
+
+    let guide = h.get(&format!(
+        "/api/live/guide?from=1600000000&to=1600000001&channels={id},{silent}"
+    ));
+    assert_eq!(guide, json!({ "channels": { id: [always], silent: [] } }));
+    assert_eq!(h.send("GET", "/api/live/guide?from=1", Value::Null).0, 400);
+    let found = h.get("/api/live/find?q=ALW%C3%80ys");
+    assert_eq!(found["programmes"][0]["programme"], always);
+    assert_eq!(found["programmes"][0]["channel"], list["channels"][0]);
+    let start = &always["start"];
+    let picture = h.ask("GET", &format!("/api/artwork/programme/{id}/{start}"));
+    assert_eq!(picture.call().unwrap().into_string().unwrap(), PICTURE);
+    let path = format!("/api/artwork/programme/{id}/7");
+    assert_eq!(h.send("GET", &path, Value::Null).0, 404);
 
     let logo = h
         .ask("GET", &format!("/api/artwork/channel/{id}"))
         .call()
         .unwrap();
     assert_eq!(logo.content_type(), "image/png");
-    assert_eq!(logo.into_string().unwrap(), "a logo");
+    assert_eq!(logo.into_string().unwrap(), "GIF89a logo");
 
     let everything = [
         bootstrap(),
         h.get("/api/live"),
         h.get("/api/live/list"),
         programmes,
+        guide,
+        found,
     ];
     let told = json!(everything).to_string();
     assert!(
@@ -200,6 +233,8 @@ fn a_playlist_is_kept_listed_and_forgotten() {
     h.send("DELETE", "/api/live/list", Value::Null);
     assert_eq!(bootstrap()["live"], json!(false));
     assert_eq!(h.send("GET", "/api/live", Value::Null).0, 404);
+    let nothing = json!({ "channels": [], "programmes": [] });
+    assert_eq!(h.get("/api/live/find?q=always"), nothing);
 }
 
 #[test]
@@ -214,6 +249,16 @@ fn a_channel_plays_as_a_trailer_does_and_is_the_last() {
     assert_eq!(h.send("POST", "/api/live/7/play", json!({})).0, 404);
     assert!(!h.ctx.media.has_active());
     assert_eq!(h.get("/api/live")["last"], Value::Null);
+
+    h.post(&format!("/api/live/{one}/play"), json!({ "preview": true }));
+    assert!(h.ctx.media.has_active());
+    assert_eq!(h.get("/api/live")["last"], Value::Null);
+    let watched = |id: &str| {
+        h.send("POST", &format!("/api/live/{id}/watched"), Value::Null)
+            .0
+    };
+    assert_eq!([watched(&gone), watched("7")], [200, 404]);
+    assert_eq!(h.get("/api/live")["last"], json!(gone));
 
     let play = h.post(&format!("/api/live/{one}/play"), json!({}));
     assert_eq!(play["is_stitch_source"], json!(false));

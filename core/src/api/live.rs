@@ -1,12 +1,15 @@
 //! Live television: the viewer's playlist, its guide, and what is kept of them. Channels are not
 //! titles: none of this is in the index.
 
-use super::artwork::{artwork_name, sized, CHANNEL_SIZE};
+use super::artwork::{artwork_name, sized, tmdb_size, CHANNEL_SIZE};
 use super::{load_json, source_error, unix_now, CoreError, LexisCore, LIVE_KEY, MAX_FAVOURITES};
 use crate::ffi::LexisStream;
+use crate::index::MediaKind;
 use crate::live::m3u::{self, Channel, List};
-use crate::live::xmltv::{Guide, Programme};
-use crate::metadata::artwork::{artwork_file, ArtworkError, CacheName};
+use crate::live::xmltv::{Genre, Guide, Programme};
+use crate::metadata::artwork::{artwork_file, ArtworkError, CacheName, TMDB_THUMB_BASE};
+use crate::metadata::client::{TmdbClient, API_BASE};
+use crate::metadata::enrich::{normalize, pick};
 use crate::source::ArtKind;
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
@@ -50,18 +53,34 @@ const PAUSE: i64 = 5 * 60;
 const WAIT: Duration = Duration::from_secs(25);
 /// How long the playlist or a guide may take to come, however its server drips.
 const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 5 * 60 });
-/// How long a logo may.
+/// How long a logo or a programme's picture may.
 const LOGO: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
 /// How long a host that did not answer for one is left alone.
 const SILENCE: Duration = Duration::from_secs(60);
+/// How many of them are asked for at once, and how long another waits for its turn: each holds one of
+/// the 8 threads that answer the page.
+const MOST_ASKED: usize = 4;
+const TURN: Duration = Duration::from_secs(1);
 /// Hosts that give many logos turn away a program that does not say what it is.
 const NAME: &str = concat!(
     "Lexis/",
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/Alexays/Lexis)"
 );
-/// How many bytes of all the guides are held.
-const MOST_HELD: usize = 32 << 20;
+/// How many bytes of all the guides are held: about 90,000 programmes with their words and icons.
+const MOST_HELD: usize = 44 << 20;
+/// How far ahead a search looks, in seconds, and how much it tells.
+const FIND_AHEAD: i64 = 24 * 3600;
+const MOST_CHANNELS: usize = 12;
+const MOST_PROGRAMMES: usize = 24;
+/// How many channels are told of at once, and how many programmes of each.
+const MOST_ROWS: usize = 60;
+const MOST_SLOTS: usize = 256;
+/// How many of TMDB's answers are held.
+const MOST_PICTURES: usize = 4096;
+
+/// A film or a series as a guide names it, a film with its year.
+type Named = (Genre, String, Option<u16>);
 
 #[derive(Default)]
 pub(super) struct LiveTv {
@@ -71,8 +90,52 @@ pub(super) struct LiveTv {
     /// Counts the playlists given or forgotten: one read since the last of them is not kept.
     asked: AtomicUsize,
     logos: OnceLock<ureq::Agent>,
-    /// The hosts that did not answer for a logo, and when.
-    silent: Mutex<HashMap<String, Instant>>,
+    tmdb: OnceLock<ureq::Agent>,
+    hosts: Mutex<Hosts>,
+    /// A host was asked, and its place is free.
+    answered: Condvar,
+    /// TMDB's own number and wide picture of what a guide names, none when it knows of none.
+    pictures: Mutex<HashMap<Named, Option<(i64, String)>>>,
+}
+
+/// Those asked for pictures.
+#[derive(Default)]
+struct Hosts {
+    /// How many requests are under way.
+    asked: usize,
+    /// Those that did not answer, and when.
+    silent: HashMap<String, Instant>,
+}
+
+/// One of the `MOST_ASKED` places, free again once dropped.
+struct Place<'a>(&'a LiveTv);
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.0.hosts.lock().asked -= 1;
+        self.0.answered.notify_all();
+    }
+}
+
+impl LiveTv {
+    /// A place to ask `host` from: none while it is silent, or when no place is free in time.
+    fn place(&self, host: &str) -> Result<Place<'_>, CoreError> {
+        let silent =
+            |hosts: &Hosts| (hosts.silent.get(host)).is_some_and(|at| at.elapsed() < SILENCE);
+        let mut hosts = self.hosts.lock();
+        let full = |hosts: &mut Hosts| hosts.asked >= MOST_ASKED && !silent(hosts);
+        let late = self.answered.wait_while_for(&mut hosts, full, TURN);
+        if late.timed_out() || silent(&hosts) {
+            return Err(unavailable("the host is left alone for a while"));
+        }
+        hosts.asked += 1;
+        Ok(Place(self))
+    }
+
+    fn silence(&self, host: &str) {
+        let silent = &mut self.hosts.lock().silent;
+        silent.insert(host.to_string(), Instant::now());
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -118,6 +181,16 @@ pub struct LiveSlot {
     title: String,
     start: i64,
     stop: i64,
+    genre: Option<Genre>,
+    /// Whether one may be had.
+    picture: bool,
+}
+
+#[derive(Serialize)]
+pub struct LiveProgramme {
+    #[serde(flatten)]
+    slot: LiveSlot,
+    summary: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -141,6 +214,30 @@ pub struct LiveList {
     guide: &'static str,
 }
 
+#[derive(Default, Serialize)]
+pub struct LiveFound {
+    channels: Vec<LiveChannel>,
+    programmes: Vec<LiveHit>,
+}
+
+#[derive(Serialize)]
+struct LiveHit {
+    channel: LiveChannel,
+    programme: LiveSlot,
+}
+
+/// A programme as it is told, `tmdb` when that can be asked for its picture.
+fn slot(programme: &Programme, tmdb: bool) -> LiveSlot {
+    let known = tmdb && programme.genre.and_then(Genre::kind).is_some();
+    LiveSlot {
+        title: programme.title.clone(),
+        start: programme.start,
+        stop: programme.stop,
+        genre: programme.genre,
+        picture: known || programme.icon.is_some(),
+    }
+}
+
 fn guide_file(nth: usize) -> String {
     format!("guide-{nth}.json")
 }
@@ -148,6 +245,14 @@ fn guide_file(nth: usize) -> String {
 fn no_playlist() -> CoreError {
     CoreError::NotFound {
         msg: "no playlist is kept".to_string(),
+    }
+}
+
+/// A failure that may be over the next time.
+fn unavailable(msg: impl Into<String>) -> CoreError {
+    CoreError::SourceUnavailable {
+        source_id: "live".to_string(),
+        msg: msg.into(),
     }
 }
 
@@ -273,16 +378,50 @@ impl State {
             })
     }
 
+    /// The channels by their numbers, those of one number as the list has them.
+    fn ordered(&self) -> Vec<&Channel> {
+        let list = self.list.iter();
+        let mut channels: Vec<_> = list.flat_map(|list| &list.channels).collect();
+        channels.sort_by_key(|channel| channel.number);
+        channels
+    }
+
+    fn shown(&self, channel: &Channel, now: i64, tmdb: bool) -> LiveChannel {
+        let mut coming = self.coming(channel.id, now);
+        let (on, next) = match coming.next() {
+            Some(first) if first.start <= now => (Some(first), coming.next()),
+            first => (None, first),
+        };
+        LiveChannel {
+            id: channel.id.to_string(),
+            number: channel.number,
+            name: channel.name.clone(),
+            group: channel.group.clone(),
+            favourite: self.kept.favourites.contains(&channel.id),
+            logo: self.logo(channel).is_some(),
+            now: on.map(|on| slot(on, tmdb)),
+            next: next.map(|next| slot(next, tmdb)),
+        }
+    }
+
     fn logo<'a>(&'a self, channel: &'a Channel) -> Option<&'a String> {
         let icon = || self.guides.iter().find_map(|guide| guide.icon(channel.id));
         channel.logo.as_ref().or_else(icon)
     }
 
-    /// The programmes of the first guide that has some left for a channel.
-    fn coming(&self, id: i64, now: i64) -> &[Programme] {
-        (self.guides.iter().map(|guide| guide.coming(id, now)))
-            .find(|coming| !coming.is_empty())
-            .unwrap_or_default()
+    /// The programmes of a channel that are not over at `from`: those of the first guide that has some
+    /// left at this time, then of the next from where that one ends.
+    fn coming(&self, id: i64, from: i64) -> impl Iterator<Item = &Programme> {
+        let (now, mut until) = (unix_now(), 0);
+        self.guides.iter().flat_map(move |guide| {
+            let Some(last) = guide.coming(id, now).last() else {
+                return &[][..];
+            };
+            let coming = guide.coming(id, from);
+            let after = coming.partition_point(|programme| programme.start < until);
+            until = until.max(last.stop);
+            &coming[after..]
+        })
     }
 
     /// The channels the guides before the `nth` leave without programmes, and how much it may hold.
@@ -348,10 +487,11 @@ impl LexisCore {
         self.live.read.notify_all();
     }
 
-    /// The channels in the order they are seen, from what is held, and has what is due read again
+    /// The channels by their numbers, from what is held, and has what is due read again
     /// meanwhile. Only a playlist never read is waited for, and the next guide to come when `wait`.
     pub fn live_channels(&self, mut wait: bool) -> Result<LiveList, CoreError> {
         let until = Instant::now() + WAIT;
+        let tmdb = self.tmdb_key().is_some();
         let mut held = self.live_state();
         self.refresh_live(held.as_mut().ok_or_else(no_playlist)?);
         while (held.as_ref()).is_some_and(|s| s.is_reading() && (wait || s.list.is_none())) {
@@ -361,42 +501,23 @@ impl LexisCore {
             wait = false;
         }
         let state = held.as_ref().ok_or_else(no_playlist)?;
-        let Some(list) = &state.list else {
+        if state.list.is_none() {
             let why = state.list_failed.as_ref().map(|(_, why)| why.clone());
-            return Err(CoreError::SourceUnavailable {
-                source_id: "live".to_string(),
-                msg: why.unwrap_or_else(|| "the playlist takes long to come".to_string()),
-            });
-        };
+            let why = why.unwrap_or_else(|| "the playlist takes long to come".to_string());
+            return Err(unavailable(why));
+        }
         let now = unix_now();
-        let slot = |programme: &Programme| LiveSlot {
-            title: programme.title.clone(),
-            start: programme.start,
-            stop: programme.stop,
-        };
-        let mut until = None;
-        let (mut channels, others): (Vec<_>, Vec<_>) = (list.channels.iter())
-            .map(|channel| {
-                let coming = state.coming(channel.id, now);
-                let (on, next) = match coming.first() {
-                    Some(first) if first.start <= now => (Some(first), coming.get(1)),
-                    first => (None, first),
-                };
-                let change = [on.map(|on| on.stop), next.map(|next| next.start), until];
-                until = change.into_iter().flatten().min();
-                LiveChannel {
-                    id: channel.id.to_string(),
-                    number: channel.number,
-                    name: channel.name.clone(),
-                    group: channel.group.clone(),
-                    favourite: state.kept.favourites.contains(&channel.id),
-                    logo: state.logo(channel).is_some(),
-                    now: on.map(slot),
-                    next: next.map(slot),
-                }
-            })
-            .partition(|channel| channel.favourite);
-        channels.extend(others);
+        let channels = state.ordered().into_iter();
+        let channels: Vec<_> = channels
+            .map(|channel| state.shown(channel, now, tmdb))
+            .collect();
+        let changes = channels.iter().flat_map(|LiveChannel { now, next, .. }| {
+            [
+                now.as_ref().map(|on| on.stop),
+                next.as_ref().map(|next| next.start),
+            ]
+        });
+        let until = changes.flatten().min();
         let last = state.kept.last.filter(|&last| state.channel(last).is_ok());
         Ok(LiveList {
             channels,
@@ -407,11 +528,75 @@ impl LexisCore {
     }
 
     /// The programmes of a channel, from the one on now.
-    pub fn live_programmes(&self, id: i64) -> Result<Vec<Programme>, CoreError> {
+    pub fn live_programmes(&self, id: i64) -> Result<Vec<LiveProgramme>, CoreError> {
+        let tmdb = self.tmdb_key().is_some();
         let state = self.live_state();
         let state = state.as_ref().ok_or_else(no_playlist)?;
         state.channel(id)?;
-        Ok(state.coming(id, unix_now()).to_vec())
+        let coming = state.coming(id, unix_now());
+        let told = coming.map(|programme| LiveProgramme {
+            slot: slot(programme, tmdb),
+            summary: programme.summary.clone(),
+        });
+        Ok(told.collect())
+    }
+
+    /// The programmes of the first `MOST_ROWS` of `ids` that run between two times, from what is held.
+    pub fn live_guide(
+        &self,
+        ids: impl Iterator<Item = i64>,
+        from: i64,
+        to: i64,
+    ) -> Result<HashMap<String, Vec<LiveSlot>>, CoreError> {
+        let tmdb = self.tmdb_key().is_some();
+        let state = self.live_state();
+        let state = state.as_ref().ok_or_else(no_playlist)?;
+        let rows = ids.take(MOST_ROWS).map(|id| {
+            let coming = state.coming(id, from).take(MOST_SLOTS);
+            let within = coming.take_while(|programme| programme.start < to);
+            let slots = within.map(|programme| slot(programme, tmdb));
+            (id.to_string(), slots.collect())
+        });
+        Ok(rows.collect())
+    }
+
+    /// The channels and the programmes whose names have each of the words of `query`, or one it
+    /// begins, from what is held: what is on now, then by start.
+    pub fn find_live(&self, query: &str) -> LiveFound {
+        let query = normalize(query);
+        let words: Vec<_> = query.split_whitespace().collect();
+        let tmdb = self.tmdb_key().is_some();
+        let state = self.live_state();
+        let Some(state) = state.as_ref().filter(|_| !words.is_empty()) else {
+            return LiveFound::default();
+        };
+        let has = |name: &str| {
+            let name = normalize(name);
+            (words.iter()).all(|word| name.split(' ').any(|own| own.starts_with(word)))
+        };
+        let now = unix_now();
+        let ordered = state.ordered();
+        let mut found = Vec::new();
+        for &channel in &ordered {
+            let coming = state.coming(channel.id, now);
+            let soon = coming.take_while(|programme| programme.start < now + FIND_AHEAD);
+            let named = soon.filter(|programme| has(&programme.title));
+            found.extend(named.map(|programme| (channel, programme)));
+        }
+        found.sort_by_key(|(_, programme)| programme.start.max(now));
+        let channels = ordered.into_iter().filter(|channel| has(&channel.name));
+        LiveFound {
+            channels: channels
+                .take(MOST_CHANNELS)
+                .map(|channel| state.shown(channel, now, tmdb))
+                .collect(),
+            programmes: (found.into_iter().take(MOST_PROGRAMMES))
+                .map(|(channel, programme)| LiveHit {
+                    channel: state.shown(channel, now, tmdb),
+                    programme: slot(programme, tmdb),
+                })
+                .collect(),
+        }
     }
 
     /// Past `MAX_FAVOURITES` the oldest goes.
@@ -442,40 +627,112 @@ impl LexisCore {
     }
 
     /// Makes a channel the one watched last.
-    pub fn live_watched(&self, id: i64) {
-        if let Some(state) = &mut *self.live_state() {
-            if state.kept.last.replace(id) != Some(id) {
-                self.keep_live(&state.kept);
-            }
+    pub fn live_watched(&self, id: i64) -> Result<(), CoreError> {
+        let mut state = self.live_state();
+        let state = state.as_mut().ok_or_else(no_playlist)?;
+        state.channel(id)?;
+        if state.kept.last.replace(id) != Some(id) {
+            self.keep_live(&state.kept);
         }
+        Ok(())
     }
 
-    /// The logo of a channel. A host that does not answer is left alone for a while: a whole list
-    /// may name it, and each request for a logo holds one of the few threads of the page.
     pub(super) fn channel_artwork(&self, id: i64) -> Result<Option<String>, CoreError> {
         let logo = match &*self.live_state() {
             Some(state) => state.logo(state.channel(id)?).cloned(),
             None => None,
         };
-        let Some(logo) = logo else {
+        logo.map_or(Ok(None), |logo| {
+            self.live_image(&artwork_name(id, ArtKind::Channel), CHANNEL_SIZE, &logo)
+        })
+    }
+
+    /// The picture of the programme of a channel that begins at `start`: the guide's, else TMDB's of a
+    /// film or a series. None when there is none, a failure when there may be one later.
+    pub fn programme_artwork(&self, channel: i64, start: i64) -> Result<Option<String>, CoreError> {
+        let programme = (self.live_state().as_ref())
+            .and_then(|state| state.coming(channel, start).next().cloned())
+            .filter(|programme| programme.start == start);
+        let Some(programme) = programme else {
             return Ok(None);
         };
-        let (name, size) = (
-            artwork_name(id, ArtKind::Channel),
-            sized(CHANNEL_SIZE, &logo),
-        );
+        let mut found = programme.icon.map_or(Ok(None), |icon| {
+            self.live_image(&format!("{channel}-programme"), CHANNEL_SIZE, &icon)
+        });
+        if let (Ok(None) | Err(_), Some(genre)) = (&found, programme.genre) {
+            // an episode is dated by its own year
+            let year = programme.year.filter(|_| genre == Genre::Film);
+            match self.tmdb_picture((genre, programme.title, year)) {
+                Ok(Some((id, path))) => {
+                    let address = format!("{TMDB_THUMB_BASE}{path}");
+                    let size = tmdb_size(TMDB_THUMB_BASE);
+                    found = self.live_image(&format!("{id}-programme"), size, &address);
+                }
+                Ok(None) => {}
+                Err(e) => found = Err(e),
+            }
+        }
+        let found = found?;
+        self.artwork_served(found.as_deref());
+        Ok(found)
+    }
+
+    /// TMDB's number and wide picture of a film or a series it is sure of, asked once.
+    fn tmdb_picture(&self, named: Named) -> Result<Option<(i64, String)>, CoreError> {
+        let (genre, title, year) = &named;
+        let (Some(kind), Some(key)) = (genre.kind(), self.tmdb_key()) else {
+            return Ok(None);
+        };
+        if let Some(known) = self.live.pictures.lock().get(&named) {
+            return Ok(known.clone());
+        }
+        let _place = self.live.place(API_BASE)?;
+        let agent = self.live.tmdb.get_or_init(|| {
+            // the key must not follow a redirect
+            ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(3))
+                .timeout(LOGO)
+                .redirects(0)
+                .build()
+        });
+        let client = TmdbClient::with_agent(agent.clone(), &self.tmdb_base.lock(), &key);
+        let results = match kind {
+            MediaKind::Movie => client.search_movies(title, None),
+            MediaKind::Show => client.search_shows(title),
+        };
+        let results = results.map_err(|e| {
+            self.live.silence(API_BASE);
+            unavailable(e.to_string())
+        })?;
+        let picture = pick(title, *year, kind, &results)
+            .and_then(|found| Some((found.id, found.backdrop_path.clone()?)));
+        let mut pictures = self.live.pictures.lock();
+        if pictures.len() >= MOST_PICTURES {
+            pictures.clear();
+        }
+        pictures.insert(named, picture.clone());
+        Ok(picture)
+    }
+
+    /// The picture at an address, fetched when it is not on the disk. A host that does not answer is
+    /// left alone for a while: a whole list may name it.
+    fn live_image(
+        &self,
+        name: &str,
+        size: &str,
+        address: &str,
+    ) -> Result<Option<String>, CoreError> {
+        let size = sized(size, address);
         let (path, host) = (
             self.artwork_cache_dir().join(format!("{name}-{size}.png")),
-            host(&logo),
+            host(address),
         );
         if is_image(&path) {
             return Ok(Some(path.to_string_lossy().into_owned()));
         }
         // a host in trouble may have answered with a page
         let _ = std::fs::remove_file(&path);
-        if (self.live.silent.lock().get(&host)).is_some_and(|at| at.elapsed() < SILENCE) {
-            return Ok(None);
-        }
+        let _place = self.live.place(&host)?;
         let agent = self.live.logos.get_or_init(|| {
             ureq::AgentBuilder::new()
                 .timeout_connect(Duration::from_secs(3))
@@ -484,22 +741,24 @@ impl LexisCore {
                 .build()
         });
         let file = CacheName {
-            name: &name,
+            name,
             size: &size,
             ext: "png",
         };
         let begun = Instant::now();
-        match artwork_file(agent, &self.cache_dir, file, &logo, None, None) {
-            Ok(path) => Ok(is_image(&path).then(|| path.to_string_lossy().into_owned())),
+        match artwork_file(agent, &self.cache_dir, file, address, None, None) {
+            Ok(path) => {
+                self.artwork_brought(&path);
+                Ok(is_image(&path).then(|| path.to_string_lossy().into_owned()))
+            }
+            // too many requests is no word on the picture
+            Err(ArtworkError::Status(400..=428 | 430..=499)) => Ok(None),
             Err(e) => {
                 // one that answers may still stop halfway
                 if matches!(e, ArtworkError::Transport(_)) || begun.elapsed() >= LOGO {
-                    self.live.silent.lock().insert(host, Instant::now());
+                    self.live.silence(&host);
                 }
-                Err(CoreError::SourceUnavailable {
-                    source_id: "live".to_string(),
-                    msg: e.to_string(),
-                })
+                Err(unavailable(e.to_string()))
             }
         }
     }
@@ -846,11 +1105,11 @@ mod tests {
         assert_eq!(
             json!(told),
             json!([
-                [12, "Channel \"One\", the first", "News, talk", true],
                 [2, "Two", "Films", false],
                 [3, "Three \"3\" again, live", null, false],
                 [4, "4", null, false],
                 [5, "T\u{e9}l\u{e9}", "G\u{e9}n\u{e9}ral", false],
+                [12, "Channel \"One\", the first", "News, talk", true],
             ])
         );
         let held = std::fs::read(home.cache.path().join("live/list.json")).unwrap();
@@ -1058,7 +1317,7 @@ mod tests {
         let at = |hours: f64| home.now + (hours * HOUR as f64) as i64;
         assert_eq!(
             list["channels"][0]["now"],
-            json!({ "title": "Now", "start": at(-1.0), "stop": at(1.0) })
+            json!({ "title": "Now", "start": at(-1.0), "stop": at(1.0), "genre": null, "picture": false })
         );
         assert_eq!(
             (&list["guide"], &list["until"]),
@@ -1379,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn favourites_come_first_and_stay_until_the_playlist_is_forgotten() {
+    fn favourites_are_marked_and_stay_until_the_playlist_is_forgotten() {
         let mut home = Home::new();
         let rows = |count: usize| {
             let row = |n| format!("#EXTINF:-1,{n}\nhttp://example.com/{n}\n");
@@ -1391,22 +1650,23 @@ mod tests {
             .collect();
         home.core.set_live_favourite(ids[3], true).unwrap();
         home.core.set_live_favourite(ids[1], true).unwrap();
-        home.core.live_watched(ids[2]);
+        home.core.live_watched(ids[2]).unwrap();
         let writes = || home.store.writes.load(std::sync::atomic::Ordering::Relaxed);
         let before = writes();
         home.core.set_live_favourite(ids[1], true).unwrap();
-        home.core.live_watched(ids[2]);
+        home.core.live_watched(ids[2]).unwrap();
         assert_eq!(writes(), before);
         assert!(home.core.set_live_favourite(7, true).is_err());
+        assert!(home.core.live_watched(7).is_err());
         home.relaunch();
         let list = home.list(false);
-        assert_eq!(names(&list), ["2", "4", "1", "3"]);
-        assert_eq!(
-            (&list["channels"][1]["favourite"], &list["last"]),
-            (&json!(true), &json!(ids[2].to_string()))
-        );
+        assert_eq!(names(&list), ["1", "2", "3", "4"]);
+        let marked =
+            |list: &Value| [0, 1, 2, 3].map(|n| list["channels"][n]["favourite"] == json!(true));
+        assert_eq!(marked(&list), [false, true, false, true]);
+        assert_eq!(list["last"], json!(ids[2].to_string()));
         home.core.set_live_favourite(ids[1], false).unwrap();
-        assert_eq!(names(&home.list(false)), ["4", "1", "2", "3"]);
+        assert_eq!(marked(&home.list(false)), [false, false, false, true]);
 
         // the oldest leaves its place, and the last channel is not told once it is gone
         let list = home.keep(rows(2).replace(",1\n", ",5\n") + &rows(MAX_FAVOURITES + 9)[8..]);
@@ -1436,6 +1696,423 @@ mod tests {
             (names(&list), &list["last"]),
             (vec!["1", "2", "3", "4"], &Value::Null)
         );
+    }
+
+    /// A programme on for an hour around now, with more told of it.
+    fn on_now(home: &Home, channel: &str, title: &str, more: &str) -> String {
+        let programme = home.programme(channel, -0.5, Some(0.5), title);
+        programme.replace("</programme>", &format!("{more}</programme>"))
+    }
+
+    fn id_of(channel: &Value) -> i64 {
+        channel["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    #[test]
+    fn channels_come_by_their_numbers_then_as_the_playlist_has_them() {
+        let home = Home::new();
+        let row = |number: u32, name: &str| {
+            format!("#EXTINF:-1 tvg-chno=\"{number}\",{name}\nhttp://example.com/{name}\n")
+        };
+        let rows = [row(20, "D"), row(3, "B"), row(3, "C"), row(1, "A")].concat();
+        let list = home.keep(format!("#EXTM3U\n{rows}"));
+        assert_eq!(names(&list), ["A", "B", "C", "D"]);
+    }
+
+    #[test]
+    fn a_programme_has_the_genre_its_guide_tells_and_says_whether_it_has_a_picture() {
+        let home = Home::new();
+        let of = |categories: &[&str]| {
+            let category = |name| format!("<category lang=\"fr\">{name}</category>");
+            categories.iter().map(category).collect::<String>()
+        };
+        let long = format!("<icon src=\"http://example.com/{}\"/>", "a".repeat(2048));
+        let icon = "<icon src=\"http://example.com/p.jpg?password=sesame\"/>";
+        let rated = "<rating><value>12</value><icon src=\"http://example.com/12.png\"/></rating>";
+        let told = [
+            (
+                of(&["Divertissement", "T\u{e9}l\u{e9}film dramatique"]),
+                json!("film"),
+            ),
+            (of(&["MOVIE", "Kids"]), json!("film")),
+            (of(&["S\u{c9}RIE polici\u{e8}re"]), json!("series")),
+            (of(&["Sports event"]), json!("sport")),
+            (of(&["Dessin anim\u{e9}"]), json!("kids")),
+            (of(&["Actualit\u{e9}s"]), json!("news")),
+            (of(&["Filmed talk", ""]) + rated, Value::Null),
+            (icon.to_string() + rated, Value::Null),
+            (long, Value::Null),
+            ("<icon src=\"file:///p.jpg\"/>".to_string(), Value::Null),
+        ];
+        let programmes = told.iter().enumerate();
+        let programmes: String = programmes
+            .map(|(n, (more, _))| on_now(&home, &n.to_string(), "Now", more))
+            .collect();
+        home.serve("/guide", guide(&programmes));
+        let rows: String = (0..told.len())
+            .map(|n| format!("#EXTINF:-1 tvg-id=\"{n}\",{n}\nhttp://example.com/{n}\n"))
+            .collect();
+        let list = home.keep(format!("#EXTM3U x-tvg-url=\"/guide\"\n{rows}"));
+        let on = |list: &Value, key: &str| -> Vec<Value> {
+            (0..told.len())
+                .map(|n| list["channels"][n]["now"][key].clone())
+                .collect()
+        };
+        let genres: Vec<_> = told.iter().map(|(_, genre)| genre.clone()).collect();
+        assert_eq!(on(&list, "genre"), genres);
+        let pictures =
+            |of: &[usize]| -> Vec<_> { (0..told.len()).map(|n| json!(of.contains(&n))).collect() };
+        assert_eq!(on(&list, "picture"), pictures(&[7]));
+        home.core.set_tmdb_key("key".into()).unwrap();
+        let list = home.list(false);
+        assert_eq!(on(&list, "picture"), pictures(&[0, 1, 2, 7]));
+        let all = [list.clone(), home.programmes(&list["channels"][7])];
+        assert!(!json!(all).to_string().contains("sesame"));
+        assert_eq!(all[1][0]["picture"], json!(true));
+    }
+
+    #[test]
+    fn a_guide_kept_without_genres_is_read_again() {
+        let (mut home, mut before) = followed(30.0);
+        let path = home.cache.path().join("live/guide-0.json");
+        let mut held: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let programme = held["lists"][0][0].as_object_mut().unwrap();
+        assert!(programme.remove("genre").is_some());
+        std::fs::write(path, held.to_string()).unwrap();
+        home.relaunch();
+        assert_eq!(home.list(true)["channels"][0]["now"]["title"], "Now");
+        assert_eq!(home.asked(&mut before), ["/guide"]);
+    }
+
+    /// Two channels of one guide, and what it has on them.
+    fn guided(home: &Home) -> Value {
+        let p = |channel, from, to, title| home.programme(channel, from, Some(to), title);
+        home.serve(
+            "/guide",
+            guide(
+                &[
+                    p("one", -1.0, 1.0, "L'\u{c9}t\u{e9} des loups"),
+                    p("one", 1.0, 2.0, "News"),
+                    p("one", 2.0, 3.0, "Loup y es-tu"),
+                    p("one", 25.0, 26.0, "Loups encore"),
+                    p("two", -2.0, 1.5, "Les loups"),
+                    p("two", 1.5, 2.5, "Aloupe"),
+                ]
+                .concat(),
+            ),
+        );
+        home.keep(
+            "#EXTM3U x-tvg-url=\"/guide\"\n\
+             #EXTINF:-1 tvg-id=\"one\",Cha\u{ee}ne Une\nhttp://example.com/1\n\
+             #EXTINF:-1 tvg-id=\"two\",Loup TV\nhttp://example.com/2\n",
+        )
+    }
+
+    #[test]
+    fn the_guide_tells_what_runs_between_two_times() {
+        let home = Home::new();
+        let none = [1].into_iter();
+        assert!(matches!(
+            home.core.live_guide(none, 0, 1),
+            Err(CoreError::NotFound { .. })
+        ));
+        let list = guided(&home);
+        let ids = [0, 1].map(|n| id_of(&list["channels"][n]));
+        let told = |ids: Vec<i64>, from: f64, to: f64| {
+            let at = |hours: f64| home.now + (hours * HOUR as f64) as i64;
+            let guide = home.core.live_guide(ids.into_iter(), at(from), at(to));
+            serde_json::to_value(guide.unwrap()).unwrap()
+        };
+        let titles = |told: &Value, id: i64| -> Vec<String> {
+            let row = told[id.to_string()].as_array().unwrap().iter();
+            row.map(|p| p["title"].as_str().unwrap().to_string())
+                .collect()
+        };
+        // one that ends as the window begins, or begins as it ends, is not in it
+        let within = told(ids.to_vec(), 1.0, 2.0);
+        assert_eq!(titles(&within, ids[0]), ["News"]);
+        assert_eq!(titles(&within, ids[1]), ["Les loups", "Aloupe"]);
+        assert_eq!(
+            told(vec![ids[0]], 5.0, 6.0),
+            json!({ ids[0].to_string(): [] })
+        );
+        let many = told((0..60).chain(ids).collect(), 0.0, 1.0);
+        assert_eq!(many.as_object().unwrap().len(), 60);
+
+        // a guide of programmes of a second each
+        let second = |n: i64| {
+            let from = 1.0 + (n as f64 + 0.5) / HOUR as f64;
+            home.programme("one", from, None, "Brief")
+        };
+        home.serve("/guide", guide(&(0..300).map(second).collect::<String>()));
+        let list = home.keep(
+            "#EXTM3U x-tvg-url=\"/guide\"\n#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/1\n",
+        );
+        let id = id_of(&list["channels"][0]);
+        assert_eq!(titles(&told(vec![id], 0.0, 3.0), id).len(), MOST_SLOTS);
+    }
+
+    #[test]
+    fn a_channel_two_guides_have_goes_on_in_the_second_where_the_first_ends() {
+        let mut home = Home::new();
+        let p = |from, to, title| home.programme("one", from, Some(to), title);
+        let second = [p(-2.0, 2.0, "B"), p(2.0, 3.0, "B later")].concat();
+        let first = p(-1.0, 1.0, "A");
+        home.serve("/b", guide(&second));
+        let list = home.keep(
+            "#EXTM3U x-tvg-url=\"/a,/b\"\n#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/1\n",
+        );
+        let id = id_of(&list["channels"][0]);
+        home.serve("/a", guide(&first));
+        home.core.live.state.lock().as_mut().unwrap().guides[0].failed_at = Some(home.now - PAUSE);
+        home.list(true);
+        // the hours a page draws begin before this time
+        let told = |home: &Home| {
+            let (from, to) = (home.now - HOUR / 2, home.now + 6 * HOUR);
+            let guide = home.core.live_guide([id].into_iter(), from, to).unwrap();
+            let shown = home.list(false)["channels"][0].clone();
+            let row = guide[&id.to_string()].iter().map(|p| p.title.clone());
+            (
+                row.collect::<Vec<_>>(),
+                [
+                    shown["now"]["title"].clone(),
+                    shown["next"]["title"].clone(),
+                ],
+            )
+        };
+        let of = |titles: [&str; 2]| {
+            (
+                titles.map(str::to_string).to_vec(),
+                titles.map(|t| json!(t)),
+            )
+        };
+        assert_eq!(told(&home), of(["A", "B later"]));
+
+        // the first has nothing left
+        let path = home.cache.path().join("live/guide-0.json");
+        let mut held: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        held["lists"][0][0]["stop"] = json!(home.now - 60);
+        std::fs::write(path, held.to_string()).unwrap();
+        home.relaunch();
+        assert_eq!(told(&home), of(["B", "B later"]));
+    }
+
+    #[test]
+    fn a_search_finds_channels_and_programmes_by_the_words_they_begin() {
+        let home = Home::new();
+        let found = |query: &str| serde_json::to_value(home.core.find_live(query)).unwrap();
+        let nothing = json!({ "channels": [], "programmes": [] });
+        assert_eq!(found("loup"), nothing);
+        guided(&home);
+        let titles = |found: &Value| -> Vec<String> {
+            let hits = found["programmes"].as_array().unwrap().iter();
+            hits.map(|hit| {
+                format!(
+                    "{}: {}",
+                    hit["channel"]["number"], hit["programme"]["title"]
+                )
+                .replace('"', "")
+            })
+            .collect()
+        };
+        let wolves = found("LOUP");
+        assert_eq!(names(&wolves), ["Loup TV"]);
+        assert_eq!(
+            titles(&wolves),
+            [
+                "1: L'\u{c9}t\u{e9} des loups",
+                "2: Les loups",
+                "1: Loup y es-tu"
+            ]
+        );
+        assert_eq!(wolves["programmes"][1]["channel"], wolves["channels"][0]);
+        assert_eq!(titles(&found("lou ete")), ["1: L'\u{c9}t\u{e9} des loups"]);
+        assert_eq!(names(&found("chaine u")), ["Cha\u{ee}ne Une"]);
+        for query in ["", " - ", "loup absent"] {
+            assert_eq!(found(query), nothing);
+        }
+    }
+
+    #[test]
+    fn a_programme_s_picture_is_the_guide_s_else_that_of_a_title_tmdb_is_sure_of() {
+        let home = Home::new();
+        let film = "<category>Film</category>";
+        let (icon, page) = (home.address("/icon.jpg"), home.address("/page.jpg"));
+        home.serve("/icon.jpg", "GIF89a picture");
+        home.serve("/page.jpg", "<html>busy</html>");
+        let told = [
+            ("Pictured", format!("{film}<icon src=\"{icon}\"/>")),
+            (
+                "Alpha",
+                format!("{film}<date>2021</date><icon src=\"{page}\"/>"),
+            ),
+            // two of a name and no year, none of its year, nearly its name, no picture
+            ("Alpha", film.to_string()),
+            ("Alpha", format!("{film}<date>1950</date>")),
+            ("Alph", film.to_string()),
+            ("Bare", film.to_string()),
+            (
+                "Beta",
+                "<category>S\u{e9}rie</category><date>2024</date>".to_string(),
+            ),
+            (
+                "Alpha",
+                "<category>Magazine</category><date>2021</date>".to_string(),
+            ),
+            (
+                "News",
+                format!("<icon src=\"{}\"/>", home.address("/gone.jpg")),
+            ),
+        ];
+        let programmes = told.iter().enumerate();
+        let programmes: String = programmes
+            .map(|(n, (title, more))| on_now(&home, &n.to_string(), title, more))
+            .collect();
+        home.serve("/guide", guide(&programmes));
+        let rows: String = (0..told.len())
+            .map(|n| format!("#EXTINF:-1 tvg-id=\"{n}\",{n}\nhttp://example.com/{n}\n"))
+            .collect();
+        let list = home.keep(format!("#EXTM3U x-tvg-url=\"/guide\"\n{rows}"));
+        let picture = |n: usize| {
+            let channel = &list["channels"][n];
+            let start = channel["now"]["start"].as_i64().unwrap();
+            let path = home
+                .core
+                .programme_artwork(id_of(channel), start)
+                .unwrap()?;
+            Some(std::fs::read_to_string(path).unwrap())
+        };
+        // an old picture goes as a new one comes
+        let art = home.core.artwork_cache_dir();
+        std::fs::create_dir_all(&art).unwrap();
+        let old = art.join("7-programme-own_1a2b3c4d.png");
+        let days = Duration::from_secs(5 * 24 * 3600);
+        (std::fs::File::create(&old).unwrap())
+            .set_modified(std::time::SystemTime::now() - days)
+            .unwrap();
+        assert_eq!(picture(0).as_deref(), Some("GIF89a picture"));
+        let ended = Instant::now() + Duration::from_secs(20);
+        while old.exists() {
+            assert!(Instant::now() < ended, "the cache was not swept");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // no key: nobody is asked
+        assert_eq!(picture(1), None);
+
+        let tmdb = FakeServer::start(|req| {
+            let (path, query) = req.url.split_once('?').unwrap();
+            Reply::json(match path {
+                "/search/tv" => {
+                    r#"{"results":[{"id":3,"name":"Beta","first_air_date":"2015-01-01","backdrop_path":"/b.jpg"}]}"#
+                }
+                _ if query.contains("Bare") => r#"{"results":[{"id":4,"title":"Bare"}]}"#,
+                _ => {
+                    r#"{"results":[
+                        {"id":1,"title":"Alpha","release_date":"1984-12-14","backdrop_path":"/old.jpg"},
+                        {"id":2,"title":"\u00c1lpha","release_date":"2021-09-15","backdrop_path":"/a.jpg"}]}"#
+                }
+            })
+        });
+        tmdb.base_url.clone_into(&mut home.core.tmdb_base.lock());
+        home.core.set_tmdb_key("key".into()).unwrap();
+        // what TMDB's own server of pictures would have given
+        for (id, path) in [(2, "/a.jpg"), (3, "/b.jpg")] {
+            let size = sized("w780", &format!("https://image.tmdb.org/t/p/w780{path}"));
+            let name = format!("{id}-programme-{size}.png");
+            std::fs::write(art.join(name), format!("GIF89a {id}")).unwrap();
+        }
+        for _ in 0..2 {
+            let pictures = [1, 2, 3, 4, 5, 6, 7, 8].map(picture);
+            let pictures = pictures.each_ref().map(|picture| picture.as_deref());
+            assert_eq!(
+                pictures,
+                [
+                    Some("GIF89a 2"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("GIF89a 3"),
+                    None,
+                    None
+                ]
+            );
+        }
+        // each title once
+        assert_eq!(tmdb.requests().len(), 6);
+        let channel = &list["channels"][0];
+        let start = channel["now"]["start"].as_i64().unwrap();
+        for (channel, start) in [(id_of(channel), start + 1), (7, start)] {
+            assert_eq!(home.core.programme_artwork(channel, start).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn tmdb_is_left_alone_for_a_while_once_it_does_not_answer() {
+        let home = Home::new();
+        let told = ["Alpha", "Beta"].iter().enumerate();
+        let film = "<category>Film</category>";
+        let told: String = told
+            .map(|(n, title)| on_now(&home, &n.to_string(), title, film))
+            .collect();
+        home.serve("/guide", guide(&told));
+        let list = home.keep(
+            "#EXTM3U x-tvg-url=\"/guide\"\n#EXTINF:-1 tvg-id=\"0\",0\nhttp://example.com/0\n\
+             #EXTINF:-1 tvg-id=\"1\",1\nhttp://example.com/1\n",
+        );
+        home.core.set_tmdb_key("key".into()).unwrap();
+        let slow = dripping("{".to_string(), Duration::from_millis(100));
+        slow.clone_into(&mut home.core.tmdb_base.lock());
+        let begun = Instant::now();
+        for n in [0, 1, 0] {
+            let channel = &list["channels"][n];
+            let start = channel["now"]["start"].as_i64().unwrap();
+            // no word on the picture, which is asked for again later
+            let found = home.core.programme_artwork(id_of(channel), start);
+            assert!(matches!(found, Err(CoreError::SourceUnavailable { .. })));
+        }
+        assert!(begun.elapsed() < 2 * LOGO, "{:?}", begun.elapsed());
+    }
+
+    #[test]
+    fn pictures_leave_threads_to_the_page_however_slow_their_host() {
+        let home = Home::new();
+        let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        slow.set_nonblocking(true).unwrap();
+        let logo = |host: String, n: usize| {
+            home.serve(&format!("/{n}.png"), "GIF89a logo");
+            format!("#EXTINF:-1 tvg-logo=\"{host}/{n}.png\",{n}\nhttp://example.com/{n}\n")
+        };
+        let slow_host = || format!("http://{}", slow.local_addr().unwrap());
+        let rows = (0..8).map(|n| logo(slow_host(), n));
+        let rows: String = rows
+            .chain((8..24).map(|n| logo(home.address(""), n)))
+            .collect();
+        let list = home.keep(format!("#EXTM3U\n{rows}"));
+        let at_once = |of: std::ops::Range<usize>| -> Vec<(bool, Duration)> {
+            std::thread::scope(|scope| {
+                let asks = of.map(|n| {
+                    let id = id_of(&list["channels"][n]);
+                    let core = &home.core;
+                    scope.spawn(move || {
+                        let begun = Instant::now();
+                        let found = core.artwork_file(id, ArtKind::Channel);
+                        (matches!(found, Ok(Some(_))), begun.elapsed())
+                    })
+                });
+                let asks: Vec<_> = asks.collect();
+                asks.into_iter().map(|ask| ask.join().unwrap()).collect()
+            })
+        };
+        assert!(at_once(8..24).iter().all(|(found, _)| *found));
+        let asks = at_once(0..8);
+        assert!(asks.iter().all(|(found, _)| !found));
+        assert_eq!(
+            std::iter::from_fn(|| slow.accept().ok()).count(),
+            MOST_ASKED
+        );
+        let soon = asks.iter().filter(|(_, took)| *took < LOGO);
+        assert_eq!(soon.count(), 8 - MOST_ASKED);
     }
 
     #[test]
@@ -1520,7 +2197,7 @@ mod tests {
         // nor one that stops halfway
         for n in [3, 5] {
             assert!(logo(n).is_err());
-            assert_eq!(logo(n + 1).unwrap(), None);
+            assert!(logo(n + 1).is_err());
         }
         let logos = home.server.requests();
         let logos: Vec<_> = logos
@@ -1557,16 +2234,16 @@ mod tests {
 
         // more than is held, and tags then a text without an end where a guide should be
         let hours: Vec<String> = (0..700).map(|n| stamp(home.now + n * 60)).collect();
-        let (title, summary) = ("t".repeat(150), "s".repeat(280));
+        let (title, summary, icon) = ("t".repeat(25), "s".repeat(280), "i".repeat(80));
         let (mut inside, mut rows) = (String::new(), String::new());
-        for channel in 0..100 {
+        for channel in 0..140 {
             rows += &format!(
                 "#EXTINF:-1 tvg-id=\"{channel}\",{channel}\nhttp://example.com/{channel}\n"
             );
             for start in &hours {
                 inside += &format!(
                     "<programme start=\"{start}\" channel=\"{channel}\"><title>{title}</title>\
-                     <desc>{summary}</desc></programme>"
+                     <desc>{summary}</desc><icon src=\"http://example.com/{icon}\"/></programme>"
                 );
             }
         }
@@ -1576,11 +2253,12 @@ mod tests {
         let list = home.keep(format!("#EXTM3U x-tvg-url=\"/noise,/guide\"\n{rows}"));
         assert_eq!(list["guide"], "ready");
         assert_eq!(list["channels"][0]["now"]["title"], title);
-        assert_eq!(list["channels"][99]["now"], Value::Null);
+        assert_eq!(list["channels"][120]["now"]["title"], title);
+        assert_eq!(list["channels"][139]["now"], Value::Null);
         let held = home.cache.path().join("live/guide-1.json");
         let held = std::fs::metadata(held).unwrap().len();
         assert!(
-            (30 << 20..45 << 20).contains(&held),
+            (40 << 20..55 << 20).contains(&held),
             "{held} bytes are kept"
         );
     }
