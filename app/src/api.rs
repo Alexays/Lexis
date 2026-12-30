@@ -9,6 +9,7 @@ use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::ask::AskFilters;
 use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark, TitleLanguage};
 use lexis_core::api::library::{ApiMediaKind, Find, LibraryFilter, initial};
+use lexis_core::api::live::LiveError;
 use lexis_core::api::passes::tmdb_attribution;
 use lexis_core::api::rows::HomeReason;
 use lexis_core::api::stats::{InterestKind, LaunchSurface};
@@ -211,6 +212,23 @@ pub fn dispatch(
 
         ("POST", ["api", "language"]) => handle_language(ctx, body),
 
+        ("GET", ["api", "live"]) => match ctx.core.live_channels(query_bool(query, "wait")) {
+            Ok(list) => ApiResponse::ok(&list),
+            Err(e) => ApiResponse::core_err(e),
+        },
+        ("GET", ["api", "live", "list"]) => match ctx.core.live_source() {
+            Ok(source) => ApiResponse::ok(&source),
+            Err(e) => ApiResponse::core_err(e),
+        },
+        ("POST", ["api", "live", "list"]) => handle_live_source(ctx, body),
+        ("DELETE", ["api", "live", "list"]) => {
+            ctx.core.forget_live_source();
+            ApiResponse::ok(&json!({ "ok": true }))
+        }
+        ("GET", ["api", "live", id]) => handle_live_programmes(ctx, id),
+        ("POST", ["api", "live", id, "favourite"]) => handle_live_favourite(ctx, id, body),
+        ("POST", ["api", "live", id, "play"]) => handle_live_play(ctx, id),
+
         ("GET", ["api", "artwork", kind, id]) => handle_artwork(ctx, kind, id, if_none_match),
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
@@ -311,6 +329,7 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
         "pass_run": pass_run,
         "scan_progress": scan_progress,
         "library": ctx.core.library_at(),
+        "live": ctx.core.has_live(),
         "queued_writes": ctx.core.queued_writes(),
         "counts": {
             "movies": movies_count,
@@ -1175,6 +1194,7 @@ fn handle_artwork(
         "logo" => ArtKind::Logo,
         "face" => ArtKind::Face,
         "still" => ArtKind::Still,
+        "channel" => ArtKind::Channel,
         _ => {
             return ApiResponse::err(
                 404,
@@ -1304,9 +1324,22 @@ fn handle_trailer(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         Ok(id) => id,
         Err(resp) => return resp,
     };
+    ctx.media.supersede(None);
     let _transition = ctx.media.transition.lock();
     let stream = || ctx.core.open_trailer(title_id);
-    match start_session(ctx, title_id, None, stream, Vec::new(), false) {
+    unfiled(start_session(
+        ctx,
+        title_id,
+        None,
+        stream,
+        Vec::new(),
+        false,
+    ))
+}
+
+/// The answer for a session of no file: nothing is reported on it.
+fn unfiled(opened: Result<OpenedPlayback, ApiResponse>) -> ApiResponse {
+    match opened {
         Ok(opened) => ApiResponse::ok(&json!({
             "url": opened.url,
             "session_id": opened.session_id,
@@ -1316,12 +1349,93 @@ fn handle_trailer(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     }
 }
 
+fn handle_live_source(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Playlist {
+        address: String,
+    }
+    let Playlist { address } = match parse_body(body) {
+        Ok(playlist) => playlist,
+        Err(resp) => return resp,
+    };
+    match ctx.core.set_live_source(&address) {
+        Ok(source) => ApiResponse::ok(&source),
+        Err(e) => {
+            let code = match e {
+                LiveError::Unreachable(_) => "list_unreachable",
+                LiveError::Empty(_) => "list_empty",
+            };
+            ApiResponse::err(422, code, e.to_string())
+        }
+    }
+}
+
+fn handle_live_programmes(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
+    let id = match parse_i64(id_str, "channel") {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    match ctx.core.live_programmes(id) {
+        Ok(programmes) => ApiResponse::ok(&json!({ "programmes": programmes })),
+        Err(e) => ApiResponse::core_err(e),
+    }
+}
+
+fn handle_live_favourite(ctx: &Arc<AppContext>, id_str: &str, body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Favourite {
+        on: bool,
+    }
+    let id = match parse_i64(id_str, "channel") {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let Favourite { on } = match parse_body(body) {
+        Ok(favourite) => favourite,
+        Err(resp) => return resp,
+    };
+    match ctx.core.set_live_favourite(id, on) {
+        Ok(()) => ApiResponse::ok(&json!({ "ok": true })),
+        Err(e) => ApiResponse::core_err(e),
+    }
+}
+
+/// Opens a channel on a thread of its own: one that does not answer holds neither the transition nor,
+/// once another play is asked for, this one of the few threads that answer the page.
+fn handle_live_play(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
+    let id = match parse_i64(id_str, "channel") {
+        Ok(id) => id,
+        Err(resp) => return resp,
+    };
+    let superseded = || ApiResponse::err(409, "superseded", "another play took its place");
+    let (tell, told) = std::sync::mpsc::channel();
+    ctx.media.supersede(Some(tell.clone()));
+    let core = ctx.core.clone();
+    std::thread::spawn(move || {
+        let _ = tell.send(Some(core.open_live(id)));
+    });
+    let Ok(Some(stream)) = told.recv() else {
+        return superseded();
+    };
+    let _transition = ctx.media.transition.lock();
+    if told.try_recv().is_ok() {
+        return superseded();
+    }
+    // no title of the library has this id
+    let opened = start_session(ctx, 0, None, || stream, Vec::new(), false);
+    if opened.is_ok() {
+        ctx.core.live_watched(id);
+    }
+    unfiled(opened)
+}
+
 fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     let req: PlayRequest = match parse_body(body) {
         Ok(r) => r,
         Err(resp) => return resp,
     };
 
+    ctx.media.supersede(None);
     let _transition = ctx.media.transition.lock();
     let (title_id, file_id) = match (req.item_id, req.file_id) {
         (Some(tid), Some(fid)) => (tid, fid),
@@ -1542,6 +1656,9 @@ fn handle_stop(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if req.session_id.is_none() && req.file_id.is_none() {
+        ctx.media.supersede(None);
+    }
     let _transition = ctx.media.transition.lock();
     let stopped = ctx.media.stop(req.session_id.as_deref(), req.file_id);
     if stopped

@@ -3,6 +3,7 @@
 //! keeping credentials and filesystem paths strictly inside Rust.
 
 use crate::store::random_token_128;
+use lexis_core::api::CoreError;
 use lexis_core::ffi::LexisStream;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -12,6 +13,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
 
 /// Hard upper bound for external sidecar subtitle files (4 MiB).
 pub const MAX_SUBTITLE_BYTES: u64 = 4 * 1024 * 1024;
@@ -489,11 +491,23 @@ pub struct MediaRegistry {
     // Range reads use only state, even while the next file is opening.
     pub(crate) transition: Mutex<()>,
     state: Mutex<RegistryState>,
+    /// What waits, outside the transition, for a live channel to open.
+    opening: Mutex<Option<Opening>>,
 }
+
+/// Sends the stream that opened, or `None` once another play takes its place.
+pub(crate) type Opening = Sender<Option<Result<LexisStream, CoreError>>>;
 
 impl MediaRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Has the channel being opened give way to `by`, the next one or nothing.
+    pub(crate) fn supersede(&self, by: Option<Opening>) {
+        if let Some(before) = std::mem::replace(&mut *self.opening.lock(), by) {
+            let _ = before.send(None);
+        }
     }
 
     /// Has `host` play what opens from now on.
