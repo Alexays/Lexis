@@ -9,10 +9,11 @@ use std::io::{self, BufRead, BufReader, Read};
 
 /// How far ahead programmes are kept, in seconds.
 const AHEAD: i64 = 36 * 3600;
-/// What is read of a guide once open, and what is held of all of them.
+/// What is read of a guide once open, and the longest address of an icon.
 const MOST: u64 = 2 << 30;
-const MOST_HELD: usize = 32 << 20;
-/// The longest text or tag read at once, and how many may come before a guide begins.
+const ICON: usize = 2 << 10;
+/// The longest text or tag read at once, past which no more words are kept, and how many may come
+/// before a guide begins.
 const PIECE: usize = 64 << 10;
 const PROLOGUE: usize = 64;
 /// In characters.
@@ -28,16 +29,26 @@ pub struct Programme {
     pub summary: Option<String>,
 }
 
+impl Programme {
+    /// About how many bytes it takes.
+    fn size(&self) -> usize {
+        size_of::<Self>() + self.title.len() + self.summary.as_ref().map_or(0, String::len)
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Guide {
     pub read_at: i64,
+    /// When it could not be read again since.
+    #[serde(skip)]
+    pub failed_at: Option<i64>,
+    /// About how many bytes it takes.
+    pub held: usize,
     /// Programmes in their order, none over another.
     lists: Vec<Vec<Programme>>,
     /// Which of the lists is a channel's: several channels may show the same.
     of: HashMap<i64, usize>,
     icons: HashMap<i64, String>,
-    #[serde(skip)]
-    held: usize,
 }
 
 impl Guide {
@@ -58,62 +69,51 @@ impl Guide {
             .max()
     }
 
-    /// Whether another guide has nothing to add.
-    pub fn is_full(&self, channels: &[Channel]) -> bool {
-        self.held >= MOST_HELD || channels.iter().all(|c| self.of.contains_key(&c.id))
-    }
-
-    /// Gives the channels without programmes those another guide has.
-    pub fn fill(&mut self, other: &Guide, channels: &[Channel]) {
-        for &Channel { id, .. } in channels {
-            if let (false, Some(&at)) = (self.of.contains_key(&id), other.of.get(&id)) {
-                self.of.insert(id, self.lists.len());
-                self.lists.push(other.lists[at].clone());
-            }
-            if let Some(icon) = other.icon(id) {
-                self.icons.entry(id).or_insert_with(|| icon.clone());
-            }
-        }
-    }
-
-    /// Reads a guide, compressed or not, for the channels without programmes: one that fails gives
-    /// nothing.
-    pub fn read(&mut self, mut body: impl Read, channels: &[Channel], now: i64) -> io::Result<()> {
+    /// Reads a guide, compressed or not, for `channels`, and holds up to `room` bytes of it: one that
+    /// fails gives nothing.
+    pub fn read(
+        mut body: impl Read,
+        channels: &[&Channel],
+        room: usize,
+        now: i64,
+    ) -> io::Result<Guide> {
         let mut head = Vec::new();
         body.by_ref().take(2).read_to_end(&mut head)?;
         let body = BufReader::with_capacity(PIECE, head.chain(body));
-        let left: Vec<_> = (channels.iter())
-            .filter(|channel| !self.of.contains_key(&channel.id))
-            .map(|channel| {
+        let named: Vec<_> = (channels.iter())
+            .map(|&channel| {
                 let names = [&channel.guide_name, &channel.name].map(|name| name.to_lowercase());
                 (channel, names)
             })
             .collect();
-        let held = self.held;
+        let mut guide = Guide {
+            read_at: now,
+            ..Default::default()
+        };
         let found = if head == [0x1f, 0x8b] {
             let open = BufReader::with_capacity(PIECE, MultiGzDecoder::new(body).take(MOST));
-            self.scan(open, &left, now)
+            guide.scan(open, &named, room, now)?
         } else {
-            self.scan(body.take(MOST), &left, now)
+            guide.scan(body.take(MOST), &named, room, now)?
         };
-        if found.is_err() {
-            self.held = held;
-        }
-        self.give(found?, &left);
-        Ok(())
+        guide.give(found, &named, room);
+        Ok(guide)
     }
 
-    /// What a guide tells of its channels that one of `left` may be.
+    /// What a guide tells of its channels that one of `named` may be.
     fn scan(
         &mut self,
         body: impl BufRead,
-        left: &[(&Channel, [String; 2])],
+        named: &[(&Channel, [String; 2])],
+        room: usize,
         now: i64,
     ) -> io::Result<HashMap<String, Found>> {
-        let ids: HashSet<&str> = (left.iter().map(|(channel, _)| &channel.guide_id[..]))
+        let ids: HashSet<&str> = (named.iter().map(|(channel, _)| &channel.guide_id[..]))
             .filter(|id| !id.is_empty())
             .collect();
-        let known: HashSet<&String> = left.iter().flat_map(|(_, names)| names).collect();
+        let known: HashSet<&String> = (named.iter().flat_map(|(_, names)| names))
+            .filter(|name| !name.is_empty())
+            .collect();
         let mut pieces = Pieces {
             body,
             text: Vec::new(),
@@ -125,14 +125,15 @@ impl Guide {
         // what the element says, when it is one to keep
         let mut words: Option<String> = None;
         let mut before = Some(0);
-        while self.held < MOST_HELD && pieces.next()? {
-            if let Some(words) = &mut words {
+        while self.held < room && pieces.next()? {
+            let raw = pieces.tag.strip_prefix(b"![CDATA[");
+            if let Some(words) = words.as_mut().filter(|words| words.len() < PIECE) {
                 words.push_str(&unescape(&text(&pieces.text)));
+                words.push_str(&text(
+                    raw.map_or(&[], |raw| raw.strip_suffix(b"]]").unwrap_or(raw)),
+                ));
             }
-            if let Some(raw) = pieces.tag.strip_prefix(b"![CDATA[") {
-                if let Some(words) = &mut words {
-                    words.push_str(&text(raw.strip_suffix(b"]]").unwrap_or(raw)));
-                }
+            if raw.is_some() {
                 continue;
             }
             let (ends, tag) = match pieces.tag.strip_prefix(b"/") {
@@ -155,7 +156,10 @@ impl Guide {
                 }
                 (b"icon", false) => {
                     if let Some((_, Found { icon, .. })) = &mut channel {
-                        let told = || attribute(&text(tag), "src").filter(|src| is_http(src));
+                        let told = || {
+                            attribute(&text(tag), "src")
+                                .filter(|src| is_http(src) && src.len() < ICON)
+                        };
                         *icon = icon.take().or_else(told);
                     }
                 }
@@ -181,7 +185,10 @@ impl Guide {
                 }
                 (b"display-name", true) => {
                     if let (Some(words), Some((_, channel))) = (words.take(), &mut channel) {
-                        channel.names.push(words.trim().to_lowercase());
+                        let name = words.trim().to_lowercase();
+                        if known.contains(&name) {
+                            channel.names.insert(name);
+                        }
                     }
                 }
                 (b"title" | b"desc", true) => {
@@ -197,7 +204,10 @@ impl Guide {
                 }
                 (b"channel", true) => {
                     if let Some((id, told)) = channel.take() {
-                        if ids.contains(&id[..]) || told.names.iter().any(|n| known.contains(n)) {
+                        if ids.contains(&id[..]) || !told.names.is_empty() {
+                            let size = |text: &String| text.len() + size_of::<String>();
+                            let texts = told.names.iter().chain(&told.icon).chain([&id]);
+                            self.held += texts.map(size).sum::<usize>() + size_of::<Found>();
                             let found = found.entry(id).or_default();
                             found.names.extend(told.names);
                             found.icon = found.icon.take().or(told.icon);
@@ -219,9 +229,14 @@ impl Guide {
     }
 
     /// Gives the channels what was found under their id, else under one of their names.
-    fn give(&mut self, mut found: HashMap<String, Found>, left: &[(&Channel, [String; 2])]) {
+    fn give(
+        &mut self,
+        mut found: HashMap<String, Found>,
+        channels: &[(&Channel, [String; 2])],
+        room: usize,
+    ) {
         for found in found.values_mut() {
-            found.settle();
+            self.held += found.settle(room.saturating_sub(self.held));
         }
         let mut named: HashMap<&String, &String> = HashMap::new();
         let rank = |id: &String| found[id].programmes.is_empty();
@@ -234,7 +249,7 @@ impl Guide {
             }
         }
         let mut chosen = Vec::new();
-        for (channel, names) in left {
+        for (channel, names) in channels {
             let called = names.iter().filter_map(|name| named.get(name).copied());
             let mut ids = std::iter::once(&channel.guide_id)
                 .chain(called)
@@ -263,7 +278,8 @@ impl Guide {
 /// What a guide tells of one of its channels.
 #[derive(Default)]
 struct Found {
-    names: Vec<String>,
+    /// Those a channel of the list has too, in small letters.
+    names: HashSet<String>,
     icon: Option<String>,
     programmes: Vec<Programme>,
     /// When the last programme to have begun did, and that one when it does not tell its end.
@@ -288,26 +304,50 @@ impl Found {
             }
             return 0;
         }
-        let words = programme.title.len() + programme.summary.as_ref().map_or(0, String::len);
+        let size = programme.size();
         self.programmes.push(programme);
-        words + size_of::<Programme>()
+        size
     }
 
-    /// Has each programme end where the next begins, at the latest.
-    fn settle(&mut self) {
-        let programmes = &mut self.programmes;
+    /// Has each programme end where the next begins, at the latest: one that a shorter one came into
+    /// goes on after it, for as long as there is room. Tells how much that takes.
+    fn settle(&mut self, room: usize) -> usize {
+        let mut programmes = std::mem::take(&mut self.programmes);
         programmes.extend(self.open.take());
         programmes.sort_by_key(|programme| programme.start);
         programmes.dedup_by_key(|programme| programme.start);
-        let mut next = 0;
-        for programme in programmes.iter_mut().rev() {
-            if programme.stop == 0 || (1..programme.stop).contains(&next) {
-                programme.stop = next;
+        let told = &mut self.programmes;
+        told.reserve_exact(programmes.len());
+        // the one that was to end last, and when
+        let (mut long, mut until) = (0, 0);
+        let mut more = 0;
+        let end = Programme {
+            start: i64::MAX,
+            ..Default::default()
+        };
+        for programme in programmes.into_iter().chain([end]) {
+            if let Some(last) = told.last_mut() {
+                if last.stop == 0 || last.stop > programme.start {
+                    last.stop = programme.start;
+                }
+                let (start, stop) = (last.stop, until.min(programme.start));
+                if start < stop && more < room {
+                    let rest = told[long].clone();
+                    more += rest.size();
+                    told.push(Programme {
+                        start,
+                        stop,
+                        ..rest
+                    });
+                }
             }
-            next = programme.start;
+            if programme.stop > until {
+                (long, until) = (told.len(), programme.stop);
+            }
+            told.push(programme);
         }
-        programmes.retain(|programme| programme.stop > 0);
-        programmes.shrink_to_fit();
+        told.retain(|programme| (1..i64::MAX).contains(&programme.stop));
+        more
     }
 }
 
@@ -330,12 +370,15 @@ impl<R: BufRead> Pieces<R> {
         if self.text.pop_if(|last| *last == b'<').is_none() {
             return Ok(!self.text.is_empty());
         }
+        let mut quotes = 0;
         while self.tag.len() < PIECE {
+            let before = self.tag.len();
             let read = upto(b'>', &mut self.tag)?;
+            quotes += self.tag[before..].iter().filter(|&&b| b == b'"').count();
             let whole = match &self.tag[..] {
                 tag if tag.starts_with(b"!--") => tag.ends_with(b"-->"),
                 tag if tag.starts_with(b"![CDATA[") => tag.ends_with(b"]]>"),
-                tag => tag.iter().filter(|&&b| b == b'"').count() % 2 == 0,
+                _ => quotes % 2 == 0,
             };
             if whole || read == 0 {
                 break;
@@ -397,7 +440,8 @@ fn cut(text: &str, most: usize) -> String {
     [&words[..word.unwrap_or(end)], "..."].concat()
 }
 
-/// `YYYYMMDDhhmmss` or its beginning, then the zone, UTC when there is none.
+/// `YYYYMMDDhhmmss` or its beginning, then the zone, UTC when there is none. One told by its name may
+/// be any of several.
 fn time(told: &str) -> Option<i64> {
     let told = told.trim();
     let digits = told
@@ -416,7 +460,8 @@ fn time(told: &str) -> Option<i64> {
     let ahead = match zone.chars().next() {
         Some('+') => ahead,
         Some('-') => -ahead,
-        _ => 0,
+        _ if ["", "Z", "UTC", "GMT"].contains(&&zone[..]) => 0,
+        _ => return None,
     };
     Some(((day * 24 + clock[0]) * 60 + clock[1] - ahead) * 60 + clock[2])
 }

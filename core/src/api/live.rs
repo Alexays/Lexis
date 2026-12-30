@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -27,12 +28,20 @@ const SHORT_AGE: i64 = 3600;
 const PAUSE: i64 = 5 * 60;
 /// How long a request waits for the guide.
 const WAIT: Duration = Duration::from_secs(25);
+/// How long the playlist or a guide may take to come, however its server drips.
+const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 5 * 60 });
+/// How long a logo may.
+const LOGO: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
+/// How many bytes of all the guides are held.
+const MOST_HELD: usize = 32 << 20;
 
 #[derive(Default)]
 pub(super) struct LiveTv {
     state: Mutex<Option<State>>,
     /// Something was read, or could not be.
     read: Condvar,
+    /// Counts the playlists given or forgotten: one read since the last of them is not kept.
+    asked: AtomicUsize,
     logos: OnceLock<ureq::Agent>,
     /// The hosts that did not answer for a logo, and when.
     silent: Mutex<HashMap<String, Instant>>,
@@ -50,12 +59,12 @@ struct Kept {
 struct State {
     kept: Kept,
     list: Option<Arc<List>>,
-    guide: Option<Arc<Guide>>,
+    /// Those of the list in its order, each empty until it is read.
+    guides: Vec<Guide>,
     /// Lives as long as the thread that reads.
     reading: Weak<()>,
-    /// When the last reading of each failed, and why.
+    /// When the last reading of the list failed, and why.
     list_failed: Option<(i64, String)>,
-    guide_failed: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,6 +113,10 @@ pub struct LiveList {
     guide: &'static str,
 }
 
+fn guide_file(nth: usize) -> String {
+    format!("guide-{nth}.json")
+}
+
 fn no_playlist() -> CoreError {
     CoreError::NotFound {
         msg: "no playlist is kept".to_string(),
@@ -115,22 +128,46 @@ fn host(address: &str) -> String {
         .map_or_else(|_| "the address".to_string(), |url| url.host().to_string())
 }
 
-/// Asks for a file. A failure names the host alone: the address may hold a password.
-fn fetch(address: &str) -> Result<ureq::Response, String> {
+/// The body of a file, which ends in a failure once it took too long or is not `wanted` any more.
+struct Body<W> {
+    reader: Box<dyn Read + Send + Sync>,
+    late: Instant,
+    wanted: W,
+}
+
+impl<W: Fn() -> bool> Read for Body<W> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if Instant::now() > self.late || !(self.wanted)() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.reader.read(buf)
+    }
+}
+
+/// Asks for a file, and tells the address that gave it. A failure names the host alone: the address
+/// may hold a password.
+fn fetch<W: Fn() -> bool>(address: &str, wanted: W) -> Result<(String, Body<W>), String> {
+    let late = Instant::now() + LONGEST;
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(30))
         .build();
-    agent.get(address).call().map_err(|e| match e {
+    let response = agent.get(address).call().map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("{} answers {code}", host(address)),
         ureq::Error::Transport(t) => format!("{}: {}", host(address), t.kind()),
-    })
+    })?;
+    let from = response.get_url().to_string();
+    let body = Body {
+        reader: response.into_reader(),
+        late,
+        wanted,
+    };
+    Ok((from, body))
 }
 
-fn read_list(address: &str) -> Result<Arc<List>, LiveError> {
-    let response = fetch(address).map_err(LiveError::Unreachable)?;
-    let base = response.get_url().to_string();
-    let mut list = m3u::read(response.into_reader(), &base)
+fn read_list(address: &str, wanted: impl Fn() -> bool) -> Result<Arc<List>, LiveError> {
+    let (base, body) = fetch(address, wanted).map_err(LiveError::Unreachable)?;
+    let mut list = m3u::read(body, &base)
         .map_err(|e| LiveError::Unreachable(format!("{}: {}", host(address), e.kind())))?;
     if list.channels.is_empty() {
         return Err(LiveError::Empty(host(address)));
@@ -156,22 +193,18 @@ impl State {
         })
     }
 
-    fn guide_due(&self, now: i64) -> bool {
-        let old = |guide: &Arc<Guide>| {
-            let short = guide.until().is_some_and(|until| until < now + SHORT);
-            !is_young(
-                guide.read_at,
-                now,
-                if short { SHORT_AGE } else { GUIDE_AGE },
-            )
-        };
-        self.has_guides()
-            && !self.guide_failed.is_some_and(|at| is_young(at, now, PAUSE))
-            && self.guide.as_ref().is_none_or(old)
+    fn guide_due(&self, guide: &Guide, now: i64) -> bool {
+        // one that has nothing for the channels is worth no more reading than the others
+        let until = guide.until().or_else(|| self.guided_until());
+        let short = until.is_none_or(|until| until < now + SHORT);
+        let age = if short { SHORT_AGE } else { GUIDE_AGE };
+        !is_young(guide.read_at, now, age)
+            && !(guide.failed_at).is_some_and(|at| is_young(at, now, PAUSE))
     }
 
-    fn has_guides(&self) -> bool {
-        (self.list.as_ref()).is_some_and(|list| !list.guides.is_empty())
+    /// When the last programme of all the guides ends.
+    fn guided_until(&self) -> Option<i64> {
+        self.guides.iter().filter_map(Guide::until).max()
     }
 
     /// Whether `reading` still reads for this playlist.
@@ -180,14 +213,14 @@ impl State {
     }
 
     fn guide_state(&self, now: i64) -> &'static str {
-        let until = self.guide.as_ref().and_then(|guide| guide.until());
-        if !self.has_guides() {
+        let over = self.guided_until().is_none_or(|until| until <= now);
+        if self.guides.is_empty() {
             "none"
         } else if self.is_reading() {
             "loading"
-        } else if self.guide_failed.is_some() && until.is_none_or(|until| until <= now) {
+        } else if over && self.guides.iter().any(|guide| guide.failed_at.is_some()) {
             "failed"
-        } else if self.guide.is_some() {
+        } else if self.guides.iter().any(|guide| guide.read_at > 0) {
             "ready"
         } else {
             "none"
@@ -213,26 +246,25 @@ impl State {
     }
 
     fn logo<'a>(&'a self, channel: &'a Channel) -> Option<&'a String> {
-        let icon = || self.guide.as_ref()?.icon(channel.id);
+        let icon = || self.guides.iter().find_map(|guide| guide.icon(channel.id));
         channel.logo.as_ref().or_else(icon)
     }
 
+    /// The programmes of the first guide that has some left for a channel.
     fn coming(&self, id: i64, now: i64) -> &[Programme] {
-        self.guide
-            .as_ref()
-            .map_or(&[], |guide| guide.coming(id, now))
+        (self.guides.iter().map(|guide| guide.coming(id, now)))
+            .find(|coming| !coming.is_empty())
+            .unwrap_or_default()
     }
-}
 
-/// A body that ends in a failure once `wanted` no longer holds.
-struct While<R, W>(R, W);
-
-impl<R: Read, W: Fn() -> bool> Read for While<R, W> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if !self.1() {
-            return Err(io::Error::other("not wanted any more"));
-        }
-        self.0.read(buf)
+    /// The channels the guides before the `nth` leave without programmes, and how much it may hold.
+    fn left<'a>(&self, nth: usize, list: &'a List, now: i64) -> (Vec<&'a Channel>, usize) {
+        let before =
+            |id| (self.guides[..nth].iter()).any(|guide| !guide.coming(id, now).is_empty());
+        let channels = list.channels.iter().filter(|channel| !before(channel.id));
+        let held: usize = self.guides.iter().map(|guide| guide.held).sum();
+        let room = MOST_HELD.saturating_sub(held - self.guides[nth].held);
+        (channels.collect(), room)
     }
 }
 
@@ -252,14 +284,21 @@ impl LexisCore {
     /// a provider's new address has the same channels.
     pub fn set_live_source(&self, address: &str) -> Result<LiveSource, LiveError> {
         let address = address.trim();
-        let list = read_list(address)?;
+        let asked = self.live.asked.fetch_add(1, Relaxed) + 1;
+        let wanted = || self.live.asked.load(Relaxed) == asked;
+        let list = read_list(address, wanted)?;
         let mut state = self.live_state();
+        if !wanted() {
+            let why = "another address was given since";
+            return Err(LiveError::Unreachable(why.to_string()));
+        }
         let mut new = state.take().unwrap_or_default();
         new = State {
             kept: Kept {
                 address: address.to_string(),
                 ..new.kept
             },
+            guides: list.guides.iter().map(|_| Guide::default()).collect(),
             list: Some(list.clone()),
             ..Default::default()
         };
@@ -274,6 +313,7 @@ impl LexisCore {
 
     pub fn forget_live_source(&self) {
         let mut state = self.live.state.lock();
+        self.live.asked.fetch_add(1, Relaxed);
         *state = None;
         self.store.set(LIVE_KEY.to_string(), Vec::new());
         let _ = std::fs::remove_dir_all(self.live_dir());
@@ -281,8 +321,8 @@ impl LexisCore {
     }
 
     /// The channels in the order they are seen, from what is held, and has what is due read again
-    /// meanwhile. Only a playlist never read is waited for, and the guide when `wait`.
-    pub fn live_channels(&self, wait: bool) -> Result<LiveList, CoreError> {
+    /// meanwhile. Only a playlist never read is waited for, and the next guide to come when `wait`.
+    pub fn live_channels(&self, mut wait: bool) -> Result<LiveList, CoreError> {
         let until = Instant::now() + WAIT;
         let mut held = self.live_state();
         self.refresh_live(held.as_mut().ok_or_else(no_playlist)?);
@@ -290,6 +330,7 @@ impl LexisCore {
             if self.live.read.wait_until(&mut held, until).timed_out() {
                 break;
             }
+            wait = false;
         }
         let state = held.as_ref().ok_or_else(no_playlist)?;
         let Some(list) = &state.list else {
@@ -407,7 +448,7 @@ impl LexisCore {
         let agent = self.live.logos.get_or_init(|| {
             ureq::AgentBuilder::new()
                 .timeout_connect(Duration::from_secs(3))
-                .timeout(Duration::from_secs(10))
+                .timeout(LOGO)
                 .build()
         });
         let file = CacheName {
@@ -415,10 +456,12 @@ impl LexisCore {
             size: &size,
             ext: "png",
         };
+        let begun = Instant::now();
         match artwork_file(agent, &self.cache_dir, file, &logo, None, None) {
             Ok(path) => Ok(Some(path.to_string_lossy().into_owned())),
             Err(e) => {
-                if matches!(e, ArtworkError::Transport(_)) {
+                // one that answers may still stop halfway
+                if matches!(e, ArtworkError::Transport(_)) || begun.elapsed() >= LOGO {
                     self.live.silent.lock().insert(host, Instant::now());
                 }
                 Err(CoreError::SourceUnavailable {
@@ -435,16 +478,19 @@ impl LexisCore {
 
     /// What is held, from the store and the disk the first time: none without a playlist.
     fn live_state(&self) -> MutexGuard<'_, Option<State>> {
-        fn read<T: DeserializeOwned>(dir: PathBuf, name: &str) -> Option<Arc<T>> {
-            let bytes = std::fs::read(dir.join(name)).ok()?;
-            serde_json::from_slice(&bytes).ok().map(Arc::new)
+        fn read<T: DeserializeOwned>(dir: PathBuf, name: &str) -> Option<T> {
+            serde_json::from_slice(&std::fs::read(dir.join(name)).ok()?).ok()
         }
         let mut state = self.live.state.lock();
         if state.is_none() && self.has_live() {
+            let list: Option<List> = read(self.live_dir(), "list.json");
+            let guides = 0..list.as_ref().map_or(0, |list| list.guides.len());
             *state = Some(State {
                 kept: load_json(self.store.as_ref(), LIVE_KEY),
-                list: read(self.live_dir(), "list.json"),
-                guide: read(self.live_dir(), "guide.json"),
+                list: list.map(Arc::new),
+                guides: guides
+                    .map(|nth| read(self.live_dir(), &guide_file(nth)).unwrap_or_default())
+                    .collect(),
                 ..Default::default()
             });
         }
@@ -468,8 +514,9 @@ impl LexisCore {
     /// Has a thread read what is due, unless one does.
     fn refresh_live(&self, state: &mut State) {
         let now = unix_now();
-        let (list_due, guide_due) = (state.list_due(now), state.guide_due(now));
-        if state.is_reading() || !(list_due || guide_due) {
+        let list_due = state.list_due(now);
+        let due = list_due || state.guides.iter().any(|guide| state.guide_due(guide, now));
+        if state.is_reading() || !due {
             return;
         }
         // None only while the core itself is being dropped
@@ -478,11 +525,10 @@ impl LexisCore {
         };
         let reading = Arc::new(());
         state.reading = Arc::downgrade(&reading);
-        let (address, list) = (state.kept.address.clone(), state.list.clone());
+        let again = list_due.then(|| state.kept.address.clone());
         std::thread::spawn(move || {
             crate::lower_thread_qos();
-            let again = list_due.then_some(&address[..]);
-            this.read_live(&reading, again, list, guide_due);
+            this.read_live(&reading, again);
             drop(reading);
             // a request between its look and its wait holds the lock: it is told too
             drop(this.live.state.lock());
@@ -490,76 +536,70 @@ impl LexisCore {
         });
     }
 
-    /// Reads the playlist when `again` tells its address, and the guide when that is due or the
-    /// playlist is new.
-    fn read_live(
-        &self,
-        reading: &Arc<()>,
-        again: Option<&str>,
-        mut list: Option<Arc<List>>,
-        mut guide_due: bool,
-    ) {
-        match again.map(read_list) {
-            Some(Ok(new)) => {
-                let bytes = serde_json::to_vec(&*new).unwrap_or_default();
+    /// Reads the playlist when `again` tells its address, then each guide that is due, all of them
+    /// when the playlist is new.
+    fn read_live(&self, reading: &Arc<()>, again: Option<String>) {
+        let wanted = || {
+            let state = self.live.state.lock();
+            (state.as_ref()).is_some_and(|state| state.is_read_by(reading))
+        };
+        let mut all = false;
+        match again.map(|address| read_list(&address, wanted)) {
+            Some(Ok(list)) => {
+                all = true;
+                let bytes = serde_json::to_vec(&*list).unwrap_or_default();
                 self.settle_live(reading, |state| {
                     self.write_live("list.json", &bytes);
-                    (state.list, state.list_failed) = (Some(new.clone()), None);
+                    state.guides.resize_with(list.guides.len(), Guide::default);
+                    (state.list, state.list_failed) = (Some(list), None);
                 });
-                (list, guide_due) = (Some(new), true);
+                self.live.read.notify_all();
             }
             Some(Err(e)) => self.settle_live(reading, |state| {
                 state.list_failed = Some((unix_now(), e.to_string()));
             }),
             None => {}
         }
-        let Some(list) = list.filter(|list| guide_due && !list.guides.is_empty()) else {
+        let list = |state: &State| state.list.clone();
+        let Some(list) = self.live.state.lock().as_ref().and_then(list) else {
             return;
         };
-        let now = unix_now();
-        let mut guide = Guide::default();
-        let wanted = || {
-            let state = self.live.state.lock();
-            state
-                .as_ref()
-                .is_some_and(|state| state.is_read_by(reading))
-        };
-        let (mut read, mut failed) = (false, false);
-        for address in &list.guides {
-            if guide.is_full(&list.channels) {
-                break;
+        for (nth, address) in list.guides.iter().enumerate() {
+            let now = unix_now();
+            let (channels, room) = match &*self.live.state.lock() {
+                Some(state) if state.is_read_by(reading) => {
+                    if !all && !state.guide_due(&state.guides[nth], now) {
+                        continue;
+                    }
+                    state.left(nth, &list, now)
+                }
+                _ => return,
+            };
+            if channels.is_empty() || room == 0 {
+                self.settle_live(reading, |state| state.guides[nth].read_at = now);
+                continue;
             }
-            let got = fetch(address).is_ok_and(|response| {
-                let body = While(response.into_reader(), &wanted);
-                guide.read(body, &list.channels, now).is_ok()
+            let guide = (fetch(address, wanted).ok())
+                .and_then(|(_, body)| Guide::read(body, &channels, room, now).ok());
+            let bytes = serde_json::to_vec(&guide).unwrap_or_default();
+            self.settle_live(reading, |state| {
+                let held = &mut state.guides[nth];
+                match guide {
+                    None => held.failed_at = Some(unix_now()),
+                    // a file that is empty for a while takes nothing away
+                    Some(guide) if guide.until().is_none() && held.until() > Some(now) => {
+                        (held.read_at, held.failed_at) = (now, None);
+                    }
+                    Some(guide) => {
+                        self.write_live(&guide_file(nth), &bytes);
+                        *held = guide;
+                    }
+                }
             });
-            if !wanted() {
-                return;
-            }
-            read |= got;
-            failed |= !got;
-        }
-        if !read {
-            return self.settle_live(reading, |state| state.guide_failed = Some(unix_now()));
-        }
-        if failed {
-            let old = self
-                .live
-                .state
-                .lock()
-                .as_ref()
-                .and_then(|state| state.guide.clone());
-            if let Some(old) = old {
-                guide.fill(&old, &list.channels);
+            if nth + 1 < list.guides.len() {
+                self.live.read.notify_all();
             }
         }
-        guide.read_at = now;
-        let bytes = serde_json::to_vec(&guide).unwrap_or_default();
-        let guide = Arc::new(guide);
-        self.settle_live(reading, |state| {
-            self.write_live("guide.json", &bytes);
-            (state.guide, state.guide_failed) = (Some(guide), None);
-        });
     }
 
     /// Has what was read change the state, unless another playlist took its place or none did.
@@ -568,7 +608,6 @@ impl LexisCore {
         if let Some(state) = state.as_mut().filter(|state| state.is_read_by(reading)) {
             change(state);
         }
-        self.live.read.notify_all();
     }
 }
 
@@ -647,8 +686,14 @@ mod tests {
             self.list(true)
         }
 
+        /// The list as it is, or once every guide was read.
         fn list(&self, wait: bool) -> Value {
-            serde_json::to_value(self.core.live_channels(wait).unwrap()).unwrap()
+            loop {
+                let list = serde_json::to_value(self.core.live_channels(wait).unwrap()).unwrap();
+                if !wait || list["guide"] != "loading" {
+                    return list;
+                }
+            }
         }
 
         fn programmes(&self, channel: &Value) -> Value {
@@ -713,6 +758,27 @@ mod tests {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE tv SYSTEM \"xmltv.dtd\">\n\
              <tv generator-info-name=\"example\">\n{inside}</tv>\n"
         )
+    }
+
+    /// A server that sends `text`, then a line at a time without an end.
+    fn dripping(text: String, every: Duration) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut client in server.incoming().flatten() {
+                let text = text.clone();
+                std::thread::spawn(move || {
+                    let _ = client.read(&mut [0; 4096]);
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\n\r\n";
+                    let mut sent = client.write_all((head.to_string() + &text).as_bytes());
+                    while sent.is_ok() {
+                        std::thread::sleep(every);
+                        sent = client.write_all(b"\n");
+                    }
+                });
+            }
+        });
+        base
     }
 
     fn names(list: &Value) -> Vec<&str> {
@@ -794,6 +860,17 @@ mod tests {
         );
         let all: std::collections::HashSet<_> = before.iter().chain(&after).collect();
         assert_eq!(all.len(), 4);
+
+        // several of a name are told apart by their groups, and one without a name by its address
+        let sport = |group: &str| {
+            format!("#EXTINF:-1 group-title=\"{group}\",Sport\nhttp://example.com/{group}\n")
+        };
+        let bare = "#EXTINF:-1,\nhttp://example.com/bare\n";
+        let two = ["a", "b"].map(sport).concat();
+        let before = ids(&home.keep(format!("#EXTM3U\n{two}{bare}")));
+        let after = ids(&home.keep(format!("#EXTM3U\n{}{two}{bare}", sport("new"))));
+        assert_eq!(after[1..], before);
+        assert!(!before.contains(&after[0]));
         assert!(all
             .iter()
             .all(|id| id.len() <= 16 && id.bytes().all(|b| b.is_ascii_digit())));
@@ -862,6 +939,39 @@ mod tests {
     }
 
     #[test]
+    fn the_last_address_given_is_the_one_kept_however_late_another_answers() {
+        let home = Home::new();
+        let (arrived, comes) = std::sync::mpsc::channel();
+        let (go_on, goes_on) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new((arrived, goes_on));
+        let slow = FakeServer::start(move |_| {
+            let held = held.lock();
+            held.0.send(()).unwrap();
+            let _ = held.1.recv();
+            Reply {
+                body: "#EXTM3U\n#EXTINF:-1,Old\nhttp://example.com/1\n".into(),
+                ..Reply::status(200)
+            }
+        });
+        for forgotten in [false, true] {
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| home.core.set_live_source(&slow.base_url).is_ok());
+                comes.recv().unwrap();
+                home.keep("#EXTM3U\n#EXTINF:-1,New\nhttp://example.com/1\n");
+                if forgotten {
+                    home.core.forget_live_source();
+                }
+                go_on.send(()).unwrap();
+                assert!(!first.join().unwrap());
+            });
+            assert_eq!(home.core.has_live(), !forgotten);
+            if !forgotten {
+                assert_eq!(names(&home.list(false)), ["New"]);
+            }
+        }
+    }
+
+    #[test]
     fn channels_have_their_programmes_by_id_then_by_name_then_from_the_next_guide() {
         let home = Home::new();
         let p = |channel, from, to, title| home.programme(channel, from, Some(to), title);
@@ -876,6 +986,10 @@ mod tests {
             &p("one", 37.0, 38.0, "Too far"),
             &p("b&amp;w", -0.5, 0.5, "By name &#233; &amp; &unknown;"),
             &p("other", -0.5, 0.5, "Nobody's"),
+            "<channel id=\"\"><display-name></display-name><icon src=\"http://example.com/0.png\"/></channel>\n",
+            "<channel id=\"bare\"><display-name> </display-name><icon src=\"http://example.com/0.png\"/></channel>\n",
+            &p("bare", -0.5, 0.5, "Nobody's either"),
+            &p("", -0.5, 0.5, "Nor this"),
         ].concat())));
         home.serve(
             "/second.xml",
@@ -944,10 +1058,17 @@ mod tests {
             format!("<programme start=\"{}\" channel=\"two\"><title>Bare</title></programme>\n", &near[..12]),
             home.programme("two", 3.0, Some(5.0), "Long"),
             home.programme("two", 4.0, Some(6.0), "Over it"),
+            // one inside another, and a zone that may be any of several
+            home.programme("three", -1.0, Some(5.0), "Evening"),
+            home.programme("three", 1.0, Some(1.5), "News"),
+            home.programme("three", 2.0, None, "Weather"),
+            home.programme("three", 3.0, Some(4.0), "More news"),
+            format!("<programme start=\"{far} EST\" channel=\"three\"><title>Somewhere</title></programme>\n"),
         ].concat()));
         let list = home.keep(
             "#EXTM3U x-tvg-url=\"/guide\"\n#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/1\n\
-             #EXTINF:-1 tvg-id=\"two\",Two\nhttp://example.com/2\n",
+             #EXTINF:-1 tvg-id=\"two\",Two\nhttp://example.com/2\n\
+             #EXTINF:-1 tvg-id=\"three\",Three\nhttp://example.com/3\n",
         );
         let told = |channel: usize| {
             let programmes = home.programmes(&list["channels"][channel]);
@@ -974,6 +1095,17 @@ mod tests {
         let two = told(1);
         assert!((two[0].1 - (1.0 - seconds)).abs() < 1e-9, "{two:?}");
         assert_eq!(two[1..], own(&[("Long", 3.0, 4.0), ("Over it", 4.0, 6.0)]));
+        assert_eq!(
+            told(2),
+            own(&[
+                ("Evening", -1.0, 1.0),
+                ("News", 1.0, 1.5),
+                ("Evening", 1.5, 2.0),
+                ("Weather", 2.0, 3.0),
+                ("More news", 3.0, 4.0),
+                ("Evening", 4.0, 5.0),
+            ])
+        );
         let programmes = home.programmes(&list["channels"][0]);
         let summary = programmes[1]["summary"].as_str().unwrap();
         assert!(
@@ -1062,7 +1194,7 @@ mod tests {
         assert_eq!(home.list(true)["channels"][0]["now"]["title"], "Now");
         assert_eq!(home.asked(&mut before), [""; 0]);
 
-        home.age("guide.json", 13 * HOUR);
+        home.age("guide-0.json", 13 * HOUR);
         home.core.live_source().unwrap();
         assert_eq!(home.asked(&mut before), [""; 0]);
         let list = home.list(false);
@@ -1096,13 +1228,58 @@ mod tests {
 
     #[test]
     fn a_guide_that_ends_soon_is_read_again_within_the_hour_and_not_before() {
-        let (mut home, mut before) = followed(5.0);
-        home.age("guide.json", HOUR / 2);
-        home.list(true);
-        assert_eq!(home.asked(&mut before), [""; 0]);
-        home.age("guide.json", HOUR);
-        home.list(true);
+        // in five hours, or before it was read
+        for hours in [5.0, -0.5] {
+            let (mut home, mut before) = followed(hours);
+            home.age("guide-0.json", HOUR / 2);
+            home.list(true);
+            assert_eq!(home.asked(&mut before), [""; 0]);
+            home.age("guide-0.json", HOUR);
+            home.list(true);
+            assert_eq!(home.asked(&mut before), ["/guide"]);
+        }
+    }
+
+    #[test]
+    fn a_guide_left_empty_takes_nothing_away_while_the_one_before_goes_on() {
+        let (mut home, mut before) = followed(30.0);
+        home.serve("/guide", guide(""));
+        home.age("guide-0.json", 13 * HOUR);
+        for _ in 0..2 {
+            let list = home.list(true);
+            assert_eq!(list["channels"][0]["now"]["title"], "Now");
+            assert_eq!(list["guide"], "ready");
+        }
         assert_eq!(home.asked(&mut before), ["/guide"]);
+    }
+
+    #[test]
+    fn what_drips_hides_no_other_guide_and_is_left_in_the_end() {
+        let home = Home::new();
+        let every = Duration::from_millis(100);
+        home.serve("/a", guide(&home.programme("one", -1.0, Some(30.0), "A")));
+        let text = format!(
+            "#EXTM3U x-tvg-url=\"/a,{}\"\n#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/1\n\
+             #EXTINF:-1,Two\nhttp://example.com/2\n",
+            dripping("<tv>".to_string(), every)
+        );
+        home.serve("/list", text.clone());
+        let begun = Instant::now();
+        home.core.set_live_source(&home.address("/list")).unwrap();
+        std::thread::scope(|scope| {
+            let late = scope.spawn(|| home.core.set_live_source(&dripping(text, every)).is_err());
+            let mut list = home.list(false);
+            while list["channels"][0]["now"] == Value::Null {
+                list = serde_json::to_value(home.core.live_channels(true).unwrap()).unwrap();
+            }
+            assert_eq!(
+                (&list["guide"], &list["channels"][0]["now"]["title"]),
+                (&json!("loading"), &json!("A"))
+            );
+            assert_eq!(home.list(true)["guide"], "ready");
+            assert!(late.join().unwrap());
+        });
+        assert!((LONGEST..LONGEST + WAIT).contains(&begun.elapsed()));
     }
 
     #[test]
@@ -1110,7 +1287,7 @@ mod tests {
         let (mut home, mut before) = followed(30.0);
         home.take("/guide");
         home.serve("/tv/list.m3u", "<html>Too many connections</html>");
-        home.age("guide.json", 13 * HOUR);
+        home.age("guide-0.json", 13 * HOUR);
         home.age("list.json", 25 * HOUR);
         for _ in 0..3 {
             let list = home.list(true);
@@ -1137,20 +1314,30 @@ mod tests {
     }
 
     #[test]
-    fn a_guide_among_several_that_fails_leaves_its_channels_what_they_had() {
+    fn a_guide_among_several_that_fails_is_alone_to_be_read_again() {
         let mut home = Home::new();
         let of =
             |channel: &str, title: &str| guide(&home.programme(channel, -1.0, Some(30.0), title));
         home.serve("/a", of("one", "A"));
-        home.serve("/b", of("two", "B"));
         let page =
             "#EXTM3U x-tvg-url=\"/a,/b\"\n#EXTINF:-1 tvg-id=\"one\",One\nhttp://example.com/1\n\
                     #EXTINF:-1 tvg-id=\"two\",Two\nhttp://example.com/2\n";
-        home.keep(page);
+        let on = |list: Value| [0, 1].map(|n| list["channels"][n]["now"]["title"].clone());
+        assert_eq!(on(home.keep(page)), [json!("A"), Value::Null]);
+        home.serve("/b", of("two", "B"));
+        let mut before = 0;
+        home.asked(&mut before);
+        home.list(true);
+        assert_eq!(home.asked(&mut before), [""; 0]);
+        home.core.live.state.lock().as_mut().unwrap().guides[1].failed_at = Some(home.now - PAUSE);
+        assert_eq!(on(home.list(true)), [json!("A"), json!("B")]);
+        assert_eq!(home.asked(&mut before), ["/b"]);
+
+        // its channels keep what they had
         home.serve("/a", of("one", "A again"));
         home.serve("/b", "<html></html>");
-        home.age("guide.json", 13 * HOUR);
-        let on = |list: Value| [0, 1].map(|n| list["channels"][n]["now"]["title"].clone());
+        home.age("guide-0.json", 13 * HOUR);
+        home.age("guide-1.json", 13 * HOUR);
         assert_eq!(on(home.list(true)), [json!("A again"), json!("B")]);
 
         // no guide at all is one that failed
@@ -1278,8 +1465,11 @@ mod tests {
              #EXTINF:-1 tvg-logo=\"/own.png\",One\nhttp://example.com/1\n\
              #EXTINF:-1 tvg-id=\"two\",Two\nhttp://example.com/2\n#EXTINF:-1,Three\nhttp://example.com/3\n\
              #EXTINF:-1 tvg-logo=\"http://localhost:{0}/4.png\",Four\nhttp://example.com/4\n\
-             #EXTINF:-1 tvg-logo=\"http://localhost:{0}/5.png\",Five\nhttp://example.com/5\n",
-            dead.port()
+             #EXTINF:-1 tvg-logo=\"http://localhost:{0}/5.png\",Five\nhttp://example.com/5\n\
+             #EXTINF:-1 tvg-logo=\"{1}/6.png\",Six\nhttp://example.com/6\n\
+             #EXTINF:-1 tvg-logo=\"{1}/7.png\",Seven\nhttp://example.com/7\n",
+            dead.port(),
+            dripping("half".to_string(), Duration::from_secs(60))
         ));
         let logo = |n: usize| {
             let id = list["channels"][n]["id"].as_str().unwrap().parse().unwrap();
@@ -1291,8 +1481,11 @@ mod tests {
             assert!(std::path::Path::new(&path).starts_with(home.core.artwork_cache_dir()));
         }
         assert_eq!(logo(2).unwrap(), None);
-        assert!(logo(3).is_err());
-        assert_eq!(logo(4).unwrap(), None);
+        // nor one that stops halfway
+        for n in [3, 5] {
+            assert!(logo(n).is_err());
+            assert_eq!(logo(n + 1).unwrap(), None);
+        }
         let logos = home.server.requests();
         let logos: Vec<_> = logos
             .iter()
@@ -1313,13 +1506,20 @@ mod tests {
         let list = home.keep(format!("#EXTM3U\n{rows}"));
         assert_eq!(list["channels"].as_array().unwrap().len(), 20_000);
 
-        let filler = format!("#{}\n", "x".repeat(1 << 20)).repeat(32);
+        let filler = format!("#EXTINF:-1 a={}\n", "\"".repeat(1 << 20)).repeat(32);
         let list = home.keep(format!(
             "#EXTM3U\n#EXTINF:-1,One\nhttp://example.com/1\n{filler}#EXTINF:-1,Two\nhttp://example.com/2\n"
         ));
         assert_eq!(names(&list), ["One"]);
 
-        // more than is held, and a text without an end where a guide should be
+        let guides: String = (0..30).map(|n| format!("/{n},")).collect();
+        let mut before = home.asked(&mut 0).len();
+        home.keep(format!(
+            "#EXTM3U x-tvg-url=\"{guides}\"\n#EXTINF:-1,One\nhttp://example.com/1\n"
+        ));
+        assert_eq!(home.asked(&mut before).len(), 1 + 12);
+
+        // more than is held, and tags then a text without an end where a guide should be
         let hours: Vec<String> = (0..700).map(|n| stamp(home.now + n * 60)).collect();
         let (title, summary) = ("t".repeat(150), "s".repeat(280));
         let (mut inside, mut rows) = (String::new(), String::new());
@@ -1335,12 +1535,13 @@ mod tests {
             }
         }
         home.serve("/guide", guide(&inside));
-        home.serve("/noise", vec![b'x'; 8 << 20]);
+        let tags = format!("<a \"{}", ">".repeat(64 << 10)).repeat(32);
+        home.serve("/noise", tags + &"x".repeat(8 << 20));
         let list = home.keep(format!("#EXTM3U x-tvg-url=\"/noise,/guide\"\n{rows}"));
         assert_eq!(list["guide"], "ready");
         assert_eq!(list["channels"][0]["now"]["title"], title);
         assert_eq!(list["channels"][99]["now"], Value::Null);
-        let held = home.cache.path().join("live/guide.json");
+        let held = home.cache.path().join("live/guide-1.json");
         let held = std::fs::metadata(held).unwrap().len();
         assert!(
             (30 << 20..45 << 20).contains(&held),

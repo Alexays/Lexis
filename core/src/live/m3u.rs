@@ -9,6 +9,17 @@ use std::io::{self, BufRead, BufReader, Read};
 
 const MOST: u64 = 32 << 20;
 const MOST_CHANNELS: usize = 20_000;
+const MOST_GUIDES: usize = 12;
+/// The attributes that are read.
+const KNOWN: [&str; 7] = [
+    "x-tvg-url",
+    "url-tvg",
+    "tvg-id",
+    "tvg-name",
+    "tvg-chno",
+    "tvg-logo",
+    "group-title",
+];
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct List {
@@ -36,7 +47,8 @@ pub struct Channel {
 pub fn read(body: impl Read, base: &str) -> io::Result<List> {
     let mut list = List::default();
     let (mut entry, mut group) = (None, None);
-    let mut same: HashMap<String, u32> = HashMap::new();
+    // what tells each channel from the others
+    let mut keys = Vec::new();
     for line in BufReader::new(body.take(MOST)).split(b'\n') {
         let line = line?;
         let line = text(&line);
@@ -48,7 +60,8 @@ pub fn read(body: impl Read, base: &str) -> io::Result<List> {
                 .flat_map(|guides| guides.split(','))
             {
                 let guide = playlist::join(base, guide.trim());
-                if is_http(&guide) && !list.guides.contains(&guide) {
+                let more = list.guides.len() < MOST_GUIDES && !list.guides.contains(&guide);
+                if more && is_http(&guide) {
                     list.guides.push(guide);
                 }
             }
@@ -68,8 +81,9 @@ pub fn read(body: impl Read, base: &str) -> io::Result<List> {
                 continue;
             };
             let address = playlist::join(base, line);
-            let path = playlist::path(&address).to_ascii_lowercase();
-            if !is_http(&address) || [".mp4", ".mkv", ".avi"].iter().any(|e| path.ends_with(e)) {
+            let path = playlist::path(&address);
+            let file = path.to_ascii_lowercase();
+            if !is_http(&address) || [".mp4", ".mkv", ".avi"].iter().any(|e| file.ends_with(e)) {
                 continue;
             }
             let mut told = |name| told.remove(name).filter(|value| !value.is_empty());
@@ -79,17 +93,12 @@ pub fn read(body: impl Read, base: &str) -> io::Result<List> {
                 .unwrap_or(list.channels.len() as u32 + 1);
             let name = [&name, &guide_name, &guide_id]
                 .into_iter()
-                .find(|name| !name.is_empty())
-                .map_or_else(|| number.to_string(), String::clone);
-            let key = format!("{guide_id}\n{name}");
-            let nth = same.entry(key.clone()).or_default();
-            *nth += 1;
-            let hash = Sha256::digest(format!("{key}\n{nth}"));
+                .find(|name| !name.is_empty());
+            keys.push(format!("{guide_id}\n{}", name.map_or(path, |name| name)));
             list.channels.push(Channel {
-                // 53 bits
-                id: hash[..7].iter().fold(0, |id, &b| (id << 8) | i64::from(b)) >> 3,
+                id: 0,
                 number,
-                name,
+                name: name.map_or_else(|| number.to_string(), String::clone),
                 group: told("group-title").or(group.filter(|group| !group.is_empty())),
                 logo: (told("tvg-logo").map(|logo| playlist::join(base, &logo)))
                     .filter(|logo| is_http(logo)),
@@ -101,6 +110,19 @@ pub fn read(body: impl Read, base: &str) -> io::Result<List> {
                 break;
             }
         }
+    }
+    // groups are renamed: one tells a channel only from others of its name
+    let (mut twins, mut same) = (HashMap::new(), HashMap::new());
+    for key in &keys {
+        *twins.entry(key).or_insert(0) += 1;
+    }
+    for (channel, key) in list.channels.iter_mut().zip(&keys) {
+        let group = channel.group.as_ref().filter(|_| twins[key] > 1);
+        let nth = same.entry((key, group.cloned())).or_insert(0);
+        *nth += 1;
+        let hash = Sha256::digest(format!("{key}\n{group:?}\n{nth}"));
+        // 53 bits
+        channel.id = hash[..7].iter().fold(0, |id, &b| (id << 8) | i64::from(b)) >> 3;
     }
     Ok(list)
 }
@@ -121,10 +143,11 @@ pub fn text(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
-/// The attributes of an entry, their names in small letters, and what comes after the comma that
-/// ends them.
-fn attributes(mut rest: &str) -> (HashMap<String, String>, String) {
+/// The known attributes of an entry, and what comes after the comma that ends them.
+fn attributes(mut rest: &str) -> (HashMap<&'static str, String>, String) {
     let mut found = HashMap::new();
+    // once no quote left ends a value, none ends a later one
+    let mut ends = true;
     loop {
         rest = rest.trim_start();
         let end = rest
@@ -142,33 +165,33 @@ fn attributes(mut rest: &str) -> (HashMap<String, String>, String) {
             rest = after;
             continue;
         };
-        let (value, after) = quoted(value).unwrap_or_else(|| {
+        let inside = value.strip_prefix('"').filter(|_| ends);
+        let ended = inside.and_then(quoted);
+        ends &= inside.is_none() || ended.is_some();
+        let (value, after) = ended.unwrap_or_else(|| {
             let bare = value.trim_start_matches('"');
             bare.split_at(
                 bare.find(|c: char| c == ',' || c.is_whitespace())
                     .unwrap_or(bare.len()),
             )
         });
-        found
-            .entry(name.to_ascii_lowercase())
-            .or_insert_with(|| value.trim().to_string());
+        if let Some(known) = KNOWN.iter().find(|known| name.eq_ignore_ascii_case(known)) {
+            (found.entry(*known)).or_insert_with(|| value.trim().to_string());
+        }
         rest = after;
     }
 }
 
-/// A value in quotes, which may hold some itself: the last one has an attribute, the comma or
-/// nothing after it.
+/// What goes on as a value in quotes, which may hold some itself: the last one has an attribute, the
+/// comma or nothing after it.
 fn quoted(value: &str) -> Option<(&str, &str)> {
-    let value = value.strip_prefix('"')?;
     value.match_indices('"').find_map(|(at, _)| {
         let after = &value[at + 1..];
         let next = after.trim_start();
-        let named = next.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        });
+        // no further than the name: each quote of a long line is looked at
+        let named =
+            next.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "-_".contains(c));
+        let named = named.len() < next.len() && named.starts_with('=');
         (next.is_empty() || next.starts_with(',') || named).then(|| (&value[..at], after))
     })
 }
