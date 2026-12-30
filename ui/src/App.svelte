@@ -52,6 +52,8 @@
   let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
   let Trailer = $state.raw<typeof import('./components/Trailer.svelte').default>();
   let LivePlayer = $state.raw<typeof import('./screens/LivePlayer.svelte').default>();
+  // how a title's page opens out of its card: a plain fade until it is there
+  let moves = $state.raw<typeof import('./lib/opening.ts')>();
   const later = {
     find: () => import('./screens/FindScreen.svelte'),
     person: () => import('./screens/PersonScreen.svelte'),
@@ -64,6 +66,7 @@
   }
   const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
   const loadTrailer = () => import('./components/Trailer.svelte').then((m) => (Trailer = m.default));
+  const loadMoves = () => import('./lib/opening.ts').then((m) => (moves = m));
   const loadLive = () => import('./screens/LiveScreen.svelte');
   const loadLivePlayer = () => import('./screens/LivePlayer.svelte').then((m) => (LivePlayer = m.default));
   async function loadSettings() {
@@ -92,6 +95,8 @@
   }
   let stack = $state.raw<Level[]>([level({ name: 'home' })]);
   let top = $derived(stack[stack.length - 1]);
+  // the level gone back from, while it fades
+  let left = $state.raw<Level | null>(null);
   // the colours of the picture behind the screens, which light the one that shows it
   let light = $state<Light | null>(null);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
@@ -155,6 +160,9 @@
     top.scrollY = window.scrollY;
   }
 
+  // the remote comes to the screen shown from nowhere: not from an item of the one that fades
+  const letGo = () => (document.activeElement as HTMLElement | null)?.blur();
+
   async function land() {
     await tick();
     window.scrollTo({ top: top.scrollY, behavior: 'instant' });
@@ -185,6 +193,7 @@
 
   function pushRoute(route: Route) {
     leave();
+    letGo();
     stack = [...stack, level(route)];
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
@@ -192,8 +201,12 @@
   function goBack(): boolean {
     opened();
     if (stack.length > 1) {
+      const { titleId } = top.route as { titleId?: number };
+      top.scrollY = window.scrollY;
+      left = top;
+      letGo();
       stack = stack.slice(0, -1);
-      void land();
+      void land().then(() => (titleId ? moves?.closing(titleId) : undefined));
       return true;
     }
     // on a tab's own screen back goes up to the bar, on the same tab
@@ -231,11 +244,14 @@
     if (!slid) return;
     const { page, x, y } = slid;
     slid = null;
+    // left, it fades where the finger let it go
+    page.style.cssText = page.style.transform && `transform: ${page.style.transform}`;
     if (e.type === 'pointerup' && e.clientX - x > Math.max(60, Math.abs(e.clientY - y))) pressBack();
-    page.removeAttribute('style');
+    if (left === null) page.removeAttribute('style');
   }
 
   function openTitle(titleId: number, surface?: LaunchSurface) {
+    void moves?.opening(titleId, top.behind.titleId);
     pushRoute({ name: 'detail', titleId, surface });
   }
 
@@ -368,7 +384,7 @@
 
   $effect(() => {
     void refreshBootstrap();
-    return atIdle([...Object.values(later), loadPlayer, loadActions, loadTrailer]);
+    return atIdle([loadMoves, ...Object.values(later), loadPlayer, loadActions, loadTrailer]);
   });
   $effect(() => {
     if (live) return atIdle([loadLive, loadLivePlayer]);
@@ -421,7 +437,7 @@
   <main class="stage" class:covered={covered && playSession !== null} hidden={playing} style:--ink={light?.ink} style:--light={light?.glow}>
     <Backdrop behind={top.behind} bind:light />
     <!-- one bar over the tabs' screens: selecting a tab keeps the remote on the same button -->
-    <div hidden={stack.length > 1}>
+    <div class="tabs" hidden={stack.length > 1} inert={stack.length > 1}>
       <TopNav {lang} {live} {activeTab} onSelectTab={selectTab} />
     </div>
     {#if stack.length > 1}
@@ -430,8 +446,17 @@
       {@render back(pressBack)}
       <div class="slide" role="none" onpointerdown={slideStart} onpointermove={slide} onpointerup={slideEnd} onpointercancel={slideEnd}></div>
     {/if}
-    {#each stack as { id, route, behind }, i (id)}
-      <div class="level" hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
+    {#each left ? [...stack, left] : stack as { id, route, behind, scrollY }, i (id)}
+      {@const shown = i === stack.length - 1}
+      <!-- the one left stays on the screen where it was scrolled to, for the time it fades -->
+      <div
+        class="level"
+        hidden={!shown}
+        inert={!shown}
+        style:top={shown ? null : `${top.scrollY - scrollY}px`}
+        ontransitionend={(e) => e.target === e.currentTarget && !shown && (left = null)}
+        use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown }}
+      >
         {#if route.name === 'home'}
           <HomeScreen
             {lang}
@@ -473,6 +498,7 @@
             onOpenTitle={openTitle}
             onOpenPerson={openPerson}
             {onTrailer}
+            arrives={moves?.arrives}
             {behind}
           />
         {:else if route.name === 'person'}
@@ -548,7 +574,50 @@
   }
 
   .level {
+    position: relative;
     transition: transform var(--dur-overlay-out) var(--ease-calm);
+  }
+
+  .level[hidden] {
+    position: absolute;
+    left: 0;
+    right: 0;
+    will-change: opacity;
+  }
+
+  .level[hidden],
+  .tabs[hidden] {
+    opacity: 0;
+    transition: opacity 180ms ease-out, display 180ms allow-discrete;
+  }
+
+  .tabs {
+    animation: appear var(--dur-overlay-out) ease-out;
+  }
+
+  /* a card's picture on its way to the whole screen, or back (lib/opening.ts) */
+  .stage > :global(.shot) {
+    position: fixed;
+    pointer-events: none;
+  }
+
+  .stage > :global(.shot),
+  :global(.shot *) {
+    transform-origin: 0 0;
+    will-change: transform, opacity;
+  }
+
+  :global(.shot div) {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  :global(.shot img) {
+    height: 100%;
+    width: 100%;
+    object-fit: cover;
+    object-position: center 22%;
   }
 
   /* in the gutter, over no control: the engine leaves it the finger */

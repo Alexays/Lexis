@@ -27,10 +27,12 @@
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     onOpenPerson: (personName: string) => void;
     onTrailer: (titleId: number) => void;
+    /** Brings the words of the page in, the first time it has them. */
+    arrives?: (head: HTMLElement) => void;
     behind?: Behind;
   }
 
-  let { lang, titleId, changes = 0, onChanged, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer, behind = new Behind() }: Props = $props();
+  let { lang, titleId, changes = 0, onChanged, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer, arrives, behind = new Behind() }: Props = $props();
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
@@ -356,7 +358,7 @@
     />
   {:else}
     {@const film = data.item.kind === 'movie'}
-    <section class="head" class:film>
+    <section class="head" class:film {@attach arrives}>
       <div class="words">
         <Hero {lang} item={data.item} {data} media={shownMedia} />
         <div class="story">
