@@ -6,6 +6,7 @@
   import { SLIDES, levels, slideOf } from '../lib/levels.ts';
   import { picture } from '../lib/picture.ts';
   import { playerPrefs, savePlayerPrefs } from '../lib/playerPrefs.svelte.ts';
+  import { COAST_MS, swipe } from '../lib/swipe.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
   import {
     PLAYBACK_SPEEDS,
@@ -104,9 +105,17 @@
   let sliding = false;
   let resumes = false;
   let slidAt = -Infinity;
-  // what the slide under the thumb does, until a press ends it: it moves the needle, or one begun on a hidden overlay
-  // only shows it (a brush of the remote moves nothing)
-  let slides: 'film' | 'overlay' | null = null;
+  // the slide under the thumb, until a press ends it: how far it went, and has to before the film holds. One begun on a
+  // hidden overlay shows it at once, and moves the film only as a real swipe: a brush of the remote moves nothing
+  let slides: { by: number; needs: number } | null = null;
+  const BRUSH = 0.08;
+  const pace = swipe();
+  // the frame of a needle that moves by itself, coasting or on its way back
+  let gliding = 0;
+  let preview = $state<ScrubPreview>();
+  // the picture under the needle grown over the film, until the film shows the same
+  let landingEl = $state<HTMLCanvasElement | null>(null);
+  let landing = $state(false);
   let settleTimer: number | null = null;
   let holdTimer: number | null = null;
   const SIZE_NAMES = { small: 'player.sizeSmall', medium: 'player.sizeMedium', large: 'player.sizeLarge' } as const;
@@ -304,6 +313,8 @@
     grip = null;
   }
 
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   let pinch = { at: -Infinity, by: 0 };
 
   function wheel(e: WheelEvent) {
@@ -385,6 +396,7 @@
   function cancelScrub() {
     if (sliding && resumes) void videoEl?.play().catch(() => {});
     slides = null;
+    cancelAnimationFrame(gliding);
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     if (holdTimer !== null) {
       window.clearInterval(holdTimer);
@@ -397,7 +409,9 @@
 
   // one that starts under a press is the thumb's drift
   function startSlide(pressed: boolean) {
-    slides = pressed ? null : hudVisible ? 'film' : 'overlay';
+    // as a finger put down on something that scrolls
+    cancelAnimationFrame(gliding);
+    slides = pressed ? null : { by: 0, needs: hudVisible ? 0 : BRUSH * window.innerWidth };
   }
 
   function slide(e: Event, dx: number, dy: number) {
@@ -409,29 +423,56 @@
     e.preventDefault();
     const since = e.timeStamp - slidAt;
     slidAt = e.timeStamp;
-    if (slides) bumpHud();
-    if (slides !== 'film') return;
-    if (!sliding) holdFilm();
+    if (!slides) return;
+    bumpHud();
+    slides.by += dx;
+    if (!sliding) {
+      if (Math.abs(slides.by) < slides.needs) return;
+      barOnly = slides.needs > 0;
+      holdFilm();
+    }
     slideBy(dx, since);
+  }
+
+  // the needle goes on at the speed the finger leaves it, and rather stops on a place that has a name
+  function coast(ms: number) {
+    const left = pace.lift(ms);
+    if (!sliding || !slides || Math.abs(left) < 1) return;
+    const to = shownTime + left;
+    const near = places.map((p) => p.at).filter((at) => Math.abs(at - to) < Math.min(20, Math.abs(left) / 4));
+    glide(near.sort((a, b) => Math.abs(a - to) - Math.abs(b - to))[0] ?? Math.max(0, Math.min(duration, to)), COAST_MS);
+  }
+
+  function glide(to: number, ms: number, then?: () => void) {
+    cancelAnimationFrame(gliding);
+    const from = shownTime;
+    const start = performance.now();
+    const step = (now: number) => {
+      const left = calm ? 0 : 1 - Math.max(0, Math.min(1, (now - start) / ms));
+      scrub = to + (from - to) * left ** 3;
+      if (left > 0) gliding = requestAnimationFrame(step);
+      else then?.();
+    };
+    step(start);
   }
 
   function holdFilm() {
     // a skip that settles lands first
+    const begun = slides;
     commitScrub();
+    slides = begun;
     mark = null;
-    slides = 'film';
     sliding = true;
     resumes = playing;
     videoEl?.pause();
   }
 
-  // a slow finger is precise, a quick one crosses the film
   function slideBy(by: number, ms: number) {
-    const speed = Math.min(1, Math.abs(by) / Math.max(8, ms) / 4);
-    moveScrub(by * (0.1 + (speed * speed * duration) / 3000));
+    moveScrub(pace.move(by, ms));
   }
 
   function moveScrub(delta: number) {
+    cancelAnimationFrame(gliding);
     const max = Number.isFinite(videoEl?.duration) ? (videoEl?.duration ?? 0) : duration;
     scrub = Math.max(0, Math.min(max, (scrub ?? currentTime) + delta));
   }
@@ -444,9 +485,23 @@
 
   function commitScrub(plays = sliding) {
     if (scrub === null) return dropScrub();
+    land();
     // before the seek: landing on its end, a film that plays ends, and a paused one starts over
     if (plays) void videoEl?.play().catch(() => {});
     seekTo(scrub);
+  }
+
+  // the picture chosen grows to the whole screen, and stands for the film while that is sought
+  function land() {
+    const from = preview?.picture();
+    if (!from || !landingEl || upright.current) return;
+    const { x, y, width, height } = from.getBoundingClientRect();
+    Object.assign(landingEl, { width: from.width, height: from.height });
+    landingEl.getContext('2d')?.drawImage(from, 0, 0);
+    landing = true;
+    if (calm) return;
+    const small = `translate(${x}px, ${y}px) scale(${width / window.innerWidth}, ${height / window.innerHeight})`;
+    landingEl.animate([{ transform: small }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
   }
 
   function applyOffsetToTextTracks() {
@@ -984,6 +1039,7 @@
 
   // the panel owns the remote while it is up, Try Again under it
   async function handleError() {
+    landing = false;
     // MEDIA_ERR_DECODE: the source answered, in what this device cannot decode
     const unplayable = videoEl?.error?.code === 3;
     playError = translate(lang, unplayable ? 'player.unplayable' : 'player.failed');
@@ -1020,6 +1076,7 @@
     asked = ended = false;
     nextWaits = null;
     waiting = true;
+    landing = false;
     lastReportedWall = 0;
     // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
     queueMicrotask(() => barEl?.focus());
@@ -1118,7 +1175,10 @@
         case 'Backspace':
           e.preventDefault();
           barOnly = false;
-          if (scrub !== null) {
+          if (sliding && scrub !== null) {
+            slides = null;
+            glide(currentTime, 350, dropScrub);
+          } else if (scrub !== null) {
             dropScrub();
           } else if (asking && !ended) {
             // the question over the credits goes and the credits go on; at the end it stays
@@ -1269,17 +1329,22 @@
       slide(e, finger.clientX - from.clientX, finger.clientY - from.clientY);
       taken ||= e.defaultPrevented;
     }
+    function onTouchEnd(e: TouchEvent) {
+      if (taken) coast(e.timeStamp - slidAt);
+    }
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     // Svelte's own ontouchmove is passive and could not cancel
     window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
       if (hideHudTimer !== null) window.clearTimeout(hideHudTimer);
       if (statusTimer !== null) window.clearTimeout(statusTimer);
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
@@ -1295,6 +1360,14 @@
   let shownTime = $derived(scrub ?? currentTime);
   // a ten-second skip needs no picture
   let previewing = $derived(scrub !== null && mark?.speed !== 0);
+  // where a coasting needle rather stops, and what it says there
+  let places = $derived([
+    { at: currentTime, name: 'player.whereYouWere' },
+    ...(session.recap ? [{ at: session.recap.end_secs, name: 'player.afterRecap' }] : []),
+    ...(session.intro ? [{ at: session.intro.end_secs, name: 'player.afterIntro' }] : []),
+    ...(session.credits ? [{ at: session.credits.start_secs, name: 'player.atCredits' }] : []),
+  ]);
+  let place = $derived(places.find(({ at }) => Math.abs(at - shownTime) < 0.5)?.name);
   let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
   // in minutes, read again as the film moves or the controls come back: the words change once a minute
   let ticked = $state(0);
@@ -1399,6 +1472,7 @@
     oncanplay={() => (waiting = false)}
     onended={handleEnded}
     onseeked={() => {
+      landing = false;
       if (scrub === null) mark = null;
     }}
     onerror={handleError}
@@ -1414,6 +1488,7 @@
       />
     {/each}
   </video>
+  <canvas bind:this={landingEl} class={`landing zoom-${zoomMode}`} class:shown={landing} aria-hidden="true"></canvas>
 
   {#if upright.current}
     <img class="glow" use:picture={[api.artworkUrl('backdrop', session.title_id)]} alt="" />
@@ -1449,11 +1524,12 @@
   {/if}
 
   <!-- under whatever stands at the foot, the controls or the question, so either reads over a bright picture -->
-  <div class="scrim" class:hidden={(!hudVisible && !asking) || asking === 'next' || !!playError}></div>
+  <div class="scrim" class:deep={previewing} class:hidden={(!hudVisible && !asking) || asking === 'next' || !!playError}></div>
   <div
     class="hud"
     class:hidden={!hudVisible || asking === 'next' || !!playError}
     class:bar-only={barOnly || previewing}
+    class:seeking={previewing}
     class:choosing={menuShown}
     class:pointed
   >
@@ -1537,12 +1613,20 @@
             oninput={(e) => {
               const to = Number(e.currentTarget.value);
               if (!sliding) holdFilm();
-              scrub = to;
+              moveScrub(to - shownTime);
               bumpHud();
             }}
             onchange={() => commitScrub(resumes)}
           />
-          {#if previewing}<ScrubPreview src={mediaSrc} at={shownTime} />{/if}
+          {#if previewing}<ScrubPreview
+              bind:this={preview}
+              src={mediaSrc}
+              film={videoEl}
+              at={shownTime}
+              from={currentTime}
+              end={duration}
+              on={place && translate(lang, place)}
+            />{/if}
         </div>
 
         <span class="time-now t-tabular" class:leads={mark?.back}
@@ -1647,7 +1731,6 @@
   .video-el {
     width: 100%;
     height: 100%;
-    object-fit: contain;
     background: #000;
     --cue-size: 1.05em;
     --cue-bg: transparent;
@@ -1656,14 +1739,33 @@
       0 0 2px rgba(0, 0, 0, 0.98);
   }
 
-  /* fit and medium are the element's own look */
-  .video-el.zoom-fill {
+  .zoom-fit {
+    object-fit: contain;
+  }
+
+  .zoom-fill {
     object-fit: cover;
   }
 
-  .video-el.zoom-stretch {
+  .zoom-stretch {
     object-fit: fill;
   }
+
+  .landing {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform-origin: 0 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .landing.shown {
+    visibility: visible;
+  }
+
+
 
   .video-el.sub-size-small {
     --cue-size: 0.85em;
@@ -1771,6 +1873,20 @@
     background:
       linear-gradient(to top, rgb(0 0 0 / 0.78), transparent 70%),
       linear-gradient(to bottom, rgb(var(--ink) / 0.7), transparent 22%);
+  }
+
+  /* the pictures of a seek stand out of a film held in the dark */
+  .scrim::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.5);
+    opacity: 0;
+    transition: opacity 300ms var(--ease-calm);
+  }
+
+  .scrim.deep::after {
+    opacity: 1;
   }
 
   .scrim,
@@ -2077,6 +2193,11 @@
     .hud.bar-only :is(.heading, .icons, .transport) {
       visibility: hidden;
     }
+  }
+
+  /* its place is the pictures' */
+  .hud.seeking .skip-pill {
+    visibility: hidden;
   }
 
   .round {

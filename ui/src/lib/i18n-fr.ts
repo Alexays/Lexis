@@ -255,6 +255,10 @@ export default {
 
   'settings.neverScanned': 'Pas encore de mise à jour',
   'player.seek': 'Position dans la vidéo',
+  'player.whereYouWere': 'Là où vous étiez',
+  'player.afterRecap': 'Après le résumé',
+  'player.afterIntro': "Après l'intro",
+  'player.atCredits': 'Générique',
 
   'player.endsAt': 'Fin à {time}',
   'player.stopsAt': "S'arrête à {time}",

@@ -262,6 +262,10 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 
     'settings.neverScanned': 'Not updated yet',
     'player.seek': 'Position in the video',
+    'player.whereYouWere': 'Where you were',
+    'player.afterRecap': 'After the recap',
+    'player.afterIntro': 'After the intro',
+    'player.atCredits': 'Credits',
 
     'player.endsAt': 'Ends at {time}',
     'player.stopsAt': 'Stops at {time}',

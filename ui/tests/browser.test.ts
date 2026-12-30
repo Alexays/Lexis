@@ -3587,11 +3587,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     await page.until(hidden);
     await page.run(`slide(-10)`);
-    assert.deepEqual([await page.run(hidden), await page.run(preview), await page.run(`${video}.paused`)], [false, null, false], 'a first slide only shows the bar');
+    assert.deepEqual([await page.run(hidden), await page.run(preview), await page.run(`${video}.paused`)], [false, null, false], 'a first brush only shows the bar');
     assert.equal(await page.run(`slide(0, 30)`), true, 'a slide down is left to the focus');
     assert.equal(await page.run(`slide(-10)`), false);
     assert.ok(await page.run(`${video}.paused`), 'the film holds');
-    assert.match(await page.run<string>(preview), /^0:\d\d$/);
+    assert.match(await page.run<string>(preview), /^0:\d\d\s+[+-]0:\d\d$/);
     await page.until(`!!document.querySelector('.preview canvas.drawn')`);
     assert.equal(await page.run(`sought`), 0, 'the film itself did not move');
     await page.press('Escape');
@@ -3679,7 +3679,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('only shows the bar for the whole of a slide begun without it, however long the thumb rests', async () => {
+  it('only shows the bar for a brush of the remote begun without it, however long the thumb rests, and seeks for a swipe', async () => {
     const page = await filmUnderThumb();
     const hidden = `!!document.querySelector('.hud.hidden')`;
     await page.press('Escape');
@@ -3687,6 +3687,52 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12, 3); thumb('touchmove', 14, 3, 260); needle()`), [false, false]);
     assert.equal(await page.run(hidden), false);
     assert.deepEqual(await page.run(`thumb('touchend'); thumb('touchstart'); thumb('touchmove', 12, 3); needle()`), [true, true], 'the next one moves the needle');
+    await page.press('Enter');
+    await page.until(`sought.length === 1 && !document.querySelector('video').paused`);
+    await page.press('Escape');
+    await page.until(hidden);
+    assert.deepEqual(await page.run(`thumb('touchstart'); thumb('touchmove', 12, 3); thumb('touchmove', 200, 3, 50); needle()`), [true, true], 'a swipe has not to be made twice');
+    await page.close();
+  });
+
+  it('goes as far for a swipe in a film of any length, further for a quick one, coasts as it lifts and stops on what has a name', async () => {
+    const page = await filmUnderThumb();
+    const video = `document.querySelector('video')`;
+    // ten moves over a third of the screen, one every `each` ms
+    const swipe = (each: number, way = 64) => `thumb('touchstart'); for (let i = 1; i <= 10; i++) thumb('touchmove', ${way} * i, 0, ${each}); const at = Number(document.activeElement.value)`;
+    const lasts = (secs: number) => page.run(`Object.defineProperty(${video}, 'duration', { configurable: true, value: ${secs} }); ${video}.dispatchEvent(new Event('timeupdate'))`);
+    const way = async (each: number) => {
+      const from = await page.run<number>(`${video}.currentTime`);
+      const to = await page.run<number>(`(async () => { ${swipe(each)}; await needle(); return Number(document.activeElement.value); })()`);
+      await page.press('Escape');
+      await page.until(`!document.querySelector('.preview')`);
+      return to - from;
+    };
+    await lasts(3000);
+    const [slow, quick] = [await way(100), await way(20)];
+    await lasts(9000);
+    const long = await way(20);
+    assert.ok(Math.abs(long - quick) < 3, `${quick} s, then ${long} s in a film three times as long`);
+    assert.ok(slow > 5 && quick > 3 * slow, `slow ${slow} s, quick ${quick} s`);
+
+    // as the thumb lifts: where the needle is, then where it stops
+    const lifted = async (rest: number, each = 20, way = 64) => {
+      const at = await page.run<number>(`(async () => { ${swipe(each, way)}; await needle(); thumb('touchend', ${way} * 10, 0, ${rest}); return Number(document.activeElement.value); })()`);
+      await sleep(1300);
+      return [at, await page.run<number>(`Number(document.activeElement.value)`)];
+    };
+    const [left, stops] = await lifted(10);
+    assert.ok(stops > left + 20, `coasts from ${left} to ${stops}`);
+    await page.press('Escape');
+    await page.until(`!document.querySelector('.preview')`);
+    const [rested, there] = await lifted(200);
+    assert.equal(there, rested, 'a thumb that rested leaves the needle where it is');
+    const [short, back] = await lifted(10, 40, -64);
+    const from = await page.run<number>(`${video}.currentTime`);
+    assert.ok(short > from + 1 && Math.abs(back - from) < 0.5, `from ${short} back to ${back}, where the film is at ${from}`);
+    assert.match(await page.run<string>(`document.querySelector('.preview').innerText`), /Where you were/);
+    await page.press('Enter');
+    await page.until(`sought.length === 1 && !document.querySelector('.preview')`);
     await page.close();
   });
 
