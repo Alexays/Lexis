@@ -110,8 +110,6 @@ let systemSound: number | null = null;
 let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number } | null = null;
 // what the next play says of what it plays, over a film's
 let playing = {};
-// the verdict film 1 has
-let judged: string | null = null;
 // what the next play answers: its stream and the host's resume point
 let stream = '';
 // the stream a trailer is played from; null has the host refuse it
@@ -330,8 +328,7 @@ before(async () => {
             if (url.pathname.startsWith('/api/detail/1')) {
               res.setHeader('content-type', 'application/json');
               const rail = url.searchParams.get('rail') ?? '';
-              const answered = judged !== null || posted.some((p) => p.path === '/api/verdict');
-              const body = { ...detail, detail: { ...detail.detail, verdict: judged }, after_this: answered ? films[7] : null };
+              const body = { ...detail, detail: { ...detail.detail, ...marks.get(1) }, after_this: marks.get(1)?.verdict ? films[7] : null };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : body));
             }
             // a director of five who acted in one of them and wrote two others
@@ -486,7 +483,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
     marks.clear();
-    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = judged = null;
+    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = null;
     playing = {};
     seen = 4;
     leftDays = 35;
@@ -1180,6 +1177,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.door').click()`);
     await page.until(`document.querySelector('h1').textContent === 'Advanced' && document.activeElement.matches('.segmented [aria-current]')`);
     const engine = `[...document.querySelectorAll('[aria-label="Suggestion engine"] .chip')]`;
+    await page.until(`${engine}.length === 2`);
     await page.run(`${engine}[0].click(); ${engine}[1].click()`);
     const asked = () => posted.filter((p) => p.path === '/api/embeddings/download').map((p) => p.body);
     for (let i = 0; i < 40 && !asked().length; i++) await sleep(50);
@@ -1452,6 +1450,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await reached('/api/detail/10', title + 1);
     await page.run(`fetch('/api/detail/10').then((r) => r.text())`);
     assert.equal(served['/api/home'], home + 1, 'read once');
+    for (let i = 0; i < 100 && served['/api/artwork/poster/10'] === poster; i++) await sleep(50);
     assert.ok(served['/api/artwork/poster/10'] > poster, 'a poster not there yet is asked for again');
     assert.equal(await page.run(`window.blanks`), 0);
     assert.ok(await page.run(`document.activeElement === card`));
@@ -2891,7 +2890,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`exits === 1`);
     await page.close();
     // judged before: its credits ask nothing, and its end proposes what to watch after it
-    judged = 'up';
     page = await open('player&clip&long');
     await page.until(`${video}?.currentTime > 0`);
     await page.run(`${video}.currentTime = 118`);
