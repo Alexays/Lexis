@@ -452,7 +452,6 @@
         <div class="lane" class:past={i < lane}>
           <PosterRow
             lane={i}
-            entry={i === 0 && lane < 0 ? 'head' : undefined}
             title={l.title}
             subtitle={l.subtitle}
             items={l.items}

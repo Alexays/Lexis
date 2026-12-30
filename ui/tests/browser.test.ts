@@ -2458,6 +2458,39 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('climbs through the lanes without moving one sideways, however soon after a step along one or from its end', async () => {
+    const page = await open('app&remote');
+    await page.until(`document.querySelectorAll('[data-lane] .see-all').length === 3`);
+    await page.run(`(() => {
+      window.moved = new Set();
+      for (const l of document.querySelectorAll('[data-lane]')) l.querySelector('.rail').addEventListener('scroll', () => moved.add(l.dataset.lane));
+      document.querySelector('[data-lane="2"] .card').focus();
+    })()`);
+    const on = `(() => { const l = document.activeElement.closest('[data-lane]'); return l.dataset.lane + ':' + [...l.querySelectorAll('.rail > *')].indexOf(document.activeElement); })()`;
+    const down = async () => {
+      for (let i = 0; i < 2; i++) await page.press('ArrowDown');
+    };
+    await page.press('ArrowRight');
+    for (const lane of [1, 0]) {
+      await page.press('ArrowUp');
+      assert.equal(await page.run(on), `${lane}:0`);
+    }
+    const settled = `(async () => { const r = document.querySelector('[data-lane="2"] .rail'); for (let x = -1; x !== r.scrollLeft; ) { x = r.scrollLeft; await new Promise((f) => setTimeout(f, 60)); } return r.scrollLeft; })()`;
+    assert.equal(await page.run(settled), 218);
+    await down();
+    assert.equal(await page.run(on), '2:1', 'a lane is found where it was left');
+    for (let i = 0; i < 11; i++) await page.press('ArrowRight');
+    assert.equal(await page.run(on), '2:12');
+    assert.equal(await page.run(settled), await page.run(`(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('[data-lane="2"] .rail'))`), 'at its end');
+    for (const lane of [1, 0]) {
+      await page.press('ArrowUp');
+      assert.equal(await page.run(on), `${lane}:0`);
+    }
+    await sleep(300);
+    assert.deepEqual(await page.run(`[...moved]`), ['2']);
+    await page.close();
+  });
+
   it('samples playback only for visible stats and stops polling on pause', async () => {
     const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.readyState >= 2`);

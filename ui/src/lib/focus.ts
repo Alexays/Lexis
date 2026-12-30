@@ -162,6 +162,13 @@ function keepFocus(changes: MutationRecord[]): void {
   if (!item.isConnected || changes.some(back)) returnTo(held);
 }
 
+/** Where a rail stands with each of its cards brought to its start, or as near it as the rail's end lets it. */
+function railStops(rail: HTMLElement, cards: HTMLElement[]): number[] {
+  const pitch = cards[0].offsetWidth + parseFloat(getComputedStyle(rail).columnGap);
+  const end = rail.scrollWidth - rail.clientWidth;
+  return cards.map((_, i) => Math.min(i * pitch, end));
+}
+
 /** Between two rows of a grid: what stands beside the gap enters either of them. */
 const ROW_GAP = 40;
 
@@ -246,7 +253,17 @@ export function moveSpatialFocus(
   }
   // an entry standing the other way is no way in
   const entry = sectionEntry(picked, active);
-  const next = !vertical || pickBestCandidate(origin, [{ item: entry, rect: entry.getBoundingClientRect() }], direction) ? entry : picked;
+  let next = !vertical || pickBestCandidate(origin, [{ item: entry, rect: entry.getBoundingClientRect() }], direction) ? entry : picked;
+  const into = next.closest<HTMLElement>('[data-rail]');
+  const cards = into ? ([...into.children] as HTMLElement[]) : [];
+  const stops = into ? railStops(into, cards) : [];
+  // up and down leave a rail where it stands: it is entered on a card it does not move for
+  if (vertical && into && !into.contains(active)) {
+    const off = stops.map((stop) => Math.abs(stop - into.scrollLeft));
+    const least = Math.min(...off);
+    const there = cards.filter((_, i) => off[i] === least);
+    if (!there.includes(next)) next = pickBestCandidate(origin, there.map((item) => ({ item, rect: item.getBoundingClientRect() })), direction) ?? next;
+  }
 
   next.focus({ preventScroll: true });
   // tvOS's scroll view: an item reaching into the overscan inset is scrolled to the middle (as far as the content
@@ -256,11 +273,7 @@ export function moveSpatialFocus(
   const block = tall ? (direction === 'up' ? 'end' : 'start') : box.top < OVERSCAN || box.bottom > window.innerHeight - OVERSCAN ? 'center' : 'nearest';
   next.scrollIntoView({ block, inline: 'nearest', behavior });
   // a rail brings the card to its start, where it stands once those moved aside are back
-  const into = next.closest<HTMLElement>('[data-rail]');
-  if (into && next.parentElement === into) {
-    const pitch = next.offsetWidth + parseFloat(getComputedStyle(into).columnGap);
-    into.scrollTo({ left: [...into.children].indexOf(next) * pitch, behavior });
-  }
+  if (into && next.parentElement === into) into.scrollTo({ left: stops[cards.indexOf(next)], behavior });
   return true;
 }
 

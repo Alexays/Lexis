@@ -15,14 +15,12 @@
     focusPrefix?: string;
     /** Its place among the home's reasons, whose cards open under the remote. */
     lane?: number;
-    /** How the remote enters the rail from outside, as focus.ts reads a section's value: by geometry when unset. */
-    entry?: 'head';
     onOpen: (item: TitleItem) => void;
     onFocusItem?: (item: TitleItem) => void;
     onSeeAll?: () => void;
   }
 
-  let { title, subtitle = '', items, places = [], lang, focusPrefix = '', lane, entry, onOpen, onFocusItem, onSeeAll }: Props = $props();
+  let { title, subtitle = '', items, places = [], lang, focusPrefix = '', lane, onOpen, onFocusItem, onSeeAll }: Props = $props();
 
   // The card the remote is on, once its rail is still: the cards within two of it hold their wide picture ready.
   const REST = 340;
@@ -55,7 +53,7 @@
     {#if subtitle}<p class="row-sub">{subtitle}</p>{/if}
   </header>
 
-  <div class="rail" data-rail data-focus-section={entry ?? ''}>
+  <div class="rail" data-rail data-focus-section>
     {#each items as item, idx (item.id)}
       <PosterCard
         {item}
