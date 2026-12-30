@@ -2048,7 +2048,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`addEventListener('seeked', (e) => e.stopImmediatePropagation(), true); key('keydown'); key('keyup')`);
     await page.until(`sought.length === 1`);
     const drag = `const bar = document.activeElement; bar.value = 60; bar.dispatchEvent(new Event('input', { bubbles: true }))`;
-    assert.deepEqual(await page.run(`${drag}; needle()`), [false, true]);
+    assert.deepEqual(await page.run(`${drag}; needle()`), [true, true]);
     await page.close();
   });
 
@@ -2111,6 +2111,64 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`window.ended = 0; ${video}.addEventListener('ended', () => ended++)`);
     await page.swipe([400, 400], [1400, 400]);
     await page.until(`ended === 1 && ${video}.ended`);
+    await page.close();
+  });
+
+  it('holds the film under a finger on the bar, and leaves it where it was once the finger is taken or comes back', async () => {
+    const page = await open('player&episode');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    await page.run(`window.sought = []; ${video}.addEventListener('seeking', () => sought.push(Math.round(${video}.currentTime)))`);
+    const { left, width, y } = await page.run<Record<string, number>>(`(({ left, width, top, height }) => ({ left, width, y: top + height / 2 }))(document.querySelector('.scrubber').getBoundingClientRect())`);
+    const touch = (type: string, x?: number, down = y) => page.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: down }] });
+    const holds = `${video}.paused && !!document.querySelector('.preview')`;
+    const goesOn = `!${video}.paused && !document.querySelector('.preview')`;
+    const was = `parseFloat(document.querySelector('.was').style.left)`;
+    await touch('touchStart', left + width * 0.25);
+    await touch('touchMove', left + width * 0.4);
+    await page.until(holds);
+    assert.ok((await page.run<number>(was)) < 5, 'the place left is marked on the bar');
+    assert.deepEqual(await page.run(`sought`), []);
+    await touch('touchCancel');
+    await page.until(goesOn);
+    assert.deepEqual(await page.run(`sought`), [], 'a finger the system takes leaves the film where it was');
+    await touch('touchStart', left + width * 0.25);
+    await touch('touchMove', left + width * 0.4);
+    await touch('touchEnd');
+    await page.until(`sought.length > 0 && ${goesOn}`);
+    assert.deepEqual(await page.run(`sought`), [48], 'and one that lifts lands it once');
+    await page.run(`${video}.pause()`);
+    await page.until(`${video}.paused`);
+    await touch('touchStart', left + width * 0.4);
+    await touch('touchMove', left + width * 0.25);
+    await touch('touchEnd');
+    await page.until(`sought.length === 2 && !document.querySelector('.preview')`);
+    assert.ok(await page.run(`${video}.paused`), 'a paused film stays paused');
+    await page.run(`${video}.play()`);
+    await page.until(goesOn);
+    // on the picture, away and back
+    await touch('touchStart', 600, 400);
+    for (const x of [640, 700, 760]) await touch('touchMove', x, 400);
+    await page.until(`${holds} && ${was} < 30`);
+    for (const x of [700, 640, 604]) await touch('touchMove', x, 400);
+    await page.until(`!document.querySelector('.preview')`);
+    await touch('touchEnd');
+    await page.until(goesOn);
+    assert.equal(await page.run(`sought.length`), 2, 'back where it came down, the finger moves nothing');
+    await page.close();
+  });
+
+  it('opens with the way out and the ten-second buttons under a finger, on a tablet as wide as it is', async () => {
+    const page = await open('player&episode');
+    const shown = `['.exit', '.transport'].map((c) => { const { opacity, visibility } = getComputedStyle(document.querySelector(c)); return opacity === '1' && visibility === 'visible'; })`;
+    await page.until(`!!document.querySelector('.transport')`);
+    assert.deepEqual(await page.run(shown), [false, false], 'nothing has pointed at a television');
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1366, height: 1024, deviceScaleFactor: 1, mobile: true });
+    await page.send('Page.reload');
+    await page.until(`innerWidth === 1366 && !!document.querySelector('.transport')`);
+    await page.until(`${shown}.every(Boolean)`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.transport .ten')].map((b) => b.textContent.trim())`), ['10', '10']);
     await page.close();
   });
 

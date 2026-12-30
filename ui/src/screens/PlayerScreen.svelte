@@ -264,18 +264,20 @@
   // the share of the picture's height that goes from none to all of the sound, or of the light
   const REACH = 0.6;
   // a finger sliding on the picture: across moves in the film, up and down the light on the left, the sound on the right
-  let grip: { x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | null } | null = null;
+  // or on the bar, whose needle follows it by itself
+  let grip: { from: number; x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | 'bar' | null } | null = null;
 
   function press(e: PointerEvent) {
     onPointer(e);
     grip = null;
-    if (!touch || !e.isPrimary || e.target !== videoEl || upright.current || asking || playError) return;
-    grip = { x: e.clientX, y: e.clientY, at: e.timeStamp, way: null };
+    const onBar = e.target === barEl;
+    if (!e.isPrimary || !(onBar || (touch && e.target === videoEl && !upright.current && !asking && !playError))) return;
+    grip = { from: e.clientX, x: e.clientX, y: e.clientY, at: e.timeStamp, way: onBar ? 'bar' : null };
   }
 
   function drag(e: PointerEvent) {
     onPointer(e);
-    if (!grip || !e.isPrimary) return;
+    if (!grip || grip.way === 'bar' || !e.isPrimary) return;
     const [dx, dy, ms] = [e.clientX - grip.x, e.clientY - grip.y, e.timeStamp - grip.at];
     if (!grip.way) {
       if (Math.hypot(dx, dy) < SLIDES) return;
@@ -287,12 +289,14 @@
     else if (sliding) {
       if (!hudVisible) barOnly = true;
       bumpHud();
-      slideBy(dx, ms);
+      // back where it came down, the finger leaves the film where it was
+      if (Math.abs(e.clientX - grip.from) < SLIDES) scrub = null;
+      else slideBy(dx, ms);
     }
   }
 
   function release(lands: boolean) {
-    if (grip?.way === 'film' && sliding) {
+    if ((grip?.way === 'film' || grip?.way === 'bar') && sliding) {
       if (lands) commitScrub(resumes);
       else dropScrub();
     }
@@ -1552,7 +1556,8 @@
         {/if}
 
         <div class="scrubber-wrap" style:--played={played}>
-          <!-- a drag shows where it would land and seeks once, on the release -->
+          {#if previewing}<span class="was" style:left={`${(currentTime / duration) * 100}%`}></span>{/if}
+          <!-- a drag holds the film, shows where it would land and seeks once, on the release -->
           <!-- svelte-ignore a11y_autofocus -->
           <input
             autofocus
@@ -1565,12 +1570,12 @@
             value={shownTime}
             aria-label={translate(lang, 'player.seek')}
             oninput={(e) => {
-              cancelScrub();
-              mark = null;
-              scrub = Number(e.currentTarget.value);
+              const to = Number(e.currentTarget.value);
+              if (!sliding) holdFilm();
+              scrub = to;
               bumpHud();
             }}
-            onchange={() => commitScrub()}
+            onchange={() => commitScrub(resumes)}
           />
           {#if previewing}<ScrubPreview src={mediaSrc} at={shownTime} />{/if}
         </div>
@@ -2007,6 +2012,18 @@
     margin: 2.375rem 0 1.625rem;
     border-radius: 0.375rem;
     background: linear-gradient(to right, var(--white) calc(var(--played) * 100%), rgb(255 255 255 / 0.3) calc(var(--played) * 100%));
+  }
+
+  /* where the film was as the needle left it */
+  .was {
+    position: absolute;
+    top: 50%;
+    width: 0.25rem;
+    height: 1.75rem;
+    border-radius: 0.125rem;
+    background: var(--white);
+    box-shadow: 0 0 0 0.125rem rgb(0 0 0 / 0.5);
+    translate: -50% -50%;
   }
 
   /* the range over the bar's picture is its needle and its reach */
