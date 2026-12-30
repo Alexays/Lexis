@@ -55,6 +55,10 @@ file, by asking VideoToolbox on the device itself, never from a table.
 Subtitles: text (SRT and friends), styled ASS/SSA through libass, and
 bitmap PGS from Blu-ray.
 
+Live television comes from a playlist of your own (M3U), given by its address
+in Settings, with its program guide when it has one. Lexis provides no channel, no
+playlist and no address of any.
+
 ### Prisme, a learned upscaler running on the Apple TV
 
 A 1080p film on a 4K screen is doubled by Prisme, Lexis's own scaler, not by
