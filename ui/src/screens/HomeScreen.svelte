@@ -148,6 +148,11 @@
     const at = e.target.closest<HTMLElement>('[data-lane]');
     lane = at ? Number(at.dataset.lane) : -1;
     if (!at) now = Date.now();
+    else if (!(e.target as HTMLElement).dataset.title) {
+      // on what ends a lane, nothing is said of the title before it
+      clearTimeout(settling);
+      under = 0;
+    }
   }
 
   // A page scrolled by anything but the remote leaves its lane: the title held over it goes too.

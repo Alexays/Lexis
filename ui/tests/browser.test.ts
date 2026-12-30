@@ -3486,6 +3486,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
+  it('says nothing of the last title of a lane on its See All, and says it again back on it', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
+    const away = `document.querySelector('.hero')?.classList.contains('away')`;
+    await page.run(`document.querySelector('[data-lane="0"] .see-all').previousElementSibling.focus()`);
+    await page.until(`document.querySelector('.hero h1')?.textContent.trim() === 'Film 021' && ${away} === false`);
+    await page.press('ArrowRight');
+    assert.deepEqual(await page.run(`[document.activeElement.matches('.see-all'), ${away}]`), [true, true]);
+    await page.press('ArrowLeft');
+    assert.equal(await page.run(away), false);
+    await page.close();
+  });
+
   it('climbs through the lanes without moving one sideways, however soon after a step along one or from its end', async () => {
     const page = await open('app&remote');
     await page.until(`document.querySelectorAll('[data-lane] .see-all').length === 3`);
