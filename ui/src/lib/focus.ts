@@ -293,7 +293,7 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   // does.
   const HELD = 500;
   let holding = 0;
-  // the card under Select, which theme.css draws pressed until it is let go or its menu takes the remote
+  // the button under Select, which theme.css draws pressed until it is let go or the remote leaves it
   let pressed: HTMLElement | null = null;
 
   function letUp(): void {
@@ -311,10 +311,15 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (handlers.isPlayerOpen()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-
     const active = document.activeElement;
+    if (e.key === 'Enter' && !e.repeat && active instanceof HTMLButtonElement) {
+      letUp();
+      pressed = active;
+      active.dataset.pressed = '';
+    }
+    if (handlers.isPlayerOpen()) return;
+
     if (active instanceof HTMLElement && active.matches('[data-title], [data-channel]') && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       if (e.repeat) return;
@@ -322,8 +327,6 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
         if (active.dataset.title) handlers.onPlay(Number(active.dataset.title));
         else active.click();
       } else {
-        pressed = active;
-        active.dataset.pressed = '';
         holding = window.setTimeout(() => {
           holding = 0;
           active.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));

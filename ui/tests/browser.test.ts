@@ -3066,6 +3066,34 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('sinks any button under Select until it is let go, in the player too, and no field or bar', async () => {
+    stream = '/tests/browser/long.webm';
+    const page = await open('app');
+    await openFrom(page, 'Film 010');
+    const at = scale('document.activeElement');
+    await page.run(`${act('list')}.focus()`);
+    let press = page.press('Enter', 300);
+    await page.until(`${at} === '0.96'`);
+    await press;
+    await page.until(`${at} === 'none' && !document.querySelector('[data-pressed]')`);
+    await page.run(`${act('play')}.focus()`);
+    await page.press('Enter');
+    await page.until(`document.activeElement?.matches('.scrubber') && document.querySelector('video').readyState >= 2`);
+    press = page.press('Enter', 200);
+    await sleep(100);
+    assert.equal(await page.run(`!!document.querySelector('[data-pressed]')`), false, 'the bar is no button');
+    await press;
+    // the key alone, without the click that opens its bubble
+    const key = (type: string) => page.run(`document.activeElement.dispatchEvent(new KeyboardEvent('${type}', { key: 'Enter', bubbles: true }))`);
+    await page.press('ArrowUp');
+    await page.until(`document.activeElement?.matches('.player-root .round')`);
+    await key('keydown');
+    await page.until(`${at} === '0.9'`);
+    await key('keyup');
+    await page.until(`${at} === 'none'`);
+    await page.close();
+  });
+
   it('lights a round button of the player under a finger, at once', async () => {
     const page = await open('player&clip');
     await page.until(`document.querySelector('video')?.currentTime > 0`);
