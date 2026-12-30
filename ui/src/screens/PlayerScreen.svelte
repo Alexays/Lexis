@@ -2000,7 +2000,6 @@
   .end {
     display: block;
     margin-top: 0.25rem;
-    font-size: 1.375rem;
     color: var(--text-secondary);
   }
 
@@ -2361,6 +2360,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  @media (min-width: 901px) {
+    .ask-words,
+    .skip-pill {
+      font-size: 1.625rem;
+    }
+
+    .ask-words strong {
+      font-size: 2.125rem;
+    }
   }
 
   .ask-glyph {
