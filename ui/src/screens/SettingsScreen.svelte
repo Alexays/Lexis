@@ -3,7 +3,7 @@
   import { api } from '../lib/api.ts';
   import { sectionEntry } from '../lib/focus.ts';
   import { formatRelativeTime } from '../lib/format.ts';
-  import { translate } from '../lib/i18n.ts';
+  import { say } from '../lib/settingsWords.ts';
   import { playerPrefs, savePlayerPrefs } from '../lib/playerPrefs.svelte.ts';
   import Icon from '../components/Icon.svelte';
   import type {
@@ -32,7 +32,7 @@
   // the system first and chosen until a language is pinned, as tvOS offers them
   let language = $derived<LangChoice>(bootstrap?.prefs.language ?? lang);
   let languageNames = $derived([
-    ['system', translate(lang, 'settings.languageSystem')],
+    ['system', say(lang, 'settings.languageSystem')],
     ['fr', 'Français'],
     ['en', 'English'],
   ]);
@@ -253,8 +253,8 @@
 
   function scanState(src: SourceInfo): string {
     return src.last_scan
-      ? translate(lang, 'settings.lastScan', { when: formatRelativeTime(src.last_scan, lang) })
-      : translate(lang, 'settings.neverScanned');
+      ? say(lang, 'settings.lastScan', { when: formatRelativeTime(src.last_scan, lang) })
+      : say(lang, 'settings.neverScanned');
   }
 
   let pageEl = $state<HTMLElement>();
@@ -350,10 +350,10 @@
 {#snippet setting(label: string, caption: string, options: string[][], selected: string | undefined, pick: (value: string) => void)}
   <div class="setting" data-focus-section="current">
     <div class="words">
-      <span class="name">{translate(lang, label)}</span>
-      <span class="muted">{translate(lang, caption)}</span>
+      <span class="name">{say(lang, label)}</span>
+      <span class="muted">{say(lang, caption)}</span>
     </div>
-    <div class="segmented" role="group" aria-label={translate(lang, label)}>
+    <div class="segmented" role="group" aria-label={say(lang, label)}>
       {#each options as [value, name] (value)}
         <button type="button" class="chip" class:active={value === selected} aria-current={value === selected || undefined} onclick={() => pick(value)}>
           {name}
@@ -368,7 +368,7 @@
     <div data-focus-section>
       <button type="button" class="back lit" onclick={() => go(null)}>
         <Icon name="back" />
-        {translate(lang, 'settings.title')}
+        {say(lang, 'settings.title')}
       </button>
     </div>
   {/if}
@@ -377,11 +377,11 @@
   {/if}
 
   {#if depth === 'add'}
-    <h1 class="t-title">{translate(lang, 'settings.addSource')}</h1>
-    <div class="segmented kinds" role="group" aria-label={translate(lang, 'settings.addSourceKind')}>
+    <h1 class="t-title">{say(lang, 'settings.addSource')}</h1>
+    <div class="segmented kinds" role="group" aria-label={say(lang, 'settings.addSourceKind')}>
       {#each ['plex', 'jellyfin', 'local'] as const as k (k)}
         <button type="button" class="chip" class:active={kind === k} aria-current={kind === k || undefined} onclick={() => (kind = k)}>
-          {translate(lang, `sourceModule.${k}.label`)}
+          {say(lang, `sourceModule.${k}.label`)}
         </button>
       {/each}
     </div>
@@ -392,16 +392,16 @@
           class="field"
           type="text"
           bind:value={localPath}
-          aria-label={translate(lang, 'settings.addLocal')}
-          placeholder={translate(lang, 'settings.localPlaceholder')}
+          aria-label={say(lang, 'settings.addLocal')}
+          placeholder={say(lang, 'settings.localPlaceholder')}
         />
         <button type="submit" class="btn btn-primary" disabled={busy || !localPath.trim()}>
-          {translate(lang, 'settings.add')}
+          {say(lang, 'settings.add')}
         </button>
       </form>
     {:else if kind === 'jellyfin'}
       <form class="setting-card" onsubmit={addJellyfin}>
-        <p class="muted">{translate(lang, 'settings.jellyfinHint')}</p>
+        <p class="muted">{say(lang, 'settings.jellyfinHint')}</p>
         {#if jfError}
           <p class="err-inline" role="alert">{jfError}</p>
         {/if}
@@ -409,32 +409,32 @@
           class="field"
           type="url"
           bind:value={jfUrl}
-          aria-label={translate(lang, 'settings.jellyfinUrl')}
-          placeholder={translate(lang, 'settings.jellyfinUrlPlaceholder')}
+          aria-label={say(lang, 'settings.jellyfinUrl')}
+          placeholder={say(lang, 'settings.jellyfinUrlPlaceholder')}
           autocomplete="url"
         />
         <input
           class="field"
           type="text"
           bind:value={jfUsername}
-          aria-label={translate(lang, 'settings.jellyfinUser')}
-          placeholder={translate(lang, 'settings.jellyfinUser')}
+          aria-label={say(lang, 'settings.jellyfinUser')}
+          placeholder={say(lang, 'settings.jellyfinUser')}
           autocomplete="username"
         />
         <input
           class="field"
           type="password"
           bind:value={jfPassword}
-          aria-label={translate(lang, 'settings.jellyfinPassword')}
-          placeholder={translate(lang, 'settings.jellyfinPasswordPlaceholder')}
+          aria-label={say(lang, 'settings.jellyfinPassword')}
+          placeholder={say(lang, 'settings.jellyfinPasswordPlaceholder')}
           autocomplete="current-password"
         />
         <input
           class="field"
           type="password"
           bind:value={jfApiKey}
-          aria-label={translate(lang, 'settings.jellyfinApiKey')}
-          placeholder={translate(lang, 'settings.jellyfinApiKey')}
+          aria-label={say(lang, 'settings.jellyfinApiKey')}
+          placeholder={say(lang, 'settings.jellyfinApiKey')}
           autocomplete="off"
         />
         <button
@@ -443,32 +443,32 @@
           disabled={busy || jfConnecting || !jfUrl.trim() || !jfUsername.trim()}
         >
           {jfConnecting
-            ? translate(lang, 'settings.jellyfinConnecting')
-            : translate(lang, 'settings.jellyfinConnect')}
+            ? say(lang, 'settings.jellyfinConnecting')
+            : say(lang, 'settings.jellyfinConnect')}
         </button>
       </form>
     {:else}
       <div class="setting-card">
         {#if plexState === 'idle' || plexState === 'expired'}
-          {#if plexState === 'expired'}<p class="err-inline">{translate(lang, 'settings.plexExpired')}</p>{/if}
+          {#if plexState === 'expired'}<p class="err-inline">{say(lang, 'settings.plexExpired')}</p>{/if}
           <!-- svelte-ignore a11y_autofocus -->
           <button type="button" class="btn btn-primary" autofocus disabled={busy} onclick={startPlexLink}>
-            {translate(lang, 'settings.linkPlex')}
+            {say(lang, 'settings.linkPlex')}
           </button>
         {:else if plexState === 'choices'}
           {#if plexChoices.length === 0}
-            <p class="muted">{translate(lang, 'settings.plexNoServers')}</p>
+            <p class="muted">{say(lang, 'settings.plexNoServers')}</p>
           {:else}
-            <p class="muted">{translate(lang, 'settings.plexChoose')}</p>
+            <p class="muted">{say(lang, 'settings.plexChoose')}</p>
             {#each plexChoices as choice (choice.id)}
               <button type="button" class="btn" disabled={busy} onclick={() => choosePlexServer(choice)}>
-                {choice.name} · {choice.detail} · {translate(lang, choice.nearby ? 'settings.nearby' : 'settings.remote')}
+                {choice.name} · {choice.detail} · {say(lang, choice.nearby ? 'settings.nearby' : 'settings.remote')}
               </button>
             {/each}
           {/if}
         {:else if plexLink}
           {@const { code, page, qr } = plexLink}
-          <p class="lead">{translate(lang, 'settings.plexInstruction')}</p>
+          <p class="lead">{say(lang, 'settings.plexInstruction')}</p>
           <div class="plex-link">
             {#if qr}
               <!-- a reader needs four modules of white around the code -->
@@ -477,15 +477,15 @@
             <div class="plex-code t-tabular">{code}</div>
           </div>
           <p class="muted">
-            {translate(lang, plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting')}
+            {say(lang, plexState === 'probing' ? 'settings.plexProbing' : 'settings.plexWaiting')}
           </p>
           <div class="actions">
             {#if bootstrap?.capabilities.browser}
               <button type="button" class="btn btn-primary" onclick={() => void api.openPage(page)}>
-                {translate(lang, 'settings.plexOpen')}
+                {say(lang, 'settings.plexOpen')}
               </button>
             {/if}
-            <button type="button" class="btn" onclick={cancelPlexLink}>{translate(lang, 'common.cancel')}</button>
+            <button type="button" class="btn" onclick={cancelPlexLink}>{say(lang, 'common.cancel')}</button>
           </div>
         {/if}
       </div>
@@ -493,26 +493,26 @@
   {:else if openSource}
     <h1 class="t-title">{openSource.name || openSource.id}</h1>
     <p class="muted">{openSource.detail}</p>
-    <p class="muted">{translate(lang, 'settings.holds', { titles: openSource.titles, files: openSource.files })}</p>
+    <p class="muted">{say(lang, 'settings.holds', { titles: openSource.titles, files: openSource.files })}</p>
     <p class="muted">{scanState(openSource)}</p>
     {#if openSource.last_error}
       <p class="err-inline">{openSource.last_error}</p>
     {/if}
     <div class="actions">
       <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
-        {translate(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
+        {say(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
       </button>
       <button type="button" class="btn" class:btn-danger={armedRemoveId === openSource.id} onclick={() => openSource && removeSource(openSource.id)}>
-        {translate(lang, armedRemoveId === openSource.id ? 'settings.removeArmed' : 'settings.remove')}
+        {say(lang, armedRemoveId === openSource.id ? 'settings.removeArmed' : 'settings.remove')}
       </button>
     </div>
   {:else if depth === 'advanced'}
-    <h1 class="t-title">{translate(lang, 'settings.advanced')}</h1>
+    <h1 class="t-title">{say(lang, 'settings.advanced')}</h1>
     <div class="setting-card">
       {@render setting(
         'settings.stepAside',
         'settings.stepAsideCaption',
-        (['close', 'default', 'far'] as const).map((r) => [r, translate(lang, `settings.stepAside${r[0].toUpperCase()}${r.slice(1)}`)]),
+        (['close', 'default', 'far'] as const).map((r) => [r, say(lang, `settings.stepAside${r[0].toUpperCase()}${r.slice(1)}`)]),
         bootstrap?.step_aside_reach,
         (r) => setPref({ step_aside_reach: r as StepAsideReach }),
       )}
@@ -528,37 +528,37 @@
       {@render setting(
         'player.figures',
         'settings.figuresCaption',
-        [['yes', translate(lang, 'settings.yes')], ['no', translate(lang, 'settings.no')]],
+        [['yes', say(lang, 'settings.yes')], ['no', say(lang, 'settings.no')]],
         playerPrefs.figures ? 'yes' : 'no',
         (v) => savePlayerPrefs({ figures: v === 'yes' }),
       )}
     </div>
     <form class="setting-card" onsubmit={saveTmdb}>
-      <h2>{translate(lang, 'settings.tmdb')}</h2>
+      <h2>{say(lang, 'settings.tmdb')}</h2>
       <p class="muted" class:saved={tmdbSaved} role="status">
-        {translate(lang, sourcesData?.has_tmdb_key ? 'settings.tmdbStored' : 'settings.tmdbMissing')}
+        {say(lang, sourcesData?.has_tmdb_key ? 'settings.tmdbStored' : 'settings.tmdbMissing')}
       </p>
-      <input class="field" type="password" bind:value={tmdbInput} aria-label={translate(lang, 'settings.tmdbField')} placeholder={translate(lang, 'settings.tmdbField')} />
+      <input class="field" type="password" bind:value={tmdbInput} aria-label={say(lang, 'settings.tmdbField')} placeholder={say(lang, 'settings.tmdbField')} />
       <div class="actions">
-        <button type="submit" class="btn" disabled={busy}>{translate(lang, 'settings.saveTmdb')}</button>
+        <button type="submit" class="btn" disabled={busy}>{say(lang, 'settings.saveTmdb')}</button>
         {#if sourcesData?.has_tmdb_key}
-          <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{translate(lang, 'settings.removeTmdb')}</button>
+          <button type="button" class="btn" disabled={busy} onclick={clearTmdb}>{say(lang, 'settings.removeTmdb')}</button>
         {/if}
       </div>
-      <p class="muted">{translate(lang, 'settings.tmdbHint')} {translate(lang, 'settings.tmdbRemoveHint')}</p>
+      <p class="muted">{say(lang, 'settings.tmdbHint')} {say(lang, 'settings.tmdbRemoveHint')}</p>
     </form>
     <div class="setting-card">
-      <h2>{translate(lang, 'settings.library')}</h2>
+      <h2>{say(lang, 'settings.library')}</h2>
       {#if sourcesData}
         <p class="muted t-tabular">
-          {translate(lang, 'settings.embeddingsStatus', {
+          {say(lang, 'settings.embeddingsStatus', {
             total: sourcesData.pass_progress.total,
             embedded: sourcesData.pass_progress.embedded,
           })}
         </p>
       {/if}
       <button type="button" class="btn" disabled={busy} onclick={() => triggerEmbeddings()}>
-        {translate(lang, 'settings.embeddingsDownload')}
+        {say(lang, 'settings.embeddingsDownload')}
       </button>
       {#if sourcesData}
         {@const used = sourcesData.encoder || 'small'}
@@ -566,47 +566,47 @@
         {@render setting(
           'settings.encoder',
           'settings.encoderCaption',
-          ['small', 'base'].map((m) => [m, translate(lang, `settings.encoder.${m}`)]),
+          ['small', 'base'].map((m) => [m, say(lang, `settings.encoder.${m}`)]),
           used,
           (m) => void (m !== used && triggerEmbeddings(m)),
         )}
       {/if}
     </div>
-    {@render door(translate(lang, 'settings.recoStats'), translate(lang, 'settings.recoStatsSummary'), undefined, onOpenStats)}
+    {@render door(say(lang, 'settings.recoStats'), say(lang, 'settings.recoStatsSummary'), undefined, onOpenStats)}
     {#if bootstrap?.tmdb_attribution}
       <p class="t-label">{bootstrap.tmdb_attribution}</p>
     {/if}
   {:else}
     {@const sources = sourcesData?.sources ?? []}
-    <h1 class="t-title">{translate(lang, 'settings.title')}</h1>
+    <h1 class="t-title">{say(lang, 'settings.title')}</h1>
 
     <section>
-      <h2>{translate(lang, 'settings.sources')}</h2>
+      <h2>{say(lang, 'settings.sources')}</h2>
       {#if sourcesData && sources.length === 0}
-        <p class="muted">{translate(lang, 'settings.noSources')}</p>
+        <p class="muted">{say(lang, 'settings.noSources')}</p>
       {/if}
       {#each sources as src (src.id)}
         <button type="button" class="source ringed" class:failed={src.last_error} data-opens={src.id} onclick={() => go(src.id)}>
           <span class="well"><Icon name={src.module === 'local' ? 'folder' : 'server'} /></span>
           <span class="words">
             <span class="name">{src.name || src.id}</span>
-            <span class="muted">{translate(lang, `sourceModule.${src.module}.label`)}</span>
+            <span class="muted">{say(lang, `sourceModule.${src.module}.label`)}</span>
             {#if src.last_error}<span class="err-inline">{src.last_error}</span>{/if}
           </span>
           <span class="words end">
             <span class="state">{scanState(src)}</span>
-            {#if src.last_scan}<span class="muted">{translate(lang, 'settings.titlesCount', { n: src.titles.toLocaleString(lang) })}</span>{/if}
+            {#if src.last_scan}<span class="muted">{say(lang, 'settings.titlesCount', { n: src.titles.toLocaleString(lang) })}</span>{/if}
           </span>
         </button>
       {/each}
       <div class="actions">
         <button type="button" class="btn" data-opens="add" onclick={() => go('add')}>
           <Icon name="plus" />
-          {translate(lang, 'settings.addSource')}
+          {say(lang, 'settings.addSource')}
         </button>
         {#if sources.length > 0}
           <button type="button" class="btn" disabled={busy || Boolean(sourcesData?.scan_progress)} onclick={() => triggerScan(false)}>
-            {translate(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
+            {say(lang, sourcesData?.scan_progress ? 'settings.scanning' : 'settings.scanAll')}
           </button>
         {/if}
       </div>
@@ -632,13 +632,13 @@
       {@render setting(
         'settings.hideSpoilers',
         'settings.hideSpoilersCaption',
-        [['yes', translate(lang, 'settings.yes')], ['no', translate(lang, 'settings.no')]],
+        [['yes', say(lang, 'settings.yes')], ['no', say(lang, 'settings.no')]],
         bootstrap?.prefs?.hide_spoilers === false ? 'no' : 'yes',
         (v) => setPref({ hide_spoilers: v === 'yes' }),
       )}
     </div>
 
-    {@render door(translate(lang, 'settings.advanced'), translate(lang, 'settings.advancedCaption'), 'advanced', () => go('advanced'))}
+    {@render door(say(lang, 'settings.advanced'), say(lang, 'settings.advancedCaption'), 'advanced', () => go('advanced'))}
   {/if}
 </div>
 

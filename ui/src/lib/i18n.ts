@@ -1,7 +1,8 @@
 import type { Lang } from './types.ts';
 
 /**
- * String catalog faithful to tv/Sources/App/Catalog.swift: English here, French in i18n-fr.ts.
+ * String catalog faithful to tv/Sources/App/Catalog.swift: English here, French in i18n-fr.ts, and the
+ * words of a screen loaded on demand beside it (settingsWords.ts).
  * Every key is present in both catalogs (verified by tests/ui.test.ts).
  */
 export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> } = {
@@ -10,18 +11,11 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'nav.find': 'Explore',
     'nav.settings': 'Settings',
     'nav.watchlist': 'My List',
-    'settings.recoStats': 'Statistics',
-    'settings.recoStatsSummary': 'What you play, and from which screen',
-    'settings.addSource': 'Add a Server or a Folder',
-    'sourceModule.local.label': 'Local Files',
-    'sourceModule.jellyfin.label': 'Jellyfin',
-    'sourceModule.plex.label': 'Plex',
 
     'common.retry': 'Try Again',
     'common.back': 'Back',
     'common.close': 'Close',
     'common.notLoaded': 'This screen could not be loaded.',
-    'common.cancel': 'Cancel',
     'common.loading': 'Loading',
     'common.goesOn': 'Playback will resume when it can.',
     'common.empty': 'Nothing here yet.',
@@ -263,122 +257,8 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'person.inLibrary': '{count} in your library',
     'person.nothingHere': 'Nothing in your library',
 
-
-    'stats.title': 'Statistics',
-    'stats.days': '{n} days',
-    'stats.launches': 'Titles played',
-    'stats.finished': 'Finished within three days',
-    'stats.trio': 'Evenings you took a suggestion',
-    'stats.decision': 'Usual time to choose',
-    'stats.deferrals': 'Suggestions turned down per evening',
-    'stats.bySurface': 'By screen: finished / played',
-    'stats.surface.tonight.safe': 'Tonight, safe bet',
-    'stats.surface.tonight.gamble': 'Tonight, for a change',
-    'stats.surface.tonight.familiar': 'Tonight, watch again',
-    'stats.surface.tonight.more': 'Tonight, another idea',
-    'stats.surface.queue': 'Up Next',
-    'stats.surface.row': 'Home row',
-    'stats.surface.detail': 'Title page',
-    'stats.surface.search': 'Search',
-    'stats.surface.person': 'Person',
-    'stats.surface.library': 'Library',
-    'stats.surface.duo': 'Duo',
-    'stats.surface.this_or_that': 'This or that',
-    'stats.surface.surprise': 'Surprise',
-    'stats.surface.ask': 'Ask',
-    'stats.surface.double': 'Double feature',
-    'stats.surface.review': 'Your rating',
-    'stats.surface.other': 'Other',
-    'stats.reason.because_you_watched': 'because you watched',
-    'stats.reason.taste_facet': 'your taste',
-    'stats.reason.saga': 'saga',
-    'stats.reason.up_next': 'up next',
-    'stats.reason.tonight': 'tonight',
-    'stats.reason.with_actor': 'actor',
-    'stats.reason.by_director': 'director',
-    'stats.reason.genre_era': 'genre and decade',
-    'stats.reason.recently_added': 'recently added',
-    'stats.reason.long_ago': 'long ago',
-    'stats.reason.rediscovery': 'rediscovery',
-    'stats.reason.step_aside': 'something different',
-    'stats.reason.season': 'season',
-    'stats.reason.forgotten_gem': 'forgotten gem',
-    'stats.reason.thread': 'around a title',
-    'stats.reason.mood': 'mood',
-    'stats.reason.on_this_day': 'this week in the past',
-    'stats.reason.retrospective': 'retrospective',
-    'stats.reason.this_month': 'this month',
-    'stats.reason.cine_club': 'movie club',
-    'stats.reason.pick_up': 'pick up',
-    'stats.reason.new_season': 'new season',
-    'stats.reason.watchlist': 'my list',
-    'stats.reason.popular': 'popular',
-    'stats.reason.stage_shows': 'stand-up',
-
-    'settings.title': 'Settings',
-    'settings.sources': 'Your Movies and Series',
-    'settings.noSources': 'Lexis does not know where your movies are yet. Add your Plex or Jellyfin server, or a folder.',
-    'settings.addLocal': 'Add Folder',
-    'settings.localPlaceholder': '/path/to/media/folder',
-    'settings.add': 'Add',
-    'settings.jellyfinHint': 'Sign in with your account, or with an API key and your username. Your videos play in their original quality.',
-    'settings.jellyfinUrl': 'Server Address',
-    'settings.jellyfinUrlPlaceholder': 'http://media.example.com:8096',
-    'settings.jellyfinUser': 'Username',
-    'settings.jellyfinPassword': 'Password',
-    'settings.jellyfinPasswordPlaceholder': 'Password (optional)',
-    'settings.jellyfinApiKey': 'API key (instead of password)',
-    'settings.jellyfinConnect': 'Connect',
-    'settings.jellyfinConnecting': 'Connecting',
-    'settings.linkPlex': 'Connect a Plex Account',
-    'settings.plexInstruction': 'Scan the QR code with your phone, or open plex.tv/link and enter this code:',
-    'settings.plexOpen': 'Open plex.tv',
-    'settings.plexWaiting': 'Waiting for your confirmation',
-    'settings.plexProbing': 'Looking for your servers',
-    'settings.plexChoose': 'Choose a Server',
-    'settings.plexExpired': 'This code has expired. Try again.',
-    'settings.plexNoServers': 'No server on this account answers. Check that yours is on.',
-    'settings.nearby': 'Nearby',
-    'settings.remote': 'Remote',
-    'settings.scanAll': 'Update Now',
-    'settings.scanning': 'Updating',
-    'settings.remove': 'Remove from Lexis',
-    'settings.removeArmed': 'Press again to remove',
-    'settings.holds': '{titles} {titles|title|titles}, {files} {files|file|files}',
     'settings.neverScanned': 'Not updated yet',
-    'settings.lastScan': 'Updated {when}',
-    'settings.tmdb': 'Posters and Summaries (TMDB)',
-    'settings.tmdbField': 'Your TMDB key (API Read Access Token)',
-    'settings.tmdbHint': 'Copy the longer of the two keys in your TMDB account.',
-    'settings.tmdbStored': 'Your key is saved.',
-    'settings.tmdbMissing': 'You have not added a key of your own.',
-    'settings.saveTmdb': 'Save Key',
-    'settings.removeTmdb': 'Remove Key',
-    'settings.embeddingsStatus': '{embedded} of {total} titles analyzed.',
-    'settings.embeddingsDownload': 'Analyze the Library',
-    'settings.encoder': 'Suggestion engine',
-    'settings.encoder.small': 'Fast',
-    'settings.encoder.base': 'Accurate',
-    'settings.encoderCaption': 'The accurate one is a 1.1 GB download. Suggestions to your taste disappear while your library is analyzed again.',
     'player.seek': 'Position in the video',
-    'settings.stepAside': 'Something Different',
-    'settings.stepAsideClose': 'Cautious',
-    'settings.stepAsideDefault': 'Curious',
-    'settings.stepAsideFar': 'Adventurous',
-    'settings.passes': 'Refusals per evening',
-    'settings.library': 'Suggestions to Your Taste',
-    'settings.tmdbRemoveHint': 'If you remove yours, Lexis goes back to its own at the next launch.',
-    'settings.stepAsideCaption': 'How far this row of the home strays from your taste.',
-    'settings.passesCaption': 'How many times Lexis replaces its suggestions when you say no.',
-    'settings.languageInterface': 'Language',
-    'settings.languageSystem': 'System',
-    'settings.languageCaption': 'For the menus. The language of a movie is chosen while it plays.',
-    'settings.dolbyVision': 'Dolby Vision',
-    'settings.dolbyVisionCaption': 'Choose HDR10 if the picture is smoother or more accurate with it on your TV or projector.',
-    'settings.hideSpoilers': 'Avoid Spoilers',
-    'settings.hideSpoilersCaption': 'Blur the picture and hide the title of episodes you have not watched yet.',
-    'settings.advanced': 'Advanced',
-    'settings.advancedCaption': 'Suggestions, posters and statistics. Lexis works well without touching any of it.',
 
     'player.endsAt': 'Ends at {time}',
     'player.stopsAt': 'Stops at {time}',
@@ -450,15 +330,11 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.buffer': 'Buffer',
     'player.throughput': 'Bitrate',
     'player.time': 'Time',
-    'player.figures': 'Technical Details',
     'player.sleep': 'Stop After',
     'player.sleepAtEnd': 'At the End',
     'player.sleepNever': 'Never',
     'player.sleepDone': 'Stopped by your timer',
-    'settings.figuresCaption': 'Resolution, bitrate and dropped frames, over the picture, with the controls.',
     'player.subtitleOffset': 'Subtitle Timing',
-    'settings.yes': 'Yes',
-    'settings.no': 'No',
 
     'fmt.hoursMinutes': '{h}h {m}m',
     'fmt.minutes': '{m} min',
@@ -474,9 +350,20 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 export async function loadCatalog(lang: Lang): Promise<void> {
   if (lang !== 'fr' || CATALOG.fr) return;
   const fr = (await import('./i18n-fr.ts')).default;
-  // a high mark never starts a line of its own
-  for (const key in fr) fr[key] = fr[key].replace(/ (?=[:;?!»%])|(?<=«) /g, '\u00a0');
+  keepMarks(fr);
   CATALOG.fr = fr;
+}
+
+/** A high mark never starts a line of its own. */
+function keepMarks(fr: Record<string, string>) {
+  for (const key in fr) fr[key] = fr[key].replace(/ (?=[:;?!»%])|(?<=«) /g, '\u00a0');
+}
+
+/** `translate` for a screen with words of its own, which its chunk alone holds in both languages. */
+export function withWords(words: Record<Lang, Record<string, string>>): typeof translate {
+  keepMarks(words.fr);
+  // what no catalog holds is said as it is
+  return (lang, key, params) => translate(lang, words[lang][key] ?? key, params);
 }
 
 export function translate(

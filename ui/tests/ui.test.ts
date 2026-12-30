@@ -25,6 +25,7 @@ import {
   trackNames,
 } from '../src/lib/format.ts';
 import { CATALOG, loadCatalog, translate } from '../src/lib/i18n.ts';
+import { WORDS as settingsWords } from '../src/lib/settingsWords.ts';
 
 await loadCatalog('fr');
 const fr = CATALOG.fr ?? {};
@@ -40,15 +41,18 @@ import {
   trackKeys,
   type CueLike,
 } from '../src/lib/prefs.ts';
+import type { Lang } from '../src/lib/types.ts';
 
 describe('i18n EN/FR catalog parity', () => {
   it('has identical key sets in English and French with non-empty values', () => {
-    const enKeys = Object.keys(CATALOG.en).sort();
-    const frKeys = Object.keys(fr).sort();
-    assert.deepEqual(enKeys, frKeys);
-    for (const key of enKeys) {
-      assert.ok(CATALOG.en[key].trim().length > 0, `empty en value for ${key}`);
-      assert.ok(fr[key].trim().length > 0, `empty fr value for ${key}`);
+    for (const words of [{ en: CATALOG.en, fr }, settingsWords] as Record<Lang, Record<string, string>>[]) {
+      const enKeys = Object.keys(words.en).sort();
+      const frKeys = Object.keys(words.fr).sort();
+      assert.deepEqual(enKeys, frKeys);
+      for (const key of enKeys) {
+        assert.ok(words.en[key].trim().length > 0, `empty en value for ${key}`);
+        assert.ok(words.fr[key].trim().length > 0, `empty fr value for ${key}`);
+      }
     }
   });
 

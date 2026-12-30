@@ -2,7 +2,7 @@
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
   import { formatTimecode } from '../lib/format.ts';
-  import { translate } from '../lib/i18n.ts';
+  import { say } from '../lib/settingsWords.ts';
   import type { Lang, RecoStats, SurfaceStat } from '../lib/types.ts';
 
   interface Props {
@@ -25,8 +25,8 @@
   // the longest window holds every surface the shorter ones do; a home row is named by the kind of its reason
   let surfaces = $derived(windows?.[DAYS.length - 1].surfaces ?? []);
   const name = (row: SurfaceStat) => {
-    const surface = translate(lang, `stats.surface.${row.surface}`);
-    return row.detail ? `${surface}, ${translate(lang, `stats.reason.${row.detail}`)}` : surface;
+    const surface = say(lang, `stats.surface.${row.surface}`);
+    return row.detail ? `${surface}, ${say(lang, `stats.reason.${row.detail}`)}` : surface;
   };
 </script>
 
@@ -39,27 +39,27 @@
 
 <div class="stats-screen" use:screenRead={!loaded}>
   <header class="section-head">
-    <h1 class="t-display">{translate(lang, 'stats.title')}</h1>
-    <span>{translate(lang, 'settings.recoStatsSummary')}</span>
+    <h1 class="t-display">{say(lang, 'stats.title')}</h1>
+    <span>{say(lang, 'settings.recoStatsSummary')}</span>
   </header>
 
   {#if windows}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="table reads" role="table" tabindex="0" aria-label={translate(lang, 'stats.title')}>
-      {@render line('', DAYS.map((n) => translate(lang, 'stats.days', { n })), true)}
-      {@render line(translate(lang, 'stats.launches'), windows.map((w) => String(w.launches)))}
-      {@render line(translate(lang, 'stats.finished'), windows.map((w) => `${w.finished} / ${w.launches}`))}
-      {@render line(translate(lang, 'stats.trio'), windows.map((w) => `${w.trio_accepted} / ${w.trio_evenings}`))}
+    <div class="table reads" role="table" tabindex="0" aria-label={say(lang, 'stats.title')}>
+      {@render line('', DAYS.map((n) => say(lang, 'stats.days', { n })), true)}
+      {@render line(say(lang, 'stats.launches'), windows.map((w) => String(w.launches)))}
+      {@render line(say(lang, 'stats.finished'), windows.map((w) => `${w.finished} / ${w.launches}`))}
+      {@render line(say(lang, 'stats.trio'), windows.map((w) => `${w.trio_accepted} / ${w.trio_evenings}`))}
       {@render line(
-        translate(lang, 'stats.decision'),
+        say(lang, 'stats.decision'),
         windows.map((w) => (w.median_decision_secs == null ? '-' : formatTimecode(w.median_decision_secs))),
       )}
       {@render line(
-        translate(lang, 'stats.deferrals'),
+        say(lang, 'stats.deferrals'),
         windows.map((w) => w.deferrals_per_evening.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })),
       )}
       {#if surfaces.length > 0}
-        {@render line(translate(lang, 'stats.bySurface'), DAYS.map(() => ''), true)}
+        {@render line(say(lang, 'stats.bySurface'), DAYS.map(() => ''), true)}
       {/if}
       {#each surfaces as row (`${row.surface}-${row.detail}`)}
         {@render line(
