@@ -3910,6 +3910,57 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(await page.run(`window.seeks.slice(2)`), [30], 'back cancels a held scan and a direct seek replaces a pending skip');
     await page.press('ArrowDown');
     assert.equal(await page.run(`!!document.querySelector('.hud.bar-only')`), false, 'any other press brings the whole overlay');
+    await page.press('Escape');
+    await sleep(500);
+    await page.run(`window.seeks = []`);
+    await page.press('ArrowRight');
+    await page.until(`window.seeks.length > 0`);
+    const seen = `['.heading', '.icons', '.panel'].map((c) => getComputedStyle(document.querySelector(c)).visibility).join()`;
+    assert.equal(await page.run(seen), 'hidden,hidden,visible');
+    assert.deepEqual(await page.run(`(async () => {
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      await new Promise(requestAnimationFrame);
+      return [!!document.querySelector('.hud.hidden:not(.bar-only)'), ${seen}];
+    })()`), [true, 'hidden,hidden,visible'], 'the bar fades as alone as it came');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(seen), 'visible,visible,visible');
+    await page.close();
+  });
+
+  it('says from its first picture where a film goes on from and when it ends, over a wait that is no pause', async () => {
+    stream = '/tests/browser/long.webm';
+    resumeMs = 42_000;
+    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await openFrom(page, 'Film 010');
+    let media = Promise.withResolvers<void>();
+    chunks[stream] = media.promise;
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('.player-root')`);
+    const says = `[document.querySelector('.time-now').textContent.trim(), document.querySelector('.time-end').textContent, /^Ends at/.test(document.querySelector('.clock .end')?.textContent), !!document.querySelector('.player-root > .wait')]`;
+    assert.deepEqual(await page.run(says), ['0:42', '-1:18', true, true]);
+    await page.press('ArrowRight');
+    assert.deepEqual(await page.run(says), ['0:42', '-1:18', true, true], 'nothing is sought before it opens');
+    media.resolve();
+    await page.until(`document.querySelector('video').currentTime > 42`);
+
+    // the next one, asked for over the credits
+    await page.run(`document.querySelector('video').currentTime = 70`);
+    await page.until(`document.activeElement?.matches('.next .yes')`);
+    await sleep(600);
+    media = Promise.withResolvers<void>();
+    chunks[stream] = media.promise;
+    resumeMs = 0;
+    playing = { subtitle: 'S02E04 - Part 5', next_episode: null };
+    const plays = (served['/api/play'] ?? 0) + 1;
+    await page.press('Enter');
+    await page.until(`document.querySelector('video').src.endsWith('session=s${plays}')`);
+    await page.run(`new Promise(requestAnimationFrame)`);
+    assert.deepEqual(await page.run(`[getComputedStyle(document.querySelector('video')).transform, !!document.querySelector('.next')]`), ['none', false], 'born whole');
+    assert.deepEqual(await page.run(says), ['0:00', '-2:00', true, true]);
+    media.resolve();
+    await page.until(`document.querySelector('video').currentTime > 0 && !document.querySelector('.player-root > .wait')`);
     await page.close();
   });
 

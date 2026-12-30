@@ -78,6 +78,7 @@
   let paused = $state(false);
   // the film has no picture to go on with: as it opens, after a seek, or a source too slow
   let waiting = $state(true);
+  // both 0 until the film opens
   let currentTime = $state(0);
   let duration = $state(0);
   let hudVisible = $state(true);
@@ -474,6 +475,8 @@
   function moveScrub(delta: number) {
     cancelAnimationFrame(gliding);
     const max = Number.isFinite(videoEl?.duration) ? (videoEl?.duration ?? 0) : duration;
+    // not open yet
+    if (max <= 0) return;
     scrub = Math.max(0, Math.min(max, (scrub ?? currentTime) + delta));
   }
 
@@ -898,14 +901,18 @@
     }
   }
 
+  // a start the app asked for is kept to the millisecond; the host's resume point only when it is worth one
+  function startOf(length: number): number {
+    const resume = session.resume_ms > 5000 && session.resume_ms / 1000 < length - 10 ? session.resume_ms : 0;
+    return (session.start_ms ?? resume) / 1000;
+  }
+
   function handleLoadedMetadata() {
     const v = videoEl;
     if (!v) return;
     duration = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : session.duration_ms / 1000;
     v.playbackRate = playbackSpeed;
-    // a start the app asked for is kept to the millisecond; the host's resume point only when it is worth one
-    const resume = session.resume_ms > 5000 && session.resume_ms / 1000 < duration - 10 ? session.resume_ms : 0;
-    const start = (session.start_ms ?? resume) / 1000;
+    const start = startOf(duration);
     if (start > 0) {
       v.currentTime = start;
       currentTime = v.currentTime;
@@ -1061,8 +1068,8 @@
     return () => void sendStopOnce(of);
   });
 
-  // Reset per-session flags when switching episodes inside player
-  $effect(() => {
+  // Reset per-session flags when switching episodes inside player, before the new film is drawn over the old one's
+  $effect.pre(() => {
     void session.session_id;
     resetHud();
     cancelScrub();
@@ -1076,6 +1083,8 @@
     asked = ended = false;
     nextWaits = null;
     waiting = true;
+    paused = false;
+    currentTime = duration = 0;
     landing = false;
     lastReportedWall = 0;
     // a new session (a retry, the next episode) starts the remote on the bar, as the first one does
@@ -1357,7 +1366,10 @@
       videoEl?.load();
     };
   });
-  let shownTime = $derived(scrub ?? currentTime);
+  // what the host said of the film, until it opens
+  let length = $derived(duration || session.duration_ms / 1000);
+  let reached = $derived(duration > 0 ? currentTime : startOf(length));
+  let shownTime = $derived(scrub ?? reached);
   // a ten-second skip needs no picture
   let previewing = $derived(scrub !== null && mark?.speed !== 0);
   // where a coasting needle rather stops, and what it says there
@@ -1368,7 +1380,7 @@
     ...(session.credits ? [{ at: session.credits.start_secs, name: 'player.atCredits' }] : []),
   ]);
   let place = $derived(places.find(({ at }) => Math.abs(at - shownTime) < 0.5)?.name);
-  let played = $derived(duration > 0 ? Math.min(1, shownTime / duration) : 0);
+  let played = $derived(length > 0 ? Math.min(1, shownTime / length) : 0);
   // in minutes, read again as the film moves or the controls come back: the words change once a minute
   let ticked = $state(0);
   let nowMinute = $derived.by(() => {
@@ -1383,7 +1395,7 @@
   });
   let endMinute = $derived.by(() => {
     void hudVisible;
-    return duration > 0 ? Math.floor((Date.now() + ((duration - currentTime) * 1000) / playbackSpeed) / 60_000) : null;
+    return length > 0 ? Math.floor((Date.now() + ((length - reached) * 1000) / playbackSpeed) / 60_000) : null;
   });
   let stopMinute = $derived(stopAt === null ? Infinity : Math.floor(stopAt / 60_000));
 
@@ -1449,6 +1461,7 @@
   style:--menu-w={menuName === 'speed' || menuName === 'sleep' ? '20.5rem' : '31rem'}
   class:asking={!!asking && asking !== 'next'}
   class:offering={asking === 'next'}
+  class:opening={duration === 0}
   bind:this={containerEl}
   onpointermove={drag}
   onpointerdown={press}
@@ -1606,7 +1619,7 @@
             class="scrubber"
             type="range"
             min="0"
-            max={duration > 0 ? duration : 1}
+            max={length || 1}
             step="0.5"
             value={shownTime}
             aria-label={translate(lang, 'player.seek')}
@@ -1635,7 +1648,7 @@
               ><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg
             >{/if}</span
         >
-        <span class="time-end t-tabular">-{formatTimecode(Math.max(0, duration - shownTime))}</span>
+        <span class="time-end t-tabular">-{formatTimecode(Math.max(0, length - shownTime))}</span>
       </div>
 
       {#if upright.current}
@@ -1921,6 +1934,11 @@
     .video-el {
       transform-origin: top right;
       transition: transform 500ms var(--ease-calm);
+    }
+
+    /* another film is born whole */
+    .opening .video-el {
+      transition: none;
     }
 
     .offering .video-el {
