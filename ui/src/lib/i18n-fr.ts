@@ -375,6 +375,7 @@ export default {
   'settings.advancedCaption': 'Suggestions, affiches et statistiques. Lexis marche très bien sans y toucher.',
 
   'player.endsAt': 'Fin à {time}',
+  'player.stopsAt': "S'arrête à {time}",
   'player.play': 'Lecture',
   'player.pause': 'Pause',
   'player.skipBack': 'Reculer de 10 secondes',
@@ -447,6 +448,7 @@ export default {
   'player.sleep': 'Arrêter après',
   'player.sleepAtEnd': 'À la fin',
   'player.sleepNever': 'Jamais',
+  'player.sleepDone': 'Arrêt programmé',
   'settings.figuresCaption': 'Résolution, débit et images perdues, affichés avec les commandes.',
   'player.subtitleOffset': 'Décalage des sous-titres',
   'settings.yes': 'Oui',

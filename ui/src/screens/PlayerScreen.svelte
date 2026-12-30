@@ -127,6 +127,8 @@
   const OFFSET_CHOICES = [-2, -1, -0.5, 0, 0.5, 1, 2];
   let sleep = $state(0);
   let sleepTimer: number | null = null;
+  // the hour the film pauses, in ms
+  let stopAt = $state<number | null>(null);
   let playError = $state('');
   let playErrorDetail = $state('');
   let failEl = $state<HTMLDivElement | null>(null);
@@ -787,12 +789,15 @@
   function setSleep(minutes: number) {
     sleep = minutes;
     if (sleepTimer !== null) window.clearTimeout(sleepTimer);
-    sleepTimer = null;
+    sleepTimer = stopAt = null;
     if (minutes <= 0) return;
+    stopAt = Date.now() + minutes * 60_000;
     sleepTimer = window.setTimeout(() => {
-      videoEl?.pause();
       sleep = 0;
-      sleepTimer = null;
+      sleepTimer = stopAt = null;
+      if (!playing) return;
+      videoEl?.pause();
+      showStatus({ text: translate(lang, 'player.sleepDone') }, true);
     }, minutes * 60_000);
   }
 
@@ -922,6 +927,8 @@
     ended = false;
     paused = false;
     playError = '';
+    // what says why it was paused
+    if (statusTimer === null) status = null;
     if (videoEl) {
       videoEl.playbackRate = playbackSpeed;
     }
@@ -1345,6 +1352,7 @@
     void hudVisible;
     return duration > 0 ? Math.floor((Date.now() + ((duration - currentTime) * 1000) / playbackSpeed) / 60_000) : null;
   });
+  let stopMinute = $derived(stopAt === null ? Infinity : Math.floor(stopAt / 60_000));
 
   function clock(minute: number): string {
     return new Date(minute * 60_000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
@@ -1504,7 +1512,7 @@
       {#if upright.current}<Logo titleId={session.title_id} name={session.title} />{/if}
       <div class="clock t-tabular">
         <span class="hour">{clock(nowMinute)}</span>
-        {#if endMinute !== null}<span class="end">{translate(lang, 'player.endsAt', { time: clock(endMinute) })}</span>{/if}
+        {#if endMinute !== null}<span class="end">{translate(lang, stopMinute < endMinute ? 'player.stopsAt' : 'player.endsAt', { time: clock(Math.min(stopMinute, endMinute)) })}</span>{/if}
       </div>
     </div>
 
@@ -1554,7 +1562,7 @@
                 aria-expanded={a.menu && menuShown && (menuName === a.menu || (menuName === 'display' && a.menu === 'language'))}
                 onclick={(e) => a.act(e.currentTarget)}
               >
-                <Icon name={a.icon} />
+                {#if a.menu === 'speed' && playbackSpeed !== 1}<span class="rate">{a.value}</span>{:else}<Icon name={a.icon} />{/if}
                 <span class="name">{a.label}</span>
               </button>
             {/each}
@@ -1987,6 +1995,12 @@
 
   .icons :global(svg) {
     stroke-width: 1.9;
+  }
+
+  .rate {
+    font-size: 1.75rem;
+    font-weight: 680;
+    letter-spacing: -0.03em;
   }
 
   .icons .name {

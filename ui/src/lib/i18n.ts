@@ -381,6 +381,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'settings.advancedCaption': 'Suggestions, posters and statistics. Lexis works well without touching any of it.',
 
     'player.endsAt': 'Ends at {time}',
+    'player.stopsAt': 'Stops at {time}',
     'player.play': 'Play',
     'player.pause': 'Pause',
     'player.skipBack': 'Back 10 seconds',
@@ -453,6 +454,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'player.sleep': 'Stop After',
     'player.sleepAtEnd': 'At the End',
     'player.sleepNever': 'Never',
+    'player.sleepDone': 'Stopped by your timer',
     'settings.figuresCaption': 'Resolution, bitrate and dropped frames, over the picture, with the controls.',
     'player.subtitleOffset': 'Subtitle Timing',
     'settings.yes': 'Yes',

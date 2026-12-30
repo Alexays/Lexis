@@ -802,7 +802,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`!document.querySelector('dialog[open]')`);
     assert.equal(await page.run(`document.querySelector('video').playbackRate`), 1.25);
-    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Speed', 'the remote is back on what opened it');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), '1.25x Speed', 'the remote is back on what opened it, which says what was set');
     await page.press('ArrowLeft');
     await page.press('Enter');
     await page.until(`!!document.querySelector('dialog[open]')`);
@@ -810,6 +810,30 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     await page.until(`!document.querySelector('dialog[open]')`);
     assert.ok(await page.run(`!!document.querySelector('video')`), 'back closes the bubble, not the film');
+    await page.close();
+  });
+
+  it('says the hour a planned stop comes before the end, and why the film is paused then', async () => {
+    const page = await open('player&episode');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    // two hours left, and a clock of the test's own for the stop
+    await page.run(`Object.defineProperty(${video}, 'duration', { value: 7200 }); ${video}.dispatchEvent(new Event('timeupdate'));
+      const real = window.setTimeout; window.setTimeout = (f, ms, ...rest) => ms === 1_800_000 ? ((window.stop = f), 0) : real(f, ms, ...rest)`);
+    const end = `document.querySelector('.end').textContent`;
+    assert.match(await page.run(end), /^Ends at/);
+    await page.run(`document.querySelector('[data-opens="sleep"]').click()`);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.innerText.trim() === '30 min').click()`);
+    const [says, hour] = await page.run<string[]>(`[${end}, new Date(Date.now() + 1_800_000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' })]`);
+    assert.equal(says, `Stops at ${hour}`);
+    await page.run(`stop()`);
+    await page.until(`${video}.paused`);
+    await sleep(2000);
+    assert.equal(await page.run(`document.querySelector('.status-pill')?.textContent.trim()`), 'Stopped by your timer', 'said for as long as it lasts');
+    assert.match(await page.run(end), /^Ends at/);
+    await page.press(' ');
+    await page.until(`!${video}.paused && !document.querySelector('.status-pill')`);
     await page.close();
   });
 
