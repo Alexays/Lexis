@@ -21,5 +21,4 @@ lto = "thin"
 [patch.crates-io]
 rav1d = { path = "../stitch-engine-ref/third_party/rav1d/crate" }
 rustls = { path = "../stitch-engine-ref/third_party/rustls/crate" }
-ruzstd = { path = "../stitch-engine-ref/third_party/ruzstd/crate" }
 wgpu = { path = "../stitch-engine-ref/third_party/wgpu/crate" }

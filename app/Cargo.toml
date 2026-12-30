@@ -6,7 +6,7 @@ license = "MIT"
 
 # the engine commit the checkout the stitch paths name must be at: build.rs fails the build otherwise
 [package.metadata.engine]
-rev = "bc24a39104339bb7e9a691f52fc0352dc77b718b"
+rev = "56f12ec568793d23f26651b585ff3c783576869a"
 
 [[bin]]
 name = "lexis"

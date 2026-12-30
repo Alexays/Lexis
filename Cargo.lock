@@ -38,21 +38,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alloc-no-stdlib"
-version = "3.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
-
-[[package]]
-name = "alloc-stdlib"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
-dependencies = [
- "alloc-no-stdlib",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -276,16 +261,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2",
-]
-
-[[package]]
-name = "brotli-decompressor"
-version = "6.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
-dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
 ]
 
 [[package]]
@@ -549,22 +524,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
-name = "core-foundation"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6"
-dependencies = [
- "core-foundation-sys",
- "libc",
-]
-
-[[package]]
-name = "core-foundation-sys"
-version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
 name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -734,15 +693,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "dlib"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
-dependencies = [
- "libloading",
 ]
 
 [[package]]
@@ -1267,28 +1217,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "icu_casemap"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a6f143e9349267b80ae071a6ec25d4797c45756d8b2671a8b24b7b25b81ab94"
-dependencies = [
- "icu_casemap_data",
- "icu_collections",
- "icu_locale_core",
- "icu_properties",
- "icu_provider",
- "potential_utf",
- "writeable",
- "zerovec",
-]
-
-[[package]]
-name = "icu_casemap_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71a5c321208537711696af55bc2ab5dad939e4f6e0aef92dd6a2555deceedf3a"
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1296,7 +1224,6 @@ checksum = "fe090a42a0d3140fed8c63263ed1fecc02422cb2f4bfe55cd8de2de1b8e105dd"
 dependencies = [
  "displaydoc",
  "potential_utf",
- "serde",
  "utf8_iter",
  "yoke",
  "zerofrom",
@@ -1311,31 +1238,10 @@ checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
 dependencies = [
  "displaydoc",
  "litemap",
- "serde",
  "tinystr",
  "writeable",
  "zerovec",
 ]
-
-[[package]]
-name = "icu_locale_fallback"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c"
-dependencies = [
- "icu_locale_core",
- "icu_locale_fallback_data",
- "icu_provider",
- "potential_utf",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_fallback_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c"
 
 [[package]]
 name = "icu_normalizer"
@@ -1386,37 +1292,12 @@ checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
- "serde",
- "stable_deref_trait",
  "writeable",
  "yoke",
  "zerofrom",
  "zerotrie",
  "zerovec",
 ]
-
-[[package]]
-name = "icu_segmenter"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61b195dc605f81aa181bec9b3bd14e26cc71b903e4644f6af578ca9772c7a710"
-dependencies = [
- "icu_collections",
- "icu_locale_fallback",
- "icu_provider",
- "icu_segmenter_data",
- "potential_utf",
- "smallvec",
- "utf8_iter",
- "zerotrie",
- "zerovec",
-]
-
-[[package]]
-name = "icu_segmenter_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
 
 [[package]]
 name = "ident_case"
@@ -1672,7 +1553,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "meega"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1691,12 +1572,12 @@ dependencies = [
 [[package]]
 name = "meega-bytes"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "meega-inspector"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "meega",
  "meega-regexp",
@@ -1705,7 +1586,7 @@ dependencies = [
 [[package]]
 name = "meega-intl"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "meega-temporal",
  "meega-time",
@@ -1715,12 +1596,12 @@ dependencies = [
 [[package]]
 name = "meega-num"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "meega-regexp"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "meega-bytes",
  "meega-unicode",
@@ -1730,12 +1611,12 @@ dependencies = [
 [[package]]
 name = "meega-rows"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "meega-syntax"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1746,7 +1627,7 @@ dependencies = [
 [[package]]
 name = "meega-temporal"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 dependencies = [
  "meega-num",
  "meega-time",
@@ -1755,17 +1636,17 @@ dependencies = [
 [[package]]
 name = "meega-time"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "meega-unicode"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "meega-wasm"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=232d29b30e5953de210a1a10c0676c93e95a3ee6#232d29b30e5953de210a1a10c0676c93e95a3ee6"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=dc4fda7b1596264b274e5836e37382948bd35bc0#dc4fda7b1596264b274e5836e37382948bd35bc0"
 
 [[package]]
 name = "memchr"
@@ -2200,18 +2081,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
-name = "pdf-writer"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ebae694e2aa3805ba367e04697e9b41ebe8954ef86ae32b69534f4829899f3d"
-dependencies = [
- "bitflags",
- "itoa",
- "memchr",
- "ryu",
-]
-
-[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2256,8 +2125,6 @@ version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
- "serde_core",
- "writeable",
  "zerovec",
 ]
 
@@ -2673,10 +2540,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
-name = "ruzstd"
-version = "0.9.1"
-
-[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2726,29 +2589,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "security-framework"
-version = "3.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d"
-dependencies = [
- "bitflags",
- "core-foundation",
- "core-foundation-sys",
- "libc",
- "security-framework-sys",
-]
-
-[[package]]
-name = "security-framework-sys"
-version = "2.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
-dependencies = [
- "core-foundation-sys",
- "libc",
 ]
 
 [[package]]
@@ -2963,11 +2803,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "stitch-brotli"
+version = "1.0.0"
+
+[[package]]
 name = "stitch-bytes"
 version = "1.0.0"
 dependencies = [
- "memmap2",
  "stitch-hack",
+ "stitch-sys",
 ]
 
 [[package]]
@@ -3023,8 +2867,6 @@ dependencies = [
  "objc2-quartz-core",
  "objc2-ui-kit",
  "objc2-user-notifications",
- "security-framework",
- "security-framework-sys",
  "stitch-awake",
  "stitch-bindings",
  "stitch-bytes",
@@ -3051,7 +2893,6 @@ dependencies = [
  "stitch-surface",
  "stitch-sys",
  "stitch-webapi",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -3060,9 +2901,6 @@ version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "encoding_rs",
- "icu_casemap",
- "icu_normalizer",
- "icu_properties",
  "rustc-hash 2.1.5",
  "smallvec",
  "stitch-av1",
@@ -3084,10 +2922,10 @@ dependencies = [
  "stitch-style",
  "stitch-svg",
  "stitch-sys",
+ "stitch-unicode",
  "stitch-url",
  "stitch-webp",
  "stitch-woff",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -3116,7 +2954,6 @@ dependencies = [
  "stitch-bytes",
  "stitch-hack",
  "stitch-json",
- "yoke",
 ]
 
 [[package]]
@@ -3166,7 +3003,6 @@ dependencies = [
  "aws-lc-sys 0.48.0",
  "bitflags",
  "block2",
- "brotli-decompressor",
  "bytemuck",
  "cc",
  "dispatch2",
@@ -3174,12 +3010,8 @@ dependencies = [
  "font-types",
  "getrandom 0.4.4",
  "hashbrown 0.17.2",
- "icu_collections",
- "icu_locale_core",
- "icu_provider",
  "indexmap",
  "libc",
- "litemap",
  "memchr",
  "objc2",
  "objc2-app-kit",
@@ -3194,18 +3026,10 @@ dependencies = [
  "objc2-metal",
  "objc2-quartz-core",
  "once_cell",
- "potential_utf",
  "read-fonts",
  "smallvec",
- "stable_deref_trait",
  "thiserror 2.0.21",
- "tinystr",
- "writeable",
- "yoke",
  "zerocopy",
- "zerofrom",
- "zerotrie",
- "zerovec",
 ]
 
 [[package]]
@@ -3238,7 +3062,6 @@ dependencies = [
 name = "stitch-host"
 version = "1.0.0"
 dependencies = [
- "icu_properties",
  "libc",
  "rustls",
  "smallvec",
@@ -3256,8 +3079,8 @@ dependencies = [
  "stitch-render",
  "stitch-surface",
  "stitch-sys",
+ "stitch-unicode",
  "stitch-url",
- "xxhash-rust",
 ]
 
 [[package]]
@@ -3335,12 +3158,6 @@ name = "stitch-layout"
 version = "1.0.0"
 dependencies = [
  "bytemuck",
- "icu_casemap",
- "icu_locale_core",
- "icu_normalizer",
- "icu_properties",
- "icu_segmenter",
- "memmap2",
  "rustc-hash 2.1.5",
  "skrifa",
  "stitch-bytes",
@@ -3352,7 +3169,7 @@ dependencies = [
  "stitch-shape",
  "stitch-style",
  "stitch-sys",
- "writeable",
+ "stitch-unicode",
 ]
 
 [[package]]
@@ -3408,16 +3225,12 @@ name = "stitch-net"
 version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
- "brotli-decompressor",
  "bytes",
- "core-foundation",
  "foldhash",
- "memmap2",
  "mio",
  "quinn-proto",
  "rustls",
- "ruzstd",
- "security-framework",
+ "stitch-brotli",
  "stitch-bytes",
  "stitch-cpu",
  "stitch-filter",
@@ -3426,7 +3239,7 @@ dependencies = [
  "stitch-loader",
  "stitch-sys",
  "stitch-url",
- "xxhash-rust",
+ "stitch-zstd",
 ]
 
 [[package]]
@@ -3491,7 +3304,6 @@ name = "stitch-render"
 version = "1.0.0"
 dependencies = [
  "fearless_simd",
- "pdf-writer",
  "rustc-hash 2.1.5",
  "skrifa",
  "smallvec",
@@ -3529,11 +3341,10 @@ version = "1.0.0"
 dependencies = [
  "bitflags",
  "bytemuck",
- "icu_normalizer",
- "icu_properties",
  "read-fonts",
  "smallvec",
  "stitch-hack",
+ "stitch-unicode",
 ]
 
 [[package]]
@@ -3541,14 +3352,13 @@ name = "stitch-style"
 version = "1.0.0"
 dependencies = [
  "hashbrown 0.17.2",
- "icu_properties",
- "icu_segmenter",
  "rustc-hash 2.1.5",
  "smallvec",
  "stitch-dom",
  "stitch-geom",
  "stitch-hack",
  "stitch-loader",
+ "stitch-unicode",
  "stitch-url",
 ]
 
@@ -3595,7 +3405,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-text",
  "stitch-hack",
- "yeslogic-fontconfig-sys",
 ]
 
 [[package]]
@@ -3610,11 +3419,14 @@ name = "stitch-truehd"
 version = "1.0.0"
 
 [[package]]
+name = "stitch-unicode"
+version = "1.0.0"
+
+[[package]]
 name = "stitch-url"
 version = "1.0.0"
 dependencies = [
- "icu_normalizer",
- "icu_properties",
+ "stitch-unicode",
 ]
 
 [[package]]
@@ -3626,7 +3438,6 @@ dependencies = [
  "encoding_rs",
  "fearless_simd",
  "getrandom 0.4.4",
- "icu_segmenter",
  "indexmap",
  "rustc-hash 2.1.5",
  "ryu",
@@ -3642,6 +3453,7 @@ dependencies = [
  "stitch-media",
  "stitch-style",
  "stitch-sys",
+ "stitch-unicode",
  "stitch-url",
  "stitch-webgl",
 ]
@@ -3665,9 +3477,13 @@ dependencies = [
 name = "stitch-woff"
 version = "1.0.0"
 dependencies = [
- "brotli-decompressor",
+ "stitch-brotli",
  "stitch-flate",
 ]
+
+[[package]]
+name = "stitch-zstd"
+version = "1.0.0"
 
 [[package]]
 name = "strsim"
@@ -3810,7 +3626,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
- "serde_core",
  "zerovec",
 ]
 
@@ -4625,23 +4440,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
-name = "xxhash-rust"
-version = "0.8.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
-
-[[package]]
-name = "yeslogic-fontconfig-sys"
-version = "6.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2232035104db97d8ded0e24a20d6ba61a0f904e5830d437f411d9a499336224"
-dependencies = [
- "dlib",
- "once_cell",
- "pkg-config",
-]
-
-[[package]]
 name = "yoke"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4720,7 +4518,6 @@ dependencies = [
  "displaydoc",
  "yoke",
  "zerofrom",
- "zerovec",
 ]
 
 [[package]]
@@ -4729,7 +4526,6 @@ version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
- "serde",
  "yoke",
  "zerofrom",
  "zerovec-derive",
