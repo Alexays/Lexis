@@ -289,7 +289,8 @@ export interface GlobalKeyHandlers {
  * and not actively typing in a form field.
  */
 export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void {
-  // Select on a title's card acts as it is let go: held, it asks for the title's menu, as a finger held on it does.
+  // Select on a card of a title or a channel acts as it is let go: held, it asks for its menu, as a finger held on it
+  // does.
   const HELD = 500;
   let holding = 0;
   // the card under Select, which theme.css draws pressed until it is let go or its menu takes the remote
@@ -314,11 +315,13 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active.dataset.title && (e.key === 'Enter' || e.key === ' ')) {
+    if (active instanceof HTMLElement && active.matches('[data-title], [data-channel]') && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       if (e.repeat) return;
-      if (e.key === ' ') handlers.onPlay(Number(active.dataset.title));
-      else {
+      if (e.key === ' ') {
+        if (active.dataset.title) handlers.onPlay(Number(active.dataset.title));
+        else active.click();
+      } else {
         pressed = active;
         active.dataset.pressed = '';
         holding = window.setTimeout(() => {

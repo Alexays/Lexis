@@ -82,7 +82,13 @@ const episode = (n: number, season: number, episode: number) => ({
   watched: n < seen, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 3600,
 });
 const parts = () => [episode(0, 1, 1), episode(1, 1, 2), episode(2, 2, 1), episode(3, 2, 2), episode(4, 2, 3), episode(5, 2, 4)];
-const series = () => ({ ...detail, changes: hostChanges, item: { ...films[60], kind: 'show' }, episodes: parts(), up_next: parts()[seen], left_at: Date.now() / 1000 - leftDays * 86_400 });
+// or at the end of a season of 24, its fourth episode skipped
+const wholeSeason = () => [
+  ...Array.from({ length: 24 }, (_, i) => ({ ...episode(i, 1, i + 1), watched: i !== 3 && i < seen, summary: `Dr. Example opens door ${i + 1}. Then he tells how it ends.` })),
+  episode(24, 2, 1), episode(25, 2, 2),
+];
+let aired: typeof parts = parts;
+const series = () => ({ ...detail, changes: hostChanges, item: { ...films[60], kind: 'show' }, episodes: aired(), up_next: aired()[seen], left_at: Date.now() / 1000 - leftDays * 86_400 });
 const more: Record<string, unknown[]> = { saga: [films[2], films[3]], genre: [films[3], films[4]], cast: [] };
 
 const shownSources = [{ id: 'a', module: 'local', name: 'Films', detail: '/media/films', titles: 3, files: 4, last_scan: 1, last_error: null as string | null }];
@@ -101,8 +107,11 @@ const sources = {
 const kept = { host: 'tv.example.com', channels: 30, read_at: 1, error: null as string | null, guide: 'ready' };
 let playlist: typeof kept | null = null;
 let lastChannel: string | null = null;
+// how far a test sets the clock of the host and of its page, in milliseconds
+let shift = 0;
+const thisHour = () => Math.floor((Date.now() + shift) / 3_600_000) * 3600;
 function channels() {
-  const hour = Math.floor(Date.now() / 3_600_000) * 3600;
+  const hour = thisHour();
   return Array.from({ length: 30 }, (_, i) => ({
     id: `c${i}`,
     number: i + 1,
@@ -110,10 +119,19 @@ function channels() {
     group: ['General', 'Films', 'Sport', 'Music'][Math.floor(i / 8)],
     favourite: i < 3,
     logo: i % 3 !== 1,
-    now: i % 5 === 3 ? null : { title: `Programme ${i + 1}`, start: hour, stop: hour + 3600 },
-    next: i % 5 === 3 ? null : { title: `Programme ${i + 1}, the Next One`, start: hour + 3600, stop: hour + 7200 },
+    now: i % 5 === 3 ? null : { title: `Programme ${i + 1}`, start: hour, stop: hour + 3600, genre: i % 5 === 1 ? 'film' : null, picture: i % 2 === 1 },
+    next: i % 5 === 3 ? null : { title: `Programme ${i + 1}, the Next One`, start: hour + 3600, stop: hour + 7200, genre: null, picture: true },
   }));
 }
+
+// a programme an hour, for the channels that have one on now
+function guideOf(id: string, from: number, to: number) {
+  const { now, next } = (lineup ?? channels()).find((c) => c.id === id) ?? { now: null, next: null };
+  if (!now || !next) return now ? [now] : [];
+  const hours = Array.from({ length: Math.ceil((to - from) / 3600) + 1 }, (_, i) => Math.floor(from / 3600) * 3600 + i * 3600);
+  return hours.map((start) => [now, next].find((p) => p?.start === start) ?? { title: `${now.title} at ${new Date(start * 1000).getHours()}`, start, stop: start + 3600, genre: null, picture: false }).filter((p) => p.stop > from && p.start < to);
+}
+const guideAsks: { ids: string[]; from: number; to: number }[] = [];
 
 // what a test of the list has the host hold in their place, when it is to be read again, and its guide under way
 let lineup: ReturnType<typeof channels> | null = null;
@@ -216,7 +234,7 @@ before(async () => {
             }
             if (typeof chunk === 'number') await sleep(chunk);
             // wide pictures read, title 1's backdrop too, posters missing
-            if (/^\/api\/artwork\/((thumb|still)\/|backdrop\/1$)/.test(url.pathname)) {
+            if (/^\/api\/artwork\/((thumb|still|programme)\/|backdrop\/1$)/.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
             }
@@ -242,6 +260,19 @@ before(async () => {
               if (url.searchParams.has('wait')) await guideRead;
               return void json(res, { channels: lineup ?? channels(), last: lastChannel, until: liveUntil, guide: playlist.guide });
             }
+            if (playlist && url.pathname === '/api/live/find') {
+              const words = url.searchParams.get('q')!.toLowerCase();
+              const all = lineup ?? channels();
+              const programmes = all.flatMap((c) => [c.now, c.next].flatMap((programme) => (programme?.title.toLowerCase().includes(words) ? { channel: c, programme } : [])));
+              programmes.sort((a, b) => a.programme.start - b.programme.start);
+              return void json(res, { channels: all.filter((c) => c.name.toLowerCase().includes(words)).slice(0, 12), programmes: programmes.slice(0, 24) });
+            }
+            if (playlist && url.pathname === '/api/live/guide') {
+              const ids = url.searchParams.get('channels')!.split(',');
+              const [from, to] = ['from', 'to'].map((k) => Number(url.searchParams.get(k)));
+              guideAsks.push({ ids, from, to });
+              return void json(res, { channels: Object.fromEntries(ids.map((id) => [id, guideOf(id, from, to)])) });
+            }
             const channel = /^\/api\/live\/(\w+)(\/\w+)?$/.exec(url.pathname);
             if (playlist && channel) {
               const { now, next } = (lineup ?? channels()).find((c) => c.id === channel[1]) ?? channels()[0];
@@ -251,15 +282,24 @@ before(async () => {
                 return void req.on('end', () => {
                   const { on } = JSON.parse(body);
                   posted.push({ path: url.pathname, body: { on } });
-                  if (lineup) lineup = lineup.map((c) => (c.id === channel[1] ? { ...c, favourite: on } : c)).sort((a, b) => Number(b.favourite) - Number(a.favourite) || Number(a.id.slice(1)) - Number(b.id.slice(1)));
+                  lineup = (lineup ?? channels()).map((c) => (c.id === channel[1] ? { ...c, favourite: on } : c));
                   json(res, { ok: true });
                 });
               }
               if (!channel[2]) return void json(res, { programmes: [now, next].filter((p) => p).map((p) => ({ summary: `What ${p!.title} is about.`, ...p })) });
+              if (channel[2] === '/watched') {
+                lastChannel = channel[1];
+                posted.push({ path: url.pathname, body: null });
+                return void json(res, { ok: true });
+              }
+              let sent = '';
+              for await (const c of req) sent += c;
+              const { preview } = JSON.parse(sent);
+              if (!preview) lastChannel = channel[1];
               // a session of its own per play, its stream named by it
-              const session = `${lastChannel = channel[1]}${sessions.has(channel[1]) ? `.${sessions.size}` : ''}`;
+              const session = `${channel[1]}${sessions.has(channel[1]) ? `.${sessions.size}` : ''}`;
               sessions.add(session);
-              posted.push({ path: url.pathname, body: null });
+              posted.push({ path: url.pathname, body: { preview } });
               return void json(res, { url: `${streams[channel[1]] ?? '/tests/browser/long.webm'}?session=${session}`, session_id: session, is_stitch_source: false });
             }
             if (playlist && url.pathname.startsWith('/api/artwork/channel/')) {
@@ -570,6 +610,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     rows[0].items = films.slice(10, 22);
     playing = {};
     seen = 4;
+    aired = parts;
     leftDays = 35;
     stream = '';
     trailer = null;
@@ -579,6 +620,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     eveningEnd = null;
     sources.sources = shownSources;
     playlist = lastChannel = lineup = liveUntil = null;
+    logosAway = false;
+    shift = 0;
     sessions.clear();
     streams = {};
     guideRead = Promise.resolve();
@@ -1209,7 +1252,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   const tabs = `[...document.querySelectorAll('.bar .tab')].map((t) => t.textContent.trim())`;
-  const liveAsked = () => Object.entries(served).filter(([path]) => /^\/api\/live|\/(Live\w+|Channels)\.svelte|liveWords/.test(path)).reduce((sum, [, n]) => sum + n, 0);
+  const liveAsked = () => Object.entries(served).filter(([path]) => /^\/api\/live|\/(Live\w+|ChannelLogo)\.svelte|liveWords/.test(path)).reduce((sum, [, n]) => sum + n, 0);
+
+  const typed = (words: string) => `(() => { const q = document.querySelector('.query'); q.value = '${words}'; q.dispatchEvent(new Event('input', { bubbles: true })); })()`;
 
   it('knows nothing of live television without a playlist', async () => {
     playerPrefs = {};
@@ -1219,9 +1264,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`performance.getEntriesByType('resource').some((r) => r.name.includes('/PlayerScreen.svelte'))`);
     await page.run(`document.querySelector('.bar .tab:last-child').click()`);
     await page.until(`!!document.querySelector('.source .state')`);
+    assert.equal(await page.run(`document.querySelectorAll('.source:not(.door)').length`), 1);
+    await page.run(`document.querySelectorAll('.bar .tab')[1].click()`);
+    await page.until(`!!document.querySelector('.find-screen .title')`);
+    await page.run(`document.querySelector('.find-screen .title').click()`);
+    await page.until(`!!document.querySelector('.query')`);
+    await page.run(typed('channel'));
+    await page.until(`document.querySelectorAll('.found .card').length === 4`);
     await sleep(300);
     assert.deepEqual(await page.run(tabs), ['Home', 'Explore', 'Settings']);
-    assert.equal(await page.run(`document.querySelectorAll('.source:not(.door)').length`), 1);
     assert.equal(liveAsked(), before, 'nothing of it is asked for');
     await page.close();
   });
@@ -1297,159 +1348,472 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await both.close();
   });
 
+  // a television's app on a channel opened from its card
   const channelOn = `document.querySelector('main').hidden && document.querySelector('video')?.currentTime > 0`;
   async function openChannel(read?: Promise<void>) {
     playerPrefs = {};
     playlist = kept;
-    const page = await open('app');
+    const page = await open('app&remote');
     await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
     await page.run(`document.querySelectorAll('.bar .tab')[1].click()`);
-    await page.until(`!!document.querySelector('.channels .row')`);
-    await page.run(`[...document.querySelectorAll('.channels .row')].find((r) => r.textContent.includes('Channel 9')).focus()`);
+    await page.until(`!!document.querySelector('.card')`);
+    await page.run(`document.querySelector('[data-channel="c1"]').focus()`);
     if (read) chunks['/api/live'] = read;
     await page.press('Enter');
     await page.until(channelOn);
     return page;
   }
 
-  // the channels a screen of the list shows, a row by its name, and the place of the one the remote is on
-  const heads = `[...document.querySelectorAll('.list h2')].map((h) => h.textContent)`;
-  const names = `[...document.querySelectorAll('.list .row')].map((r) => r.querySelector('.name').textContent.trim())`;
-  const onRow = `document.activeElement.closest('.row')?.querySelector('.name').textContent.trim()`;
-  const telling = `document.querySelector('.panel :is(h2, .bare h1)')?.textContent`;
-  async function openChannels(query = '') {
+  const onCard = `document.activeElement.matches('.card') && document.activeElement.dataset.channel`;
+  const hero = `document.querySelector('.hero h1')?.textContent`;
+  const leaveChannel = async (page: Awaited<ReturnType<typeof open>>) => {
+    for (let i = 0; i < 4 && (await page.run(`document.querySelector('main').hidden`)); i++) await page.press('Escape');
+  };
+  const bands = `[...document.querySelectorAll('.rows h2')].map((h) => h.textContent.trim())`;
+  const band = (n: number) => `[...document.querySelectorAll('.rows section')[${n}].querySelectorAll('.card')].map((c) => c.dataset.channel)`;
+  const putAside = (page: Awaited<ReturnType<typeof open>>, on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
+
+  /** The live screen alone, its page and its host at that hour of the day when one is given. */
+  async function openChannels(query = '', hour?: string) {
     playlist ??= kept;
-    const page = await open(`live${query}`);
-    await page.until(`document.querySelectorAll('.list .row').length > 0`);
+    const page = await (hour ? openAt(`live${query}`, hour) : open(`live${query}`));
+    await page.until(`!!document.querySelector('.live-screen nav')`);
     return page;
   }
+
+  /** A screen, its page and its host at that hour of the day. */
+  async function openAt(screen: string, hour: string) {
+    const [h, m] = hour.split(':').map(Number);
+    shift = new Date().setHours(h, m, 0, 0) - Date.now();
+    const page = await open(screen);
+    await page.send('Page.enable');
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const Real = Date; const now = () => Real.now() + ${shift}; window.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(now()); } static now() { return now(); } }; }` });
+    await page.run(`void (window.old = true, location.reload())`);
+    await page.until(`!window.old && !!document.querySelector('.bar')`);
+    return page;
+  }
+
+  /** The guide of the live screen, the remote on the channel watched last. */
+  async function openGuide(query = '&remote', hour?: string) {
+    const page = await openChannels(query, hour);
+    await page.run(`document.querySelectorAll('.live-screen nav button')[1].click()`);
+    await page.until(`!!document.querySelector('.line')`);
+    if (query.includes('remote')) await page.run(`document.querySelector('.list [aria-current]').focus()`);
+    return page;
+  }
+  const onRow = `document.activeElement.closest('.line')?.querySelector('.number').textContent`;
+  const cell = `document.activeElement.querySelector('strong')?.textContent`;
+  const hours = `[...document.querySelectorAll('.hours > *')].map((h) => h.textContent).filter(Boolean)`;
+
   // a playlist as long as they come, a favourite and a guide on one channel in two
   const long = (count: number) =>
     Array.from({ length: count }, (_, i) => ({ ...channels()[i % 2 ? 3 : 0], id: `c${i}`, number: i + 1, name: `Channel ${i + 1}`, group: `Group ${Math.floor(i / 100)}`, favourite: i === 0, logo: false }));
 
-  it('lists the favourites first, then the channels under their groups, and what is on each', async () => {
+  it('tells of the channel under the remote over the cards of those kept, its logo clear of its bar', async () => {
+    const page = await openChannels('&remote', '20:32');
+    await page.until(`${onCard} === 'c0' && document.querySelector('.summary')?.textContent === 'What Programme 1 is about.'`);
+    await page.until(`${bands}.join() === 'My Channels,Tonight'`);
+    assert.deepEqual(await page.run(band(0)), ['c0', 'c1', 'c2']);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.hero .who span:not(:has(img))')].map((e) => e.textContent.trim())`), ['1', 'Channel 1']);
+    assert.match(await page.run(`document.querySelector('.hero .time').textContent.replace(/\\s+/g, ' ').trim()`), /^8:00 PM 9:00 PM$/);
+    const box = (at: string) => page.run<{ top: number; bottom: number }>(`(({ top, bottom }) => ({ top, bottom }))(document.querySelector('${at}').getBoundingClientRect())`);
+    assert.ok((await box('.hero .disc')).bottom + 8 < (await box('.hero h1')).top, 'over the title');
+    assert.ok((await box('[data-channel="c1"] .disc')).bottom + 8 < (await box('[data-channel="c1"] .bar')).top, 'over the bar of its card');
+    assert.ok((await box('.rows section:last-child .card')).bottom <= 1020, 'both rows on the screen');
+    // a logo as tall as it is wide stays in its disc
+    await page.until(`document.querySelector('.hero .disc img')?.naturalHeight === 160`);
+    assert.ok(await page.run(`document.querySelector('.hero .disc img').offsetHeight < document.querySelector('.hero .disc').offsetHeight`));
+    // without a picture the channel stands in its own colour, its name for a programme it tells none of
+    assert.equal(await page.run(`!!document.querySelector('[data-channel="c0"] .face')`), true);
+    await page.until(`getComputedStyle(document.querySelector('[data-channel="c0"] .picture')).backgroundColor !== 'rgb(46, 49, 58)'`);
+    await page.press('ArrowRight');
+    assert.equal(await page.run(hero), 'Programme 2');
+    await page.press('ArrowUp');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Featured', 'the tabs are over them');
+    await page.press('ArrowDown');
+    const under = await page.run(onCard);
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`watched`), [under]);
+    await page.close();
+  });
+
+  // six channels of one name, the second with a film on, and what is on them next
+  const harbour = () => channels().slice(0, 6).map((c, i) => ({ ...c, name: `Harbour ${i + 1}`, now: i === 1 ? { ...c.now!, title: 'Harbour Lights' } : c.now, next: i === 0 ? { ...c.next!, title: 'Harbour Tales' } : c.next }));
+  const hits = (n: number) => `[...document.querySelectorAll('.hits section')[${n}].querySelectorAll('.card')].map((c) => [...c.querySelectorAll('small, strong, .name')].map((w) => w.textContent).join(', '))`;
+
+  it('searches the programmes and the channels with the titles, over them, and plays what is pressed', async () => {
+    playlist = kept;
+    const page = await openAt('search&live&remote', '20:32');
+    assert.equal(await page.run(`document.querySelector('.query').placeholder`), 'A program, a movie or a channel');
+    lineup = harbour();
+    await page.run(typed('harbour'));
+    await page.until(`document.querySelectorAll('.hits .card').length === 6`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.found h2')].map((h) => h.textContent)`), ['On Now and Tonight', 'Channels', 'Titles', 'With Ann Example']);
+    assert.deepEqual(await page.run(hits(0)), ['Harbour 2 · Movie, Harbour Lights, Live', 'Harbour 1, Harbour Tales, Tonight at 9:00 PM']);
+    assert.deepEqual(await page.run(hits(1)), ['Harbour 1', 'Harbour 2', 'Harbour 3', 'Harbour 4']);
+    assert.equal(await page.run(`document.querySelectorAll('.hits .bar').length`), 1, 'how far what is on is');
+    // down from the keys, then across to the channels
+    await page.run(`document.querySelector('.key').focus()`);
+    await page.press('ArrowDown');
+    await page.press('Enter');
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`watched`), ['c1', 'c0']);
+    await page.run(`document.querySelector('.hits .chip').focus()`);
+    await page.press('Enter');
+    assert.equal(await page.run<string[]>(hits(1)).then((all) => all.length), 6);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Harbour 4', 'the remote stays by those it asked for');
+    await page.run(typed('h'));
+    await page.until(`!document.querySelector('.hits')`);
+    await page.run(`localStorage.clear()`);
+    await page.close();
+  });
+
+  it('leaves the title under the remote where it is as live television answers late, and drops what is no longer asked', async () => {
+    playlist = kept;
+    lineup = harbour();
+    const page = await open('search&live&remote');
+    const answer = Promise.withResolvers<void>();
+    chunks['/api/live/find'] = answer.promise;
+    await page.run(typed('harbour'));
+    await page.until(`document.querySelectorAll('.found .card').length === 4`);
+    await page.run(`document.querySelector('.found .card').focus({ preventScroll: true })`);
+    const top = `document.activeElement.getBoundingClientRect().top`;
+    const before = await page.run<number>(top);
+    answer.resolve();
+    await page.until(`!!document.querySelector('.hits')`);
+    await page.run(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    assert.ok(Math.abs((await page.run<number>(top)) - before) <= 1, 'the title has not moved');
+    await page.press('ArrowUp');
+    assert.ok(await page.run(`document.activeElement.matches('.hits .card')`), 'they are over it');
+
+    const left = Promise.withResolvers<void>();
+    chunks['/api/live/find'] = left.promise;
+    const asked = served['/api/live/find'];
+    await page.run(typed('harbour 1'));
+    for (let i = 0; i < 40 && served['/api/live/find'] === asked; i++) await sleep(50);
+    delete chunks['/api/live/find'];
+    await page.run(typed('nowhere'));
+    await page.until(`!document.querySelector('.hits')`);
+    left.resolve();
+    await sleep(200);
+    assert.equal(await page.run(`!!document.querySelector('.hits')`), false);
+    await page.close();
+  });
+
+  it('comes back to the channel found once it is left, which does not go on behind the search', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    lineup = harbour();
+    const page = await open('app&remote');
+    await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
+    await page.run(`document.querySelectorAll('.bar .tab')[2].click()`);
+    await page.until(`!!document.querySelector('.find-screen .title')`);
+    await page.run(`document.querySelector('.find-screen .title').click()`);
+    await page.until(`!!document.querySelector('.key')`);
+    await page.run(typed('harbour'));
+    await page.until(`!!document.querySelector('.hits')`);
+    await page.run(`document.querySelectorAll('.hits section')[1].querySelectorAll('.card')[2].focus()`);
+    await page.press('Enter');
+    await page.until(channelOn);
+    for (let i = 0; i < 4 && (await page.run(`document.querySelector('main').hidden`)); i++) {
+      await page.press('Escape');
+      await sleep(300);
+    }
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Harbour 3');
+    await page.until(`!document.querySelector('video')`);
+    await page.run(`localStorage.clear()`);
+    await page.close();
+  });
+
+  it('opens the guide on a programme to come found by its name, and goes back to the search', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    const page = await open('app&remote');
+    await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
+    await page.run(`document.querySelectorAll('.bar .tab')[2].click()`);
+    await page.until(`!!document.querySelector('.find-screen .title')`);
+    await page.run(`document.querySelector('.find-screen .title').click()`);
+    await page.until(`!!document.querySelector('.key')`);
+    await page.run(typed('programme 2, the'));
+    await page.until(`!!document.querySelector('.hits .card')`);
+    const from = posted.length;
+    await page.run(`document.querySelector('.hits .card').focus()`);
+    await page.press('Enter');
+    await page.until(`document.activeElement.matches('.cell') && document.activeElement.textContent.includes('Programme 2, the Next One')`);
+    assert.ok(!posted.slice(from).some(({ path, body }) => path.endsWith('/play') && !(body as { preview: boolean }).preview), 'nothing takes the screen');
+    await page.press('Escape');
+    await page.until(`document.activeElement.matches('.hits .card')`);
+    await page.run(`localStorage.clear()`);
+    await page.close();
+  });
+
+  it('asks again for the picture of a programme that did not come', async () => {
+    lineup = channels().map((c) => ({ ...c, now: c.now && { ...c.now, picture: true } }));
+    const picture = `/api/artwork/programme/c0/${lineup[0].now!.start}`;
+    chunks[picture] = true;
     const page = await openChannels('&remote');
-    assert.deepEqual(await page.run(`${heads}.slice(0, 2)`), ['Favorites', 'General']);
-    assert.deepEqual(await page.run(`${names}.slice(0, 4)`), ['Channel 1', 'Channel 2', 'Channel 3', 'Channel 4']);
-    const row = (n: number) => `document.querySelectorAll('.list .row')[${n}]`;
-    const told = await page.run<string[]>(`[...${row(0)}.querySelectorAll('.name, .on, .when > span:not(.bar)')].map((e) => e.textContent.trim())`);
-    assert.deepEqual([told[0], told[1], told[3]], ['Channel 1', 'Programme 1', 'Next: Programme 1, the Next One']);
-    assert.match(told[2], /^until \d+:00 [AP]M$/);
-    // one without a guide says its group, and nothing of what it misses
-    assert.equal(await page.run(`${row(3)}.textContent.replace(/\\s+/g, ' ').trim()`), 'Channel 4 General');
-    assert.equal(await page.run(`!!${row(3)}.querySelector('.bar')`), false);
-    const size = (n: number) => page.run<number>(`parseFloat(getComputedStyle(${row(n)}.querySelector('.name')).fontSize)`);
-    assert.ok((await size(3)) > (await size(0)), 'its name is larger');
-    // a logo as tall as it is wide stays in its tile
-    const tile = (n: number) => `${row(n)}.querySelector('.tile')`;
-    await page.until(`${tile(0)}.querySelector('img')?.naturalHeight === 160`);
-    assert.ok(await page.run(`${tile(0)}.querySelector('img').offsetHeight < ${tile(0)}.offsetHeight`));
-    // the long name is cut in its row, which is no wider for it
-    assert.ok(await page.run(`(() => { const n = ${row(4)}.querySelector('.name'); return n.scrollWidth > n.clientWidth && document.documentElement.scrollWidth === innerWidth; })()`));
+    const card = `document.querySelector('.rows .card')`;
+    await page.until(`!!${card}?.querySelector('.face')`);
+    delete chunks[picture];
+    await page.until(`${card}.querySelector('img')?.src.endsWith('${picture}')`);
     await page.close();
   });
 
   it('asks again for a logo that did not come, once a while has gone and its row is drawn again', async () => {
     logosAway = true;
-    const page = await openChannels('&remote');
-    const there = `${names}.includes('Channel 6')`;
-    const tile = `document.querySelectorAll('.list .tile')[${names}.indexOf('Channel 6')]`;
-    await page.until(`${tile}?.textContent.trim() === 'C6'`);
+    const page = await openGuide();
+    const disc = `[...document.querySelectorAll('.line')].find((l) => l.querySelector('.number').textContent === '6')?.querySelector('.disc')`;
+    await page.until(`${disc}?.textContent.trim() === 'C6'`);
     logosAway = false;
     await page.run(`(() => { const now = Date.now; Date.now = () => now() + 61_000; })()`);
-    await page.run(`scrollTo(0, 9e5)`);
-    await page.until(`!${there}`);
-    await page.run(`scrollTo(0, 0)`);
-    await page.until(`${there} && ${tile}.querySelector('img')?.naturalHeight > 0`);
+    await page.run(`document.querySelector('.scroller').scrollTo(0, 9e5)`);
+    await page.until(`!${disc}`);
+    await page.run(`document.querySelector('.scroller').scrollTo(0, 0)`);
+    await page.until(`${disc}?.querySelector('img')?.naturalHeight > 0`);
     await page.close();
   });
 
-  it('starts on the channel watched last, tells at length of the one rested on, and plays the one pressed', async () => {
-    lastChannel = 'c8';
-    const page = await openChannels('&remote');
-    await page.until(`${onRow} === 'Channel 9' && ${telling} === 'Channel 9'`);
-    await page.press('ArrowDown');
-    await page.until(`${telling} === 'Channel 10' && document.querySelector('.panel .summary')?.textContent === 'What Programme 10 is about.'`);
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('.panel li span')].map((s) => s.textContent)`), ['Programme 10, the Next One']);
-    await page.press('Enter');
-    assert.deepEqual(await page.run(`window.watched`), ['c9']);
-    // zapped away from it in the player: the list is read again, and the remote goes to where that led
-    await page.run(`window.watching(true)`);
-    lastChannel = 'c27';
-    await page.run(`window.watching(false)`);
-    await page.until(`${onRow} === 'Channel 28'`);
-    const box = await page.run<{ top: number; bottom: number }>(`(({ top, bottom }) => ({ top, bottom }))(document.activeElement.getBoundingClientRect())`);
-    assert.ok(box.top >= 60 && box.bottom <= 1020, `on the screen: ${box.top} to ${box.bottom}`);
-    await page.close();
-  });
-
-  it('keeps a channel with the star right of its row, the remote and the rows on the screen staying where they are', async () => {
-    // numbered by its playlist, which says nothing of its order
-    lineup = channels().map((c) => ({ ...c, number: 900 - c.number }));
-    lastChannel = 'c10';
-    const page = await openChannels('&remote');
-    const still = `new Promise((r) => { const y = scrollY; setTimeout(() => r(y === scrollY), 150); })`;
-    await page.until(`${onRow} === 'Channel 11' && ${still}`);
-    // before it has rested there: the star is this channel's, not the one told of until then
-    await page.press('ArrowDown');
-    await page.press('ArrowRight');
-    assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Add to Favorites Channel 12');
-    await page.until(still);
-    const at = await page.run<number>(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`);
-    await page.run(`(() => {
-      window.told = new Set();
-      const look = () => { told.add([...document.querySelectorAll('.list :is(h2, .line)')].map((e) => Math.round(e.getBoundingClientRect().top)).join()); requestAnimationFrame(look); };
-      look();
-    })()`);
-    await page.press('Enter');
-    await page.until(`${names}[3] === 'Channel 12' || scrollY > 0 && document.querySelector('.row[aria-current] .name').textContent.trim() === 'Channel 11'`);
-    assert.ok(at > 60 && at < 1020, `brought to the screen: ${at}`);
-    assert.deepEqual(posted.at(-1), { path: '/api/live/c11/favourite', body: { on: true } });
-    assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Remove from Favorites Channel 12', 'the remote is still on it');
-    assert.equal(await page.run(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`), at);
-    assert.ok((await page.run<number>(`told.size`)) <= 2, 'the rows move once, as the list is read again');
-    await page.press('ArrowLeft');
-    assert.equal(await page.run(onRow), 'Channel 11', 'back on the same place of the list');
-    await page.run(`scrollTo(0, 0)`);
-    await page.until(`${names}[3] === 'Channel 12'`);
-    await page.close();
-  });
-
-  it('stars a channel at the end of its row where something points, and lists the channels alone on a phone', async () => {
-    playlist = kept;
+  it('proposes what is on with a picture when no channel is kept, and the evening while it is to come', async () => {
+    shift = new Date().setHours(20, 32, 0, 0) - Date.now();
     lineup = channels().map((c) => ({ ...c, favourite: false }));
+    const page = await openChannels('&remote', '20:32');
+    await page.until(`document.querySelectorAll('.rows section').length === 2`);
+    assert.deepEqual(await page.run(bands), ['On Now', 'Tonight']);
+    const first = await page.run<string[]>(band(0));
+    assert.deepEqual([first.length, first.slice(0, 3)], [12, ['c1', 'c5', 'c7']], 'those with a picture first');
+    assert.deepEqual((await page.run<string[]>(band(1))).slice(0, 3), ['c1', 'c5', 'c7'], 'the same channels tonight');
+    // the next programme of the one under the remote has no picture
+    lineup = lineup!.map((c) => ({ ...c, now: c.id === 'c1' ? { ...c.now!, title: 'No Picture', picture: false } : c.now }));
+    await page.run(`watching(true)`);
+    await page.run(`watching(false)`);
+    await page.until(`${hero} === 'No Picture'`);
+    assert.deepEqual([await page.run(band(0)), await page.run(onCard)], [first, 'c1'], 'nothing moves under the remote');
+    assert.equal(await page.run(`document.querySelectorAll('.rows section')[1].querySelectorAll('.card').length`), 12);
+    assert.match(await page.run(`document.querySelectorAll('.rows section')[1].querySelector('.hour').textContent`), /^9:00 PM$/);
+    // one to come opens the guide on it
+    await page.press('ArrowDown');
+    await page.until(`${hero} === 'Programme 2, the Next One'`);
+    await page.press('Enter');
+    await page.until(`document.activeElement.matches('.cell') && ${cell} === 'Programme 2, the Next One'`);
+    assert.deepEqual(await page.run(`watched`), []);
+    await page.close();
+    lineup = null;
+    const late = await openChannels('&remote', '23:40');
+    await late.until(`${onCard} === 'c0'`);
+    await sleep(300);
+    assert.deepEqual(await late.run(bands), ['My Channels'], 'nothing is left of it');
+    await late.close();
+  });
+
+  it('keeps a channel, or keeps it no more, while Select is held on its card, and says so', async () => {
+    const page = await openChannels('&remote');
+    await page.until(`${onCard} === 'c0'`);
+    await page.press('ArrowRight');
+    await page.press('Enter', 700);
+    await page.until(`document.querySelector('.status-pill')?.textContent.trim() === 'Channel 2: removed from My Channels'`);
+    await page.until(`${band(0)}.join() === 'c0,c2'`);
+    assert.deepEqual(posted.at(-1), { path: '/api/live/c1/favourite', body: { on: false } });
+    assert.equal(await page.run(`document.activeElement.matches('.card')`), true, 'the remote goes to the card beside');
+    assert.deepEqual(await page.run(`watched`), [], 'a press held opens nothing');
+    await page.close();
+  });
+
+  it('walks the programmes of the guide by the hour, and moves its hours on past its edge', async () => {
+    const from = guideAsks.length;
+    const page = await openGuide('&remote', '20:32');
+    assert.deepEqual(await page.run(hours), ['9:00 PM', '9:30 PM', '10:00 PM', '8:32 PM'], 'the time over the hour it is close to');
+    await page.until(`document.querySelectorAll('.line')[0].querySelectorAll('.cell').length === 3`);
+    assert.equal(await page.run(cell), 'Programme 1');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.line .number:has(svg)')].map((n) => n.textContent)`), ['1', '2', '3'], 'the channels kept are marked');
+    // an hour is half of the two drawn, and the one begun before them is cut
+    const wide = await page.run<number[]>(`(() => { const all = document.querySelector('.cells').offsetWidth; return [...document.querySelectorAll('.line')[0].querySelectorAll('.cell')].map((c) => Math.round((100 * c.offsetWidth) / all)); })()`);
+    assert.deepEqual(wide.map((w) => Math.round(w / 5) * 5), [25, 50, 25]);
+    await page.press('ArrowLeft');
+    assert.equal(await page.run(cell), 'Programme 1', 'nothing is behind the time');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(cell), 'Programme 1, the Next One');
+    await page.press('ArrowDown');
+    assert.deepEqual(await page.run(`[${onRow}, ${cell}]`), ['2', 'Programme 2, the Next One'], 'at the same hour');
+    await page.press('ArrowDown');
+    await page.press('ArrowDown');
+    assert.deepEqual(await page.run(`[${onRow}, document.activeElement.textContent.includes('No program guide for this channel')]`), ['4', true]);
+    await page.press('ArrowUp');
+    await page.until(`document.querySelectorAll('.line')[2].querySelectorAll('.cell').length === 3`);
+    assert.deepEqual(await page.run(`[${onRow}, ${cell}]`), ['3', 'Programme 3, the Next One']);
+    await page.press('ArrowRight');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(cell), 'Programme 3 at 23');
+    assert.ok(await page.run(`(({ left, right }) => left > 0 && right <= innerWidth)(document.activeElement.getBoundingClientRect())`), 'on the screen');
+    assert.equal(await page.run(`${hours}[0]`), '10:00 PM');
+    for (let i = 0; i < 5; i++) await page.press('ArrowLeft');
+    assert.deepEqual(await page.run(`[${cell}, ${hours}.length]`), ['Programme 3', 4], 'and back to the time');
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`watched`), ['c2']);
+    // each channel is asked for once while its hours are held
+    const asked = guideAsks.slice(from).filter((a) => a.to - a.from > 7200).flatMap((a) => a.ids);
+    assert.equal(new Set(asked).size, asked.length);
+    await page.close();
+  });
+
+  it('filters the guide by genre in the order of the numbers, and proposes none that is empty', async () => {
+    const page = await openGuide();
+    const chips = `[...document.querySelectorAll('.chips .chip')].map((c) => c.textContent.trim())`;
+    assert.deepEqual(await page.run(chips), ['All', 'Movies', 'Sports']);
+    for (let i = 0; i < 6 && !(await page.run(`document.activeElement.matches('.chip')`)); i++) await page.press('ArrowUp');
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    const numbers = `[...document.querySelectorAll('.line .number')].map((n) => Number(n.textContent))`;
+    // the group of Films, and what is a film now in the others
+    await page.until(`${numbers}.join() === '2,7,9,10,11,12,13,14,15,16,17,22,27'`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Movies');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(onRow), '2');
+    await page.close();
+  });
+
+  it('opens the guide on the channel watched last, and follows the player to where it was left', async () => {
+    lastChannel = 'c20';
+    const page = await openGuide();
+    assert.equal(await page.run(onRow), '21');
+    await page.press('ArrowDown');
+    await page.until(`document.querySelector('.hero h1').textContent === 'Programme 22' && document.querySelector('.summary').textContent === 'What Programme 22 is about.'`);
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`watched`), ['c21']);
+    await page.run(`watching(true)`);
+    lastChannel = 'c6';
+    await page.run(`watching(false)`);
+    await page.until(`${onRow} === '7'`);
+    const box = await page.run<{ top: number; bottom: number }>(`(({ top, bottom }) => ({ top, bottom }))(document.activeElement.getBoundingClientRect())`);
+    assert.ok(box.top >= 400 && box.bottom <= 1080, `under the hours: ${box.top} to ${box.bottom}`);
+    // to one the genre chosen leaves out
+    await page.run(`document.querySelectorAll('.chips .chip')[1].click()`);
+    await page.run(`watching(true)`);
+    lastChannel = 'c3';
+    await page.run(`watching(false)`);
+    await page.until(`${onRow} === '4'`);
+    await page.close();
+  });
+
+  it('stands on a row of the guide whose only programme has ended', async () => {
+    shift = new Date().setHours(20, 15, 0, 0) - Date.now();
+    lineup = channels().map((c) => (c.id === 'c5' ? { ...c, now: { ...c.now!, stop: c.now!.start + 600 }, next: null as never } : c));
+    lastChannel = 'c4';
+    const page = await openGuide('&remote', '20:15');
+    await page.press('ArrowDown');
+    assert.deepEqual(await page.run(`[${onRow}, ${cell}, getComputedStyle(document.activeElement).opacity]`), ['6', 'Programme 6', '1']);
+    await page.press('ArrowDown');
+    assert.equal(await page.run(onRow), '7');
+    await page.close();
+  });
+
+  it('has the hours of the guide on the half hours of where it is', async () => {
+    const page = await openChannels('&remote');
+    await page.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Kathmandu' });
+    await page.run(`void (window.old = true, location.reload())`);
+    await page.until(`!window.old && !!document.querySelector('.live-screen nav')`);
+    await page.run(`document.querySelectorAll('.live-screen nav button')[1].click()`);
+    await page.until(`!!document.querySelector('.guide .hours')`);
+    for (const hour of await page.run<string[]>(`[...document.querySelectorAll('.guide > .hours > span')].map((h) => h.textContent)`)) assert.match(hour, /:[03]0 /);
+    await page.close();
+  });
+
+  it('draws no hours and tells of no programme on a playlist without a guide', async () => {
+    playlist = { ...kept, guide: 'none' };
+    lineup = channels().map((c) => ({ ...c, favourite: false, now: null, next: null }));
+    const page = await openChannels('&remote');
+    await page.until(`${onCard} === 'c0'`);
+    assert.deepEqual(await page.run(bands), ['Channels']);
+    await page.run(`document.querySelectorAll('.live-screen nav button')[1].click()`);
+    await page.until(`!!document.querySelector('.cell')`);
+    assert.deepEqual(await page.run(`[!!document.querySelector('.guide .hours'), document.querySelector('.cell').textContent.trim()]`), [false, 'Channel 1']);
+    await page.close();
+  });
+
+  const box = (at: string) => `document.querySelector('${at}').getBoundingClientRect()`;
+  const sized = (page: Awaited<ReturnType<typeof open>>, width: number, height: number) => page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+
+  it('keeps the words of the live screen clear of its bar and its tabs, whatever their length and the screen', async () => {
+    lineup = channels().map((c) => ({ ...c, favourite: c.id === 'c4', now: c.now && { ...c.now, title: 'A Title Long Enough for Two Whole Lines of Its Card' } }));
+    const page = await openChannels('&lang=fr');
+    await page.until(`!!document.querySelector('.hero .name') && document.querySelectorAll('.live-screen nav button').length === 2`);
+    for (const [width, height] of [[1920, 1080], [1194, 834], [844, 390]]) {
+      await sized(page, width, height);
+      for (const tab of [0, 1]) {
+        if (tab && height === 390) continue;
+        await page.run(`document.querySelectorAll('.live-screen nav button')[${tab}].click()`);
+        await page.until(`innerWidth === ${width} && !!document.querySelector('${tab ? '.guide' : '.rows'}')`);
+        if (tab) await page.run(`document.querySelectorAll('.cell')[12]?.focus()`);
+        await sleep(100);
+        const at = `${width}x${height}, tab ${tab}`;
+        assert.ok(await page.run(`${box('.hero .name')}.right <= Math.min(${box('.live-screen nav .tab')}.left, ${box('.bar .tab')}.left)`), `the name: ${at}`);
+        assert.ok(await page.run(`${box('.hero .disc')}.top >= 0`), `the logo: ${at}`);
+        assert.ok(await page.run(`${box('.hero h1')}.top >= ${box('.live-screen nav .tab')}.bottom || ${box('.hero h1')}.right <= ${box('.live-screen nav .tab')}.left`), `the title: ${at}`);
+      }
+      if (height === 390) continue;
+      await page.run(`document.querySelectorAll('.live-screen nav button')[0].click()`);
+      await page.until(`!!document.querySelector('.card .face')`);
+      assert.ok(await page.run(`${box('.card .face')}.bottom <= ${box('.card .title')}.top`), 'a logo stands over the title of its card');
+    }
+    await page.close();
+  });
+
+  it('lists the channels plainly on a phone, a star at the end of each', async () => {
+    playlist = kept;
     const page = await open('live');
-    await page.until(`document.querySelectorAll('.list .keep').length > 5 && !!document.querySelector('.panel')`);
-    assert.equal(await page.run(`!!document.querySelector('.panel .keep')`), false, 'one star a channel');
     await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
-    await page.until(`!document.querySelector('.panel')`);
+    await page.until(`!!document.querySelector('.live-screen nav')`);
+    await page.run(`document.querySelectorAll('.live-screen nav button')[1].click()`);
+    await page.until(`document.querySelectorAll('.list .keep').length > 5`);
+    assert.equal(await page.run(`!!document.querySelector('.hero, .hours, .cell')`), false);
+    assert.deepEqual(await page.run(`[...document.querySelector('.row .words').children].map((e) => e.textContent.trim())`), ['Channel 1', 'Programme 1', '', 'Next: Programme 1, the Next One']);
+    // the long name is cut in its row, which is no wider for it
+    assert.ok(await page.run(`document.documentElement.scrollWidth === innerWidth`));
     const place = `document.querySelectorAll('.list .line')[6].getBoundingClientRect().top`;
     const top = await page.run<number>(place);
     await page.run(`document.querySelectorAll('.list .keep')[6].click()`);
-    await page.until(`document.querySelectorAll('.list .keep')[6].getAttribute('aria-label') === 'Remove from Favorites'`);
-    await page.until(`${names}[0] === 'Channel 7' && ${names}[6] === 'Channel 6'`);
-    assert.deepEqual(await page.run(`${heads}.slice(0, 2)`), ['Favorites', 'General']);
-    assert.equal(await page.run(place), top, 'the heading that came moved nothing under the finger');
+    await page.until(`document.querySelectorAll('.list .keep')[6].getAttribute('aria-label') === 'Remove from My Channels'`);
+    assert.equal(await page.run(place), top, 'nothing moved under the finger');
+    await page.run(`document.querySelectorAll('.list .row')[6].click()`);
+    assert.deepEqual(await page.run(`watched`), ['c6']);
     await page.close();
   });
 
-  it('fills the rows in place when the guide comes late, and says until then that it is on its way', async () => {
+  it('fills the guide in place when it comes late, and says until then that it is on its way', async () => {
     playlist = { ...kept, guide: 'loading' };
     const guide = Promise.withResolvers<void>();
     guideRead = guide.promise;
     lineup = channels().map((c) => ({ ...c, now: null, next: null }));
     lastChannel = 'c5';
-    const page = await openChannels('&remote');
-    await page.until(`${onRow} === 'Channel 6'`);
-    const places = `JSON.stringify([...document.querySelectorAll('.list :is(h2, .line)')].map((r) => r.getBoundingClientRect().top))`;
+    const page = await openGuide();
+    assert.equal(await page.run(onRow), '6');
+    const places = `JSON.stringify([...document.querySelectorAll('.list .line')].map((r) => r.getBoundingClientRect().top))`;
     const before = await page.run<string>(places);
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('.note')].map((n) => n.textContent)`), ['The program guide is on its way']);
+    assert.equal(await page.run(`document.querySelector('.hero .time').textContent`), 'The program guide is on its way');
     playlist = { ...kept };
     lineup = null;
     guide.resolve();
-    await page.until(`document.activeElement.textContent.includes('Programme 6') && document.querySelector('.panel .summary')?.textContent === 'What Programme 6 is about.'`);
+    await page.until(`${cell} === 'Programme 6' && document.querySelector('.summary')?.textContent === 'What Programme 6 is about.'`);
     assert.equal(await page.run(places), before, 'nothing moved');
-    assert.equal(await page.run(`!!document.querySelector('.note')`), false);
+    await page.close();
+  });
+
+  it('asks again for the hours it was still waiting for as the guide came', async () => {
+    playlist = { ...kept, guide: 'loading' };
+    const [guide, hoursRead] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    guideRead = guide.promise;
+    lineup = channels().map((c) => ({ ...c, now: null, next: null }));
+    chunks['/api/live/guide'] = hoursRead.promise;
+    const from = guideAsks.length;
+    const page = await openGuide();
+    playlist = { ...kept };
+    lineup = null;
+    guide.resolve();
+    await page.until(`${cell} === 'Programme 1'`);
+    hoursRead.resolve();
+    const asked = () => guideAsks.slice(from).filter((a) => a.to - a.from > 7200 && a.ids.includes('c0')).length;
+    for (let i = 0; i < 40 && asked() < 2; i++) await sleep(50);
+    assert.equal(asked(), 2);
     await page.close();
   });
 
@@ -1460,24 +1824,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.send('Page.enable');
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.setTimeout; window.minutes = 0; window.setTimeout = (f, ms, ...a) => (ms > 1000 && window.minutes++, real(f, ms > 1000 ? ms / 600 : ms, ...a)); }` });
     await page.run(`void location.reload()`);
-    await page.until(`window.minutes > 0 && document.querySelectorAll('.list .row').length > 0`);
+    await page.until(`window.minutes > 0 && document.querySelectorAll('.card').length > 0`);
     let read = served['/api/live'];
     await page.until(`window.minutes > 20`);
     assert.equal(served['/api/live'], read, 'the minutes only move the bars');
-    const hide = (on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
-    await hide(true);
-    await hide(false);
+    await putAside(page, true);
+    await putAside(page, false);
     await sleep(200);
     assert.equal(served['/api/live'], read, 'nor does a glance away');
     // ten minutes away: nothing goes by, and it is all as it should be once shown again
-    const bars = `[...document.querySelectorAll('.list .bar span')].map((b) => b.style.width).join()`;
+    const bars = `[...document.querySelectorAll('.card .bar span')].map((b) => b.style.width).join()`;
     const drawn = await page.run(bars);
-    await hide(true);
+    await putAside(page, true);
     await page.run(`(() => { const now = Date.now; Date.now = () => now() + 600_000; })()`);
     await sleep(300);
     assert.equal(await page.run(bars), drawn);
     assert.equal(served['/api/live'], read);
-    await hide(false);
+    await putAside(page, false);
     for (let i = 0; i < 40 && served['/api/live'] === read; i++) await sleep(50);
     assert.equal(served['/api/live'], read + 1);
     assert.notEqual(await page.run(bars), drawn);
@@ -1490,38 +1853,193 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('holds 20,000 channels in a few rows, and an arrow or a page of them in no time', async (t) => {
+  it('holds 20,000 channels in a few rows of the guide, and an arrow or a page of them in no time', async (t) => {
     lineup = long(20_000);
     lastChannel = 'c12345';
-    const page = await openChannels('&remote');
-    await page.until(`${onRow} === 'Channel 12346'`);
+    const from = guideAsks.length;
+    const page = await openGuide();
+    assert.equal(await page.run(onRow), '12346');
     const box = await page.run<number>(`document.activeElement.getBoundingClientRect().top`);
-    assert.ok(box > 0 && box < 1080, 'gone to at once');
-    assert.ok((await page.run<number>(`document.querySelectorAll('.list .row').length`)) < 50);
+    assert.ok(box > 400 && box < 1080, 'gone to at once');
+    assert.ok((await page.run<number>(`document.querySelectorAll('.list .line').length`)) < 50);
     // the work of an arrow, its rows drawn: from the key to the next task
     const arrows = await page.run<number[]>(`(async () => {
       const took = [];
       for (let i = 0; i < 40; i++) {
         const from = performance.now();
         document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+        await null;
         document.body.offsetHeight;
         took.push(performance.now() - from);
         await new Promise(requestAnimationFrame);
       }
       return took.sort((a, b) => a - b);
     })()`);
-    assert.equal(await page.run(onRow), 'Channel 12386', 'no arrow is lost');
-    t.diagnostic(`an arrow: ${arrows[20].toFixed(2)} ms, ${arrows[39].toFixed(2)} ms at most; ${await page.run(`document.querySelectorAll('.list .row').length`)} rows`);
+    assert.equal(await page.run(onRow), '12386', 'no arrow is lost');
+    t.diagnostic(`an arrow: ${arrows[20].toFixed(2)} ms, ${arrows[39].toFixed(2)} ms at most; ${await page.run(`document.querySelectorAll('.list .line').length`)} rows`);
     assert.ok(arrows[20] < 8, `${arrows[20]} ms`);
     await page.press('PageDown');
-    const down = Number((await page.run<string>(onRow)).slice(8));
-    assert.ok(down > 12_390 && down < 12_400, `a page further: ${down}`);
+    const down = Number(await page.run<string>(onRow));
+    assert.ok(down > 12_388 && down < 12_400, `a page further: ${down}`);
     await page.press('PageUp');
-    assert.equal(await page.run(onRow), 'Channel 12386');
+    assert.equal(await page.run(onRow), '12386');
+    await page.until(`!!document.activeElement.closest('.line').querySelector('.cell')`);
+    await sleep(300);
+    for (const { ids } of guideAsks.slice(from)) assert.ok(ids.length <= 60);
     await page.close();
   });
 
-  it('lands back on the row a channel was opened from, and keeps its page when Settings are asked for from the menu', async () => {
+  const plays = (from: number) => posted.slice(from).filter((p) => p.path.endsWith('/play')).map((p) => [p.path.split('/')[3], (p.body as { preview?: boolean }).preview ?? false]);
+  // the channel going on behind the live screen, muted and seen
+  const previews = (session: string) => `(() => { const [v, more] = document.querySelectorAll('.player-root:not(.full).seen video'); return !more && v?.src.endsWith('session=${session}') && v.muted && !v.paused && v.currentTime > 0; })()`;
+
+  it('has the channel rested on go on behind the screen, and lifts it over it without starting it again', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    sources.sources = [];
+    const from = posted.length;
+    const page = await open('app&remote');
+    await page.until(`${onCard} === 'c0'`);
+    await page.press('ArrowRight');
+    await page.until(previews('c1'));
+    assert.deepEqual(plays(from), [['c1', true]], 'none for a card passed by');
+    assert.equal(await page.run(`document.querySelector('main').hidden`), false);
+    // the next one: one session at a time
+    await page.press('ArrowRight');
+    await page.until(`!document.querySelector('video')`);
+    await page.until(previews('c2'));
+    assert.deepEqual(stopped(from), ['c1']);
+    assert.equal(lastChannel, null, 'a preview is not watched');
+    await page.run(`(() => { window.first = document.querySelector('video'); first.addEventListener('emptied', () => (window.emptied = true)); })()`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('main').hidden`);
+    assert.deepEqual(await page.run(`[document.querySelector('video') === first, first.muted, first.paused, !!window.emptied]`), [true, false, false, false]);
+    for (let i = 0; i < 40 && lastChannel !== 'c2'; i++) await sleep(50);
+    assert.equal(lastChannel, 'c2');
+    // left again, it goes on behind the same card
+    for (let i = 0; i < 3 && (await page.run(`document.querySelector('main').hidden`)); i++) await page.press('Escape');
+    await page.until(`${onCard} === 'c2' && ${previews('c2')}`);
+    assert.deepEqual(await page.run(`[document.querySelector('video') === first, !!window.emptied]`), [true, false]);
+    // zapped away: the one left goes on, and is the one told of
+    await page.press(' ');
+    await page.until(`document.querySelector('main').hidden`);
+    assert.equal(await page.run(`first.paused`), false, 'the press that opened it is no pause');
+    await page.press('ArrowDown');
+    await page.until(`document.querySelectorAll('video').length === 1 && document.querySelector('video').src.endsWith('session=c3')`);
+    for (let i = 0; i < 3 && (await page.run(`document.querySelector('main').hidden`)); i++) await page.press('Escape');
+    await page.until(previews('c3'));
+    await sleep(1300);
+    assert.ok(await page.run(previews('c3')));
+    assert.deepEqual(await page.run(`[${hero}, ${onRow}]`), ['Channel 4', '4'], 'without a card, it is in the guide');
+    // the tab left, it is stopped as every one before it, once
+    await page.run(`document.querySelectorAll('.bar .tab')[3].click()`);
+    await page.until(`!document.querySelector('video')`);
+    for (let i = 0; i < 40 && stopped(from).length < sessions.size; i++) await sleep(50);
+    assert.deepEqual(stopped(from).sort(), [...sessions].sort());
+    await page.close();
+  });
+
+  /** Closes a page with a preview on, its session stopped first. */
+  const closePreview = async (page: Awaited<ReturnType<typeof open>>, from: number) => {
+    await putAside(page, true);
+    for (let i = 0; i < 40 && stopped(from).length < sessions.size; i++) await sleep(50);
+    assert.deepEqual(stopped(from).sort(), [...sessions].sort());
+    await page.close();
+  };
+
+  it('takes the remote to the channel the player was left on, the one watched before it too', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    sources.sources = [];
+    lastChannel = 'c2';
+    const from = posted.length;
+    const page = await openAt('app&remote', '20:32');
+    await page.until(`${onCard} === 'c2'`);
+    await page.press('ArrowLeft');
+    await page.press('Enter');
+    await page.until(channelOn);
+    await page.press('ArrowDown');
+    await page.until(`document.querySelectorAll('video').length === 1 && document.querySelector('video').src.endsWith('session=c2')`);
+    await leaveChannel(page);
+    await page.until(`${onCard} === 'c2' && ${previews('c2')}`);
+    // one whose only card is that of its evening
+    await page.until(`${band(1)}.includes('c5')`);
+    await page.press('Enter');
+    await page.until(channelOn);
+    for (let i = 0; i < 3; i++) await page.press('ArrowDown');
+    await page.until(`document.querySelectorAll('video').length === 1 && document.querySelector('video').src.endsWith('session=c5')`);
+    await leaveChannel(page);
+    await page.until(`${onRow} === '6' && ${cell} === 'Programme 6' && ${hero} === 'Programme 6' && ${previews('c5')}`);
+    await closePreview(page, from);
+  });
+
+  it('leaves the preview on when the channel rested on before it is refused late', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    sources.sources = [];
+    const from = posted.length;
+    const page = await open('app&remote');
+    await page.until(`${onCard} === 'c0'`);
+    chunks['/api/live/c1/play'] = -4000;
+    const before = served['/api/live/c1/play'] ?? 0;
+    await page.press('ArrowRight');
+    for (let i = 0; i < 60 && (served['/api/live/c1/play'] ?? 0) === before; i++) await sleep(50);
+    await page.press('ArrowRight');
+    await page.until(previews('c2'));
+    await page.until(`performance.getEntriesByType('resource').some((r) => r.name.endsWith('/c1/play') && r.responseEnd)`);
+    await sleep(200);
+    assert.ok(await page.run(previews('c2')));
+    await closePreview(page, from);
+  });
+
+  it('ends a preview while the page is put aside, and after five minutes without a press, and says nothing of one that fails', async () => {
+    playerPrefs = {};
+    playlist = kept;
+    sources.sources = [];
+    chunks['/api/live/c1/play'] = true;
+    const from = posted.length;
+    const page = await open('app&remote');
+    await page.until(previews('c0'));
+    await putAside(page, true);
+    await page.until(`!document.querySelector('video')`);
+    await putAside(page, false);
+    await page.until(previews('c0.1'));
+    // one that fails leaves the picture of its programme
+    const before = served['/api/live/c1/play'] ?? 0;
+    await page.press('ArrowRight');
+    for (let i = 0; i < 60 && (served['/api/live/c1/play'] ?? 0) === before; i++) await sleep(50);
+    await page.until(`!document.querySelector('.player-root')`);
+    assert.deepEqual(await page.run(`[!!document.querySelector('.toast'), ${hero}]`), [false, 'Programme 2']);
+    // five minutes last three seconds
+    await page.run(`(() => { const real = setTimeout; window.setTimeout = (f, ms, ...rest) => real(f, ms === 300000 ? 3000 : ms, ...rest); })()`);
+    await page.press('ArrowRight');
+    await page.until(previews('c2'));
+    await page.until(`!document.querySelector('video')`);
+    await sleep(1500);
+    assert.equal(await page.run(`!!document.querySelector('video')`), false, 'it is not opened again by itself');
+    // the remote moved by what is drawn, as a programme ends
+    await page.run(`document.querySelector('[data-channel="c0"]').focus()`);
+    await sleep(1500);
+    assert.equal(await page.run(`!!document.querySelector('video')`), false, 'nor for a card it was put on without a press');
+    await page.press('ArrowRight');
+    await page.press('ArrowRight');
+    await page.until(previews('c2.3'));
+    await page.until(`!document.querySelector('video')`);
+    for (let i = 0; i < 40 && stopped(from).length < sessions.size; i++) await sleep(50);
+    assert.deepEqual(stopped(from).sort(), [...sessions].sort());
+    await page.close();
+  });
+
+  it('gives a finger or a mouse the picture alone', async () => {
+    const page = await openChannels();
+    await page.until(`!!document.querySelector('.card')`);
+    await page.run(`document.querySelector('.card').focus()`);
+    await sleep(1300);
+    assert.deepEqual(await page.run(`behind.filter(Boolean)`), []);
+    await page.close();
+  });
+
+  it('lands back on the card a channel was opened from, and keeps its page when Settings are asked for from the menu', async () => {
     const page = await openChannel();
     await page.run(`location.hash = '#settings'`);
     await page.until(`location.hash === ''`);
@@ -1531,7 +2049,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.press('Escape');
       await sleep(300);
     }
-    await page.until(`!document.querySelector('main').hidden && document.activeElement.textContent.includes('Channel 9')`);
+    await page.until(`!document.querySelector('main').hidden && ${onCard} === 'c1'`);
     assert.equal(await page.run(`document.querySelector('.bar [aria-current="page"]').textContent.trim()`), 'Live');
     await page.close();
   });
@@ -1543,7 +2061,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     shelfAsks = { title_id: 30, play: true };
     await page.run(`void lexisAsked()`);
     await page.until(`!!document.querySelector('.scrubber')`);
-    assert.deepEqual(stopped(before), ['c8']);
+    assert.deepEqual(stopped(before), ['c1']);
     await page.close();
   });
 
@@ -3600,6 +4118,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     try {
       const lately = await open('detail&title=60');
       await lately.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+      assert.ok(await lately.run(`!document.querySelector('[data-focus-key="detail:recap"]')`), 'nothing to recall within a season');
       await lately.close();
       const revealed = await open('detail&title=60&spoilers');
       await revealed.until(`!!document.querySelector('.episode[aria-current="true"]')`);
@@ -3611,13 +4130,87 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
+  it('tells the whole season before a new one, asked for when it was left lately, and reads it to its end from the remote', async () => {
+    aired = wholeSeason;
+    seen = 24;
+    leftDays = 1;
+    const page = await open('detail&title=60&remote');
+    const at = `document.activeElement?.dataset.focusKey`;
+    await page.until(`${at} === 'detail:play'`);
+    await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Previously');
+    await page.press('Enter');
+    await page.until(`${at} === 'recap:play'`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Start Season 2');
+    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left season 1 yesterday.');
+    const scenes = await page.run<string[]>(`[...document.querySelectorAll('.recap li')].map((l) => l.innerText.replace(/\\s+/g, ' ').trim())`);
+    assert.equal(scenes.length, 24, 'the 23 seen and the one to come');
+    assert.deepEqual(scenes.slice(2, 4), ['3. Part 2 Dr. Example opens door 3.', '5. Part 4 Dr. Example opens door 5.'], 'a sentence each, none of an episode skipped');
+    assert.match(scenes[23], /^Next Episode 1h, done at /);
+    assert.ok(await page.run(`[...document.querySelectorAll('.recap img')].every((i) => i.loading === 'lazy')`));
+    await page.run(`matchMedia = ((real) => (q) => real(/reduced-motion/.test(q) ? 'all' : q))(matchMedia)`);
+    const last = `document.querySelector('.recap li:last-child').getBoundingClientRect().bottom <= innerHeight`;
+    assert.equal(await page.run(last), false);
+    for (let i = 0; i < 8 && !(await page.run<boolean>(last)); i++) await page.press('ArrowDown');
+    assert.ok(await page.run(last), 'down reaches the last one');
+    for (let i = 0; i < 8 && (await page.run(at)) !== 'recap:play'; i++) await page.press('ArrowUp');
+    assert.deepEqual(await page.run(`[${at}, scrollY]`), ['recap:play', 0], 'up comes back to the head');
+    await page.press('Escape');
+    await page.until(`${at} === 'detail:recap'`);
+    assert.equal(await page.run(`backs`), 0, 'back is the title page');
+    await page.press('Escape');
+    assert.equal(await page.run(`backs`), 1);
+    await page.close();
+    leftDays = 20;
+    const later = await open('detail&title=60&remote');
+    await later.until(`${at} === 'recap:play'`);
+    assert.equal(await later.run(`document.querySelectorAll('.recap li').length`), 24, 'by itself after two weeks');
+    await later.press('Escape');
+    assert.equal(await later.run(`backs`), 1, 'back leaves one that came by itself');
+    await later.close();
+  });
+
+  it('goes back from a recap to its title with the button on the screen too', async () => {
+    aired = wholeSeason;
+    seen = 24;
+    const button = `document.querySelector('[data-focus-key="detail:recap"]')`;
+    const page = await onSeries(button);
+    await page.run(`${button}.click()`);
+    await page.until(`!!document.querySelector('.recap')`);
+    await page.run(`document.querySelector('.back').click()`);
+    await page.until(`!document.querySelector('.recap') && !!${button}`);
+    await page.run(`document.querySelector('.back').click()`);
+    await page.until(`!document.querySelector('.detail-screen')`);
+    await page.close();
+  });
+
+  it('opens a season on the episode up next, or on its first not seen, under the remote too', async () => {
+    aired = wholeSeason;
+    leftDays = 2;
+    for (const [seenOnes, start] of [[12, 13], [24, 4]]) {
+      seen = seenOnes;
+      const page = await open('detail&title=60&remote');
+      await page.until(`document.querySelectorAll('.season').length === 2 && !!document.querySelector('.episode')`);
+      const seasons = `document.querySelectorAll('.season')`;
+      await page.run(`${seasons}[1].focus()`);
+      await page.until(`document.querySelectorAll('.episode').length === 2`);
+      await page.run(`${seasons}[0].focus()`);
+      await page.until(`document.querySelectorAll('.episode').length === 24`);
+      const card = `document.querySelectorAll('.episode')[${start - 1}]`;
+      await page.until(`Math.abs(${card}.getBoundingClientRect().left - document.querySelector('.seasons').getBoundingClientRect().left) < 60`);
+      await page.press('ArrowDown');
+      assert.equal(await page.run(`document.activeElement === ${card}`), true, `episode ${start}`);
+      await page.close();
+    }
+  });
+
   // the page of series 60, from its card on the home, with its second season's third episode about to be seen
   const third = `document.querySelectorAll('.episode')[2]`;
   const clear = (img: string) => `(() => {
     const i = ${img};
     return !!i && i.getClientRects().length > 0 && i.complete && i.naturalWidth > 0 && /\\/still\\/\\d+$/.test(i.src);
   })()`;
-  const onSeries = async () => {
+  const onSeries = async (ready = third) => {
     leftDays = 2;
     queuedEpisode = { watched: false, position_secs: 0, seen_file_id: 6003 };
     stream = '/tests/browser/long.webm';
@@ -3628,7 +4221,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowRight');
     await page.press('ArrowLeft');
     await page.run(`document.activeElement.click()`);
-    await page.until(`!!${third}`);
+    await page.until(`!!${ready}`);
     return page;
   };
 
@@ -3974,9 +4567,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  // The channel's session the picture on is from, once it has gone on alone and with its sound; and the banner's name.
+  // The channel's session the picture on is from, once it has gone on alone and with its sound; and what tells of it:
+  // the zapper at a zap, the banner otherwise.
   const airs = (session: string) => `(() => { const [v, more] = document.querySelectorAll('video'); return !more && v?.src.endsWith('session=${session}') && !document.querySelector('.wait') && !v.paused && !v.muted; })()`;
   const bannered = `document.querySelector('.hud:not(.hidden) .heading strong')?.textContent`;
+  const chosen = `document.querySelector('.zapper .chosen .words small')?.textContent`;
   const zapped = (from: number) => posted.slice(from).flatMap(({ path }) => /^\/api\/live\/(\w+)\/play$/.exec(path)?.[1] ?? []);
 
   /** The live player alone, on channel c5; `leave` goes back out of it, each session it opened stopped once. */
@@ -3999,23 +4594,30 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     return { page, from, leave };
   }
 
-  it('shows a banner at each press up or down, and opens the channel of the last one alone', async () => {
+  it('slides the channels by at each press up or down, and opens the last one alone', async () => {
     const { page, from, leave } = await openLive();
+    assert.equal(await page.run(bannered), '6Channel 6');
+    // down reads the list, and CH+ is the next number
     const names = await page.run(`(async () => {
       const names = [];
-      for (const key of ['ArrowUp', 'PageUp', 'ArrowUp', 'PageDown', 'ArrowUp']) {
+      for (const key of ['ArrowDown', 'PageUp', 'ArrowDown', 'PageDown', 'ArrowUp', 'ArrowDown']) {
         dispatchEvent(new KeyboardEvent('keydown', { key }));
         await new Promise(requestAnimationFrame);
-        names.push(${bannered});
+        names.push(${chosen});
       }
       return names;
     })()`);
-    assert.deepEqual(names, ['7Channel 7', '8Channel 8', '9Channel 9', '8Channel 8', '9Channel 9']);
-    await page.until(airs('c8'));
-    assert.deepEqual(zapped(from), ['c5', 'c8']);
-    for (let i = 0; i < 9; i++) await page.press('ArrowDown');
-    assert.equal(await page.run(bannered), '30Channel 30', 'round the list');
-    await page.until(airs('c29'));
+    assert.deepEqual(names, ['7Channel 7', '8Channel 8', '9', '8Channel 8', '7Channel 7', '8Channel 8']);
+    await page.until(airs('c7'));
+    assert.deepEqual(zapped(from), ['c5', 'c7']);
+    assert.equal(await page.run(`document.querySelector('.hud').matches('.hidden')`), true, 'in place of the banner');
+    const around = `[...document.querySelectorAll('.zapper button:not(.gone) .number')].map((n) => n.textContent).join()`;
+    assert.equal(await page.run(around), '6,7,8,9,10');
+    assert.equal(await page.run(`document.querySelector('.zapper .chosen .words').textContent.includes('Next: Programme 8, the Next One')`), true);
+    for (let i = 0; i < 9; i++) await page.press('ArrowUp');
+    assert.equal(await page.run(around), '27,28,29,30,1', 'round the list');
+    await page.until(airs('c28'));
+    await page.until(`!document.querySelector('.zapper')`);
     await leave();
   });
 
@@ -4024,9 +4626,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const late = Promise.withResolvers<void>();
     chunks['/api/live/c6/play'] = late.promise;
     const before = served['/api/live/c6/play'] ?? 0;
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     for (let i = 0; i < 100 && (served['/api/live/c6/play'] ?? 0) === before; i++) await sleep(50);
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     await page.until(airs('c7'));
     late.resolve();
     for (let i = 0; i < 100 && !stopped(from).includes('c6'); i++) await sleep(50);
@@ -4039,9 +4641,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const late = Promise.withResolvers<void>();
     chunks['/api/live/c6/play'] = late.promise;
     const before = served['/api/live/c6/play'] ?? 0;
-    await page.press('ArrowUp');
-    for (let i = 0; i < 100 && (served['/api/live/c6/play'] ?? 0) === before; i++) await sleep(50);
     await page.press('ArrowDown');
+    for (let i = 0; i < 100 && (served['/api/live/c6/play'] ?? 0) === before; i++) await sleep(50);
+    await page.press('ArrowUp');
     await page.until(airs('c5.1'));
     late.resolve();
     for (let i = 0; i < 100 && !stopped(from).includes('c6'); i++) await sleep(50);
@@ -4054,7 +4656,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const media = Promise.withResolvers<void>();
     streams = { c6: '/tests/browser/clip.webm' };
     chunks['/tests/browser/clip.webm'] = media.promise;
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     await page.until(`document.querySelectorAll('video').length === 2`);
     const pair = `[...document.querySelectorAll('video')].map((v) => [v.paused || !v.currentTime, v.muted])`;
     await sleep(500);
@@ -4072,7 +4674,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('says over black that a channel does not answer, which is tried again on a press and zapped past', async () => {
     const { page, from, leave } = await openLive();
     chunks['/api/live/c6/play'] = true;
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     await page.until(`${told} === '${SILENT}' && !document.querySelector('video')`);
     assert.equal(await page.run(bannered), '7Channel 7');
     assert.deepEqual(stopped(from), ['c5']);
@@ -4085,17 +4687,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`document.querySelectorAll('video').length === 1`);
     await page.until(`${told} === '${SILENT}' && !document.querySelector('video')`);
-    await page.press('ArrowUp');
-    assert.equal(await page.run(told), 'Programme 8');
+    await page.press('ArrowDown');
+    assert.equal(await page.run(`document.querySelector('.zapper .chosen strong').textContent`), 'Programme 8');
     await page.until(airs('c7'));
     media.resolve();
     // the remote leaves the star, and nothing of the channel before is left over it
     chunks['/api/live/c8/play'] = true;
+    await page.press('Escape');
     await page.press('Enter');
     await page.until(`document.activeElement.matches('.icons .round')`);
     await page.run(`document.querySelector('video').dispatchEvent(new Event('waiting'))`);
     await page.until(`!!document.querySelector('.wait')`);
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     await page.until(`${told} === '${SILENT}'`);
     assert.equal(await page.run(`!!document.querySelector('.wait')`), false);
     delete chunks['/api/live/c8/play'];
@@ -4104,47 +4707,64 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await leave();
   });
 
-  it('opens the list over the picture on the channel on, and plays the row pressed or closes', async () => {
+  it('opens the zapper on left, keeps the channel on while Select is held there, and closes it on a press', async () => {
     const { page, from, leave } = await openLive();
-    const row = `document.activeElement.matches('.list .row') && document.activeElement.textContent`;
     await page.press('ArrowLeft');
-    await page.until(`(${row} || '').includes('Channel 6')`);
+    await page.until(`${chosen} === '6Channel 6'`);
     assert.ok(await page.run(airs('c5')), 'the channel goes on');
+    await page.press('Enter', 700);
+    await page.until(`document.querySelector('.status-pill')?.textContent.trim() === 'Channel 6: added to My Channels'`);
+    assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c5/favourite', body: { on: true } });
+    assert.ok(await page.run(`!!document.querySelector('.zapper')`), 'a press held leaves it');
+    await page.until(`!!document.querySelector('.zapper .chosen .words svg')`);
     await page.press('ArrowDown');
     await page.press('ArrowDown');
-    await page.until(`(${row} || '').includes('Channel 8')`);
     await page.press('Enter');
+    assert.equal(await page.run(`!!document.querySelector('.zapper')`), false);
     await page.until(airs('c7'));
-    assert.deepEqual(zapped(from), ['c5', 'c7']);
-    assert.ok(await page.run(`!document.querySelector('.list')`));
+    assert.deepEqual(zapped(from), ['c5', 'c7'], 'opened once, at the press');
     for (const key of ['ArrowLeft', 'Escape']) {
       await page.press('ArrowLeft');
       await page.run(`void dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true }))`);
-      await page.until(`!!document.querySelector('.list')`);
+      await page.until(`!!document.querySelector('.zapper')`);
       await page.press(key);
-      await page.until(`!document.querySelector('.list')`);
+      await page.until(`!document.querySelector('.zapper')`);
     }
     assert.deepEqual([await page.run(`exits`), zapped(from).length], [0, 2]);
-    // the channel on, which was paused
-    await page.press(' ');
-    await page.press('ArrowLeft');
-    await page.until(`(${row} || '').includes('Channel 8')`);
-    await page.press('Enter');
-    await page.until(airs('c7.2'));
     await leave();
   });
 
-  it('puts the remote on the channel on in a list asked for before it was read', async () => {
+  it('has the five rows of the zapper on any screen, and the words of the star clear of the title', async () => {
+    lineup = channels().map((c) => ({ ...c, now: c.now && { ...c.now, title: 'A Title That Goes On and On '.repeat(8) } }));
+    const { page, leave } = await openLive('&remote&lang=fr');
+    for (const [width, height] of [[1920, 1080], [844, 390]]) {
+      await sized(page, width, height);
+      await page.press('ArrowLeft');
+      await page.until(`innerHeight === ${height} && document.querySelectorAll('.zapper button').length === 7`);
+      await sleep(500);
+      const cut = `[...document.querySelectorAll('.zapper button:not(.gone) .shot, .zapper button:not(.gone) .words')].map((e) => e.getBoundingClientRect()).filter(({ top, bottom }) => top < 0 || bottom > innerHeight).length`;
+      assert.equal(await page.run(cut), 0, `at ${width}x${height}`);
+      await page.press('ArrowLeft');
+      await page.press('Enter');
+      await page.until(`document.activeElement.matches('.icons .round')`);
+      await sleep(600);
+      assert.ok(await page.run(`${box('.icons .round:last-child .name')}.bottom <= ${box('.heading')}.top`), `at ${width}x${height}`);
+      await page.press('Escape');
+    }
+    await leave();
+  });
+
+  it('shows the channel on in a zapper asked for before the list was read', async () => {
     const list = Promise.withResolvers<void>();
     const page = await openChannel(list.promise);
     await page.press('ArrowLeft');
+    await page.until(`document.querySelectorAll('.zapper button').length === 1 && ${chosen} === '2Channel 2'`);
     list.resolve();
-    await page.until(`document.activeElement.matches('.player-root .row') && document.activeElement.textContent.includes('Channel 9')`);
+    await page.until(`document.querySelectorAll('.zapper button').length > 4 && ${chosen} === '2Channel 2'`);
     await page.close();
   });
 
-  it('moves the banner for a summary alone, the star with it', async () => {
-    lineup = channels().map((c) => (c.id === 'c5' || !c.now ? c : { ...c, now: { ...c.now, summary: null } }));
+  it('moves the details for a summary alone, the star with them', async () => {
     const { page, leave } = await openLive();
     await page.run(`(() => {
       const top = (at) => document.querySelector(at).getBoundingClientRect().top;
@@ -4154,27 +4774,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     })()`);
     const seen = async () => (await page.run<string[]>(`[...new Set(tops.splice(0))]`)).map((t) => t.split(',').map(Number));
     await page.press('Enter');
-    await page.until(`!!document.querySelector('.summary')`);
+    await page.until(`!!document.querySelector('.panel .summary')`);
     await sleep(500);
-    assert.ok((await seen()).length > 2, 'it glides');
-    await page.press('ArrowUp');
-    await page.until(airs('c6'));
-    await sleep(600);
-    const down = await seen();
-    assert.equal(new Set(down.map(([, apart]) => apart)).size, 1, 'the star goes with it');
-    await page.press('ArrowUp');
-    await page.until(airs('c7'));
-    await sleep(600);
-    assert.deepEqual(await seen(), [down.at(-1)], 'nothing to tell moves nothing');
+    const up = await seen();
+    assert.ok(up.length > 2, 'it glides');
+    assert.equal(new Set(up.map(([, apart]) => apart)).size, 1, 'the star goes with it');
     await leave();
   });
 
-  it('goes to the channel watched before on right, and again to come back', async () => {
+  it('goes to the channel watched before on right, or on Play in the zapper, and again to come back', async () => {
     const { page, from, leave } = await openLive();
     await page.press('ArrowRight');
-    for (const key of ['ArrowUp', 'ArrowUp']) await page.press(key);
+    for (const key of ['ArrowDown', 'ArrowDown']) await page.press(key);
     await page.until(airs('c7'));
-    await page.press('ArrowRight');
+    await page.press(' ');
     await page.until(airs('c5.2'));
     await page.press('ArrowRight');
     await page.until(airs('c7.3'));
@@ -4210,18 +4823,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await leave();
   });
 
-  it('tells of the program on select, the star under the remote, and leaves on the second back', async () => {
+  it('tells of the program on select, the star under the remote, and leaves the channel on the second back', async () => {
     const { page, from } = await openLive();
     await page.press('Enter');
-    await page.until(`document.querySelector('.summary')?.textContent === 'What Programme 6 is about.' && document.activeElement.textContent.trim() === 'Add to Favorites'`);
-    await page.press('ArrowUp');
-    await page.until(`document.querySelector('.summary')?.textContent === 'What Programme 7 is about.'`);
-    lineup = channels();
+    await page.until(`document.querySelector('.panel .summary')?.textContent === 'What Programme 6 is about.' && document.activeElement.textContent.trim() === 'Add to My Channels'`);
     await page.press('Enter');
-    await page.until(`document.activeElement.textContent.trim() === 'Remove from Favorites'`);
-    assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c6/favourite', body: { on: true } });
-    await page.press('ArrowUp');
-    assert.equal(await page.run(bannered), '4Channel 4', 'after the favourites, where it stands then');
+    await page.until(`document.activeElement.textContent.trim() === 'Remove from My Channels'`);
+    assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c5/favourite', body: { on: true } });
     await page.press('Escape');
     assert.deepEqual(await page.run(`[document.querySelector('.hud').matches('.hidden'), exits]`), [true, 0]);
     await page.press('Escape');
@@ -4231,9 +4839,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('hides the banner by itself, and wakes for nothing while nothing is shown', async () => {
+  it('hides what tells of the channel by itself, and wakes for nothing while nothing is shown', async () => {
     const { page, leave } = await openLive();
-    const hidden = `document.querySelector('.hud').matches('.hidden')`;
+    const hidden = `document.querySelector('.hud').matches('.hidden') && !document.querySelector('.zapper')`;
     await page.until(hidden);
     await page.run(`(() => {
       window.ticks = new Set();
@@ -4241,27 +4849,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       window.setInterval = (...rest) => { const id = set(...rest); ticks.add(id); return id; };
       window.clearInterval = (id) => { ticks.delete(id); clear(id); };
     })()`);
-    await page.press('ArrowUp');
+    await page.press('ArrowDown');
     assert.deepEqual(await page.run(`[${hidden}, ticks.size]`), [false, 1]);
     await page.until(airs('c6'));
     await page.until(hidden);
     assert.equal(await page.run(`ticks.size`), 0);
     // a pause keeps it, but not while the page is put aside
     await page.press(' ');
-    const aside = (on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
     for (const [on, ticks] of [[false, 1], [true, 0], [false, 1]] as const) {
-      await aside(on);
+      await putAside(page, on);
       assert.equal(await page.run(`ticks.size`), ticks);
     }
     await leave();
   });
 
-  it('changes nothing for a brush of the remote over the picture, and leaves it to the list', async () => {
+  it('changes nothing for a brush of the remote over the picture of a channel, and leaves it to the zapper', async () => {
     const { page, leave } = await openLive();
     await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
     assert.equal(await page.run(`thumb('touchstart'), thumb('touchmove', 0, 60)`), false, 'the arrow it would make is taken');
     await page.press('ArrowLeft');
-    await page.until(`document.activeElement.matches('.list .row')`);
+    await page.until(`!!document.querySelector('.zapper')`);
     assert.equal(await page.run(`thumb('touchstart'), thumb('touchmove', 0, 60)`), true);
     await leave();
   });
@@ -4276,28 +4883,27 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(airs('c5.2'));
     await page.swipe([1000, 300], [1000, 550]);
     await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Volume 50%' && Math.round(${video}.volume * 100) === 50`);
-    await page.swipe([200, 300], [200, 550]);
-    await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Brightness 40%'`);
-    await page.swipe([800, 400], [500, 410]);
+    await page.swipe([900, 100], [600, 110]);
     await page.until(airs('c6.3'));
     assert.equal(await page.run(`${video}.volume.toFixed(1)`), '0.5', 'the sound set is the next channel\'s too');
     const tap = (at: string, across = 0.5) => page.run<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width * ${across}, y: top + height / 2 }))(document.querySelector('${at}').getBoundingClientRect())`).then((point) =>
       page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] }).then(() => page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })));
+    // the picture beside the rows closes them
+    await page.until(`!!document.querySelector('.zapper')`);
+    await tap('.zapper', 0.95);
+    await page.until(`!document.querySelector('.zapper')`);
+    await page.swipe([200, 300], [200, 550]);
+    await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Brightness 40%'`);
     // the buttons, once they have risen over the summary
     const risen = `document.querySelector('.raised .icons')?.getAnimations().length === 0`;
     await tap('video');
     await page.until(`${risen} && ['.exit', '.icons'].every((c) => getComputedStyle(document.querySelector(c)).opacity === '1')`);
     await tap('.channels');
-    await page.until(`!!document.querySelector('.list .row')`);
-    // the picture beside the rows, then the button over them
-    await tap('.list', 0.95);
-    await page.until(`!document.querySelector('.list')`);
-    await tap('video');
-    await page.until(risen);
-    await tap('.channels');
-    await page.until(`!!document.querySelector('.list .row')`);
-    await tap('.list .exit');
-    await page.until(`!document.querySelector('.list')`);
+    await page.until(`document.querySelectorAll('.zapper button').length > 4`);
+    await tap('.zapper .chosen + button');
+    await page.until(airs('c7'));
+    await tap('.zapper', 0.95);
+    await page.until(`!document.querySelector('.zapper')`);
     await tap('video');
     await page.until(`getComputedStyle(document.querySelector('.exit')).pointerEvents === 'auto'`);
     await tap('.exit');

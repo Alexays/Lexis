@@ -566,10 +566,18 @@ export interface LiveFound {
   programmes: { channel: Channel; programme: Programme }[];
 }
 
+/** A programme the guide opens on. */
+export interface LiveAim {
+  id: string;
+  start: number;
+}
+
 export type TopTab = 'home' | 'live' | 'find' | 'settings';
 
 export type Route =
-  | { name: TopTab }
+  | { name: Exclude<TopTab, 'live'> }
+  /** Pushed over a search, its guide opens on a programme. */
+  | { name: 'live'; aim?: LiveAim }
   | { name: 'stats' }
   | { name: 'detail'; titleId: number; surface?: LaunchSurface }
   | { name: 'person'; personName: string }

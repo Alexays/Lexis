@@ -4,11 +4,11 @@ export interface Light {
   glow: string;
 }
 
-const W = 24;
-const H = 14;
+export const W = 24;
+export const H = 14;
 let canvas: CanvasRenderingContext2D | null = null;
 
-function pixels(img: HTMLImageElement): Uint8ClampedArray | null {
+export function pixels(img: HTMLImageElement): Uint8ClampedArray | null {
   canvas ??= Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d', { willReadFrequently: true });
   if (!canvas) return null;
   canvas.clearRect(0, 0, W, H);

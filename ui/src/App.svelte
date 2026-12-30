@@ -17,6 +17,7 @@
     LangChoice,
     LaunchSurface,
     PlayResponse,
+    Programme,
     Route,
     TopTab,
   } from './lib/types.ts';
@@ -30,8 +31,9 @@
   let lang = $state<Lang>('en');
   let activeTab = $state<TopTab>('home');
   let playSession = $state<PlayResponse | null>(null);
-  // the channel on, which its player zaps from by itself
+  // the channel on, which its player zaps from by itself: behind the live screen until it has the whole of it
   let channel = $state.raw<Channel | null>(null);
+  let channelFull = $state(false);
   let playErrorToast = $state('');
   // the trailer over its title's page, from the press that asks the host for it
   let trailer = $state.raw<ReturnType<typeof api.trailer> | null>(null);
@@ -96,7 +98,7 @@
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
   let live = $derived(bootstrap?.live ?? false);
   // a film or a channel has the screen, over the stage
-  let playing = $derived(playSession !== null || channel !== null);
+  let playing = $derived(playSession !== null || channelFull);
   let scanning = $derived(bootstrap?.scan_progress !== null && bootstrap?.scan_progress !== undefined);
 
   async function refreshBootstrap() {
@@ -125,6 +127,7 @@
   async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
     opened();
     playSession = trailer = channel = null;
+    channelFull = false;
     await selectTab('home');
     openTitle(title_id);
     if (play) await startPlayback(title_id);
@@ -202,6 +205,13 @@
     return true;
   }
 
+  // back on the screen is offered to what the page has open first, as the remote's is
+  function pressBack() {
+    const back = new Event('back', { bubbles: true, cancelable: true });
+    document.querySelector('.level:not([hidden]) > *')?.dispatchEvent(back);
+    if (!back.defaultPrevented) goBack();
+  }
+
   // A finger slid in from the left edge takes the page with it, and goes back once far enough.
   let slid: { page: HTMLElement; x: number; y: number } | null = null;
   function slideStart(e: PointerEvent) {
@@ -220,8 +230,8 @@
     if (!slid) return;
     const { page, x, y } = slid;
     slid = null;
-    if (e.type === 'pointerup' && e.clientX - x > Math.max(60, Math.abs(e.clientY - y))) goBack();
-    else page.removeAttribute('style');
+    if (e.type === 'pointerup' && e.clientX - x > Math.max(60, Math.abs(e.clientY - y))) pressBack();
+    page.removeAttribute('style');
   }
 
   function openTitle(titleId: number, surface?: LaunchSurface) {
@@ -287,19 +297,32 @@
     trailer = api.trailer(titleId);
   }
 
-  async function playChannel(picked: Channel) {
+  async function playChannel(picked: Channel, to?: Programme) {
+    if (to) return pushRoute({ name: 'live', aim: { id: picked.id, start: to.start } });
     leave();
     try {
       if (!LivePlayer) await loadLivePlayer();
       chunkFailed = false;
       channel = picked;
+      channelFull = true;
     } catch {
       chunkFailed = true;
     }
   }
 
-  function closeChannel() {
-    channel = null;
+  // the channel under the remote, going on behind its screen: one that cannot is said nowhere
+  let behind: Channel | null = null;
+  async function previewChannel(rested: Channel | null) {
+    behind = rested;
+    if (rested && !LivePlayer) await loadLivePlayer().catch(() => {});
+    if (behind === rested && !channelFull) channel = rested;
+  }
+
+  function closeChannel(left: Channel | null) {
+    // behind its own screen alone
+    channel = top.route.name === 'live' ? left : null;
+    if (!channelFull) return;
+    channelFull = false;
     void land();
   }
 
@@ -400,7 +423,7 @@
     {#if stack.length > 1}
       <!-- what scrolls under the button goes dark first -->
       <div class="edge"></div>
-      {@render back(goBack)}
+      {@render back(pressBack)}
       <div class="slide" role="none" onpointerdown={slideStart} onpointermove={slide} onpointerup={slideEnd} onpointercancel={slideEnd}></div>
     {/if}
     {#each stack as { id, route, behind }, i (id)}
@@ -418,11 +441,11 @@
           />
         {:else if route.name === 'live'}
           {#await loadLive() then { default: LiveScreen }}
-            <LiveScreen {lang} onPlay={playChannel} playing={channel !== null} />
+            <LiveScreen {lang} onPlay={playChannel} playing={channelFull} behind={channel} start={route.aim} onPreview={previewChannel} />
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'find'}
           {#await later.find() then { default: FindScreen }}
-            <FindScreen {lang} {changes} onOpenTitle={openTitle} />
+            <FindScreen {lang} {changes} onOpenTitle={openTitle} onPlayChannel={live ? playChannel : undefined} />
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
@@ -495,7 +518,7 @@
   {/if}
 
   {#if channel && LivePlayer}
-    <LivePlayer {lang} {channel} onClose={closeChannel} />
+    <LivePlayer {lang} {channel} full={channelFull} onClose={closeChannel} />
   {/if}
 </div>
 

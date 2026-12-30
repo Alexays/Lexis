@@ -4,7 +4,7 @@
   import { formatDuration, formatEpisodeCode, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { queue } from '../lib/queue.svelte.ts';
-  import type { AskFilters, AskResult, Lang, LaunchSurface, SearchHit, SearchResults } from '../lib/types.ts';
+  import type { AskFilters, AskResult, Channel, Lang, LaunchSurface, LiveFound, Programme, SearchHit, SearchResults } from '../lib/types.ts';
 
   import PosterCard from './PosterCard.svelte';
   import PosterRow from './PosterRow.svelte';
@@ -14,10 +14,13 @@
   interface Props {
     lang: Lang;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
+    /** Given with a playlist alone, whose channels and programmes are then searched too. */
+    /** Plays it, or tells of a programme of it to come. */
+    onPlayChannel?: (channel: Channel, to?: Programme) => void;
     onClose: () => void;
   }
 
-  let { lang, onOpenTitle, onClose }: Props = $props();
+  let { lang, onOpenTitle, onPlayChannel, onClose }: Props = $props();
 
   // a mouse or a finger comes with a keyboard of its own; a remote types on the one drawn here
   const pointer = matchMedia('(hover: hover) or (pointer: coarse)').matches;
@@ -52,6 +55,8 @@
   let results = $state<SearchResults | null>(null);
   let error = $state('');
   let pending = $state(false);
+  let live = $state.raw<LiveFound | null>(null);
+  let LiveHits = $state.raw<typeof import('./LiveHits.svelte').default>();
   let ask = $state<AskResult | null>(null);
   let askPending = $state(false);
   let recent = $state<string[]>(loadRecent());
@@ -89,6 +94,7 @@
   onDestroy(remember);
 
   let entry: HTMLElement;
+  let list: HTMLElement;
   $effect(() => entry.querySelector<HTMLElement>(pointer ? 'input' : '.key')?.focus({ preventScroll: true }));
 
   queue.read();
@@ -98,7 +104,7 @@
     const typed = query.trim();
     keepable = false;
     if (typed.length < 2) {
-      results = null;
+      results = live = null;
       ask = null;
       error = '';
       ran = '';
@@ -117,6 +123,7 @@
   });
 
   async function search(typed: string) {
+    const coming = onPlayChannel ? findLive(typed) : null;
     let found: SearchResults | null = null;
     let failed = '';
     try {
@@ -124,13 +131,37 @@
     } catch (e) {
       failed = e instanceof Error ? e.message : String(e);
     }
+    // undefined while it is awaited
+    const early = await Promise.race([coming, undefined]);
     if (typed !== query.trim()) return;
+    if (early !== undefined) live = early;
     results = found;
     error = failed;
-    keepable = !!found && found.hits.length > 0 && !found.relaxed;
+    keepable = !!found && found.hits.length > 0 && !found.relaxed || !!early;
     ran = typed;
     pending = false;
     void land();
+    if (early !== undefined) return;
+    const late = await coming;
+    if (typed !== query.trim()) return;
+    keepable ||= !!late;
+    // the titles read meanwhile stay where they are
+    const still = window.scrollY || list.contains(document.activeElement) ? list.querySelector(':scope > .group-head') : null;
+    const top = still?.getBoundingClientRect().top ?? 0;
+    live = late;
+    await tick();
+    if (still) window.scrollBy({ top: still.getBoundingClientRect().top - top, behavior: 'instant' });
+  }
+
+  async function findLive(words: string): Promise<LiveFound | null> {
+    try {
+      const [found, hits] = await Promise.all([api.liveFind(words), import('./LiveHits.svelte')]);
+      LiveHits = hits.default;
+      return found.channels.length || found.programmes.length ? found : null;
+    } catch {
+      // the titles found still stand
+      return null;
+    }
   }
 
   async function land() {
@@ -191,6 +222,11 @@
   function open(id: number, surface: 'search' | 'ask' | 'queue') {
     remember();
     onOpenTitle(id, { surface });
+  }
+
+  function watch(channel: Channel, to?: Programme) {
+    remember();
+    onPlayChannel?.(channel, to);
   }
 
   let groups = $derived.by(() => {
@@ -264,7 +300,7 @@
         bind:value={query}
         oninput={() => (picked = false)}
         onkeydown={go}
-        placeholder={translate(lang, 'search.placeholder')}
+        placeholder={translate(lang, onPlayChannel ? 'search.placeholderLive' : 'search.placeholder')}
         aria-label={translate(lang, 'find.title')}
       />
       {#if pointer}
@@ -290,7 +326,8 @@
     {/if}
   </div>
 
-  <div class="found">
+  <div class="found" bind:this={list}>
+    {#if live && LiveHits}<LiveHits {lang} found={live} onPick={watch} />{/if}
     {#if error}
       <p class="note error">{error}</p>
       <button type="button" class="btn" onclick={() => void search(query.trim())}>{translate(lang, 'common.retry')}</button>
@@ -338,7 +375,7 @@
       {/if}
     {:else if askPending || guessing}
       <p class="note">{translate(lang, 'search.pending')}</p>
-    {:else}
+    {:else if !live}
       <h2 class="t-title empty">{translate(lang, 'search.empty', { query: ran })}</h2>
       <p class="note">{translate(lang, 'search.hint')}</p>
     {/if}

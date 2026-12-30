@@ -10,7 +10,7 @@
   import { api } from '../lib/api.ts';
   import { formatDuration, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import type { Lang, LaunchSurface } from '../lib/types.ts';
+  import type { Channel, Lang, LaunchSurface, Programme } from '../lib/types.ts';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import TitleGrid from '../components/TitleGrid.svelte';
   import Icon from '../components/Icon.svelte';
@@ -19,9 +19,12 @@
     lang: Lang;
     changes?: number;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
+    /** Given with a playlist alone. */
+    /** Plays it, or tells of a programme of it to come. */
+    onPlayChannel?: (channel: Channel, to?: Programme) => void;
   }
 
-  let { lang, changes, onOpenTitle }: Props = $props();
+  let { lang, changes, onOpenTitle, onPlayChannel }: Props = $props();
 
   let find = $state.raw(kept.find);
   let until = $state(kept.until);
@@ -144,7 +147,7 @@
 {#if searching}
   <div bind:this={search}>
     {#await import('../components/Search.svelte') then { default: Search }}
-      <Search {lang} {onOpenTitle} onClose={leaveSearch} />
+      <Search {lang} {onOpenTitle} {onPlayChannel} onClose={leaveSearch} />
     {:catch}
       <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
     {/await}

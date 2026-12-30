@@ -1,13 +1,15 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { api } from '../lib/api.ts';
-  import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
   import { levels, slideOf } from '../lib/levels.ts';
   import { clock, say } from '../lib/liveWords.ts';
   import type { Channel, Lang } from '../lib/types.ts';
-  import Channels, { airing, gone, logo, star } from '../components/Channels.svelte';
+  import ChannelLogo from '../components/ChannelLogo.svelte';
   import Icon from '../components/Icon.svelte';
+  import LiveFall from '../components/LiveFall.svelte';
+  import { airing, gone } from '../components/LivePicture.svelte';
+  import LiveZapper from '../components/LiveZapper.svelte';
   import Ring from '../components/Ring.svelte';
   import Status, { sayLevel, type Said } from '../components/Status.svelte';
   import Wait from '../components/Wait.svelte';
@@ -15,13 +17,15 @@
   interface Props {
     lang: Lang;
     channel: Channel;
-    onClose: () => void;
+    /** It has the screen, its sound and the remote; else it goes on behind another one, muted. */
+    full: boolean;
+    /** The channel it was left on, null when that one is not to go on. */
+    onClose: (left: Channel | null) => void;
   }
 
-  let { lang, channel, onClose }: Props = $props();
+  let { lang, channel, full, onClose }: Props = $props();
 
   let root: HTMLDivElement;
-  let list = $state<HTMLElement>();
   let keep = $state<HTMLButtonElement>();
 
   let channels = $state.raw<Channel[]>([]);
@@ -50,6 +54,8 @@
     /** Opened again by itself after the one before it ended. */
     again: boolean;
     ended: boolean;
+    /** Opened behind another screen: the host does not count it as watched yet. */
+    preview: boolean;
   }
   let streams = $state.raw<Stream[]>([]);
   let opened = $derived(streams.at(-1)?.channel.id);
@@ -74,22 +80,22 @@
     clearTimeout(settling);
     dead = false;
     const on = streams.filter((s) => s.seen);
-    streams = [...on, { channel: current, over: on.length > 0, seen: 0, again, ended: false }];
+    streams = [...on, { channel: current, over: on.length > 0, seen: 0, again, ended: false, preview: !full }];
   }
 
   // a session lasts as long as its video, whenever the host answers
   const play = (stream: Stream) => (v: HTMLVideoElement) => {
     stream.video = v;
-    v.muted = stream.over;
+    v.muted = stream.over || stream.preview;
     const late = setTimeout(() => lost(stream), LATE);
     v.requestVideoFrameCallback(() => {
       clearTimeout(late);
       arrived(stream);
     });
-    const session = api.livePlay(stream.channel.id);
+    const session = api.livePlay(stream.channel.id, stream.preview);
     session.then(
       (s) => v.isConnected && (v.src = api.mediaUrl(s)),
-      () => lost(stream),
+      () => v.isConnected && lost(stream),
     );
     return () => {
       clearTimeout(late);
@@ -103,9 +109,42 @@
     stream.seen = performance.now();
     streams = [stream];
     stalled = paused = false;
-    level.give();
-    if (watched !== stream.channel.id) [before, watched] = [watched, stream.channel.id];
+    if (full) heard(stream);
   }
+
+  function heard({ channel: { id } }: Stream) {
+    level.give();
+    if (watched !== id) [before, watched] = [watched, id];
+  }
+
+  // another one asked for by the screen over it
+  $effect(() => {
+    const to = channel;
+    untrack(() => {
+      if (to.id === current.id) return;
+      current = to;
+      tune();
+    });
+  });
+
+  // Lifted over the screen it goes on behind, or put back there: the same video, which never starts again.
+  $effect(() => {
+    const lifted = full;
+    untrack(() => {
+      if (!lifted) {
+        shown = null;
+        for (const { video } of streams) if (video) video.muted = true;
+        return;
+      }
+      shown = 'banner';
+      const on = streams.at(-1);
+      if (on?.preview) {
+        on.preview = false;
+        void api.liveWatched(on.channel.id).catch(() => {});
+      }
+      if (on?.seen) heard(on);
+    });
+  });
 
   function lost(stream: Stream) {
     stream.ended = true;
@@ -113,21 +152,22 @@
     if (stream !== streams.at(-1) || stream.channel.id !== current.id || (stream.seen && paused)) return;
     // the host ends a stream when its coding changes; one opened again for nothing is dead
     if (stream.seen && !(stream.again && performance.now() - stream.seen < LATE)) return tune(true);
+    if (!full) return onClose(null);
     streams = [];
     dead = true;
     stalled = paused = false;
-    if (shown !== 'list') shown = 'banner';
+    shown = 'banner';
   }
 
-  // the banner alone, or with what the program tells and the buttons
-  let shown = $state<'banner' | 'details' | 'list' | null>('banner');
+  // the banner alone, or with what the program tells and the buttons; or the channels around the one on
+  let shown = $state<'banner' | 'details' | 'zapper' | null>(null);
 
   function go(id: string | undefined, wait = SETTLES) {
     const to = channels.find((c) => c.id === id);
     if (!to) return;
     current = to;
     dead = false;
-    if (shown !== 'details') shown = 'banner';
+    shown = 'zapper';
     clearTimeout(settling);
     settling = window.setTimeout(settle, wait);
   }
@@ -159,11 +199,40 @@
     const was = shown;
     // a dead channel has no picture to go back to
     shown = dead ? 'banner' : null;
-    if (shown === was) onClose();
+    if (shown === was) leave();
   }
 
-  async function favour() {
-    await api.liveFavourite(current.id, !current.favourite).then(read, () => {});
+  // only a remote's screen has a channel go on behind it
+  const points = matchMedia('(any-pointer: fine), (any-pointer: coarse)').matches;
+  const leave = () => onClose(dead || paused || points ? null : current);
+
+  const favour = () => void api.liveFavourite(current.id, !current.favourite).then(read, () => {});
+
+  function tell(said: Said) {
+    status = said;
+    clearTimeout(quiet);
+    quiet = window.setTimeout(() => (status = null), 1800);
+  }
+
+  // Select on the zapper acts as it is let go: held, it keeps the channel
+  const HELD = 500;
+  let holding = 0;
+
+  function hold() {
+    holding = window.setTimeout(() => {
+      holding = 0;
+      tell({ text: say(lang, current.favourite ? 'live.dropped' : 'live.kept', { name: current.name }) });
+      favour();
+    }, HELD);
+  }
+
+  function letUp(e: KeyboardEvent) {
+    if (e.key !== 'Enter' || !holding) return;
+    clearTimeout(holding);
+    holding = 0;
+    clearTimeout(settling);
+    settle();
+    shown = null;
   }
 
   let hidden = $state(document.hidden);
@@ -171,12 +240,12 @@
   // the engine pauses a page put aside
   function onVisible() {
     hidden = document.hidden;
-    if (!hidden && !paused) tune();
+    if (!hidden && !paused && full) tune();
   }
 
   $effect(() => {
     void current;
-    if (!shown || shown === 'list' || dead || paused || coming) return;
+    if (!shown || dead || paused || coming) return;
     // the time to read what the program tells
     const timer = setTimeout(() => (shown = null), shown === 'details' ? 15_000 : 4_000);
     return () => clearTimeout(timer);
@@ -216,70 +285,58 @@
     };
   });
   let summary = $derived(programmes?.find((p) => p.start === on?.start)?.summary);
-  // clear of the summary, and left where it is until the next channel's is known
-  let raised = $state(false);
-  $effect(() => {
-    if (shown !== 'details' || dead) raised = false;
-    else if (programmes) raised = !!summary;
-  });
 
   $effect(() => {
-    if (shown === 'details') keep?.focus({ preventScroll: true });
-    else if (shown !== 'list') root.focus({ preventScroll: true });
+    if (full) (shown === 'details' ? keep : root)?.focus({ preventScroll: true });
   });
 
   let status = $state.raw<Said | null>(null);
   let quiet = 0;
   const level = levels(
     () => streams[0]?.video,
-    (way, at) => {
-      status = sayLevel(lang, way, at);
-      clearTimeout(quiet);
-      quiet = window.setTimeout(() => (status = null), 1800);
-    },
+    (way, at) => tell(sayLevel(lang, way, at)),
   );
 
   tune();
   $effect(() => () => {
     clearTimeout(settling);
     clearTimeout(quiet);
+    clearTimeout(holding);
     level.leave();
   });
 
   function onKeyDown(e: KeyboardEvent) {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (shown === 'list' && !['Escape', 'Backspace', 'ArrowLeft'].includes(e.key)) {
-      // a row has its own press, and the list its pages
-      if (!e.key.startsWith('Arrow')) return;
-      e.preventDefault();
-      moveSpatialFocus(e.key.slice(5).toLowerCase() as Direction, list);
-      return;
-    }
+    // the press that lifted it is none of its own
+    if (!full || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.key) {
+      // the list reads downwards, and CH+ is the next number
       case 'PageUp':
-      case 'ArrowUp':
+      case 'ArrowDown':
         void zap(1);
         break;
       case 'PageDown':
-      case 'ArrowDown':
+      case 'ArrowUp':
         void zap(-1);
         break;
       case 'ArrowLeft':
         if (e.repeat) break;
-        if (shown === 'list') back();
-        else shown = 'list';
+        if (shown === 'zapper') back();
+        else shown = 'zapper';
         break;
       case 'ArrowRight':
         if (!e.repeat) swap();
         break;
       case ' ':
-        if (!e.repeat) toggle();
+        if (e.repeat) break;
+        if (shown === 'zapper') swap();
+        else toggle();
         break;
       case 'Enter':
         if (e.repeat) break;
         // the star has its own press
         if (e.target === keep) return;
         if (dead) tune();
+        else if (shown === 'zapper') hold();
         else shown = 'details';
         break;
       case 'Escape':
@@ -296,7 +353,7 @@
   // Svelte's own ontouchmove is passive and could not.
   $effect(() => {
     const hold = (e: TouchEvent) => {
-      if (shown !== 'list' && e.cancelable && document.documentElement.matches('.remote')) e.preventDefault();
+      if (full && shown !== 'zapper' && e.cancelable && document.documentElement.matches('.remote')) e.preventDefault();
     };
     window.addEventListener('touchmove', hold, { passive: false });
     return () => window.removeEventListener('touchmove', hold);
@@ -309,7 +366,8 @@
   function press(e: PointerEvent) {
     pointed = true;
     if (!e.isPrimary) return;
-    const onPicture = !(e.target as Element).closest('button, .list');
+    // the rows of the zapper lie over the picture a finger slides on
+    const onPicture = !(e.target as Element).closest('.hud button');
     grip = onPicture && e.pointerType !== 'mouse' ? { x: e.clientX, y: e.clientY, way: null } : null;
   }
 
@@ -331,19 +389,22 @@
 
   function tap(e: MouseEvent) {
     if ((e.target as Element).closest('button')) return;
-    if (shown === 'list') back();
+    if (shown === 'zapper') back();
     else if (dead) tune();
     else shown = shown === 'details' ? null : 'details';
   }
 </script>
 
-<svelte:window onkeydown={onKeyDown} />
+<svelte:window onkeydown={onKeyDown} onkeyup={letUp} />
 <svelte:document onvisibilitychange={onVisible} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div
   class="player-root"
-  class:raised
+  class:full
+  class:opens={untrack(() => full)}
+  class:seen={streams[0]?.seen}
+  class:raised={shown === 'details' && !dead && summary}
   class:detailed={shown === 'details' || (dead && pointed)}
   class:pointed
   tabindex="-1"
@@ -367,56 +428,53 @@
     ></video>
   {/each}
 
-  {#if coming}<Ring {lang} after={1500} />{:else if stalled && !paused}<Wait {lang} />{/if}
+  <div class="sunk"><LiveFall /></div>
 
-  {#if status}<Status {status} />{/if}
+  {#if full}
+    {#if coming}<Ring {lang} after={1500} />{:else if stalled && !paused}<Wait {lang} />{/if}
 
-  <div class="hud" class:hidden={!shown || shown === 'list'}>
-    <div class="shade"></div>
-    <div class="top">
-      <button type="button" class="exit round lit" tabindex="-1" aria-label={translate(lang, 'player.back')} onclick={onClose}><Icon name="back" /></button>
-      <span class="clock t-tabular">{clock(lang, now)}</span>
-    </div>
+    {#if status}<Status {status} />{/if}
 
-    <div class="panel">
-      {@render logo(current)}
-      <div class="heading">
-        <strong><span class="number t-tabular">{current.number}</span>{current.name}</strong>
-        <span>{dead ? say(lang, 'live.dead') : (on?.title ?? say(lang, 'live.untold'))}</span>
+    <div class="hud" class:hidden={!shown || shown === 'zapper'}>
+      <div class="shade"></div>
+      <div class="top">
+        <button type="button" class="exit round lit" tabindex="-1" aria-label={translate(lang, 'player.back')} onclick={leave}><Icon name="back" /></button>
+        <span class="clock t-tabular">{clock(lang, now)}</span>
       </div>
-      <div class="bar" class:none={!on || dead} style:--gone={`${on ? gone(on, now) : 0}%`}></div>
-      <div class="hours">
-        {#if dead}
-          <span>{say(lang, pointed ? 'live.deadTouched' : 'live.deadPressed')}</span>
-        {:else}
-          <span class="t-tabular">
-            {#if paused && !coming && opened === current.id}
-              <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg>
-            {/if}
-            {#if on}{translate(lang, 'player.endsAt', { time: clock(lang, on.stop) })}{/if}
-          </span>
-          {#if then}<span class="then">{say(lang, 'live.next', { title: then.title })}</span>{/if}
-        {/if}
+
+      <div class="panel">
+        <ChannelLogo channel={current} />
+        <div class="heading">
+          <strong><span class="number t-tabular">{current.number}</span>{current.name}</strong>
+          <span>{dead ? say(lang, 'live.dead') : (on?.title ?? say(lang, 'live.untold'))}</span>
+        </div>
+        <div class="bar" class:none={!on || dead} style:--gone={`${on ? gone(on, now) : 0}%`}></div>
+        <div class="hours">
+          {#if dead}
+            <span>{say(lang, pointed ? 'live.deadTouched' : 'live.deadPressed')}</span>
+          {:else}
+            <span class="t-tabular">
+              {#if paused && !coming && opened === current.id}
+                <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" /><path d="M9.5 8v8M14.5 8v8" /></svg>
+              {/if}
+              {#if on}{translate(lang, 'player.endsAt', { time: clock(lang, on.stop) })}{/if}
+            </span>
+            {#if then}<span class="then">{say(lang, 'live.next', { title: then.title })}</span>{/if}
+          {/if}
+        </div>
+        {#if summary}<p class="summary">{summary}</p>{/if}
       </div>
-      {#if summary}<p class="summary">{summary}</p>{/if}
+
+      <div class="icons">
+        <button type="button" class="channels round lit" tabindex="-1" aria-label={say(lang, 'live.channels')} onclick={() => (shown = 'zapper')}><Icon name="list" /></button>
+        <button type="button" class="round lit" class:kept={current.favourite} tabindex="-1" bind:this={keep} onclick={favour}>
+          <Icon name="star" />
+          <span class="name">{say(lang, current.favourite ? 'live.drop' : 'live.keep')}</span>
+        </button>
+      </div>
     </div>
 
-    <div class="icons">
-      <button type="button" class="channels round lit" tabindex="-1" aria-label={say(lang, 'live.channels')} onclick={() => (shown = 'list')}>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h.01M4 12h.01M4 17.5h.01M9 6.5h11M9 12h11M9 17.5h11" /></svg>
-      </button>
-      <button type="button" class="round lit" tabindex="-1" bind:this={keep} onclick={favour}>
-        {@render star(current.favourite)}
-        <span class="name">{say(lang, current.favourite ? 'live.drop' : 'live.keep')}</span>
-      </button>
-    </div>
-  </div>
-
-  {#if shown === 'list' && channels.length}
-    <div class="list" bind:this={list}>
-      <Channels {lang} {channels} current={current.id} {now} over onPick={(c) => go(c.id, 0)} />
-      <button type="button" class="exit round glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={back}><Icon name="back" /></button>
-    </div>
+    {#if shown === 'zapper'}<LiveZapper {lang} {channels} {current} {now} onPick={(c) => go(c.id, 0)} />{/if}
   {/if}
 </div>
 
@@ -424,12 +482,13 @@
   .player-root {
     position: fixed;
     inset: 0;
-    z-index: 100;
-    background: #000;
+    z-index: -1;
     overflow: hidden;
     outline: none;
-    touch-action: none;
-    animation: appear var(--dur-overlay-out) ease-out;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--dur-backdrop) ease-out, background-color var(--dur-overlay-out) ease-out;
+    --disc: 6.25rem;
     --head: var(--overscan);
     --foot: 4rem;
     /* what the summary takes at the foot: four lines and the space over them */
@@ -438,21 +497,52 @@
     --beside: 8rem;
   }
 
+  .seen {
+    opacity: 1;
+  }
+
+  .full {
+    z-index: 100;
+    background: #000;
+    pointer-events: auto;
+    touch-action: none;
+    opacity: 1;
+  }
+
+  .opens {
+    animation: appear var(--dur-overlay-out) ease-out;
+  }
+
   video {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    transform-origin: top right;
+    transition: transform var(--dur-backdrop) var(--ease-calm);
+  }
+
+  .full video {
     background: #000;
   }
 
-  .hud,
-  .list {
-    position: absolute;
-    inset: 0;
+  /* where the picture of its programme stood */
+  .player-root:not(.full) video {
+    transform: scale(0.82);
+  }
+
+  .sunk {
+    transition: opacity var(--dur-overlay-out) ease-out, visibility var(--dur-overlay-out);
+  }
+
+  .full .sunk {
+    opacity: 0;
+    visibility: hidden;
   }
 
   .hud {
+    position: absolute;
+    inset: 0;
     background: linear-gradient(to bottom, rgb(var(--ink) / 0.7), transparent 22%);
     pointer-events: none;
     transition: opacity 400ms var(--ease-calm);
@@ -479,14 +569,10 @@
     translate: 0 calc(-1 * var(--under));
   }
 
-  .top,
-  .list .exit {
+  .top {
     position: absolute;
     top: var(--head);
     left: var(--gutter);
-  }
-
-  .top {
     right: var(--gutter);
     display: flex;
     align-items: center;
@@ -511,7 +597,7 @@
     color: var(--white);
   }
 
-  /* a remote has keys for the way out and for the list */
+  /* a remote has keys for the way out and for the channels */
   :is(.exit, .channels) {
     display: none;
   }
@@ -543,14 +629,6 @@
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     column-gap: 2rem;
-  }
-
-  .panel > :global(.tile) {
-    width: 11rem;
-    height: 6.6rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--radius-poster);
-    font-size: 2.5rem;
   }
 
   .heading {
@@ -647,61 +725,43 @@
   .icons {
     position: absolute;
     right: var(--gutter);
-    /* clear of the bar by the name under them */
-    bottom: calc(var(--foot) + 8.25rem);
+    bottom: calc(var(--foot) + 6.5rem);
     display: flex;
     gap: 1rem;
   }
 
   .icons .round {
     --icon: 3.25rem;
-    /* its name under it stays the size it is */
+    /* its name over it stays the size it is */
     --focus-wide: 1;
     position: relative;
     width: 6.25rem;
     height: 6.25rem;
   }
 
-  .channels svg {
-    width: var(--icon);
-    height: var(--icon);
+  .icons .round:not(.kept, .channels) :global(svg) {
     fill: none;
     stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
+    stroke-width: 1.8;
   }
 
   .name {
     position: absolute;
-    top: calc(100% + 0.625rem);
+    /* wider than the room the heading leaves the buttons */
+    bottom: calc(100% + 0.625rem);
     right: 0;
     font-size: 1.75rem;
     font-weight: 500;
     line-height: 1;
     white-space: nowrap;
     color: var(--white);
+    text-shadow: 0 0 1rem rgb(0 0 0 / 0.4);
     opacity: 0;
     transition: opacity var(--dur-focus) ease-out;
   }
 
   :focus-visible > .name {
     opacity: 1;
-  }
-
-  .list {
-    --in: 1.5rem;
-    background: linear-gradient(to right, rgb(var(--ink) / 0.94), rgb(var(--ink) / 0.86) 60rem, rgb(var(--ink) / 0.36) 74rem, rgb(var(--ink) / 0.1) 86rem, transparent 100rem);
-    animation: appear var(--dur-overlay-out) ease-out;
-  }
-
-  /* scrolled whole from edge to edge, with room for a row to grow under the remote */
-  .list > :global(.over) {
-    width: min(100%, 60rem);
-    padding: var(--overscan) var(--in) var(--overscan) calc(var(--gutter) - 1rem);
-  }
-
-  .pointed .list > :global(.over) {
-    padding-top: calc(var(--head) + 5rem);
   }
 
   /* tablets and phones: everything within a finger's reach */
@@ -729,6 +789,7 @@
   /* a phone held upright: the words under the picture, the buttons over it */
   @media (max-width: 600px) {
     .player-root {
+      --disc: 4.8rem;
       --foot: calc(2.4rem + env(safe-area-inset-bottom));
       --under: 14.5rem;
       --beside: 0rem;
@@ -736,13 +797,6 @@
 
     .panel {
       column-gap: 1.4rem;
-    }
-
-    .panel > :global(.tile) {
-      width: 7.5rem;
-      height: 4.8rem;
-      padding: 0.5rem 0.75rem;
-      font-size: 1.8rem;
     }
 
     .heading {
@@ -796,14 +850,6 @@
 
     .name {
       display: none;
-    }
-
-    .list {
-      background: rgb(var(--ink) / 0.9);
-    }
-
-    .list > :global(.over) {
-      padding-left: var(--gutter);
     }
   }
 </style>

@@ -49,12 +49,14 @@ if (screen === 'app') {
   const query = new URLSearchParams(location.search);
   const lang = query.get('lang') === 'fr' ? 'fr' : 'en';
   await loadCatalog(lang);
-  // the channels pressed land in window.watched, and window.watching(on) covers the screen or gives it back
+  // the channels pressed land in window.watched, those asked for behind it in window.behind, and window.watching(on)
+  // covers the screen or gives it back
   const watched: string[] = [];
+  const behind: (string | null)[] = [];
   const props = new SvelteMap<string, boolean>([['playing', false]]);
-  Object.assign(window, { watched, watching: (on: boolean) => props.set('playing', on) });
+  Object.assign(window, { watched, behind, watching: (on: boolean) => props.set('playing', on) });
   mount(TopNav, { target: document.body, props: { lang, live: true, activeTab: 'live', onSelectTab: () => {} } });
-  mount(LiveScreen, { target: level(), props: { lang, onPlay: ({ id }) => watched.push(id), get playing() { return props.get('playing')!; } } });
+  mount(LiveScreen, { target: level(), props: { lang, behind: null, onPlay: ({ id }) => watched.push(id), onPreview: (c) => behind.push(c?.id ?? null), get playing() { return props.get('playing')!; } } });
 } else if (screen === 'channel') {
   const { default: LivePlayer } = await import('../../src/screens/LivePlayer.svelte');
   const query = new URLSearchParams(location.search);
@@ -66,13 +68,20 @@ if (screen === 'app') {
     (window as unknown as { exits: number }).exits++;
     void unmount(player);
   };
-  const player = mount(LivePlayer, { target: document.body, props: { lang, channel: channels[Number(query.get('at') ?? 5)], onClose } });
+  const player = mount(LivePlayer, { target: document.body, props: { lang, channel: channels[Number(query.get('at') ?? 5)], full: true, onClose } });
   Object.assign(window, { exits: 0 });
 } else if (screen === 'person') {
   mount(PersonScreen, { target: level(), props: { lang: 'en', personName: new URLSearchParams(location.search).get('person') ?? 'Ann Example', onOpenTitle: () => {} } });
 } else if (screen === 'search') {
-  mount(TopNav, { target: document.body, props: { lang: 'en', activeTab: 'find', onSelectTab: () => {} } });
-  mount(Search, { target: document.body, props: { lang: 'en', onOpenTitle: () => {}, onClose: () => {} } });
+  const query = new URLSearchParams(location.search);
+  const lang = query.get('lang') === 'fr' ? 'fr' : 'en';
+  await loadCatalog(lang);
+  // with a playlist, the channels pressed land in window.watched
+  const live = query.has('live');
+  const watched: string[] = [];
+  Object.assign(window, { watched });
+  mount(TopNav, { target: document.body, props: { lang, live, activeTab: 'find', onSelectTab: () => {} } });
+  mount(Search, { target: document.body, props: { lang, onOpenTitle: () => {}, onPlayChannel: live ? ({ id }) => watched.push(id) : undefined, onClose: () => {} } });
 } else if (screen === 'stats') {
   const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
   mount(StatsScreen, { target: level(), props: { lang: 'en' } });
