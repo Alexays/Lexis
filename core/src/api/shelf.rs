@@ -66,8 +66,8 @@ struct Item {
     /// the same container by different absolute paths, and only one of them
     /// wrote this.
     image: String,
-    /// How far into the title the viewer is, in 0..1, for the bar tvOS draws
-    /// across the bottom of a tile. 0 when there is nothing to carry on from -
+    /// How far into the title the viewer is, in 0..1, for the bar the
+    /// extension draws on the poster. 0 when there is nothing to carry on from -
     /// `title_watch` applies `in_progress`, so a title finished or left in its
     /// credits reports nothing here, exactly as the detail screen does.
     progress: f64,
@@ -378,7 +378,7 @@ mod tests {
         let first = &sections[0]["items"].as_array().unwrap()[0];
         assert_eq!(first["name"], "Dune");
         assert_eq!(first["url"], "lexis://title?kind=movie&year=2021&name=Dune");
-        // the bar tvOS draws is where the viewer actually stopped
+        // the bar is where the viewer actually stopped
         assert_eq!(first["progress"], 0.1);
         assert_eq!(
             first["image"],

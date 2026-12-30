@@ -1,15 +1,22 @@
 use std::ffi::{c_char, c_int};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, ClassType, define_class};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{CGColorSpace, CGContext, CGGradient, CGGradientDrawingOptions};
 use objc2_foundation::{NSArray, NSFileManager, NSString, NSURL, ns_string};
 use objc2_tv_services::{
     TVTopShelfAction, TVTopShelfContent, TVTopShelfContentProvider, TVTopShelfItemCollection,
     TVTopShelfItemImageTraits, TVTopShelfSectionedContent, TVTopShelfSectionedItem,
     TVTopShelfSectionedItemImageShape,
+};
+use objc2_ui_kit::{
+    UIBezierPath, UIColor, UIGraphicsImageRenderer, UIGraphicsImageRendererContext,
+    UIGraphicsImageRendererFormat, UIImage,
 };
 use serde::Deserialize;
 
@@ -109,9 +116,12 @@ fn tile(item: &Item, section: &str, root: &Path) -> Retained<TVTopShelfSectioned
         // SAFETY: a URL the system gives back to the app.
         Some(unsafe { TVTopShelfAction::initWithURL(TVTopShelfAction::alloc(), &url) })
     };
-    let image = NSURL::fileURLWithPath(&NSString::from_str(
-        &root.join(&item.image).to_string_lossy(),
-    ));
+    let poster = root.join(&item.image);
+    let image = (item.progress > 0.0)
+        .then(|| watched(&poster, item.progress))
+        .flatten()
+        .unwrap_or(poster);
+    let image = NSURL::fileURLWithPath(&NSString::from_str(&image.to_string_lossy()));
     // SAFETY: setters of a tile of this thread's own.
     unsafe {
         let tile = TVTopShelfSectionedItem::initWithIdentifier(
@@ -121,7 +131,6 @@ fn tile(item: &Item, section: &str, root: &Path) -> Retained<TVTopShelfSectioned
         );
         tile.setTitle(Some(&NSString::from_str(&item.name)));
         tile.setImageShape(TVTopShelfSectionedItemImageShape::Poster);
-        tile.setPlaybackProgress(item.progress);
         tile.setImageURL_forTraits(
             Some(&image),
             TVTopShelfItemImageTraits::ScreenScale1x | TVTopShelfItemImageTraits::ScreenScale2x,
@@ -130,4 +139,74 @@ fn tile(item: &Item, section: &str, root: &Path) -> Retained<TVTopShelfSectioned
         tile.setPlayAction(action(&format!("{}&play", item.url)).as_deref());
         tile
     }
+}
+
+/// The poster with the bar of the app's own cards (`PosterCard.svelte`): the one tvOS draws for
+/// `playbackProgress` lies across the poster's edge. It stands beside the poster until the app writes its next shelf,
+/// which deletes every file it does not name.
+fn watched(poster: &Path, progress: f64) -> Option<PathBuf> {
+    let name = poster.file_stem()?.to_str()?;
+    let drawn = poster.with_file_name(format!("{name}-{:.0}.jpg", progress * 100.0));
+    if drawn.exists() {
+        return Some(drawn);
+    }
+    let image = UIImage::imageWithContentsOfFile(&NSString::from_str(poster.to_str()?))?;
+    // SAFETY: a plain read of the picture just opened.
+    let from = unsafe { image.size() };
+    let wide = from.width;
+    // the shape of the tile, which the picture fills: tvOS then cuts nothing off the bar
+    let tall = wide * 1.5;
+    let fill = (tall / from.height).max(1.0);
+    let rect = |x, y, width, height| CGRect::new(CGPoint::new(x, y), CGSize::new(width, height));
+    let picture = rect(
+        (wide - from.width * fill) / 2.0,
+        (tall - from.height * fill) / 2.0,
+        from.width * fill,
+        from.height * fill,
+    );
+    // the card's measures, a card being 12.25rem wide
+    let rem = wide / 12.25;
+    let (track, thick) = (wide - 2.0 * rem, 0.375 * rem);
+    let bar = move |width| {
+        UIBezierPath::bezierPathWithRoundedRect_cornerRadius(
+            rect(rem, tall - rem - thick, width, thick),
+            thick / 2.0,
+        )
+    };
+    let draw = RcBlock::new(move |context: NonNull<UIGraphicsImageRendererContext>| {
+        image.drawInRect(picture);
+        // SAFETY: the renderer's own context, alive for the call, and two colours of four parts.
+        unsafe {
+            let shade = CGGradient::with_color_components(
+                CGColorSpace::new_device_rgb().as_deref(),
+                [0.0, 0.0, 0.0, 0.6, 0.0, 0.0, 0.0, 0.0].as_ptr(),
+                std::ptr::null(),
+                2,
+            );
+            CGContext::draw_linear_gradient(
+                Some(&context.as_ref().CGContext()),
+                shade.as_deref(),
+                CGPoint::new(0.0, tall),
+                CGPoint::new(0.0, tall - 5.375 * rem),
+                CGGradientDrawingOptions::empty(),
+            );
+        }
+        UIColor::colorWithWhite_alpha(1.0, 0.26).setFill();
+        bar(track).fill();
+        UIColor::whiteColor().setFill();
+        bar(track * progress.clamp(0.04, 1.0)).fill();
+    });
+    let format = UIGraphicsImageRendererFormat::new();
+    format.setScale(1.0);
+    format.setOpaque(true);
+    let renderer = UIGraphicsImageRenderer::initWithSize_format(
+        UIGraphicsImageRenderer::alloc(),
+        CGSize::new(wide, tall),
+        &format,
+    );
+    // SAFETY: the block draws on this thread, before the call returns.
+    let jpeg =
+        unsafe { renderer.JPEGDataWithCompressionQuality_actions(0.9, RcBlock::as_ptr(&draw)) };
+    jpeg.writeToFile_atomically(&NSString::from_str(drawn.to_str()?), true)
+        .then_some(drawn)
 }
