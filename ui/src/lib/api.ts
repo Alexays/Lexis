@@ -14,11 +14,14 @@ import type {
   LaunchSurface,
   Find,
   LibraryResponse,
+  LiveList,
+  LivePlaylist,
   PersonDetail,
   PlayResponse,
   PlayStatsResponse,
   PlexLink,
   PlexPollResponse,
+  Programme,
   QueueItem,
   RecoStats,
   SearchResults,
@@ -77,11 +80,11 @@ export function extractBootAuth(href: string): BootAuth {
   }
 }
 
-export type ArtworkKind = 'poster' | 'backdrop' | 'thumb' | 'logo' | 'face' | 'still';
+export type ArtworkKind = 'poster' | 'backdrop' | 'thumb' | 'logo' | 'face' | 'still' | 'channel';
 
 export function buildArtworkUrl(
   kind: ArtworkKind,
-  id: number,
+  id: number | string,
   token: string,
   apiBase = '',
 ): string {
@@ -178,7 +181,7 @@ export function createApiClient(config: ApiClientConfig) {
   }
 
   return {
-    artworkUrl: (kind: ArtworkKind, id: number) => buildArtworkUrl(kind, id, token, apiBase),
+    artworkUrl: (kind: ArtworkKind, id: number | string) => buildArtworkUrl(kind, id, token, apiBase),
     subtitleUrl: (url: string) => buildSubtitleUrl(url, token, apiBase),
     mediaUrl: (play: Pick<PlayResponse, 'url' | 'is_stitch_source'>) =>
       resolvePlayUrl(play, token, apiBase),
@@ -345,6 +348,19 @@ export function createApiClient(config: ApiClientConfig) {
       request<{ ok: boolean }>('POST', '/api/sources/plex/cancel', { handle }),
     /** Shows a page in the system's browser, where the host has one (`capabilities.browser`). */
     openPage: (page: string) => request<{ ok: boolean }>('POST', '/api/open', { page }),
+
+    liveList: () => request<LivePlaylist>('GET', '/api/live/list'),
+    setLiveList: (address: string) => request<LivePlaylist>('POST', '/api/live/list', { address }),
+    forgetLiveList: () => request<unknown>('DELETE', '/api/live/list'),
+    /** With `wait`, answers once the guide under way has ended. */
+    live: (wait = false) => request<LiveList>('GET', `/api/live${wait ? '?wait=1' : ''}`),
+    /** From the one on now, for as long as the guide goes. */
+    liveProgrammes: (id: string) =>
+      request<{ programmes: (Programme & { summary: string | null })[] }>('GET', `/api/live/${id}`),
+    liveFavourite: (id: string, on: boolean) =>
+      request<{ ok: boolean }>('POST', `/api/live/${id}/favourite`, { on }),
+    livePlay: (id: string) =>
+      request<Pick<PlayResponse, 'url' | 'session_id' | 'is_stitch_source'>>('POST', `/api/live/${id}/play`),
 
     setTmdbKey: (key: string) =>
       request<{ has_tmdb_key: boolean }>('POST', '/api/tmdb-key', { key }),

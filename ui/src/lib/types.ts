@@ -87,6 +87,8 @@ export interface BootstrapResponse {
   step_aside_reach: StepAsideReach;
   tonight_passes: number;
   sources: SourceInfo[];
+  /** A playlist of channels is kept: no source, and never among them. */
+  live: boolean;
   source_modules: SourceModuleInfo[];
   has_tmdb_key: boolean;
   encoder: string;
@@ -514,7 +516,46 @@ export type LaunchSurface =
   | { surface: 'review' }
   | { surface: 'other' };
 
-export type TopTab = 'home' | 'find' | 'settings';
+export type GuideState = 'none' | 'loading' | 'ready' | 'failed';
+
+/** The playlist kept, for Settings: `host` is all it ever says of the address. */
+export interface LivePlaylist {
+  host: string;
+  channels: number;
+  read_at: number;
+  error: string | null;
+  guide: GuideState;
+}
+
+/** Times are unix seconds. */
+export interface Programme {
+  title: string;
+  start: number;
+  stop: number;
+}
+
+export interface Channel {
+  id: string;
+  number: number;
+  name: string;
+  group: string | null;
+  favourite: boolean;
+  logo: boolean;
+  now: Programme | null;
+  next: Programme | null;
+}
+
+export interface LiveList {
+  /** In the order they are seen and zapped: favourites first. */
+  channels: Channel[];
+  /** The channel watched last. */
+  last: string | null;
+  /** When the first `now` ends or the first `next` starts: the list is read again then. */
+  until: number | null;
+  guide: GuideState;
+}
+
+export type TopTab = 'home' | 'live' | 'find' | 'settings';
 
 export type Route =
   | { name: TopTab }
