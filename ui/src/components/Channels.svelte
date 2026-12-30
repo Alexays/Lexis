@@ -74,14 +74,12 @@
     return { heads, tops, height: y };
   });
 
-  // Only the rows a screen away are in the page, and the one the remote is on. Each is a place in the list, not a
-  // channel: whatever the order becomes, the remote stays where it is.
+  // Only the rows a screen away are in the page, and those an arrow goes to, ahead of a page still scrolling. Each is a
+  // place in the list, not a channel: whatever the order becomes, the remote stays where it is.
   let rows = $derived.by(() => {
-    const near = [];
-    for (let i = from; i <= Math.min(to, channels.length - 1); i++) near.push(i);
-    if (at < from) near.unshift(at);
-    else if (at > to && at < channels.length) near.push(at);
-    return near;
+    const near = new Set([at - 1, at, at + 1]);
+    for (let i = from; i <= to; i++) near.add(i);
+    return [...near].filter((i) => channels[i]).sort((a, b) => a - b);
   });
 
   function look() {
@@ -132,13 +130,16 @@
 
   const here = () => list?.querySelector<HTMLElement>('.row[aria-current]');
 
-  // a row beyond the screen is gone to at once: the page never runs through the thousands between
+  const glide = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth');
+
+  // one the remote lands on is brought to the screen; from afar at once, never through the thousands between
   function landed(e: FocusEvent, i: number) {
     stand(i);
     const el = e.currentTarget as HTMLElement;
     const { top, bottom } = el.getBoundingClientRect();
-    if (!el.matches(':focus-visible') || (bottom > -innerHeight && top < 2 * innerHeight)) return;
-    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    if (!el.matches(':focus-visible') || (bottom > 0 && top < innerHeight)) return;
+    const near = bottom > -innerHeight && top < 2 * innerHeight;
+    el.scrollIntoView({ block: 'center', behavior: near ? glide() : 'instant' });
     look();
   }
 
@@ -169,8 +170,7 @@
     e.preventDefault();
     e.stopPropagation();
     const page = Math.floor((innerHeight * plan.height) / list.clientHeight / row) - 1;
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    void go(Math.max(0, Math.min(channels.length - 1, at + way * page)), still ? 'instant' : 'smooth');
+    void go(Math.max(0, Math.min(channels.length - 1, at + way * page)), glide());
   }
 </script>
 

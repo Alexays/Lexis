@@ -30,21 +30,22 @@
   // when the list is to be read again, in unix seconds
   let due = 0;
   let shown = false;
-  // the stars pressed: an answer asked for before the last one does not hold it
-  let kept = 0;
+  // only the last answer asked for is heard, and none that a star pressed since is not in
+  let asks = 0;
 
-  async function read(wait = false): Promise<void> {
+  async function read(wait = false) {
+    const ask = ++asks;
     due = Infinity;
-    const asked = kept;
     const res = await api.live(wait).catch(() => null);
+    if (ask !== asks) return;
     failed = !res && !list;
     due = 0;
     if (!res) return;
-    if (asked !== kept) return read();
     list = res;
     now = Date.now() / 1000;
-    if (res.guide !== 'loading') due = res.until ?? Infinity;
-    else if (shown) void read(true);
+    if (!shown) return;
+    if (res.guide === 'loading') void read(true);
+    else due = res.until ?? Infinity;
   }
 
   // a while away from the screen, in seconds
@@ -75,15 +76,12 @@
 
   function keep(channel: Channel) {
     if (!list) return;
-    kept++;
+    asks++;
     const favourite = !channel.favourite;
     list = { ...list, channels: list.channels.map((c) => (c.id === channel.id ? { ...c, favourite } : c)) };
-    api.liveFavourite(channel.id, favourite).catch(() => read());
+    const kept = api.liveFavourite(channel.id, favourite).catch(() => {});
     clearTimeout(moving);
-    moving = window.setTimeout(() => {
-      const channels = [...list!.channels].sort((a, b) => Number(b.favourite) - Number(a.favourite) || a.number - b.number);
-      list = { ...list!, channels };
-    }, FILLED);
+    moving = window.setTimeout(() => void kept.then(() => read()), FILLED);
   }
 
   let told = $derived(list?.channels.find((c) => c.id === restedId));
