@@ -216,7 +216,7 @@
 
   // Select on the zapper acts as it is let go: held, it keeps the channel
   const HELD = 500;
-  let holding = 0;
+  let holding = $state(0);
 
   function hold() {
     holding = window.setTimeout(() => {
@@ -474,7 +474,7 @@
       </div>
     </div>
 
-    {#if shown === 'zapper'}<LiveZapper {lang} {channels} {current} {now} onPick={(c) => go(c.id, 0)} />{/if}
+    {#if shown === 'zapper'}<LiveZapper {lang} {channels} {current} {now} pressed={!!holding} onPick={(c) => go(c.id, 0)} />{/if}
   {/if}
 </div>
 

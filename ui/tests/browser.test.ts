@@ -1402,6 +1402,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   const leaveChannel = async (page: Awaited<ReturnType<typeof open>>) => {
     for (let i = 0; i < 4 && (await page.run(`document.querySelector('main').hidden`)); i++) await page.press('Escape');
   };
+  // a press read in the frame after it, before what it starts is over
+  const pressed = (key: string) => `(document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true, cancelable: true })), new Promise(requestAnimationFrame))`;
   const bands = `[...document.querySelectorAll('.rows h2')].map((h) => h.textContent.trim())`;
   const band = (n: number) => `[...document.querySelectorAll('.rows section')[${n}].querySelectorAll('.card')].map((c) => c.dataset.channel)`;
   const putAside = (page: Awaited<ReturnType<typeof open>>, on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
@@ -5188,7 +5190,16 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowLeft');
     await page.until(`${chosen} === '6Channel 6'`);
     assert.ok(await page.run(airs('c5')), 'the channel goes on');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.zapper .bar')].filter((b) => b.checkVisibility({ visibilityProperty: true }) && b.closest('.chosen')).map((b) => !!b.closest('.time'))`), [true], 'one bar, beside its hours');
+    // the row chosen sinks under Select until the press has kept the channel
+    await page.run(`(() => {
+      window.sunk = [];
+      const row = document.querySelector('.zapper .chosen');
+      new MutationObserver(() => sunk.push(row.matches('[data-pressed]'))).observe(row, { attributeFilter: ['data-pressed'] });
+      addEventListener('keyup', () => sunk.push('up'), { once: true });
+    })()`);
     await page.press('Enter', 700);
+    assert.deepEqual(await page.run(`sunk`), [true, false, 'up']);
     await page.until(`document.querySelector('.status-pill')?.textContent.trim() === 'Channel 6: added to My Channels'`);
     assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c5/favourite', body: { on: true } });
     assert.ok(await page.run(`!!document.querySelector('.zapper')`), 'a press held leaves it');
@@ -5196,17 +5207,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowDown');
     await page.press('ArrowDown');
     await page.press('Enter');
-    assert.equal(await page.run(`!!document.querySelector('.zapper')`), false);
+    await page.until(`!document.querySelector('.zapper')`);
     await page.until(airs('c7'));
     assert.deepEqual(zapped(from), ['c5', 'c7'], 'opened once, at the press');
     for (const key of ['ArrowLeft', 'Escape']) {
       await page.press('ArrowLeft');
       await page.run(`void dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true }))`);
       await page.until(`!!document.querySelector('.zapper')`);
-      await page.press(key);
+      assert.equal(await page.run(`${pressed(key)}.then(() => document.querySelector('.zapper')?.inert)`), true, 'it fades out');
       await page.until(`!document.querySelector('.zapper')`);
     }
     assert.deepEqual([await page.run(`exits`), zapped(from).length], [0, 2]);
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    for (const shown of [true, false]) {
+      await page.press('ArrowLeft');
+      assert.equal(await page.run(`!!document.querySelector('.zapper')`), shown, 'at once where motion is reduced');
+    }
     await leave();
   });
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { say } from '../lib/liveWords.ts';
   import type { Channel, Lang } from '../lib/types.ts';
   import Icon from './Icon.svelte';
@@ -12,10 +13,12 @@
     channels: Channel[];
     current: Channel;
     now: number;
+    /** Select is down on the channel chosen. */
+    pressed: boolean;
     onPick: (channel: Channel) => void;
   }
 
-  let { lang, channels, current, now, onPick }: Props = $props();
+  let { lang, channels, current, now, pressed, onPick }: Props = $props();
 
   // two channels on each side of the one chosen, and one more that comes or goes
   const SIDE = 3;
@@ -41,7 +44,7 @@
   );
 </script>
 
-<div class="zapper">
+<div class="zapper" transition:fade={{ duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 }}>
   {#each rows as { key, off, channel } (key)}
     {@const { on, then } = airing(channel, now)}
     <button
@@ -49,6 +52,7 @@
       tabindex="-1"
       class:chosen={off === 0}
       aria-current={off === 0 || undefined}
+      data-pressed={(pressed && off === 0) || undefined}
       class:gone={Math.abs(off) === SIDE}
       style:--y={Math.sign(off) * (off && 11.5 + 10 * (Math.abs(off) - 1))}
       style:opacity={[1, 0.86, 0.46, 0][Math.abs(off)]}
@@ -83,7 +87,6 @@
       linear-gradient(90deg, rgb(var(--ink) / 0.88), rgb(var(--ink) / 0.7) calc(var(--gutter) + var(--wide)), transparent calc(var(--gutter) + var(--wide) + 26rem)),
       linear-gradient(transparent 60%, rgb(var(--ink) / 0.6));
     pointer-events: none;
-    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   button {
@@ -100,7 +103,7 @@
     color: var(--white);
     transform: translateY(calc(var(--y) * var(--unit)));
     pointer-events: auto;
-    transition: transform var(--dur-open) var(--ease-calm), opacity var(--dur-open) var(--ease-calm);
+    transition: transform var(--dur-open) var(--ease-calm), opacity var(--dur-open) var(--ease-calm), scale var(--dur-focus) ease-out;
   }
 
   .gone {
@@ -134,6 +137,16 @@
     outline: var(--focus-ring) solid var(--white);
     outline-offset: 0.3125rem;
     box-shadow: 0 1.875rem 4.375rem rgb(0 0 0 / 0.6);
+  }
+
+  /* its words draw it */
+  .chosen :global(.picture .bar) {
+    visibility: hidden;
+  }
+
+  .time,
+  .time + small {
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   small,
