@@ -59,7 +59,6 @@
   --type-headline: 2.125rem;
   --type-body: 1.625rem;
   --type-caption: 1.4375rem;
-  --type-caption-compact: 1.0625rem;
   --type-label: 1.25rem;
 
   /* Layout (Theme.Layout); --nav-height is the bar band less its 24 point run-out */
@@ -123,7 +122,6 @@ html {
     --type-body: 1.6rem;
     --type-caption: 1.5rem;
     --type-label: 1.35rem;
-    --type-caption-compact: 1.25rem;
   }
 }
 

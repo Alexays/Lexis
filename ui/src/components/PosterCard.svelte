@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** When the remote last reached a card that opens. */
+  let moved = 0;
+</script>
+
 <script lang="ts">
   import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
@@ -46,23 +51,27 @@
     ...(opens?.still ? [opens.still] : []),
     ...(['thumb', 'backdrop', 'poster'] as const).map((kind) => api.artworkUrl(kind, item.id)),
   ]);
+  // it opens on a picture alone, never on the dark before it
   let ready = $state(false);
   let open = $state(false);
 
   // A card opens once the remote rests on it. Along a rail already open the wide place passes from card to card at
-  // once: one opens as the other closes, and those after them only follow the rail. The remote back from another
-  // screen finds its card open.
+  // once: one opens as the other closes, and those after them only follow the rail. A held arrow passes over closed
+  // cards. The remote back from another screen finds its card open.
   const REST = 180;
+  const PASSING = 320;
   let resting = 0;
 
   async function focused(e: FocusEvent) {
     onFocusItem?.(item);
     const card = e.currentTarget as HTMLElement;
     if (!opens || !card.matches(':focus-visible')) return;
+    const passing = performance.now() - moved < PASSING;
+    moved = performance.now();
     const from = e.relatedTarget as Element | null;
     const rail = card.parentElement!;
     if (from) {
-      if (from.matches('.open') && from.parentElement === rail) open = true;
+      if (!passing && from.matches('.open') && from.parentElement === rail) open = true;
       else resting = window.setTimeout(() => (open = true), REST);
       return;
     }
@@ -82,7 +91,7 @@
 
   async function decoded(img: HTMLImageElement) {
     await img.decode().catch(() => {});
-    ready = true;
+    ready = img.isConnected;
   }
 </script>
 
@@ -90,7 +99,7 @@
   type="button"
   class="card"
   class:opens
-  class:open
+  class:open={open && ready}
   data-focusable="true"
   data-title={item.id}
   data-focus-key={focusKey}
@@ -117,7 +126,7 @@
         <span class="end"></span>
         <span class="door">
           <span class="view highlight">
-            <img class:ready use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
+            <img {@attach () => () => (ready = false)} use:picture={scene} alt="" onload={(e) => void decoded(e.currentTarget as HTMLImageElement)} />
             <span class="foot">
               <span class="words">{#each opens.words as line (line)}<span>{line}</span>{/each}</span>
               {#if progress > 0}{@render bar(left)}{/if}
@@ -138,6 +147,7 @@
 
 <style>
   .card {
+    --lift: var(--focus-lift);
     flex: none;
     display: block;
     width: var(--poster-w);
@@ -158,15 +168,10 @@
     overflow: hidden;
     background: var(--bg-1);
     box-shadow: var(--shadow-rest);
-    transition: transform var(--dur-focus) ease-out;
   }
 
-  .card:not(.opens):focus-visible .frame {
-    transform: scale(var(--focus-lift));
-  }
-
-  .card:not(.opens):hover .frame {
-    transform: scale(1.03);
+  .card:not(.opens):hover .leans {
+    scale: 1.03;
   }
 
   /* what moves in the rail under the remote keeps a layer of its own: a move draws nothing */
@@ -178,6 +183,7 @@
 
   /* a rail's card opens to the shape of a scene, those after it stepping aside */
   .opens {
+    --lift: 1;
     position: relative;
     height: var(--poster-h);
     transition: transform var(--dur-open) var(--ease-calm), scale var(--dur-focus) ease-out;
@@ -251,15 +257,6 @@
     transition: transform var(--dur-open) var(--ease-calm), opacity 160ms 120ms ease-out;
   }
 
-  .view img {
-    opacity: 0;
-    transition: opacity 160ms ease-out;
-  }
-
-  .view img.ready {
-    opacity: 1;
-  }
-
   .open :is(.end, .door) {
     border-color: var(--white);
   }
@@ -302,8 +299,10 @@
   }
 
   .fallback-title {
-    font-size: var(--type-caption-compact);
+    font-size: var(--type-caption);
     line-height: 1.2;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     line-clamp: 3;

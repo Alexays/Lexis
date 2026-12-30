@@ -3614,6 +3614,44 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('passes over closed cards under a held arrow, and opens the one it stops on', async () => {
+    const page = await open('app&remote');
+    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
+    await page.run(`document.querySelector('.choice').focus()`);
+    await page.press('ArrowDown');
+    await page.until(`document.activeElement.matches('[data-lane="0"] .card.open')`);
+    await sleep(400);
+    const opened = await page.run(`(async () => {
+      const cards = [...document.querySelectorAll('[data-lane="0"] .card')];
+      const opened = [];
+      new MutationObserver((all) => all.forEach(({ target }) => target.matches('.card.open') && opened.push(cards.indexOf(target)))).observe(cards[0].parentElement, { subtree: true, attributeFilter: ['class'] });
+      for (let i = 0; i < 6; i++) {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, repeat: i > 0 }));
+        await new Promise((r) => setTimeout(r, 110));
+      }
+      await new Promise((r) => setTimeout(r, 600));
+      return [...new Set(opened)];
+    })()`);
+    assert.deepEqual(opened, [1, 6], 'the first step, and the last');
+    await page.close();
+  });
+
+  it('opens a card on its wide picture once that is read, and keeps its poster until then', async () => {
+    const page = await open('app&remote');
+    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
+    const picture = Promise.withResolvers<void>();
+    chunks[`/api/artwork/thumb/${await page.run(`document.querySelector('[data-lane="0"] .card').dataset.title`)}`] = picture.promise;
+    await page.run(`document.querySelector('.choice').focus()`);
+    await page.press('ArrowDown');
+    await page.until(`!!document.activeElement.querySelector('.scene')`);
+    await sleep(400);
+    const shows = `[document.activeElement.matches('.open'), getComputedStyle(document.activeElement.querySelector('.view')).opacity, getComputedStyle(document.activeElement.querySelector('.frame')).outlineStyle].join()`;
+    assert.equal(await page.run(shows), 'false,0,solid');
+    picture.resolve();
+    await page.until(`${shows} === 'true,1,none'`);
+    await page.close();
+  });
+
   it('finds a card open on the way back from its page, and leaves it open under its menu', async () => {
     const page = await open('app&remote');
     await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
@@ -4289,6 +4327,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.dataset.focusKey`), 'library:movie-1');
     assert.equal(await ring('library:movie-1'), 'solid');
     assert.equal(await ring('library:movie-0'), 'none');
+    await page.until(`getComputedStyle(document.activeElement.querySelector('.leans')).scale === '1.08'`);
+    assert.equal(await page.run(`getComputedStyle(document.querySelector('.fallback-title')).fontSize`), '23px', 'the name of a title without a poster reads from the sofa');
     await page.close();
   });
 
