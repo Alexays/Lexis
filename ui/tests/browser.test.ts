@@ -242,14 +242,14 @@ before(async () => {
             }
             const channel = /^\/api\/live\/(\w+)(\/\w+)?$/.exec(url.pathname);
             if (playlist && channel) {
-              const { now, next } = (lineup ?? channels()).find((c) => c.id === channel[1])!;
+              const { now, next } = (lineup ?? channels()).find((c) => c.id === channel[1]) ?? channels()[0];
               if (channel[2] === '/favourite') {
                 let body = '';
                 req.on('data', (c) => (body += c));
                 return void req.on('end', () => {
                   const { on } = JSON.parse(body);
                   posted.push({ path: url.pathname, body: { on } });
-                  if (lineup) lineup = lineup.map((c) => (c.id === channel[1] ? { ...c, favourite: on } : c)).sort((a, b) => Number(b.favourite) - Number(a.favourite) || a.number - b.number);
+                  if (lineup) lineup = lineup.map((c) => (c.id === channel[1] ? { ...c, favourite: on } : c)).sort((a, b) => Number(b.favourite) - Number(a.favourite) || Number(a.id.slice(1)) - Number(b.id.slice(1)));
                   json(res, { ok: true });
                 });
               }
@@ -1303,6 +1303,190 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(channelOn);
     return page;
   }
+
+  // the channels a screen of the list shows, a row by its name, and the place of the one the remote is on
+  const heads = `[...document.querySelectorAll('.list h2')].map((h) => h.textContent)`;
+  const names = `[...document.querySelectorAll('.list .row')].map((r) => r.querySelector('.name').textContent.trim())`;
+  const onRow = `document.activeElement.closest('.row')?.querySelector('.name').textContent.trim()`;
+  const telling = `document.querySelector('.panel :is(h2, .bare h1)')?.textContent`;
+  async function openChannels(query = '') {
+    playlist ??= kept;
+    const page = await open(`live${query}`);
+    await page.until(`document.querySelectorAll('.list .row').length > 0`);
+    return page;
+  }
+  // a playlist as long as they come, a favourite and a guide on one channel in two
+  const long = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ ...channels()[i % 2 ? 3 : 0], id: `c${i}`, number: i + 1, name: `Channel ${i + 1}`, group: `Group ${Math.floor(i / 100)}`, favourite: i === 0, logo: false }));
+
+  it('lists the favourites first, then the channels under their groups, and what is on each', async () => {
+    const page = await openChannels('&remote');
+    assert.deepEqual(await page.run(`${heads}.slice(0, 2)`), ['Favorites', 'General']);
+    assert.deepEqual(await page.run(`${names}.slice(0, 4)`), ['Channel 1', 'Channel 2', 'Channel 3', 'Channel 4']);
+    const row = (n: number) => `document.querySelectorAll('.list .row')[${n}]`;
+    const told = await page.run<string[]>(`[...${row(0)}.querySelectorAll('.name, .on, .when > span:not(.bar)')].map((e) => e.textContent.trim())`);
+    assert.deepEqual([told[0], told[1], told[3]], ['Channel 1', 'Programme 1', 'Next: Programme 1, the Next One']);
+    assert.match(told[2], /^until \d+:00 [AP]M$/);
+    // one without a guide says its group, and nothing of what it misses
+    assert.equal(await page.run(`${row(3)}.textContent.replace(/\\s+/g, ' ').trim()`), 'Channel 4 General');
+    assert.equal(await page.run(`!!${row(3)}.querySelector('.bar')`), false);
+    const size = (n: number) => page.run<number>(`parseFloat(getComputedStyle(${row(n)}.querySelector('.name')).fontSize)`);
+    assert.ok((await size(3)) > (await size(0)), 'its name is larger');
+    // the long name is cut in its row, which is no wider for it
+    assert.ok(await page.run(`(() => { const n = ${row(4)}.querySelector('.name'); return n.scrollWidth > n.clientWidth && document.documentElement.scrollWidth === innerWidth; })()`));
+    await page.close();
+  });
+
+  it('starts on the channel watched last, tells at length of the one rested on, and plays the one pressed', async () => {
+    lastChannel = 'c8';
+    const page = await openChannels('&remote');
+    await page.until(`${onRow} === 'Channel 9' && ${telling} === 'Channel 9'`);
+    await page.press('ArrowDown');
+    await page.until(`${telling} === 'Channel 10' && document.querySelector('.panel .summary')?.textContent === 'What Programme 10 is about.'`);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.panel li span')].map((s) => s.textContent)`), ['Programme 10, the Next One']);
+    await page.press('Enter');
+    assert.deepEqual(await page.run(`window.watched`), ['c9']);
+    // zapped away from it in the player: the list is read again, and the remote goes to where that led
+    await page.run(`window.watching(true)`);
+    lastChannel = 'c27';
+    await page.run(`window.watching(false)`);
+    await page.until(`${onRow} === 'Channel 28'`);
+    const box = await page.run<{ top: number; bottom: number }>(`(({ top, bottom }) => ({ top, bottom }))(document.activeElement.getBoundingClientRect())`);
+    assert.ok(box.top >= 60 && box.bottom <= 1020, `on the screen: ${box.top} to ${box.bottom}`);
+    await page.close();
+  });
+
+  it('keeps a channel with the star right of its row, the remote and the rows on the screen staying where they are', async () => {
+    // numbered by its playlist, which says nothing of its order
+    lineup = channels().map((c) => ({ ...c, number: 900 - c.number }));
+    lastChannel = 'c10';
+    const page = await openChannels('&remote');
+    const still = `new Promise((r) => { const y = scrollY; setTimeout(() => r(y === scrollY), 150); })`;
+    await page.until(`${onRow} === 'Channel 11' && ${still}`);
+    // before it has rested there: the star is this channel's, not the one told of until then
+    await page.press('ArrowDown');
+    await page.press('ArrowRight');
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Add to Favorites Channel 12');
+    await page.until(still);
+    const at = await page.run<number>(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`);
+    await page.press('Enter');
+    await page.until(`${names}[3] === 'Channel 12' || scrollY > 0 && document.querySelector('.row[aria-current] .name').textContent.trim() === 'Channel 11'`);
+    assert.ok(at > 60 && at < 1020, `brought to the screen: ${at}`);
+    assert.deepEqual(posted.at(-1), { path: '/api/live/c11/favourite', body: { on: true } });
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Remove from Favorites Channel 12', 'the remote is still on it');
+    assert.equal(await page.run(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`), at);
+    await page.press('ArrowLeft');
+    assert.equal(await page.run(onRow), 'Channel 11', 'back on the same place of the list');
+    await page.run(`scrollTo(0, 0)`);
+    await page.until(`${names}[3] === 'Channel 12'`);
+    await page.close();
+  });
+
+  it('stars a channel at the end of its row where something points, and lists the channels alone on a phone', async () => {
+    playlist = kept;
+    lineup = channels().map((c) => ({ ...c, favourite: false }));
+    const page = await open('live');
+    await page.until(`document.querySelectorAll('.list .keep').length > 5 && !!document.querySelector('.panel')`);
+    assert.equal(await page.run(`!!document.querySelector('.panel .keep')`), false, 'one star a channel');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await page.until(`!document.querySelector('.panel')`);
+    const place = `document.querySelectorAll('.list .line')[6].getBoundingClientRect().top`;
+    const top = await page.run<number>(place);
+    await page.run(`document.querySelectorAll('.list .keep')[6].click()`);
+    await page.until(`document.querySelectorAll('.list .keep')[6].getAttribute('aria-label') === 'Remove from Favorites'`);
+    await page.until(`${names}[0] === 'Channel 7' && ${names}[6] === 'Channel 6'`);
+    assert.deepEqual(await page.run(`${heads}.slice(0, 2)`), ['Favorites', 'General']);
+    assert.equal(await page.run(place), top, 'the heading that came moved nothing under the finger');
+    await page.close();
+  });
+
+  it('fills the rows in place when the guide comes late, and says until then that it is on its way', async () => {
+    playlist = { ...kept, guide: 'loading' };
+    const guide = Promise.withResolvers<void>();
+    guideRead = guide.promise;
+    lineup = channels().map((c) => ({ ...c, now: null, next: null }));
+    lastChannel = 'c5';
+    const page = await openChannels('&remote');
+    await page.until(`${onRow} === 'Channel 6'`);
+    const places = `JSON.stringify([...document.querySelectorAll('.list :is(h2, .line)')].map((r) => r.getBoundingClientRect().top))`;
+    const before = await page.run<string>(places);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.note')].map((n) => n.textContent)`), ['The program guide is on its way']);
+    playlist = { ...kept };
+    lineup = null;
+    guide.resolve();
+    await page.until(`document.activeElement.textContent.includes('Programme 6') && document.querySelector('.panel .summary')?.textContent === 'What Programme 6 is about.'`);
+    assert.equal(await page.run(places), before, 'nothing moved');
+    assert.equal(await page.run(`!!document.querySelector('.note')`), false);
+    await page.close();
+  });
+
+  it('reads the list again once a programme ends, and on no other minute', async () => {
+    playlist = kept;
+    const page = await open('live&remote');
+    // a minute lasts a tenth of a second, or a second as it ends
+    await page.send('Page.enable');
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{ const real = window.setTimeout; window.minutes = 0; window.setTimeout = (f, ms, ...a) => (ms > 1000 && window.minutes++, real(f, ms > 1000 ? ms / 600 : ms, ...a)); }` });
+    await page.run(`void location.reload()`);
+    await page.until(`window.minutes > 0 && document.querySelectorAll('.list .row').length > 0`);
+    let read = served['/api/live'];
+    await page.until(`window.minutes > 20`);
+    assert.equal(served['/api/live'], read, 'the minutes only move the bars');
+    const hide = (on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
+    await hide(true);
+    await hide(false);
+    await sleep(200);
+    assert.equal(served['/api/live'], read, 'nor does a glance away');
+    // ten minutes away: nothing goes by, and it is all as it should be once shown again
+    const bars = `[...document.querySelectorAll('.list .bar span')].map((b) => b.style.width).join()`;
+    const drawn = await page.run(bars);
+    await hide(true);
+    await page.run(`(() => { const now = Date.now; Date.now = () => now() + 600_000; })()`);
+    await sleep(300);
+    assert.equal(await page.run(bars), drawn);
+    assert.equal(served['/api/live'], read);
+    await hide(false);
+    for (let i = 0; i < 40 && served['/api/live'] === read; i++) await sleep(50);
+    assert.equal(served['/api/live'], read + 1);
+    assert.notEqual(await page.run(bars), drawn);
+    liveUntil = 1;
+    await page.run(`window.watching(true)`);
+    await page.run(`window.watching(false)`);
+    read = served['/api/live'];
+    for (let i = 0; i < 100 && served['/api/live'] < read + 3; i++) await sleep(50);
+    assert.ok(served['/api/live'] >= read + 3, 'past its end it is asked for at each minute');
+    await page.close();
+  });
+
+  it('holds 20,000 channels in a few rows, and an arrow or a page of them in no time', async (t) => {
+    lineup = long(20_000);
+    lastChannel = 'c12345';
+    const page = await openChannels('&remote');
+    await page.until(`${onRow} === 'Channel 12346'`);
+    const box = await page.run<number>(`document.activeElement.getBoundingClientRect().top`);
+    assert.ok(box > 0 && box < 1080, 'gone to at once');
+    assert.ok((await page.run<number>(`document.querySelectorAll('.list .row').length`)) < 50);
+    // the work of an arrow, its rows drawn: from the key to the next task
+    const arrows = await page.run<number[]>(`(async () => {
+      const took = [];
+      for (let i = 0; i < 40; i++) {
+        const from = performance.now();
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+        document.body.offsetHeight;
+        took.push(performance.now() - from);
+        await new Promise(requestAnimationFrame);
+      }
+      return took.sort((a, b) => a - b);
+    })()`);
+    assert.equal(await page.run(onRow), 'Channel 12386', 'no arrow is lost');
+    t.diagnostic(`an arrow: ${arrows[20].toFixed(2)} ms, ${arrows[39].toFixed(2)} ms at most; ${await page.run(`document.querySelectorAll('.list .row').length`)} rows`);
+    assert.ok(arrows[20] < 8, `${arrows[20]} ms`);
+    await page.press('PageDown');
+    const down = Number((await page.run<string>(onRow)).slice(8));
+    assert.ok(down > 12_390 && down < 12_400, `a page further: ${down}`);
+    await page.press('PageUp');
+    assert.equal(await page.run(onRow), 'Channel 12386');
+    await page.close();
+  });
 
   it('lands back on the row a channel was opened from, and keeps its page when Settings are asked for from the menu', async () => {
     const page = await openChannel();
@@ -3766,7 +3950,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     playlist = kept;
     const from = posted.length;
     const page = await open(`channel${query}`);
+    // the fixture reads the list too, before the player
+    const reads = `performance.getEntriesByName(new URL('/api/live', location).href).filter((r) => r.responseEnd).length`;
+    await page.until(`${reads} >= 2`);
     await page.until(airs('c5'));
+    assert.equal(await page.run(reads), 2, 'the player reads the list once');
     const leave = async () => {
       for (let i = 0; i < 3 && !(await page.run(`exits`)); i++) await page.press('Escape');
       assert.equal(await page.run(`exits`), 1);
@@ -3930,7 +4118,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement.textContent.trim() === 'Remove from Favorites'`);
     assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c6/favourite', body: { on: true } });
     await page.press('ArrowUp');
-    assert.equal(await page.run(bannered), '5The Very Long Channel Name That Goes On and On Past the End of Its Row', 'it stands among the favourites then');
+    assert.equal(await page.run(bannered), '4Channel 4', 'after the favourites, where it stands then');
     await page.press('Escape');
     assert.deepEqual(await page.run(`[document.querySelector('.hud').matches('.hidden'), exits]`), [true, 0]);
     await page.press('Escape');
