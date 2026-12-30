@@ -118,16 +118,46 @@ impl Outlook {
             .map_or(Outlook::Definite, |failure| failure.outlook)
     }
 
+    /// That of a request that failed.
+    pub(crate) fn asked(e: &ureq::Error) -> Outlook {
+        match e {
+            ureq::Error::Status(408 | 425 | 429 | 500.., _) => Outlook::Passing,
+            ureq::Error::Status(..) => Outlook::Definite,
+            ureq::Error::Transport(t) => match t.kind() {
+                ureq::ErrorKind::Dns | ureq::ErrorKind::Io => Outlook::Away,
+                ureq::ErrorKind::ConnectionFailed if !refused(t) => Outlook::Away,
+                _ => Outlook::Definite,
+            },
+        }
+    }
+
+    /// That of a body that stopped coming: a reset, a socket silent past the read timeout or one
+    /// cut short.
+    pub(crate) fn cut(e: &io::Error) -> Outlook {
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Outlook::Away,
+            _ => Outlook::Passing,
+        }
+    }
+
     /// `why`, with this outlook.
     pub fn error(self, why: io::Error) -> io::Error {
         io::Error::new(why.kind(), Failure { outlook: self, why })
     }
 }
 
+/// Whether a connection failed on what the server said in its handshake, its
+/// certificate first: rustls gives that alone as `InvalidData`.
+fn refused(t: &ureq::Transport) -> bool {
+    std::error::Error::source(t)
+        .and_then(|e| e.downcast_ref::<io::Error>())
+        .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
+}
+
 /// Where a seek lands in a stream of `len` bytes read at `pos`. Past the end is
 /// legal, the next read returns 0. Before the start or off the end of u64 is
 /// not: this runs under a C callback, where a panic would be undefined behaviour.
-fn sought(to: SeekFrom, pos: u64, len: u64) -> io::Result<u64> {
+pub(crate) fn sought(to: SeekFrom, pos: u64, len: u64) -> io::Result<u64> {
     match to {
         SeekFrom::Start(n) => Some(n),
         SeekFrom::Current(d) => pos.checked_add_signed(d),

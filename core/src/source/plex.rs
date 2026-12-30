@@ -888,14 +888,6 @@ fn shared_stream_agent_pool_id(url: &str) -> usize {
     ) as usize
 }
 
-/// Whether a connection failed on what the server said in its handshake, its
-/// certificate first: rustls gives that alone as `InvalidData`.
-fn refused(t: &ureq::Transport) -> bool {
-    std::error::Error::source(t)
-        .and_then(|e| e.downcast_ref::<io::Error>())
-        .is_some_and(|e| e.kind() == io::ErrorKind::InvalidData)
-}
-
 /// A seekable stream over HTTP Range requests. The response to the last
 /// request stays open and is read a socket read at a time, and what has
 /// arrived of it is kept, so a read never waits for more of a range than its
@@ -1069,15 +1061,11 @@ impl RangeReader {
                 }
                 Err(e) => {
                     let outlook = match &e {
-                        ureq::Error::Status(408 | 425 | 429 | 500.., _) => Outlook::Passing,
-                        ureq::Error::Transport(t) => match t.kind() {
-                            // a lookup has no deadline: an open answers at the first to fail
-                            ureq::ErrorKind::Dns if !first => Outlook::Away,
-                            ureq::ErrorKind::ConnectionFailed if !refused(t) => Outlook::Away,
-                            ureq::ErrorKind::Io => Outlook::Away,
-                            _ => Outlook::Definite,
-                        },
-                        ureq::Error::Status(..) => Outlook::Definite,
+                        // a lookup has no deadline: an open answers at the first to fail
+                        ureq::Error::Transport(t) if first && t.kind() == ureq::ErrorKind::Dns => {
+                            Outlook::Definite
+                        }
+                        e => Outlook::asked(e),
                     };
                     let failure = match e {
                         ureq::Error::Status(401, _) => SourceError::Unauthorized,
@@ -1156,15 +1144,10 @@ impl Read for RangeReader {
                             self.body = None;
                         }
                     }
-                    // a reset, a socket silent past the read timeout or a body
-                    // cut short: the rest of the range again, from where it stopped
+                    // the rest of the range again, from where it stopped
                     Err(e) => {
                         self.body = None;
-                        let outlook = match e.kind() {
-                            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => Outlook::Away,
-                            _ => Outlook::Passing,
-                        };
-                        self.back_off(outlook, e)?;
+                        self.back_off(Outlook::cut(&e), e)?;
                         let end = self.chunk_start + self.expected as u64 - 1;
                         self.request(arrived, end).map_err(io::Error::from)?;
                         asked = true;
