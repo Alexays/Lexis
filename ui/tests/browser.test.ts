@@ -1851,6 +1851,46 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('shows the new tick of a line that toggles before its menu closes, and opens on Play whatever is ticked', async () => {
+    marks.set(10, { in_watchlist: true, verdict: 'up' });
+    const page = await open('app');
+    const card = named('Film 010');
+    await page.until(`!!${card}`);
+    const option = (label: string) => `[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === '${label}')`;
+    await page.run(`window.card = ${card}; card.focus(); true`);
+    await page.press('Enter', 700);
+    await page.until(`!!${option('In My List')}`);
+    assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Play');
+    // its lines keep the menu for the time of a look, and one press is one change
+    await page.run(`(() => {
+      const line = ${option('Not for Me')};
+      const at = performance.now();
+      document.querySelector('dialog[open]').addEventListener('close', () => (window.looked = performance.now() - at), { once: true });
+      line.focus(); line.click(); line.click();
+    })()`);
+    await page.until(`${option('Not for Me')}?.ariaChecked === 'true' && ${option('I Liked It')}.ariaChecked === 'false' && !!${option('Not for Me')}.querySelector('svg')`);
+    await page.until(`!document.querySelector('dialog[open]') && document.activeElement === card`);
+    assert.ok(await page.run(`looked >= 490 && looked < 1000`), 'about half a second');
+    assert.equal(marks.get(10)?.verdict, 'down');
+
+    // a choice closes it at once
+    await page.press('Enter', 700);
+    await page.until(`!!${option('Go to Details')}`);
+    assert.equal(await page.run(`(${option('Go to Details')}.click(), !!document.querySelector('dialog[open]'))`), false);
+    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+
+    // the same in the page's own menu
+    await page.run(`${act('more')}.focus()`);
+    await page.press('Enter');
+    await page.until(`!!${option('Not for Me')}`);
+    assert.equal(await page.run(`document.activeElement === document.querySelector('dialog[open] .option')`), true, 'on its first line, not on the tick');
+    await page.run(`${option('Not for Me')}.focus()`);
+    await page.press('Enter');
+    await page.until(`${option('Not for Me')}?.ariaChecked === 'false'`);
+    await page.until(`!document.querySelector('dialog[open]') && ${focusKey} === 'detail:more'`);
+    await page.close();
+  });
+
   it('lands a sweep once, and opens the hero over the reason under the remote', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);

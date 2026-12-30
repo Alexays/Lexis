@@ -1,8 +1,12 @@
 <script module lang="ts">
-  /** A line of a menu: a heading over a group when `run` is absent, else an item, ticked when `checked`. */
+  /**
+   * A line of a menu: a heading over a group when `run` is absent, else an item, ticked when `checked`. One that
+   * `toggles` answers by its new tick, and is no choice of a list to open on.
+   */
   export interface MenuItem {
     label: string;
     checked?: boolean;
+    toggles?: boolean;
     run?: () => void;
   }
 </script>
@@ -44,12 +48,24 @@
     dialog.style.setProperty('--y', up ? `calc(${r.top}px - 1rem - var(--h))` : `calc(${r.bottom}px + 1rem)`);
     shown = true;
     // on the choice in use: the next one is a step away, whatever the length of the list
-    (dialog.querySelector<HTMLElement>('[aria-checked="true"]') ?? dialog.querySelector('button'))?.focus();
+    (dialog.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? dialog.querySelector('button'))?.focus();
   }
 
+  // the time to see a tick change
+  const SEEN = 500;
+  let closing = 0;
+
   function pick(item: MenuItem) {
-    dialog.close();
+    if (closing) return;
+    if (item.toggles) closing = window.setTimeout(() => dialog?.close(), SEEN);
+    else dialog.close();
     item.run?.();
+  }
+
+  function closed() {
+    clearTimeout(closing);
+    closing = 0;
+    shown = dialog.open;
   }
 </script>
 
@@ -74,14 +90,14 @@
   bind:this={dialog}
   aria-label={label}
   onclick={(e) => e.target === dialog && dialog.close()}
-  onclose={() => (shown = dialog.open)}
+  onclose={closed}
 >
   {#each items as item, i (i)}
     {#if item.run}
       <button
         type="button"
         class="option"
-        role="menuitemcheckbox"
+        role={item.toggles ? 'menuitemcheckbox' : 'menuitemradio'}
         aria-checked={item.checked ?? false}
         onclick={() => pick(item)}
       >

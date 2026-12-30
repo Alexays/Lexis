@@ -266,11 +266,12 @@
       ['up', 'detail.like'],
       ['down', 'detail.dislike'],
     ] as const) {
-      items.push({ label: translate(lang, key), checked: given(d.verdict) === v, run: () => setVerdict(v) });
+      items.push({ label: translate(lang, key), checked: given(d.verdict) === v, toggles: true, run: () => setVerdict(v) });
     }
     items.push({
       label: translate(lang, 'tonight.notTonight'),
       checked: deferred,
+      toggles: true,
       run: setAside,
     });
     return items;
