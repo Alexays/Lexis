@@ -94,6 +94,8 @@
 
   /* the words under it stay at their height whatever the lettering */
   .logo {
+    display: flex;
+    align-items: flex-end;
     height: 13.5rem;
     --logo-w: 18.125rem;
     --logo-h: 10.5rem;

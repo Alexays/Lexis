@@ -4482,7 +4482,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('detail&title=60');
     await page.until(`document.activeElement?.dataset.focusKey === 'recap:play'`);
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Play Episode 3');
-    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left season 2 5 weeks ago.');
+    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left off in season 2, 5 weeks ago.');
     const scenes = await page.run<string[]>(`[...document.querySelectorAll('.recap li')].map((l) => l.innerText.replace(/\\s+/g, ' ').trim())`);
     assert.deepEqual(scenes.slice(0, 3), ['2. Part 1 What happens in part 1.', '1. Part 2 What happens in part 2.', '2. Part 3 What happens in part 3.']);
     assert.match(scenes[3], /^Next Episode 1h, done at /, 'nothing told of the one to come');
@@ -4524,7 +4524,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`${at} === 'recap:play'`);
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), 'Start Season 2');
-    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left season 1 yesterday.');
+    assert.equal(await page.run(`document.querySelector('.recap .left').textContent`), 'You left off in season 1, yesterday.');
+    const gap = `document.querySelector('.recap .left').getBoundingClientRect().top - document.querySelector('.recap h1').getBoundingClientRect().bottom`;
+    assert.equal(await page.run(gap), 30, 'the title stands on its sentence');
     const scenes = await page.run<string[]>(`[...document.querySelectorAll('.recap li')].map((l) => l.innerText.replace(/\\s+/g, ' ').trim())`);
     assert.equal(scenes.length, 24, 'the 23 seen and the one to come');
     assert.deepEqual(scenes.slice(2, 4), ['3. Part 2 Dr. Example opens door 3.', '5. Part 4 Dr. Example opens door 5.'], 'a sentence each, none of an episode skipped');

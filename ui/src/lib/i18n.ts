@@ -210,7 +210,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'detail.versions': 'Versions',
     'detail.subtitles': 'Subtitles',
 
-    'recap.left': 'You left season {season} {when}.',
+    'recap.left': 'You left off in season {season}, {when}.',
     'recap.play': 'Play Episode {episode}',
     'recap.start': 'Start Season {season}',
     'recap.resume': 'Resume Episode {episode}',
