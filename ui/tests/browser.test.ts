@@ -954,18 +954,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     it(`brings the ${label} subtitles chosen back on the next episode`, async () => {
       const tracks = [['Full', 'fr'], ['Full SDH', 'fr'], ['Canadian', 'fr'], ['Styled', 'fr'], ['Unlabelled', '']];
       const before = posted.length;
+      const kept = () => posted.slice(before).filter((p) => p.path === '/api/language').map((p) => (p.body as { subtitle: string }).subtitle);
       const page = await open('player&episode&read=off');
       await page.until(loaded);
       for (const track of tracks) await page.run(add(track[0], track[1]));
-      for (let i = 0; i < tracks.length && (await page.run(showing)) !== label; i++) await page.press('c');
+      let presses = 0;
+      for (; presses < tracks.length && (await page.run(showing)) !== label; presses++) await page.press('c');
       assert.equal(await page.run(showing), label);
+      for (let i = 0; i < 40 && kept().length < presses; i++) await sleep(50);
+      assert.equal(kept().length, presses);
       await page.close();
-      const kept = posted.slice(before).findLast((p) => p.path === '/api/language')?.body as { subtitle: string };
-      const next = await open(`player&episode&read=${encodeURIComponent(kept.subtitle)}`);
+      const next = await open(`player&episode&read=${encodeURIComponent(kept().at(-1)!)}`);
       await next.until(loaded);
       for (const track of tracks) await next.run(add(track[0], track[1]));
       await sleep(200);
-      assert.equal(await next.run(showing), label, JSON.stringify(kept));
+      assert.equal(await next.run(showing), label, JSON.stringify(kept()));
       await next.close();
     });
   }
@@ -1163,11 +1166,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
   it('keeps a focused source row on its own surface with a white ring', async () => {
     const page = await open('settings');
-    await page.until(`!!document.querySelector('.source')`);
-    await page.run(`window.rest = getComputedStyle(document.querySelector('.source')).backgroundColor; document.querySelector('.source').focus()`);
+    await page.until(`!!document.querySelector('.source:not(.door)')`);
+    await page.run(`window.rest = getComputedStyle(document.querySelector('.source:not(.door)')).backgroundColor; document.querySelector('.source:not(.door)').focus()`);
     await sleep(200);
     const got = await page.run(`(() => {
-      const s = getComputedStyle(document.querySelector('.source'));
+      const s = getComputedStyle(document.querySelector('.source:not(.door)'));
       return [s.backgroundColor === window.rest, s.borderTopColor, s.boxShadow, s.transform];
     })()`);
     assert.deepEqual(got, [true, 'rgb(255, 255, 255)', 'rgb(255, 255, 255) 0px 0px 0px 3px inset', 'matrix(1.04, 0, 0, 1.04, 0, 0)']);
