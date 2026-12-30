@@ -29,6 +29,8 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     cssCodeSplit: false,
+    // the engine preloads modules by itself
+    modulePreload: { polyfill: false },
   },
   server: {
     port: 5173,
