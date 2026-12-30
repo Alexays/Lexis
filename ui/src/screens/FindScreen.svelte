@@ -17,10 +17,11 @@
 
   interface Props {
     lang: Lang;
+    changes?: number;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
 
-  let { lang, onOpenTitle }: Props = $props();
+  let { lang, changes, onOpenTitle }: Props = $props();
 
   let find = $state.raw(kept.find);
   let until = $state(kept.until);
@@ -169,7 +170,7 @@
       </button>
     </div>
 
-    <TitleGrid {lang} {find} {onOpenTitle} onFirst={(page) => (first = page)}>
+    <TitleGrid {lang} {find} {changes} {onOpenTitle} onList={(page) => (first = { ...first, ...page })}>
       {#snippet empty()}
         <div class="empty">
           <h2 class="t-headline">{translate(lang, narrowed ? 'find.nothing' : 'library.emptyTitle')}</h2>

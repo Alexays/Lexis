@@ -23,6 +23,8 @@ const films = Array.from({ length: 200 }, (_, i) => ({
 const dramas = films.slice(0, 3).map((f) => ({ ...f, id: 1000 + f.id, name: `Drama ${f.id}` }));
 
 const asks: { limit: number; offset: number; asked: string }[] = [];
+// what was written of a title in the running test, over what its fixture says
+const marks = new Map<number, { in_watchlist?: boolean; watched?: boolean; verdict?: string | null }>();
 
 let scanning: false | 'home' | 'find' | 'indexed' = false;
 let indexed = Promise.withResolvers<void>();
@@ -32,7 +34,8 @@ async function library(url: URL, res: ServerResponse) {
   const limit = Number(url.searchParams.get('limit'));
   const asked = [...url.searchParams].filter(([k]) => k !== 'offset' && k !== 'limit').join(' ');
   asks.push({ offset, limit, asked });
-  const all = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'find' ? [] : films;
+  const whole = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'find' ? [] : films;
+  const all = url.searchParams.get('unwatched') ? whole.filter((f) => !marks.get(f.id)?.watched) : whole;
   // a later page answers slowly, so a filter can change while it is in flight
   if (offset > 0) await sleep(400);
   res.setHeader('content-type', 'application/json');
@@ -136,7 +139,7 @@ let caughtUp = Promise.resolve();
 // the scan the bootstrap says is under way
 let scanProgress: unknown = null;
 // the titles a pushed row reads, none by default
-let rowFilms: unknown[] = [];
+let rowFilms: typeof films = [];
 // Fail a request, delay it in milliseconds, or hold it until the test releases it.
 const chunks: Record<string, true | number | Promise<void>> = {};
 const started = { item: films[10], resume_file_id: 10, position_secs: 10, duration_secs: 120, season: null, episode: null, episode_name: '' };
@@ -169,17 +172,17 @@ before(async () => {
       {
         name: 'test-api',
         configureServer(server) {
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(async (req, res, next) => {
             const url = new URL(req.url ?? '/', 'http://test');
             served[url.pathname] = (served[url.pathname] ?? 0) + 1;
             const chunk = chunks[url.pathname];
-            if (chunk instanceof Promise) return void chunk.then(() => next());
+            if (chunk instanceof Promise) await chunk;
             // a negative wait fails after that long
             if (chunk === true || (typeof chunk === 'number' && chunk < 0)) {
               res.statusCode = 500;
               return void setTimeout(() => res.end(), chunk === true ? 0 : -chunk);
             }
-            if (chunk) return void setTimeout(next, chunk);
+            if (typeof chunk === 'number') await sleep(chunk);
             // wide pictures read, title 1's backdrop too, posters missing
             if (/^\/api\/artwork\/((thumb|still)\/|backdrop\/1$)/.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
@@ -191,7 +194,7 @@ before(async () => {
             }
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
-            if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms });
+            if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms.filter((f) => marks.get(f.id)?.in_watchlist !== false) });
             if (playerPrefs && url.pathname === '/api/bootstrap')
               return void json(res, { language: 'en', sources: shownSources, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false } });
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
@@ -200,7 +203,9 @@ before(async () => {
               if (scanning === 'home') return void json(res, { changes: 0, scan_changes: 0,
                 rows: [], queue: [], review: [], tonight: null });
               const first = longName ? [{ ...rows[0], items: [{ ...films[151], name: 'The Long and Winding Night of the Small Hours' }, ...rows[0].items] }] : [rows[0]];
-              const home = { changes: hostChanges, until: homeUntil, rows: [...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
+              const listed = films.filter((f) => marks.get(f.id)?.in_watchlist);
+              const list = listed.length ? [{ reason: { type: 'watchlist' }, items: listed, more: false, places: [] }] : [];
+              const home = { changes: hostChanges, until: homeUntil, rows: [...list, ...first, ...rows.slice(1)], tonight, queue: queuedEpisode ? [{ ...started, item: { ...films[60], kind: 'show' }, resume_file_id: 6004, season: 2, episode: 3, episode_name: 'Part 4', ...queuedEpisode }] : queued ? [started] : [], review: reviewed ? [films[60]] : [] };
               return void homeRead.then(() => json(res, { ...home, artwork_settled: 0 }));
             }
             // a play is answered after a while, so a second press lands while the first is in flight
@@ -252,7 +257,7 @@ before(async () => {
               // films 150 and 151 have long names, the first one still on one line of the display face
               const name = new Map([[150, 'The Small Hours'], [151, 'The Long and Winding Night of the Small Hours']]).get(id);
               const item = name ? { ...films[id], name } : films[id];
-              const body = other[2] ? { items: more[rail] ?? [] } : id === 60 ? series() : { ...detail, item, detail: about, changes: hostChanges };
+              const body = other[2] ? { items: more[rail] ?? [] } : id === 60 ? series() : { ...detail, item, detail: { ...about, ...marks.get(id) }, changes: hostChanges };
               return void setTimeout(() => json(res, body), other[2] ? 0 : detailMs);
             }
             if (url.pathname === '/api/sources') {
@@ -293,11 +298,31 @@ before(async () => {
                 json(res, { level: 0.4 });
               });
             }
+            // it sets a title aside while the evening has refusals left
+            if (url.pathname === '/api/tonight/defer') {
+              let body = '';
+              req.on('data', (c) => (body += c));
+              return void req.on('end', () => {
+                const evening = tonight as ReturnType<typeof eveningOf> | null;
+                if (evening?.passes_left) {
+                  const cards = evening.cards.filter((c) => c.item.id !== JSON.parse(body).title_id);
+                  tonight = { ...evening, passes_left: evening.passes_left - 1, cards };
+                  hostChanges++;
+                }
+                json(res, { trio: tonight });
+              });
+            }
             if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local', '/api/open'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
-                posted.push({ path: url.pathname, body: JSON.parse(body) });
+                const sent = JSON.parse(body);
+                posted.push({ path: url.pathname, body: sent });
+                const mark = { watchlist: { in_watchlist: sent.on }, mark_watched: { watched: sent.watched } }[sent.action as string] ?? (url.pathname === '/api/verdict' ? { verdict: sent.verdict } : null);
+                if (mark) {
+                  marks.set(sent.title_id, { ...marks.get(sent.title_id), ...mark });
+                  hostChanges++;
+                }
                 json(res, { ok: true });
               });
             }
@@ -453,6 +478,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
+    marks.clear();
     queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = judged = null;
     playing = {};
     seen = 4;
@@ -1565,6 +1591,139 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Escape');
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
     assert.ok(await page.run(`document.activeElement.textContent.includes('Explore')`));
+    await page.close();
+  });
+
+  // the level shown, over those kept under it
+  const level = `document.querySelector('main > div.level:not([hidden])')`;
+  const named = (name: string) => `[...${level}.querySelectorAll('.card')].find((c) => c.getAttribute('aria-label') === '${name}')`;
+  // the remote on a title's card, then on its page
+  const openFrom = async (page: Awaited<ReturnType<typeof open>>, name: string) => {
+    await page.until(`!!${named(name)}`);
+    await page.run(`${named(name)}.focus()`);
+    await page.press('Enter');
+    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+  };
+  const act = (key: string) => `${level}.querySelector('[data-focus-key="detail:${key}"]')`;
+
+  it('shows on the home a title put in the list on its page, left at once, the remote back on its card', async () => {
+    const page = await open('app');
+    chunks['/api/watch'] = 300;
+    await openFrom(page, 'Film 051');
+    await page.run(`${act('list')}.focus()`);
+    await page.press('Enter');
+    assert.ok(await page.run(`${act('list')}.matches('.on')`), 'said at once');
+    await page.press('Escape');
+    await page.until(`document.activeElement === ${named('Film 051')}`);
+    // the rows go down one place under it
+    const lane = (n: number) => `${level}.querySelector('[data-lane="${n}"]')`;
+    await page.until(`${lane(0)}.querySelector('.t-row-title').textContent === 'My List'`);
+    await page.until(`document.activeElement?.getAttribute('aria-label') === 'Film 051' && ${lane(3)}.contains(document.activeElement)`);
+    await page.until(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`);
+    await page.close();
+  });
+
+  it('takes out of a list the title taken off it, on its page or in its menu, and moves nothing else', async () => {
+    rowFilms = films.slice(10, 14);
+    for (const f of rowFilms) marks.set(f.id, { in_watchlist: true });
+    const page = await open('app');
+    await page.until(`!!${level}.querySelector('[data-lane="0"] .see-all')`);
+    await page.run(`${level}.querySelector('[data-lane="0"] .see-all').focus()`);
+    await page.press('Enter');
+    const list = `[...${level}.querySelectorAll('.row-screen .card')]`;
+    await page.until(`${list}.length === 4`);
+    await page.run(`window.kept = ${list}; window.fewest = 4;
+      new MutationObserver(() => (fewest = Math.min(fewest, document.querySelectorAll('.row-screen .card').length))).observe(document.querySelector('.row-screen'), { subtree: true, childList: true }); true`);
+    await openFrom(page, 'Film 011');
+    await page.run(`${act('list')}.focus()`);
+    await page.press('Enter');
+    await page.press('Escape');
+    await page.until(`${list}.length === 3`);
+    assert.equal(await page.run(`document.activeElement.getAttribute('aria-label')`), 'Film 012', 'on the one that took its place');
+    assert.ok(await page.run(`${list}.every((c, i) => c === [kept[0], kept[2], kept[3]][i]) && fewest === 3`), 'the others stay, with no blank');
+
+    await page.press('Enter', 700);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'In My List').focus()`);
+    await page.press('Enter');
+    await page.until(`${list}.length === 2 && document.activeElement?.getAttribute('aria-label') === 'Film 013'`);
+    await page.press('Escape');
+    await page.until(`document.activeElement?.classList.contains('see-all')`);
+    await page.until(`${level}.querySelectorAll('[data-lane="0"] .card').length === 2`);
+    await page.close();
+  });
+
+  it('takes a title just seen out of those not watched yet, and leaves the others where they are', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).click()`);
+    await page.until(`document.querySelectorAll('.word').length > 2`);
+    await page.run(`document.querySelectorAll('.word')[2].click()`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'not watched yet').click()`);
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length >= 24`);
+    await page.run(`window.scrollTo(0, 3000)`);
+    await page.until(`!!${named('Film 100')} && !!${named('Film 101')}`);
+    await page.run(`window.next = ${named('Film 101')}; window.fewest = 1e9; new MutationObserver(() => (fewest = Math.min(fewest, document.querySelectorAll('.title-grid .card').length))).observe(document.querySelector('.title-grid'), { childList: true }); true`);
+    await openFrom(page, 'Film 100');
+    asks.length = 0;
+    await page.run(`${act('watched')}.focus()`);
+    await page.press('Enter');
+    await page.until(`${act('watched')}.matches('.on')`);
+    await page.press('Escape');
+    await page.until(`!${named('Film 100')}`);
+    await page.until(`document.activeElement === next`);
+    assert.ok(await page.run(`next.isConnected && next === ${named('Film 101')} && fewest > 24`), 'the same cards, with no blank');
+    assert.equal(await page.run(`document.querySelector('.count').textContent.trim()`), '199 movies in your library');
+    assert.equal(asks.filter((a) => a.offset === 0).length, 1, 'read once');
+    await page.close();
+  });
+
+  it('says of a title what the host holds, whether a write is kept, though its server failed, or refused', async () => {
+    const page = await open('app');
+    await openFrom(page, 'Film 010');
+    chunks['/api/watch'] = true;
+    const read = served['/api/detail/10'];
+    await page.run(`${act('list')}.click()`);
+    assert.ok(await page.run(`${act('list')}.matches('.on')`), 'said at once');
+    await reached('/api/detail/10', read + 1);
+    await page.until(`!${act('list')}.matches('.on')`);
+    marks.set(10, { watched: true });
+    hostChanges++;
+    const home = served['/api/home'];
+    await page.run(`${act('watched')}.click()`);
+    await reached('/api/home', home + 1);
+    await page.run(answered);
+    assert.ok(await page.run(`${act('watched')}.matches('.on')`));
+    await page.close();
+  });
+
+  it('ticks Not Tonight only for a title the evening sets aside, which the home no longer proposes', async () => {
+    tonight = { ...eveningOf(card(30), card(31, 'gamble'), card(32, 'familiar')), more: films.slice(40, 43), passes_left: 1 };
+    const page = await open('app');
+    const choice = (id: number) => `document.querySelector('[data-focus-key="home:choice:${id}"]')`;
+    const line = `[...document.querySelectorAll('dialog[open] .option')].at(-1)`;
+    const refuse = async (id: number) => {
+      await page.until(`!!${choice(id)}`);
+      await page.run(`${choice(id)}.focus()`);
+      await page.press('Enter');
+      await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+      await page.run(`${act('more')}.click()`);
+      assert.equal(await page.run(`${line}.textContent.trim() + ${line}.ariaChecked`), 'Not Tonightfalse');
+      const asked = served['/api/tonight/defer'] ?? 0;
+      await page.run(`${line}.click()`);
+      await reached('/api/tonight/defer', asked + 1);
+      await page.until(`!document.querySelector('dialog[open]')`);
+      await page.run(answered);
+      await page.run(`${act('more')}.click()`);
+      const ticked = await page.run(`${line}.ariaChecked`);
+      await page.press('Escape');
+      await page.press('Escape');
+      return ticked;
+    };
+    assert.equal(await refuse(31), 'true');
+    await page.until(`!${choice(31)}`);
+    assert.equal(await refuse(30), 'false', 'no refusal is left');
+    assert.ok(await page.run(`!!${choice(30)}`));
     await page.close();
   });
 
@@ -2789,6 +2948,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('proposes three titles side by side, then three others, and opens the one pressed on Play', async () => {
     queued = true;
     tonight = { ...eveningOf(card(31, 'gamble'), card(30), card(32, 'familiar')), more: films.slice(40, 43), passes_left: 3 };
+    chunks['/api/tonight/defer'] = true;
     const page = await open('app');
     const names = () => page.run(`[...document.querySelectorAll('.choice')].map((c) => c.getAttribute('aria-label').split(', ').filter((w) => !/^Ends/.test(w)).join(', '))`);
     await page.until(`document.querySelectorAll('.choice').length === 3`);

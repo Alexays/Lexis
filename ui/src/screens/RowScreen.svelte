@@ -9,12 +9,15 @@
     lang: Lang;
     title: string;
     reason: HomeReason;
+    /** The host's changes count a write or a scan answered: the row is read again past it. */
+    changes?: number;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
   }
 
-  let { lang, title, reason, onOpenTitle }: Props = $props();
+  let { lang, title, reason, changes = 0, onOpenTitle }: Props = $props();
 
-  let items = $state<TitleItem[]>([]);
+  // what was read last, on the screen while it is read again
+  let items = $state.raw<TitleItem[] | null>(null);
   let loading = $state(true);
 
   // the reason's one sentence, keyed by its type in camel case (why.recentlyAdded)
@@ -25,24 +28,27 @@
   });
 
   $effect(() => {
-    const r = reason;
+    void changes;
+    let live = true;
     loading = true;
     void api
-      .rowItems(r)
-      .then((res) => {
-        items = res.items;
-      })
-      .catch(() => {
-        items = [];
-      })
-      .finally(() => (loading = false));
+      .rowItems(reason)
+      .then((res) => res.items, () => items ?? [])
+      .then((read) => {
+        if (!live) return;
+        items = read;
+        loading = false;
+      });
+    return () => {
+      live = false;
+    };
   });
 </script>
 
 <div class="row-screen" use:screenRead={loading}>
   <header class="head">
     <h1 class="t-display">{title}</h1>
-    {#if !loading && items.length > 0}
+    {#if items?.length}
       <span class="count t-tabular">
         {translate(lang, 'settings.titlesCount', { n: items.length.toLocaleString(lang) })}
       </span>
@@ -50,7 +56,7 @@
   </header>
   <p class="note">{note}</p>
 
-  {#if loading}
+  {#if !items}
     <p class="t-label late">{translate(lang, 'common.loading')}</p>
   {:else if items.length === 0}
     <div class="empty">

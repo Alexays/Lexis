@@ -8,7 +8,7 @@
   import { sanitizePlayerPrefs } from './lib/prefs.ts';
   import { spoilers } from './lib/spoilers.svelte.ts';
   import { tick } from 'svelte';
-  import { attachSpatialNavigation, levelBack } from './lib/focus.ts';
+  import { attachSpatialNavigation, levelBack, placeOf, returnTo, type Place } from './lib/focus.ts';
   import type {
     BootstrapResponse,
     HomeReason,
@@ -63,19 +63,19 @@
   }
 
   // Every level stays mounted under the one shown, so a return finds it as it was left: its data,
-  // its open tab, and the element and scroll it held.
+  // its open tab, and the place and scroll it held.
   interface Level {
     id: number;
     behind: Behind;
     route: Route;
-    focus: Element | null;
+    place: Place | null;
     scrollY: number;
   }
   let levels = 0;
   function level(route: Route): Level {
     const behind = new Behind();
     if (route.name === 'detail') behind.titleId = route.titleId;
-    return { id: levels++, route, behind, focus: null, scrollY: 0 };
+    return { id: levels++, route, behind, place: null, scrollY: 0 };
   }
   let stack = $state.raw<Level[]>([level({ name: 'home' })]);
   let top = $derived(stack[stack.length - 1]);
@@ -131,14 +131,14 @@
   }
 
   function leave() {
-    top.focus = document.activeElement;
+    top.place = placeOf(document.activeElement as HTMLElement);
     top.scrollY = window.scrollY;
   }
 
   async function land() {
     await tick();
     window.scrollTo({ top: top.scrollY, behavior: 'instant' });
-    if (top.focus instanceof HTMLElement && top.focus.isConnected) top.focus.focus({ preventScroll: true });
+    if (top.place) returnTo(top.place);
   }
 
   // the tab pressed last wins over a Settings still loading
@@ -335,7 +335,7 @@
           />
         {:else if route.name === 'find'}
           {#await later.find() then { default: FindScreen }}
-            <FindScreen {lang} onOpenTitle={openTitle} />
+            <FindScreen {lang} {changes} onOpenTitle={openTitle} />
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
@@ -352,6 +352,7 @@
           <DetailScreen
             {lang}
             {changes}
+            onChanged={changed}
             titleId={route.titleId}
             originSurface={route.surface}
             onPlay={startPlayback}
@@ -366,7 +367,7 @@
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'row'}
           {#await later.row() then { default: RowScreen }}
-            <RowScreen {lang} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
+            <RowScreen {lang} {changes} title={route.title} reason={route.reason} onOpenTitle={openTitle} />
           {:catch}{@render notLoaded()}{/await}
         {/if}
       </div>

@@ -37,7 +37,7 @@ if (screen === 'app') {
   document.body.insertAdjacentHTML('beforeend', '<button type="button" id="below" style="margin:400px 0 0 200px">Below</button>');
 } else if (screen === 'detail') {
   const qs = new URLSearchParams(location.search);
-  const props = { lang: 'en' as const, titleId: Number(qs.get('title') ?? 1), onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {}, onTrailer: () => {} };
+  const props = { lang: 'en' as const, titleId: Number(qs.get('title') ?? 1), onChanged: () => {}, onPlay: () => {}, onOpenTitle: () => {}, onOpenPerson: () => {}, onTrailer: () => {} };
   mount(DetailScreen, { target: level(), props });
 } else if (screen === 'row') {
   const { default: RowScreen } = await import('../../src/screens/RowScreen.svelte');

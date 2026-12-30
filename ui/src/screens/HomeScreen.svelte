@@ -15,6 +15,7 @@
   import { picture } from '../lib/picture.ts';
   import { queue } from '../lib/queue.svelte.ts';
   import { spoilers } from '../lib/spoilers.svelte.ts';
+  import { defer, heard } from '../lib/tonight.ts';
   import type {
     ApiVerdict,
     DetailResponse,
@@ -96,6 +97,7 @@
       home = data;
       now = Date.now();
       queue.items = data.queue;
+      heard(data.tonight);
       kept = data.rows.length || data.queue.length ? data : null;
       asked.clear();
       if (heroItem) void read(heroItem.id);
@@ -246,8 +248,7 @@
       home = kept ?? home;
     }
     if (refused === undefined) return;
-    void api
-      .deferTonight(refused)
+    void defer(refused)
       .then(({ trio: tonight }) => {
         if (kept && tonight?.cards.length) kept = { ...kept, tonight };
       })
@@ -322,8 +323,8 @@
         open: (item) => onOpenTitle(item.id, { surface: 'queue' }),
       });
     }
-    home.rows.forEach((row, idx) => {
-      if (row.items.length === 0) return;
+    for (const row of home.rows) {
+      if (row.items.length === 0) continue;
       const heading = formatHomeReason(row.reason, lang);
       out.push({
         title: heading.title,
@@ -331,17 +332,19 @@
         reason: row.reason,
         items: row.items,
         places: row.places,
-        key: `home:row-${idx}`,
+        // its reason and not its place, which another coming in above takes
+        key: `home:${JSON.stringify(row.reason)}`,
         open: (item) => onOpenTitle(item.id, { surface: 'home_row', reason: row.reason }),
       });
-    });
+    }
     return out;
   });
   // the lanes in view first, then one each time the screen is idle: opening the home draws little at once
   let built = $state(2);
   $effect(() => {
-    if (built >= laid.length) return;
-    const idle = requestIdleCallback(() => built++, { timeout: 500 });
+    if (!home || built === Infinity) return;
+    // whole, it stays so: a card its row takes down a place is there for the remote to follow
+    const idle = requestIdleCallback(() => (built = built < laid.length ? built + 1 : Infinity), { timeout: 500 });
     return () => cancelIdleCallback(idle);
   });
 </script>

@@ -120,25 +120,44 @@ function defaultFocus(level: Element): HTMLElement | undefined {
   return first && sectionEntry(first, document.body);
 }
 
-/** The item the remote was on last, and where it goes should that one be removed: its neighbours, then what held it. */
-let held: HTMLElement | null = null;
-let trail: Element[] = [];
-
-function hold(item: HTMLElement): void {
-  held = item;
-  trail = [item.nextElementSibling, item.previousElementSibling].filter((el) => el !== null);
-  for (let el = item.parentElement; el && el !== document.body && !el.hasAttribute('data-level'); el = el.parentElement) trail.push(el);
+/** An item the remote is on, and where it goes should that one be removed: its neighbours, then what held it. */
+export interface Place {
+  item: HTMLElement;
+  trail: Element[];
 }
 
-/** The remote stays somewhere: off a removed item it goes along its trail, and back on one enabled again. */
+export function placeOf(item: HTMLElement): Place {
+  // beside a title's card stands another card, not the See All that ends its rail
+  const trail = [item.nextElementSibling, item.previousElementSibling].filter((el) => el instanceof HTMLElement && (!item.dataset.title || el.dataset.title)) as Element[];
+  for (let el = item.parentElement; el && el !== document.body && !el.hasAttribute('data-level'); el = el.parentElement) trail.push(el);
+  return { item, trail };
+}
+
+/** Puts the remote back on an item, on the same one made anew in a row that moved, or along its trail. */
+export function returnTo({ item, trail }: Place): void {
+  if (item.isConnected) return item.focus({ preventScroll: true });
+  // its whole screen went with it
+  if (!trail.some((el) => el.isConnected)) return;
+  const key = item.dataset.focusKey;
+  const anew = key ? [...document.querySelectorAll(`[data-level]:not([hidden]) [data-focus-key="${CSS.escape(key)}"]`)] : [];
+  for (const el of [...anew, ...trail]) {
+    const next = el.isConnected && firstIn(el.querySelector('[autofocus]') ?? el);
+    if (!next) continue;
+    next.focus({ preventScroll: true });
+    // a finger keeps the page where it left it
+    if (next.matches(':focus-visible')) next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    return;
+  }
+}
+
+/** The place the remote was on last. */
+let held: Place | null = null;
+
+/** The remote stays somewhere: off a removed item, and back on one enabled again. */
 function keepFocus(changes: MutationRecord[]): void {
   if (!held || document.activeElement !== document.body) return;
-  if (!held.isConnected) {
-    for (const el of trail) {
-      const next = el.isConnected && firstIn(el.querySelector('[autofocus]') ?? el);
-      if (next) return next.focus({ preventScroll: true });
-    }
-  } else if (changes.some((c) => c.attributeName === 'disabled' && c.target === held) && held.matches(FOCUSABLE_SELECTOR)) held.focus({ preventScroll: true });
+  const { item } = held;
+  if (!item.isConnected || (changes.some((c) => c.attributeName === 'disabled' && c.target === item) && item.matches(FOCUSABLE_SELECTOR))) returnTo(held);
 }
 
 /** Between two rows of a grid: what stands beside the gap enters either of them. */
@@ -159,7 +178,7 @@ export function moveSpatialFocus(
 ): boolean {
   const at = document.activeElement;
   // an item disabled under the remote loses the focus, not its place
-  const active = at instanceof HTMLElement && at !== document.body ? at : held && root.contains(held) && drawn(held) ? held : null;
+  const active = at instanceof HTMLElement && at !== document.body ? at : held && root.contains(held.item) && drawn(held.item) ? held.item : null;
   const vertical = direction === 'up' || direction === 'down';
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const behavior = still ? 'instant' : 'smooth';
@@ -368,7 +387,7 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
     letGo();
     clearTimeout(holding);
     holding = 0;
-    hold(e.target as HTMLElement);
+    held = placeOf(e.target as HTMLElement);
   };
   // a press on nothing lets go of the focus on purpose
   const onPointerDown = () => (held = null);
@@ -422,7 +441,10 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
     // the remote stays where it is live: on this level already, or anywhere not hidden under it
     const at = document.activeElement;
     const live = at && at !== document.body && at.isConnected && !at.closest('[hidden]');
-    if (!live) first?.focus({ preventScroll: true });
+    if (live) return;
+    // beside an item this very read took away
+    keepFocus([]);
+    if (document.activeElement === document.body) first?.focus({ preventScroll: true });
   };
   level.dataset.level = '';
   level.addEventListener(SCREEN_READ, land);

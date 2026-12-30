@@ -6,6 +6,7 @@
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
+  import { defer } from '../lib/tonight.ts';
   import { Behind } from '../lib/behind.svelte.ts';
   import type { ApiVerdict, DetailResponse, EpisodeRef, Lang, LaunchSurface, TitleItem, TitleMedia } from '../lib/types.ts';
   import Hero from '../components/Hero.svelte';
@@ -20,6 +21,8 @@
     titleId: number;
     /** The host's changes count a write answered: a title read before it is read again. */
     changes?: number;
+    /** The host's changes count once a write of this page is in it, whatever came of it. */
+    onChanged: (changes: number) => void;
     originSurface?: LaunchSurface;
     onPlay: (titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) => void;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
@@ -28,7 +31,7 @@
     behind?: Behind;
   }
 
-  let { lang, titleId, changes = 0, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer, behind = new Behind() }: Props = $props();
+  let { lang, titleId, changes = 0, onChanged, originSurface, onPlay, onOpenTitle, onOpenPerson, onTrailer, behind = new Behind() }: Props = $props();
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
@@ -71,16 +74,14 @@
     }
   }
 
-  // Each write is shown at once and taken back if the core refuses it.
+  // Each write is shown at once, then this page and those behind it say what the host holds: a write that failed on
+  // the server can be kept here all the same.
   async function write(patch: Partial<DetailResponse['detail']>, send: () => Promise<unknown>) {
     if (!data) return;
-    const before = data.detail;
-    data.detail = { ...before, ...patch };
-    try {
-      await send();
-    } catch {
-      if (data) data.detail = before;
-    }
+    data.detail = { ...data.detail, ...patch };
+    await send().catch(() => {});
+    await loadDetail(titleId);
+    onChanged(data.changes);
   }
 
   // two answers are asked: a title loved is a title liked
@@ -93,14 +94,13 @@
     void write({ verdict: next }, () => api.setVerdict(id, next));
   }
 
-  async function setAside() {
+  function setAside() {
     if (!data || deferred) return;
-    try {
-      await api.deferTonight(data.item.id);
-      deferred = true;
-    } catch {
-      // nothing to set aside tonight: the item stays as it was
-    }
+    const id = data.item.id;
+    deferred = true;
+    void write({}, async () => {
+      deferred = await defer(id).then((r) => r.done, () => false);
+    });
   }
 
   $effect(() => {
