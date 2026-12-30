@@ -2,6 +2,7 @@
   import { api } from '../lib/api.ts';
   import { screenRead } from '../lib/focus.ts';
   import { translate } from '../lib/i18n.ts';
+  import { say } from '../lib/rowWords.ts';
   import type { HomeReason, Lang, LaunchSurface, TitleItem } from '../lib/types.ts';
   import PosterCard from '../components/PosterCard.svelte';
 
@@ -24,7 +25,7 @@
   let note = $derived.by(() => {
     const key = `why.${reason.type.replace(/_(\w)/g, (_, c: string) => c.toUpperCase())}`;
     const seed = 'seed' in reason ? reason.seed : '';
-    return translate(lang, key, { title: seed });
+    return say(lang, key, { title: seed });
   });
 
   $effect(() => {
