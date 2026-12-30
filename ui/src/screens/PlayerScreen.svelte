@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { api, type ApiError } from '../lib/api.ts';
+  import { api } from '../lib/api.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
+  import { SLIDES, levels, slideOf } from '../lib/levels.ts';
   import { picture } from '../lib/picture.ts';
   import { playerPrefs, savePlayerPrefs } from '../lib/playerPrefs.svelte.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
@@ -33,6 +34,7 @@
   import ScrubPreview from '../components/ScrubPreview.svelte';
   import NextEpisode from '../components/NextEpisode.svelte';
   import Icon, { type IconName } from '../components/Icon.svelte';
+  import Status, { sayLevel, type Said } from '../components/Status.svelte';
   import Wait from '../components/Wait.svelte';
 
   interface AudioTrackLike {
@@ -77,8 +79,6 @@
   let waiting = $state(true);
   let currentTime = $state(0);
   let duration = $state(0);
-  let muted = false;
-  let volume = 1;
   let hudVisible = $state(true);
   // tvOS's remote on a playing film: a press skips 10 s, a hold scans faster every 8 ticks of 250 ms; a run lands as
   // one seek once the presses settle. The mark beside the time says which (speed 0 a skip); from a hidden overlay
@@ -132,8 +132,8 @@
   let playError = $state('');
   let playErrorDetail = $state('');
   let failEl = $state<HTMLDivElement | null>(null);
-  // words over the film, or a level being turned, as a bar the words are the name of
-  let status = $state<{ text: string; level?: number; icon?: IconName } | null>(null);
+  let status = $state<Said | null>(null);
+  const level = levels(() => videoEl, (way, at) => showStatus(sayLevel(lang, way, at)));
 
   let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
@@ -262,13 +262,9 @@
     if (!touch || hudVisible) bumpHud();
   }
 
-  // how far a finger moves on the picture before it slides rather than taps
-  const SLIDES = 12;
-  // the share of the picture's height that goes from none to all of the sound, or of the light
-  const REACH = 0.6;
   // a finger sliding on the picture: across moves in the film, up and down the light on the left, the sound on the right
   // or on the bar, whose needle follows it by itself
-  let grip: { from: number; x: number; y: number; at: number; way: 'film' | 'light' | 'sound' | 'bar' | null } | null = null;
+  let grip: { from: number; x: number; y: number; at: number; way: ReturnType<typeof slideOf> | 'bar' } | null = null;
 
   function press(e: PointerEvent) {
     onPointer(e);
@@ -285,12 +281,12 @@
     if (!grip || grip.way === 'bar' || !e.isPrimary) return;
     const [dx, dy, ms] = [e.clientX - grip.x, e.clientY - grip.y, e.timeStamp - grip.at];
     if (!grip.way) {
-      if (Math.hypot(dx, dy) < SLIDES) return;
-      grip.way = Math.abs(dx) > Math.abs(dy) ? 'film' : grip.x < window.innerWidth / 2 ? 'light' : 'sound';
-      if (grip.way === 'film' && duration > 0) holdFilm();
+      grip.way = slideOf(grip.x, dx, dy);
+      if (!grip.way) return;
+      if (grip.way === 'across' && duration > 0) holdFilm();
     }
     Object.assign(grip, { x: e.clientX, y: e.clientY, at: e.timeStamp });
-    if (grip.way !== 'film') void turn(grip.way, -dy / (window.innerHeight * REACH));
+    if (grip.way !== 'across') level.slide(grip.way, dy);
     else if (sliding) {
       if (!hudVisible) barOnly = true;
       bumpHud();
@@ -301,50 +297,11 @@
   }
 
   function release(lands: boolean) {
-    if ((grip?.way === 'film' || grip?.way === 'bar') && sliding) {
+    if ((grip?.way === 'across' || grip?.way === 'bar') && sliding) {
       if (lands) commitScrub(resumes);
       else dropScrub();
     }
     grip = null;
-  }
-
-  // the system's light and sound: how far each is yet to turn while the host still sets the last step
-  const turns = { light: { by: 0, busy: false }, sound: { by: 0, busy: false } };
-  let lit = false;
-  // the host sets no sound of the system's: the film's own turns
-  let ownSound = false;
-
-  async function turn(way: 'light' | 'sound', by: number) {
-    if (way === 'sound' && ownSound) return turnFilm(by);
-    const step = turns[way];
-    step.by += by;
-    if (step.busy) return;
-    step.busy = true;
-    try {
-      do {
-        const asked = step.by;
-        const { level } = await (way === 'light' ? api.brightness(asked) : api.volume(asked));
-        step.by -= asked;
-        if (way === 'light') lit = true;
-        else if (level > 0 && videoEl) videoEl.muted = muted = false;
-        showLevel(way, level);
-      } while (step.by !== 0);
-    } catch (error) {
-      if (way === 'sound' && (error as ApiError).status === 404) {
-        ownSound = true;
-        turnFilm(step.by);
-      }
-      step.by = 0;
-    }
-    step.busy = false;
-  }
-
-  function turnFilm(by: number) {
-    const v = videoEl;
-    if (!v) return;
-    v.volume = volume = Math.max(0, Math.min(1, (muted ? 0 : volume) + by));
-    v.muted = muted = volume === 0;
-    showLevel('sound', volume);
   }
 
   let pinch = { at: -Infinity, by: 0 };
@@ -595,11 +552,6 @@
         }, 1800);
   }
 
-  function showLevel(way: 'light' | 'sound', level: number) {
-    const words = way === 'light' ? 'player.brightness' : level > 0 ? 'player.volume' : 'player.muted';
-    showStatus({ text: translate(lang, words, { pct: Math.round(level * 100) }), level, icon: way === 'light' ? 'sun' : 'sound' });
-  }
-
   function reportProgress(state: 'playing' | 'paused' | 'stopped', force = false) {
     const v = videoEl;
     // a stream that never opened reached no position: the host keeps the one it has
@@ -698,11 +650,7 @@
   }
 
   function toggleMute() {
-    const v = videoEl;
-    if (!v) return;
-    v.muted = muted = !v.muted;
-    if (muted) showLevel('sound', 0);
-    else void turn('sound', 0);
+    level.mute();
     bumpHud();
   }
 
@@ -1231,13 +1179,13 @@
         }
         case '-':
           e.preventDefault();
-          void turn('sound', -0.1);
+          void level.turn('sound', -0.1);
           bumpHud();
           break;
         case '=':
         case '+':
           e.preventDefault();
-          void turn('sound', 0.1);
+          void level.turn('sound', 0.1);
           bumpHud();
           break;
         case 'j':
@@ -1337,7 +1285,7 @@
       if (sleepTimer !== null) window.clearTimeout(sleepTimer);
       if (tapTimer !== null) window.clearTimeout(tapTimer);
       cancelScrub();
-      if (lit) void api.ownBrightness().catch(() => {});
+      level.leave();
       sendStopOnce();
       // Release the decoder after reading the position, even if the detached video survives.
       videoEl?.removeAttribute('src');
@@ -1487,16 +1435,7 @@
     {/if}
   {/key}
 
-  {#if status}
-    <div class="status-pill glass-raised" role="status" aria-live="polite" aria-label={status.text}>
-      {#if status.icon}
-        <Icon name={status.icon} />
-        <span class="gauge"><span style:width={`${(status.level ?? 0) * 100}%`}></span></span>
-      {:else}
-        {status.text}
-      {/if}
-    </div>
-  {/if}
+  {#if status}<Status {status} />{/if}
 
   {#if playError}
     <div class="failure glass-raised" bind:this={failEl}>
@@ -2333,39 +2272,6 @@
     font-size: var(--type-body);
   }
 
-  .status-pill {
-    --icon: 2.25rem;
-    position: absolute;
-    top: 3.5rem;
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 19;
-    display: flex;
-    align-items: center;
-    gap: 1.25rem;
-    min-height: 4.5rem;
-    padding: 0 1.75rem;
-    border-radius: var(--radius-pill);
-    font-size: 1.75rem;
-    white-space: nowrap;
-    color: var(--white);
-    pointer-events: none;
-  }
-
-  .gauge {
-    width: 20rem;
-    height: 0.75rem;
-    border-radius: 0.375rem;
-    background: rgb(255 255 255 / 0.3);
-    overflow: hidden;
-  }
-
-  .gauge > span {
-    display: block;
-    height: 100%;
-    background: var(--white);
-  }
-
   /* tablets and phones on their side: everything within a finger's reach */
   @media (max-width: 1199px), (any-pointer: coarse) {
     .player-root {
@@ -2731,12 +2637,6 @@
 
     .failure {
       position: fixed;
-    }
-
-    .status-pill {
-      position: fixed;
-      top: calc(var(--top) + 1.8rem);
-      font-size: 1.4rem;
     }
   }
 
