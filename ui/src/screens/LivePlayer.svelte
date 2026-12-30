@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
   import { api } from '../lib/api.ts';
   import { translate } from '../lib/i18n.ts';
   import { levels, slideOf } from '../lib/levels.ts';
@@ -205,6 +206,10 @@
   // only a remote's screen has a channel go on behind it
   const points = matchMedia('(any-pointer: fine), (any-pointer: coarse)').matches;
   const leave = () => onClose(dead || paused || points ? null : current);
+
+  // a preview sinks into what is behind it; one with the screen, or on a page put aside, gives its session up at once
+  const sinks = (node: Element) =>
+    fade(node, { duration: node.matches('.full') || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 });
 
   const favour = () => void api.liveFavourite(current.id, !current.favourite).then(read, () => {});
 
@@ -414,6 +419,7 @@
   onpointerup={release}
   onpointercancel={release}
   onclick={tap}
+  out:sinks
 >
   {#each streams as stream (stream)}
     <!-- svelte-ignore a11y_media_has_caption -->

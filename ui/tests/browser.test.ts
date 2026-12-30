@@ -1472,6 +1472,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('leaves the picture and the glow behind the words to the channel rested on, and fades out a picture none replaces', async () => {
+    const page = await openChannels('&remote');
+    await page.until(`${onCard} === 'c0'`);
+    const glow = `document.querySelector('.behind').style.getPropertyValue('--own')`;
+    await page.until(`${glow} !== ''`);
+    const own = await page.run(glow);
+    // the next channel has no logo, so no colour of its own
+    await page.press('ArrowRight');
+    assert.deepEqual(await page.run(`[${hero}, ${glow}]`), ['Programme 2', own], 'as it was while the remote moves');
+    await page.until(`${glow} === '' && getComputedStyle(document.querySelector('.behind img')).opacity === '1'`);
+    await page.run(`void addEventListener('transitionend', (e) => (window.faded ||= e.target.matches('.behind img:not(.in)')), true)`);
+    await page.press('ArrowRight');
+    await page.until(`!document.querySelector('.behind img')`);
+    assert.equal(await page.run(`window.faded`), true, 'it leaves in its fade');
+    await page.close();
+  });
+
   // six channels of one name, the second with a film on, and what is on them next
   const harbour = () => channels().slice(0, 6).map((c, i) => ({ ...c, name: `Harbour ${i + 1}`, now: i === 1 ? { ...c.now!, title: 'Harbour Lights' } : c.now, next: i === 0 ? { ...c.next!, title: 'Harbour Tales' } : c.next }));
   const hits = (n: number) => `[...document.querySelectorAll('.hits section')[${n}].querySelectorAll('.card')].map((c) => [...c.querySelectorAll('small, strong, .name')].map((w) => w.textContent).join(', '))`;
@@ -1950,7 +1967,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(plays(from), [['c1', true]], 'none for a card passed by');
     assert.equal(await page.run(`document.querySelector('main').hidden`), false);
     // the next one: one session at a time
-    await page.press('ArrowRight');
+    await page.until(`getComputedStyle(document.querySelector('.behind img')).opacity === '1'`);
+    const left = `${pressed('ArrowRight')}.then(() => [document.querySelectorAll('.behind img').length, document.querySelector('.player-root')?.inert])`;
+    assert.deepEqual(await page.run(left), [0, true], 'the channel left fades, not over its old picture');
     await page.until(`!document.querySelector('video')`);
     await page.until(previews('c2'));
     assert.deepEqual(stopped(from), ['c1']);
@@ -1961,9 +1980,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.deepEqual(await page.run(`[document.querySelector('video') === first, first.muted, first.paused, !!window.emptied]`), [true, false, false, false]);
     for (let i = 0; i < 40 && lastChannel !== 'c2'; i++) await sleep(50);
     assert.equal(lastChannel, 'c2');
-    // left again, it goes on behind the same card
+    // left again, it goes on behind the same card, over what stands behind the words
+    await page.run(`new MutationObserver(() => {
+      const fades = (at) => document.querySelector(at).getAnimations().some((a) => a.animationName === 'appear');
+      window.back = ['.level', '.live-screen', '.behind', '.hero', '.rows'].filter(fades).join();
+    }).observe(document.querySelector('main'), { attributeFilter: ['hidden'] })`);
+    await page.until(`getComputedStyle(document.querySelector('main')).display === 'none'`);
     for (let i = 0; i < 3 && (await page.run(`document.querySelector('main').hidden`)); i++) await page.press('Escape');
     await page.until(`${onCard} === 'c2' && ${previews('c2')}`);
+    assert.equal(await page.run(`back`), '.hero,.rows', 'the words alone fade in');
     assert.deepEqual(await page.run(`[document.querySelector('video') === first, !!window.emptied]`), [true, false]);
     // zapped away: the one left goes on, and is the one told of
     await page.press(' ');
@@ -2107,6 +2132,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`void lexisAsked()`);
     await page.until(`!!document.querySelector('.scrubber')`);
     assert.deepEqual(stopped(before), ['c1']);
+    assert.deepEqual(posted.slice(before).map((p) => p.path).filter((p) => /stop|play$/.test(p)), ['/api/stop', '/api/play'], 'before the film asks for its own');
     await page.close();
   });
 

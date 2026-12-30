@@ -176,7 +176,7 @@
   let src = $derived(told ? pictureOf(told, programme) : null);
   let rested = $state('');
   // one coming in fades over the one it replaces, which goes once covered
-  let pictures = $state.raw<{ src: string }[]>([]);
+  let pictures = $state.raw<{ src: string; seen?: boolean }[]>([]);
   let ready = $state.raw<{ src: string } | null>(null);
   $effect(() => {
     const [id, picture] = [toldId, src];
@@ -184,13 +184,19 @@
     const still = setTimeout(
       () => {
         rested = id;
-        if (!picture) pictures = [];
-        else if (picture !== pictures.at(-1)?.src) pictures = [...pictures.slice(0, ready ? pictures.indexOf(ready) + 1 : 0), { src: picture }];
+        if (!picture) clear();
+        else if (picture !== pictures.at(-1)?.src) pictures = [...pictures.filter((p) => p.seen), { src: picture }];
       },
       untrack(() => rested) ? STILL : 0,
     );
     return () => clearTimeout(still);
   });
+
+  // the one shown fades out, and one still loading is given up
+  function clear() {
+    pictures = pictures.filter((p) => p.seen).slice(-1);
+    ready = null;
+  }
 
   let about = $state.raw<{ id: string; programmes: (Programme & { summary: string | null })[] }>();
   $effect(() => {
@@ -231,7 +237,13 @@
     if ((hidden || alone) && !playing) onPreview(null);
     if (points || playing || hidden || alone || !stood) return;
     const { id } = stood;
-    untrack(() => behind && behind.id !== id && onPreview(null));
+    untrack(() => {
+      if (!behind || behind.id === id) return;
+      // the picture under it is the one of the channel left
+      pictures = [];
+      ready = null;
+      onPreview(null);
+    });
     const rests = setTimeout(() => told && !later && behind?.id !== id && onPreview(told), RESTS);
     return () => clearTimeout(rests);
   });
@@ -312,33 +324,35 @@
     </nav>
 
     {#if tab === 'featured' || !narrow.current}
-      <div class="behind" style:--own={tints.get(told.id)?.own} aria-hidden="true">
+      <div class="behind" style:--own={tints.get(rested)?.own} aria-hidden="true">
         {#each pictures as picture (picture)}
           <img
             src={picture.src}
             alt=""
             crossorigin="anonymous"
-            class:in={ready === picture || picture !== pictures.at(-1)}
-            onload={(e) => void (e.currentTarget as HTMLImageElement).decode().catch(() => {}).then(() => (ready = picture))}
-            onerror={() => (pictures = [])}
-            ontransitionend={() => (pictures = pictures.slice(pictures.indexOf(picture)))}
+            class:in={!!ready && pictures.indexOf(picture) <= pictures.indexOf(ready)}
+            onload={(e) => void (e.currentTarget as HTMLImageElement).decode().catch(() => {}).then(() => pictures.includes(picture) && (ready = Object.assign(picture, { seen: true })))}
+            onerror={clear}
+            ontransitionend={() => (pictures = pictures.slice(pictures.indexOf(picture) + (ready ? 0 : 1)))}
           />
         {/each}
         <LiveFall />
       </div>
 
-      <div class="hero">
-        <p class="who"><ChannelLogo channel={told} /><span class="number t-tabular">{told.number}</span>{#if programme}<span class="name">{told.name}</span>{/if}</p>
-        <h1 class="t-display" use:fitDisplay={`${programme?.title} ${tab}`}>{programme?.title ?? told.name}</h1>
-        {#if later}
-          <p class="time t-tabular">{say(lang, 'live.span', { from: clock(lang, later.start), to: clock(lang, later.stop) })}</p>
-        {:else if programme}
-          <p class="time"><LiveHours {lang} {programme} {now} /></p>
-        {:else}
-          <p class="time">{awaited ? say(lang, 'live.guideLoading') : say(lang, 'live.untold')}</p>
-        {/if}
-        <p class="summary">{#key summary}<span>{summary}</span>{/key}</p>
-      </div>
+      {#key tab}
+        <div class="hero">
+          <p class="who"><ChannelLogo channel={told} /><span class="number t-tabular">{told.number}</span>{#if programme}<span class="name">{told.name}</span>{/if}</p>
+          <h1 class="t-display" use:fitDisplay={programme?.title ?? told.name}>{programme?.title ?? told.name}</h1>
+          {#if later}
+            <p class="time t-tabular">{say(lang, 'live.span', { from: clock(lang, later.start), to: clock(lang, later.stop) })}</p>
+          {:else if programme}
+            <p class="time"><LiveHours {lang} {programme} {now} /></p>
+          {:else}
+            <p class="time">{awaited ? say(lang, 'live.guideLoading') : say(lang, 'live.untold')}</p>
+          {/if}
+          <p class="summary">{#key summary}<span>{summary}</span>{/key}</p>
+        </div>
+      {/key}
     {:else if awaited}
       <p class="t-label late" role="status">{say(lang, 'live.guideLoading')}</p>
     {/if}
@@ -416,6 +430,8 @@
     inset: 0;
     z-index: -2;
     background: radial-gradient(circle at 80% 8%, rgb(var(--own, 40 44 54) / 0.6), transparent 60%);
+    /* it is there already under a channel that comes back behind the screen */
+    animation: none;
   }
 
   img {
@@ -521,7 +537,7 @@
   }
 
   .all .hero {
-    padding-bottom: 1.25rem;
+    padding-bottom: 0.75rem;
   }
 
   .all .who {
@@ -548,7 +564,7 @@
 
   .all .summary {
     margin-top: 0.375rem;
-    font-size: var(--type-label);
+    font-size: var(--type-caption);
     line-height: 1.35;
     height: calc(2 * 1.35em);
   }
