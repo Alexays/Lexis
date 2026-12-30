@@ -39,11 +39,13 @@
     onRest?: (channel: Channel) => void;
     /** Puts a star at the end of each row. */
     onKeep?: (channel: Channel) => void;
+    /** The stars that are not as in `channels`, by channel. */
+    stars?: Record<string, boolean>;
     /** Drawn over the picture, scrolled by itself, the remote on it as it opens. */
     over?: boolean;
   }
 
-  let { lang, channels, current, now, onPick, onRest, onKeep, over = false }: Props = $props();
+  let { lang, channels, current, now, onPick, onRest, onKeep, stars = {}, over = false }: Props = $props();
 
   // in rem, as every length: a row, and the heading some have above them
   const narrow = new MediaQuery('max-width: 900px');
@@ -243,14 +245,15 @@
           </span>
         </button>
         {#if onKeep}
+          {@const kept = stars[channel.id] ?? channel.favourite}
           <button
             type="button"
             class="keep round lit"
-            aria-label={say(lang, channel.favourite ? 'live.drop' : 'live.keep')}
+            aria-label={say(lang, kept ? 'live.drop' : 'live.keep')}
             onfocus={() => stand(i)}
             onclick={() => ((at = i), onKeep(channel))}
           >
-            {@render star(channel.favourite)}
+            {@render star(kept)}
           </button>
         {/if}
       </div>

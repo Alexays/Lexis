@@ -253,7 +253,7 @@ before(async () => {
                   json(res, { ok: true });
                 });
               }
-              if (!channel[2]) return void json(res, { programmes: [now, next].filter((p) => p).map((p) => ({ ...p, summary: `What ${p!.title} is about.` })) });
+              if (!channel[2]) return void json(res, { programmes: [now, next].filter((p) => p).map((p) => ({ summary: `What ${p!.title} is about.`, ...p })) });
               // a session of its own per play, its stream named by it
               const session = `${lastChannel = channel[1]}${sessions.has(channel[1]) ? `.${sessions.size}` : ''}`;
               sessions.add(session);
@@ -1291,7 +1291,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   const channelOn = `document.querySelector('main').hidden && document.querySelector('video')?.currentTime > 0`;
-  async function openChannel() {
+  async function openChannel(read?: Promise<void>) {
     playerPrefs = {};
     playlist = kept;
     const page = await open('app');
@@ -1299,6 +1299,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelectorAll('.bar .tab')[1].click()`);
     await page.until(`!!document.querySelector('.channels .row')`);
     await page.run(`[...document.querySelectorAll('.channels .row')].find((r) => r.textContent.includes('Channel 9')).focus()`);
+    if (read) chunks['/api/live'] = read;
     await page.press('Enter');
     await page.until(channelOn);
     return page;
@@ -1369,12 +1370,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Add to Favorites Channel 12');
     await page.until(still);
     const at = await page.run<number>(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`);
+    await page.run(`(() => {
+      window.told = new Set();
+      const look = () => { told.add([...document.querySelectorAll('.list :is(h2, .line)')].map((e) => Math.round(e.getBoundingClientRect().top)).join()); requestAnimationFrame(look); };
+      look();
+    })()`);
     await page.press('Enter');
     await page.until(`${names}[3] === 'Channel 12' || scrollY > 0 && document.querySelector('.row[aria-current] .name').textContent.trim() === 'Channel 11'`);
     assert.ok(at > 60 && at < 1020, `brought to the screen: ${at}`);
     assert.deepEqual(posted.at(-1), { path: '/api/live/c11/favourite', body: { on: true } });
     assert.equal(await page.run(`document.activeElement.getAttribute('aria-label') + ' ' + ${telling}`), 'Remove from Favorites Channel 12', 'the remote is still on it');
     assert.equal(await page.run(`document.querySelector('.row[aria-current]').closest('.line').getBoundingClientRect().top`), at);
+    assert.ok((await page.run<number>(`told.size`)) <= 2, 'the rows move once, as the list is read again');
     await page.press('ArrowLeft');
     assert.equal(await page.run(onRow), 'Channel 11', 'back on the same place of the list');
     await page.run(`scrollTo(0, 0)`);
@@ -4000,6 +4007,21 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await leave();
   });
 
+  it('opens the channel on again when it is gone back to before the next one opens', async () => {
+    const { page, from, leave } = await openLive();
+    const late = Promise.withResolvers<void>();
+    chunks['/api/live/c6/play'] = late.promise;
+    const before = served['/api/live/c6/play'] ?? 0;
+    await page.press('ArrowUp');
+    for (let i = 0; i < 100 && (served['/api/live/c6/play'] ?? 0) === before; i++) await sleep(50);
+    await page.press('ArrowDown');
+    await page.until(airs('c5.1'));
+    late.resolve();
+    for (let i = 0; i < 100 && !stopped(from).includes('c6'); i++) await sleep(50);
+    assert.ok(await page.run(airs('c5.1')));
+    await leave();
+  });
+
   it('keeps the channel on until the next one has a picture, which then takes the sound', async () => {
     const { page, from, leave } = await openLive();
     const media = Promise.withResolvers<void>();
@@ -4040,6 +4062,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(told), 'Programme 8');
     await page.until(airs('c7'));
     media.resolve();
+    // the remote leaves the star, and nothing of the channel before is left over it
+    chunks['/api/live/c8/play'] = true;
+    await page.press('Enter');
+    await page.until(`document.activeElement.matches('.icons .round')`);
+    await page.run(`document.querySelector('video').dispatchEvent(new Event('waiting'))`);
+    await page.until(`!!document.querySelector('.wait')`);
+    await page.press('ArrowUp');
+    await page.until(`${told} === '${SILENT}'`);
+    assert.equal(await page.run(`!!document.querySelector('.wait')`), false);
+    delete chunks['/api/live/c8/play'];
+    await page.press('Enter');
+    await page.until(airs('c8'));
     await leave();
   });
 
@@ -4058,11 +4092,53 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(await page.run(`!document.querySelector('.list')`));
     for (const key of ['ArrowLeft', 'Escape']) {
       await page.press('ArrowLeft');
+      await page.run(`void dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true }))`);
       await page.until(`!!document.querySelector('.list')`);
       await page.press(key);
       await page.until(`!document.querySelector('.list')`);
     }
     assert.deepEqual([await page.run(`exits`), zapped(from).length], [0, 2]);
+    // the channel on, which was paused
+    await page.press(' ');
+    await page.press('ArrowLeft');
+    await page.until(`(${row} || '').includes('Channel 8')`);
+    await page.press('Enter');
+    await page.until(airs('c7.2'));
+    await leave();
+  });
+
+  it('puts the remote on the channel on in a list asked for before it was read', async () => {
+    const list = Promise.withResolvers<void>();
+    const page = await openChannel(list.promise);
+    await page.press('ArrowLeft');
+    list.resolve();
+    await page.until(`document.activeElement.matches('.player-root .row') && document.activeElement.textContent.includes('Channel 9')`);
+    await page.close();
+  });
+
+  it('moves the banner for a summary alone, the star with it', async () => {
+    lineup = channels().map((c) => (c.id === 'c5' || !c.now ? c : { ...c, now: { ...c.now, summary: null } }));
+    const { page, leave } = await openLive();
+    await page.run(`(() => {
+      const top = (at) => document.querySelector(at).getBoundingClientRect().top;
+      window.tops = [];
+      const look = () => { tops.push([top('.panel'), top('.panel') - top('.icons')].map(Math.round).join()); requestAnimationFrame(look); };
+      look();
+    })()`);
+    const seen = async () => (await page.run<string[]>(`[...new Set(tops.splice(0))]`)).map((t) => t.split(',').map(Number));
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('.summary')`);
+    await sleep(500);
+    assert.ok((await seen()).length > 2, 'it glides');
+    await page.press('ArrowUp');
+    await page.until(airs('c6'));
+    await sleep(600);
+    const down = await seen();
+    assert.equal(new Set(down.map(([, apart]) => apart)).size, 1, 'the star goes with it');
+    await page.press('ArrowUp');
+    await page.until(airs('c7'));
+    await sleep(600);
+    assert.deepEqual(await seen(), [down.at(-1)], 'nothing to tell moves nothing');
     await leave();
   });
 
@@ -4143,6 +4219,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(airs('c6'));
     await page.until(hidden);
     assert.equal(await page.run(`ticks.size`), 0);
+    // a pause keeps it, but not while the page is put aside
+    await page.press(' ');
+    const aside = (on: boolean) => page.run(`Object.defineProperty(document, 'hidden', { value: ${on}, configurable: true }), document.dispatchEvent(new Event('visibilitychange'))`);
+    for (const [on, ticks] of [[false, 1], [true, 0], [false, 1]] as const) {
+      await aside(on);
+      assert.equal(await page.run(`ticks.size`), ticks);
+    }
     await leave();
   });
 
@@ -4171,13 +4254,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.swipe([800, 400], [500, 410]);
     await page.until(airs('c6.3'));
     assert.equal(await page.run(`${video}.volume.toFixed(1)`), '0.5', 'the sound set is the next channel\'s too');
-    const tap = (at: string) => page.run<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('${at}').getBoundingClientRect())`).then((point) =>
+    const tap = (at: string, across = 0.5) => page.run<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width * ${across}, y: top + height / 2 }))(document.querySelector('${at}').getBoundingClientRect())`).then((point) =>
       page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] }).then(() => page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })));
+    // the buttons, once they have risen over the summary
+    const risen = `document.querySelector('.raised .icons')?.getAnimations().length === 0`;
     await tap('video');
-    await page.until(`['.exit', '.icons'].every((c) => getComputedStyle(document.querySelector(c)).opacity === '1')`);
+    await page.until(`${risen} && ['.exit', '.icons'].every((c) => getComputedStyle(document.querySelector(c)).opacity === '1')`);
     await tap('.channels');
     await page.until(`!!document.querySelector('.list .row')`);
-    await page.run(`document.querySelector('.player-root').click()`);
+    // the picture beside the rows, then the button over them
+    await tap('.list', 0.95);
+    await page.until(`!document.querySelector('.list')`);
+    await tap('video');
+    await page.until(risen);
+    await tap('.channels');
+    await page.until(`!!document.querySelector('.list .row')`);
+    await tap('.list .exit');
     await page.until(`!document.querySelector('.list')`);
     await tap('video');
     await page.until(`getComputedStyle(document.querySelector('.exit')).pointerEvents === 'auto'`);

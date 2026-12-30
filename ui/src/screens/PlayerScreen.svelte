@@ -1770,7 +1770,7 @@
   .scrim {
     background:
       linear-gradient(to top, rgb(0 0 0 / 0.78), transparent 70%),
-      linear-gradient(to bottom, rgb(var(--ink) / 0.55), transparent 22%);
+      linear-gradient(to bottom, rgb(var(--ink) / 0.7), transparent 22%);
   }
 
   .scrim,

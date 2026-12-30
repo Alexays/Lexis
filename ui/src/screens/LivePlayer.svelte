@@ -115,7 +115,8 @@
     if (stream.seen && !(stream.again && performance.now() - stream.seen < LATE)) return tune(true);
     streams = [];
     dead = true;
-    shown ??= 'banner';
+    stalled = paused = false;
+    if (shown !== 'list') shown = 'banner';
   }
 
   // the banner alone, or with what the program tells and the buttons
@@ -131,10 +132,10 @@
     settling = window.setTimeout(settle, wait);
   }
 
+  // one opened over is opened again to go back to: the host ends its session for the next one's
   function settle() {
-    const still = streams.filter((s) => s.channel.id === current.id && !s.ended).at(-1);
-    if (still) streams = streams.slice(0, streams.indexOf(still) + 1);
-    else tune();
+    const last = streams.at(-1);
+    if (last?.channel.id !== current.id || last.ended || (last.seen && paused)) tune();
   }
 
   async function zap(by: 1 | -1) {
@@ -165,9 +166,12 @@
     await api.liveFavourite(current.id, !current.favourite).then(read, () => {});
   }
 
+  let hidden = $state(document.hidden);
+
   // the engine pauses a page put aside
   function onVisible() {
-    if (!document.hidden && !paused) tune();
+    hidden = document.hidden;
+    if (!hidden && !paused) tune();
   }
 
   $effect(() => {
@@ -181,7 +185,7 @@
   // the clock goes while there is something to read it on
   let now = $state(Date.now() / 1000);
   $effect(() => {
-    if (!shown) return;
+    if (!shown || hidden) return;
     const tick = () => {
       const at = Date.now() / 1000;
       // reading `now` here would have the effect run itself again
@@ -212,8 +216,12 @@
     };
   });
   let summary = $derived(programmes?.find((p) => p.start === on?.start)?.summary);
-  // clear of the summary, from the press that asks for it, unless there is none
-  let raised = $derived(shown === 'details' && !dead && !!on && (!programmes || !!summary));
+  // clear of the summary, and left where it is until the next channel's is known
+  let raised = $state(false);
+  $effect(() => {
+    if (shown !== 'details' || dead) raised = false;
+    else if (programmes) raised = !!summary;
+  });
 
   $effect(() => {
     if (shown === 'details') keep?.focus({ preventScroll: true });
@@ -257,8 +265,9 @@
         void zap(-1);
         break;
       case 'ArrowLeft':
+        if (e.repeat) break;
         if (shown === 'list') back();
-        else if (!e.repeat) shown = 'list';
+        else shown = 'list';
         break;
       case 'ArrowRight':
         if (!e.repeat) swap();
@@ -321,9 +330,10 @@
   }
 
   function tap(e: MouseEvent) {
-    if ((e.target as Element).closest('button, .list')) return;
-    if (dead) tune();
-    else shown = shown === 'details' || shown === 'list' ? null : 'details';
+    if ((e.target as Element).closest('button')) return;
+    if (shown === 'list') back();
+    else if (dead) tune();
+    else shown = shown === 'details' ? null : 'details';
   }
 </script>
 
@@ -402,9 +412,10 @@
     </div>
   </div>
 
-  {#if shown === 'list'}
+  {#if shown === 'list' && channels.length}
     <div class="list" bind:this={list}>
       <Channels {lang} {channels} current={current.id} {now} over onPick={(c) => go(c.id, 0)} />
+      <button type="button" class="exit round glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={back}><Icon name="back" /></button>
     </div>
   {/if}
 </div>
@@ -419,6 +430,7 @@
     outline: none;
     touch-action: none;
     animation: appear var(--dur-overlay-out) ease-out;
+    --head: var(--overscan);
     --foot: 4rem;
     /* what the summary takes at the foot: four lines and the space over them */
     --under: 11.5rem;
@@ -441,7 +453,7 @@
   }
 
   .hud {
-    background: linear-gradient(to bottom, rgb(var(--ink) / 0.55), transparent 22%);
+    background: linear-gradient(to bottom, rgb(var(--ink) / 0.7), transparent 22%);
     pointer-events: none;
     transition: opacity 400ms var(--ease-calm);
   }
@@ -467,10 +479,14 @@
     translate: 0 calc(-1 * var(--under));
   }
 
-  .top {
+  .top,
+  .list .exit {
     position: absolute;
-    top: var(--overscan);
+    top: var(--head);
     left: var(--gutter);
+  }
+
+  .top {
     right: var(--gutter);
     display: flex;
     align-items: center;
@@ -504,9 +520,11 @@
     display: grid;
   }
 
-  .exit,
-  .icons {
+  :is(.top .exit, .icons) {
     opacity: 0;
+  }
+
+  .top .exit {
     transition: opacity 400ms var(--ease-calm);
   }
 
@@ -682,18 +700,19 @@
     padding: var(--overscan) var(--in) var(--overscan) calc(var(--gutter) - 1rem);
   }
 
+  .pointed .list > :global(.over) {
+    padding-top: calc(var(--head) + 5rem);
+  }
+
   /* tablets and phones: everything within a finger's reach */
   @media (max-width: 1199px), (any-pointer: coarse) {
     .player-root {
+      --head: max(2.5rem, env(safe-area-inset-top));
       --foot: max(2.5rem, env(safe-area-inset-bottom));
     }
 
     .pointed {
       --beside: 13rem;
-    }
-
-    .top {
-      top: max(2.5rem, env(safe-area-inset-top));
     }
 
     .heading strong {
@@ -761,7 +780,7 @@
     }
 
     .icons {
-      top: max(2.5rem, env(safe-area-inset-top));
+      top: var(--head);
       bottom: auto;
     }
 

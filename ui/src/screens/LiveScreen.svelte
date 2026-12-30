@@ -17,6 +17,8 @@
   let { lang, onPlay, playing }: Props = $props();
 
   let list = $state.raw<LiveList | null>(null);
+  // the stars pressed since it was read: its rows move among the favourites as it is read again
+  let stars = $state.raw<Record<string, boolean>>({});
   let failed = $state(false);
   let now = $state(Date.now() / 1000);
   let hidden = $state(document.hidden);
@@ -42,6 +44,7 @@
     due = 0;
     if (!res) return;
     list = res;
+    stars = {};
     now = Date.now() / 1000;
     if (!shown) return;
     if (res.guide === 'loading') void read(true);
@@ -74,12 +77,11 @@
   const FILLED = 500;
   let moving = 0;
 
-  function keep(channel: Channel) {
-    if (!list) return;
+  function keep({ id, favourite }: Channel) {
     asks++;
-    const favourite = !channel.favourite;
-    list = { ...list, channels: list.channels.map((c) => (c.id === channel.id ? { ...c, favourite } : c)) };
-    const kept = api.liveFavourite(channel.id, favourite).catch(() => {});
+    const on = !(stars[id] ?? favourite);
+    stars = { ...stars, [id]: on };
+    const kept = api.liveFavourite(id, on).catch(() => {});
     clearTimeout(moving);
     moving = window.setTimeout(() => void kept.then(() => read()), FILLED);
   }
@@ -130,6 +132,7 @@
         channels={list.channels}
         current={list.last}
         {now}
+        {stars}
         onPick={onPlay}
         onRest={(channel) => (restedId = channel.id)}
         onKeep={points || !wide.current ? keep : undefined}
@@ -142,14 +145,15 @@
       {@const after = on || then ? left.filter((p) => p.start >= (on?.stop ?? now)) : []}
       <aside class="panel glass-panel" class:bare={!on} data-focus-section="head">
         {#if !points}
+          {@const kept = stars[told.id] ?? told.favourite}
           <button
             type="button"
             class="keep round lit"
-            aria-label={say(lang, told.favourite ? 'live.drop' : 'live.keep')}
+            aria-label={say(lang, kept ? 'live.drop' : 'live.keep')}
             bind:this={keepButton}
             onclick={() => keep(told)}
           >
-            {@render star(told.favourite)}
+            {@render star(kept)}
           </button>
         {/if}
         <header>
