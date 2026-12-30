@@ -135,6 +135,22 @@ fn later(ts: &[u8], by: i64) -> Vec<u8> {
     ts
 }
 
+/// `ts` with each picture of several packets cut into as many PES packets.
+fn cut(ts: &[u8]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for packet in ts.as_chunks::<188>().0 {
+        if packet[1..3] == [1, 0] {
+            // the head alone, after bytes that only take room
+            let mut head = [0xff; 188];
+            head[..6].copy_from_slice(&[0x47, 0x41, 0, 0x30, 169, 0]);
+            head[174..].copy_from_slice(&[0, 0, 1, 0xe0, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1]);
+            all.extend(head);
+        }
+        all.extend(packet);
+    }
+    all
+}
+
 /// The packets of `ts` that hold its table of streams.
 fn tables(ts: &mut [u8]) -> impl Iterator<Item = &mut [u8; 188]> {
     let packets = ts.as_chunks_mut::<188>().0.iter_mut();
@@ -478,6 +494,52 @@ fn a_clock_that_wraps_or_jumps_does_not_show() {
             [&[0, 1, 2, 3, 4, 5]; 2],
         );
     }
+}
+
+#[test]
+fn a_picture_cut_into_several_packets_is_whole() {
+    assert!(cut(TS[0]).len() > TS[0].len());
+    assert_plays(&changed(|n| cut(TS[n])), [&[0, 1, 2, 3, 4, 5]; 2]);
+}
+
+/// A packet with no time goes on with the picture, whatever it starts with.
+#[test]
+fn a_packet_without_a_time_goes_on_with_the_picture() {
+    // a key picture is cut before its picture parameter set
+    let split = |ts: &[u8]| {
+        let mut all = Vec::new();
+        for packet in ts.as_chunks::<188>().0 {
+            let set = (packet.windows(4)).position(|at| at[..3] == [0, 0, 1] && at[3] & 0x1f == 8);
+            let Some(at) = set.filter(|_| packet[1] & 0x1f == 1 && packet[2] == 0) else {
+                all.extend(packet);
+                continue;
+            };
+            let from = 4 + if packet[3] & 0x20 != 0 {
+                1 + usize::from(packet[4])
+            } else {
+                0
+            };
+            for (start, bytes) in [
+                (packet[1], packet[from..at].to_vec()),
+                (
+                    0x41,
+                    [&[0, 0, 1, 0xe0, 0, 0, 0x80, 0, 0][..], &packet[at..]].concat(),
+                ),
+            ] {
+                let room = 184 - bytes.len();
+                all.extend([0x47, start, 0, 0x30, room as u8 - 1]);
+                all.extend(
+                    std::iter::once(0)
+                        .chain(std::iter::repeat(0xff))
+                        .take(room - 1),
+                );
+                all.extend(bytes);
+            }
+        }
+        all
+    };
+    assert!(split(TS[0]).len() > TS[0].len());
+    assert_plays(&changed(move |n| split(TS[n])), [&[0, 1, 2, 3, 4, 5]; 2]);
 }
 
 /// One segment that is not whole, at the start of a channel and later: only it is not played. The

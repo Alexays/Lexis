@@ -17,6 +17,9 @@ pub struct Ts {
     pmt: Option<u16>,
     section: Vec<u8>,
     streams: [Stream; 2],
+    /// The picture that goes on until the next one starts, and when it decodes and is shown.
+    picture: Vec<u8>,
+    times: Option<(i64, i64)>,
     /// The parameter sets of the picture, each kind's.
     sets: [Vec<Vec<u8>>; 2],
     /// The two bytes of an ADTS header that say how the sound is coded.
@@ -38,6 +41,7 @@ impl Ts {
     /// on from.
     pub fn leave(&mut self, out: &mut Vec<Unit>) {
         let _ = self.packet(PICTURE, out);
+        let _ = self.picture(out);
         self.streams[SOUND].pes.clear();
         self.cut.clear();
         self.heard = None;
@@ -192,25 +196,31 @@ impl Ts {
         let shown = (flags & 0x80 != 0).then(|| time(9)).flatten();
         if kind == SOUND {
             self.sound(payload, shown, out);
-        } else if let Some(shown) = shown {
-            let decode = (flags & 0x40 != 0).then(|| time(14)).flatten();
-            self.picture(payload, decode.unwrap_or(shown), shown, out)?;
+        } else {
+            // a picture may be cut anywhere: a packet without the start of one has more of it, and
+            // so has one with no time unless it begins at a delimiter
+            if starts(payload, shown.is_some()) {
+                self.picture(out)?;
+                let decode = (flags & 0x40 != 0).then(|| time(14)).flatten();
+                self.times = shown.map(|shown| (decode.unwrap_or(shown), shown));
+            }
+            if self.times.is_some() && self.picture.len() < MOST {
+                self.picture.extend_from_slice(payload);
+            }
         }
         Some(())
     }
 
-    /// A picture: its NAL units, each after its length instead of a start code.
-    fn picture(
-        &mut self,
-        stream: &[u8],
-        decode: i64,
-        shown: i64,
-        out: &mut Vec<Unit>,
-    ) -> Option<()> {
+    /// Gives the picture read: its NAL units, each after its length instead of a start code.
+    fn picture(&mut self, out: &mut Vec<Unit>) -> Option<()> {
+        let stream = std::mem::take(&mut self.picture);
+        let Some((decode, shown)) = self.times.take() else {
+            return Some(());
+        };
         let mut data = Vec::with_capacity(stream.len() + 16);
         let mut sets = [Vec::new(), Vec::new()];
         let mut key = false;
-        for unit in units(stream) {
+        for unit in units(&stream) {
             match unit[0] & 0x1f {
                 kind @ (7 | 8) => {
                     let sets: &mut Vec<Vec<u8>> = &mut sets[usize::from(kind - 7)];
@@ -301,6 +311,15 @@ impl Ts {
         }
         self.cut = bytes.split_off(at);
     }
+}
+
+/// Whether a picture starts where these bytes do: at a delimiter or, with a time, at any NAL unit
+/// that is no slice past its first macroblock.
+fn starts(bytes: &[u8], timed: bool) -> bool {
+    let zeros = bytes.iter().take_while(|&&byte| byte == 0).count();
+    zeros >= 2
+        && matches!(bytes[zeros..], [1, unit, first, ..]
+            if unit & 0x1f == 9 || timed && (!matches!(unit & 0x1f, 1..=5) || first & 0x80 != 0))
 }
 
 /// The NAL units of a byte stream (ISO/IEC 14496-10 annex B), without the zeros after them.
