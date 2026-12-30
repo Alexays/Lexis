@@ -1,0 +1,314 @@
+//! MPEG-TS (ISO/IEC 13818-1) with H.264 and AAC in ADTS, read a packet at a time.
+
+use super::mp4::{self, Entry};
+use super::{Sample, Unit, PICTURE, SOUND, TICKS};
+use std::io;
+
+/// The first byte of a packet.
+pub const SYNC: u8 = 0x47;
+const PACKET: usize = 188;
+/// No picture is this large.
+const MOST: usize = 8 << 20;
+/// How many parameter sets of a kind an MP4 file can hold.
+const MOST_SETS: usize = 31;
+
+#[derive(Default)]
+pub struct Ts {
+    pmt: Option<u16>,
+    section: Vec<u8>,
+    streams: [Stream; 2],
+    /// The parameter sets of the picture, each kind's.
+    sets: [Vec<Vec<u8>>; 2],
+    /// The two bytes of an ADTS header that say how the sound is coded.
+    coded: Option<[u8; 2]>,
+    /// The start of a frame of sound whose end is in the next packet, and when it is heard.
+    cut: Vec<u8>,
+    heard: Option<i64>,
+}
+
+#[derive(Default)]
+struct Stream {
+    pid: Option<u16>,
+    /// The PES packet being read.
+    pes: Vec<u8>,
+}
+
+impl Ts {
+    /// Forgets what the bytes to come do not go on from.
+    pub fn leave(&mut self) {
+        self.streams
+            .iter_mut()
+            .for_each(|stream| stream.pes.clear());
+        self.cut.clear();
+        self.heard = None;
+    }
+
+    /// Reads the whole packets of `bytes`, those of the sound when `sound`, and tells how many bytes
+    /// they are.
+    pub fn read(&mut self, bytes: &[u8], sound: bool, out: &mut Vec<Unit>) -> io::Result<usize> {
+        let mut at = 0;
+        while let Some(packet) = bytes.get(at..at + PACKET) {
+            if packet[0] != SYNC {
+                at += 1;
+                continue;
+            }
+            at += PACKET;
+            let pid = u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff;
+            let starts = packet[1] & 0x40 != 0;
+            let head = match packet[3] >> 4 & 3 {
+                1 => 4,
+                3 => 5 + usize::from(packet[4]),
+                _ => continue,
+            };
+            let Some(payload) = packet.get(head..).filter(|payload| !payload.is_empty()) else {
+                continue;
+            };
+            if pid == 0 || self.pmt == Some(pid) {
+                self.table(pid, starts, payload, sound)?;
+            } else if let Some(kind) = self.streams.iter().position(|s| s.pid == Some(pid)) {
+                if packet[3] >> 6 != 0 {
+                    return Err(io::Error::other("the channel is encrypted"));
+                }
+                if starts {
+                    self.packet(kind, out)?;
+                }
+                let pes = &mut self.streams[kind].pes;
+                if (starts || !pes.is_empty()) && pes.len() < MOST {
+                    pes.extend_from_slice(payload);
+                }
+                // one that gives its length needs not wait for the next
+                if let [_, _, _, _, high, low, ..] = pes[..] {
+                    let length = usize::from(u16::from_be_bytes([high, low]));
+                    if length > 0 && pes.len() >= 6 + length {
+                        self.packet(kind, out)?;
+                    }
+                }
+            }
+        }
+        Ok(at.min(bytes.len()))
+    }
+
+    /// A part of the table of programs, or of the one of the first program's streams.
+    fn table(&mut self, pid: u16, starts: bool, payload: &[u8], sound: bool) -> io::Result<()> {
+        if starts {
+            let skip = 1 + usize::from(payload[0]);
+            self.section = payload.get(skip..).unwrap_or_default().to_vec();
+        } else if !self.section.is_empty() {
+            self.section.extend_from_slice(payload);
+        }
+        let length = |at: usize| {
+            Some(usize::from(u16::from_be_bytes([
+                self.section.get(at)? & 0xf,
+                *self.section.get(at + 1)?,
+            ])))
+        };
+        let Some(table) = length(1).and_then(|length| self.section.get(..(3 + length).max(4) - 4))
+        else {
+            return Ok(());
+        };
+        let pid_at = |at: usize| {
+            Some(u16::from_be_bytes([
+                table.get(at)? & 0x1f,
+                *table.get(at + 1)?,
+            ]))
+        };
+        if pid == 0 {
+            let (programs, _) = table.get(8..).unwrap_or_default().as_chunks::<4>();
+            let first = (programs.iter()).position(|program| program[..2] != [0, 0]);
+            self.pmt = first.and_then(|at| pid_at(10 + 4 * at));
+        } else if table.first() == Some(&2) {
+            let mut at = 12 + length(10).unwrap_or(0);
+            let (mut pids, mut other) = ([None; 2], None);
+            while let (Some(&kind), Some(pid)) = (table.get(at), pid_at(at + 1)) {
+                match kind {
+                    0x1b => pids[PICTURE] = pids[PICTURE].or(Some(pid)),
+                    0x0f => pids[SOUND] = pids[SOUND].or(Some(pid)),
+                    0x01 | 0x02 => other = other.or(Some((PICTURE, "MPEG-2"))),
+                    0x24 => other = other.or(Some((PICTURE, "HEVC"))),
+                    0x03 | 0x04 => other = other.or(Some((SOUND, "MPEG"))),
+                    0x81 | 0x87 => other = other.or(Some((SOUND, "Dolby"))),
+                    0x11 => other = other.or(Some((SOUND, "LATM"))),
+                    _ => {}
+                }
+                at += 5 + length(at + 3).unwrap_or(0);
+            }
+            if let Some((kind, name)) = other.filter(|&(kind, _)| pids[kind].is_none()) {
+                if kind == PICTURE || sound {
+                    let kind = ["picture", "sound"][kind];
+                    return Err(io::Error::other(format!("the channel has {name} {kind}")));
+                }
+            }
+            if !sound {
+                pids[SOUND] = None;
+            }
+            for (stream, pid) in self.streams.iter_mut().zip(pids) {
+                stream.pid = pid;
+            }
+        }
+        self.section.clear();
+        Ok(())
+    }
+
+    /// Gives the samples of the PES packet read of a stream.
+    fn packet(&mut self, kind: usize, out: &mut Vec<Unit>) -> io::Result<()> {
+        let pes = std::mem::take(&mut self.streams[kind].pes);
+        let [0, 0, 1, _, high, low, _, flags, head, ..] = pes[..] else {
+            return Ok(());
+        };
+        let end = match usize::from(u16::from_be_bytes([high, low])) {
+            0 => pes.len(),
+            length => pes.len().min(6 + length),
+        };
+        let Some(payload) = pes.get(9 + usize::from(head)..end) else {
+            return Ok(());
+        };
+        let time = |at: usize| {
+            let [a, b, c, d, e] = *pes.get(at..)?.first_chunk()?;
+            let [a, b, c, d, e] = [a, b, c, d, e].map(i64::from);
+            Some((a >> 1 & 7) << 30 | b << 22 | (c >> 1) << 15 | d << 7 | e >> 1)
+        };
+        let shown = (flags & 0x80 != 0).then(|| time(9)).flatten();
+        if kind == SOUND {
+            return self.sound(payload, shown, out);
+        }
+        if let Some(shown) = shown {
+            let decode = (flags & 0x40 != 0).then(|| time(14)).flatten();
+            self.picture(payload, decode.unwrap_or(shown), shown, out)?;
+        }
+        Ok(())
+    }
+
+    /// A picture: its NAL units, each after its length instead of a start code.
+    fn picture(
+        &mut self,
+        stream: &[u8],
+        decode: i64,
+        shown: i64,
+        out: &mut Vec<Unit>,
+    ) -> io::Result<()> {
+        let mut data = Vec::with_capacity(stream.len() + 16);
+        let mut sets = [Vec::new(), Vec::new()];
+        let mut key = false;
+        for unit in units(stream) {
+            match unit[0] & 0x1f {
+                kind @ (7 | 8) => {
+                    let sets: &mut Vec<Vec<u8>> = &mut sets[usize::from(kind - 7)];
+                    if sets.len() < MOST_SETS && !sets.iter().any(|set| set == unit) {
+                        sets.push(unit.to_vec());
+                    }
+                }
+                // delimiters, ends and filling
+                9..=12 => {}
+                kind => {
+                    key |= kind == 5;
+                    data.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+                    data.extend_from_slice(unit);
+                }
+            }
+        }
+        // a broadcast repeats its parameter sets where a decoder can start
+        key |= !sets[0].is_empty();
+        let mut same = true;
+        for (sets, known) in sets.iter_mut().zip(&self.sets) {
+            same &= sets.iter().all(|set| known.contains(set));
+            if sets.is_empty() {
+                sets.clone_from(known);
+            }
+        }
+        if !same && sets.iter().all(|sets| !sets.is_empty()) {
+            let entry = Entry::avc(&sets[0], &sets[1])
+                .ok_or_else(|| io::Error::other("the channel's picture has broken settings"))?;
+            out.push(Unit::Entry(PICTURE, entry));
+            self.sets = sets;
+        }
+        if !data.is_empty() && !self.sets[0].is_empty() {
+            out.push(Unit::Sample(PICTURE, Sample::new(decode, shown, key, data)));
+        }
+        Ok(())
+    }
+
+    /// Frames of sound, the first that starts in `payload` heard at `shown`.
+    fn sound(
+        &mut self,
+        payload: &[u8],
+        mut shown: Option<i64>,
+        out: &mut Vec<Unit>,
+    ) -> io::Result<()> {
+        let starts = self.cut.len();
+        let mut bytes = std::mem::take(&mut self.cut);
+        bytes.extend_from_slice(payload);
+        let mut at = 0;
+        while let Some(&[sync, a, b, c, d, e, _]) = bytes[at..].first_chunk() {
+            let length = usize::from(c & 3) << 11 | usize::from(d) << 3 | usize::from(e) >> 5;
+            let head = if a & 1 == 0 { 9 } else { 7 };
+            let rate = mp4::RATES.get(usize::from(b >> 2 & 15));
+            let end = at + length;
+            // the next frame, when it is here, says this one is whole
+            let next = bytes
+                .get(end..end + 2)
+                .is_none_or(|n| n[0] == 0xff && n[1] & 0xf6 == 0xf0);
+            let (true, true, Some(&rate)) = (
+                sync == 0xff && a & 0xf6 == 0xf0 && length > head,
+                next,
+                rate,
+            ) else {
+                at += 1;
+                continue;
+            };
+            if at >= starts {
+                self.heard = shown.take().or(self.heard);
+            }
+            let Some(frame) = bytes.get(at + head..end) else {
+                break;
+            };
+            let coded = [b & 0xfd, c & 0xc0];
+            if self.coded != Some(coded) {
+                if b >> 6 != 1 || b & 1 == 0 && c >> 6 == 0 {
+                    return Err(io::Error::other(
+                        "the channel's sound is not AAC-LC or HE-AAC",
+                    ));
+                }
+                self.coded = Some(coded);
+                out.push(Unit::Entry(
+                    SOUND,
+                    Entry::aac(b >> 2 & 15, (b & 1) << 2 | c >> 6),
+                ));
+            }
+            if let Some(time) = &mut self.heard {
+                out.push(Unit::Sample(
+                    SOUND,
+                    Sample::new(*time, *time, true, frame.to_vec()),
+                ));
+                *time += 1024 * TICKS / i64::from(rate);
+            }
+            at = end;
+        }
+        self.cut = bytes.split_off(at);
+        Ok(())
+    }
+}
+
+/// The NAL units of a byte stream (ISO/IEC 14496-10 annex B), without the zeros after them.
+fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let start = |mut at: usize| {
+        while let Some(&[a, b, c]) = stream.get(at..)?.first_chunk() {
+            match (a, b, c) {
+                (0, 0, 1) => return Some(at),
+                (.., 2..) => at += 3,
+                _ => at += 1,
+            }
+        }
+        None
+    };
+    let mut next = start(0);
+    std::iter::from_fn(move || {
+        let from = next? + 3;
+        next = start(from);
+        let mut unit = &stream[from..next.unwrap_or(stream.len())];
+        while let [rest @ .., 0] = unit {
+            unit = rest;
+        }
+        Some(unit)
+    })
+    .filter(|unit| !unit.is_empty())
+}

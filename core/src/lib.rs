@@ -5,6 +5,7 @@ pub mod api;
 pub mod embed;
 pub mod ffi;
 pub mod index;
+pub mod live;
 pub mod metadata;
 pub mod naming;
 pub mod plex;
