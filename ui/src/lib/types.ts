@@ -528,10 +528,15 @@ export interface LivePlaylist {
 }
 
 /** Times are unix seconds. */
+export type ProgrammeGenre = 'film' | 'series' | 'sport' | 'kids' | 'news';
+
 export interface Programme {
   title: string;
   start: number;
   stop: number;
+  genre: ProgrammeGenre | null;
+  /** Whether a picture of it may be had: `artworkUrl('programme', `${channel}/${start}`)`, which may still find none. */
+  picture: boolean;
 }
 
 export interface Channel {
@@ -546,13 +551,19 @@ export interface Channel {
 }
 
 export interface LiveList {
-  /** In the order they are seen and zapped: favourites first. */
+  /** In the order of their numbers, which is the one they are zapped in. */
   channels: Channel[];
   /** The channel watched last. */
   last: string | null;
   /** When the first `now` ends or the first `next` starts: the list is read again then. */
   until: number | null;
   guide: GuideState;
+}
+
+/** What the words of a search find of live television: the programmes on now first, then those to come. */
+export interface LiveFound {
+  channels: Channel[];
+  programmes: { channel: Channel; programme: Programme }[];
 }
 
 export type TopTab = 'home' | 'live' | 'find' | 'settings';

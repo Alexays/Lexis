@@ -14,6 +14,7 @@ import type {
   LaunchSurface,
   Find,
   LibraryResponse,
+  LiveFound,
   LiveList,
   LivePlaylist,
   PersonDetail,
@@ -359,8 +360,14 @@ export function createApiClient(config: ApiClientConfig) {
       request<{ programmes: (Programme & { summary: string | null })[] }>('GET', `/api/live/${id}`),
     liveFavourite: (id: string, on: boolean) =>
       request<{ ok: boolean }>('POST', `/api/live/${id}/favourite`, { on }),
-    livePlay: (id: string) =>
-      request<Pick<PlayResponse, 'url' | 'session_id' | 'is_stitch_source'>>('POST', `/api/live/${id}/play`),
+    /** The programmes of some channels, at most 60, that run between two times. */
+    liveGuide: (channels: string[], from: number, to: number) =>
+      request<{ channels: Record<string, Programme[]> }>('GET', `/api/live/guide?from=${from}&to=${to}&channels=${channels.join()}`),
+    liveFind: (words: string) => request<LiveFound>('GET', `/api/live/find?q=${encodeURIComponent(words)}`),
+    /** A preview is not the channel watched last until `liveWatched` says so. */
+    livePlay: (id: string, preview = false) =>
+      request<Pick<PlayResponse, 'url' | 'session_id' | 'is_stitch_source'>>('POST', `/api/live/${id}/play`, { preview }),
+    liveWatched: (id: string) => request<{ ok: boolean }>('POST', `/api/live/${id}/watched`),
 
     setTmdbKey: (key: string) =>
       request<{ has_tmdb_key: boolean }>('POST', '/api/tmdb-key', { key }),
