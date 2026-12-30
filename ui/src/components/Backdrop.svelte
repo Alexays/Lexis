@@ -7,32 +7,58 @@
   /** `light` is the colours of the picture shown, once it shows. */
   let { behind, light = $bindable(null) }: { behind: Behind; light?: Light | null } = $props();
 
-  // The picture coming in fades over the one it replaces, which goes once covered. The one there stays for another
-  // screen of its title, and unseen behind a screen without any.
+  // Each fades in over the one it replaces, which goes once covered. The one there stays for another screen of its
+  // title; without a title, or for one that has none, they all go as one with their shade, over what is behind them.
   let shown = $state.raw<{ src: string }[]>([]);
-  let ready = $state.raw<{ src: string } | null>(null);
+  let next = $state.raw<{ src: string } | null>(null);
+  // the last one is still wanted
+  let on = $state(false);
+  // the screen that asked for it: its picture goes as it was shown there
+  let asker = $state.raw(untrack(() => behind));
   $effect.pre(() => {
+    if (behind.titleId !== null) asker = behind;
     const src = behind.titleId === null ? null : api.artworkUrl('backdrop', behind.titleId);
     untrack(() => {
-      if (!src || src === shown.at(-1)?.src) return;
-      // one still loading gives its place up
-      shown = [...shown.slice(0, ready ? shown.indexOf(ready) + 1 : 0), { src }];
+      if (!src) clear();
+      else if (on && src === shown.at(-1)?.src) next = null;
+      else if (src !== next?.src) next = { src };
     });
   });
+
+  function clear() {
+    next = light = null;
+    on = false;
+  }
 
   // decoded off the page's thread, its colours are read and its fade starts at no cost to the move in hand
   async function show(img: HTMLImageElement, picture: { src: string }) {
     await img.decode().catch(() => {});
-    if (!img.isConnected) return;
+    if (picture !== next) return;
     light = lightOf(img, img.nextElementSibling as HTMLCanvasElement);
-    ready = picture;
+    shown = [...shown, picture];
+    next = null;
+    on = true;
   }
 </script>
 
-<div class="backdrop" class:dim={behind.dim} class:soft={behind.soft} hidden={behind.titleId === null} aria-hidden="true">
-  {#each shown as picture (picture)}
-    <div class="picture" class:in={ready === picture || picture !== shown.at(-1)} ontransitionend={(e) => e.target === e.currentTarget && (shown = shown.slice(shown.indexOf(picture)))}>
-      <img src={picture.src} alt="" crossorigin="anonymous" onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)} onerror={() => (shown = [])} />
+<div
+  class="backdrop"
+  class:on
+  class:dim={asker.dim}
+  class:soft={asker.soft}
+  hidden={!shown.length && !next}
+  aria-hidden="true"
+  ontransitionend={(e) => e.target === e.currentTarget && !on && (shown = [])}
+>
+  {#each next ? [...shown, next] : shown as picture (picture)}
+    <div class="picture" class:in={picture !== next} ontransitionend={(e) => e.target === e.currentTarget && (shown = shown.slice(shown.indexOf(picture)))}>
+      <img
+        src={picture.src}
+        alt=""
+        crossorigin="anonymous"
+        onload={(e) => void show(e.currentTarget as HTMLImageElement, picture)}
+        onerror={() => picture === next && clear()}
+      />
       <canvas></canvas>
     </div>
   {/each}
@@ -46,6 +72,12 @@
     z-index: -1;
     overflow: hidden;
     background: rgb(var(--ink));
+    opacity: 0;
+    transition: opacity var(--dur-backdrop) ease-out;
+  }
+
+  .backdrop.on {
+    opacity: 1;
   }
 
   .picture,
@@ -73,7 +105,9 @@
     transition: opacity var(--dur-backdrop) ease-out;
   }
 
+  /* the first comes with what holds it */
   .picture.in,
+  .picture:first-child,
   .soft canvas {
     opacity: 1;
   }

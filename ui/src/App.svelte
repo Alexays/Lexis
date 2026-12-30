@@ -92,9 +92,8 @@
   }
   let stack = $state.raw<Level[]>([level({ name: 'home' })]);
   let top = $derived(stack[stack.length - 1]);
-  // the colours of the picture behind the screens, which light one that shows it
+  // the colours of the picture behind the screens, which light the one that shows it
   let light = $state<Light | null>(null);
-  let lit = $derived(top.behind.titleId === null ? null : light);
   let hasSources = $derived((bootstrap?.sources.length ?? 0) > 0);
   let live = $derived(bootstrap?.live ?? false);
   // a film or a channel has the screen, over the stage
