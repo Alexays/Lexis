@@ -44,7 +44,7 @@
 <svelte:window onkeydowncapture={onKeyDown} />
 
 <!-- a film being opened, over the page or the player it was asked from -->
-<dialog bind:this={dialog} tabindex="-1" aria-label={translate(lang, 'common.loading')} onclose={onGiveUp}>
+<dialog bind:this={dialog} tabindex="-1" aria-label={translate(lang, 'common.loading')} oncancel={onGiveUp}>
   {#if shown}<Ring {lang} after={0} />{/if}
   {@render back(onGiveUp)}
 </dialog>

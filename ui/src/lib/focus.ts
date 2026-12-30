@@ -153,11 +153,13 @@ export function returnTo({ item, trail }: Place): void {
 /** The place the remote was on last. */
 let held: Place | null = null;
 
-/** The remote stays somewhere: off a removed item, and back on one enabled again. */
+/** The remote stays somewhere: off a removed item, and back on one that moved or is enabled again. */
 function keepFocus(changes: MutationRecord[]): void {
   if (!held || document.activeElement !== document.body) return;
   const { item } = held;
-  if (!item.isConnected || (changes.some((c) => c.attributeName === 'disabled' && c.target === item) && item.matches(FOCUSABLE_SELECTOR))) returnTo(held);
+  const back = (c: MutationRecord) => (c.attributeName ? c.target === item : [...c.addedNodes].some((n) => n.contains(item)));
+  // a field left on purpose stays left
+  if (!item.isConnected || changes.some(back)) returnTo(held);
 }
 
 /** Between two rows of a grid: what stands beside the gap enters either of them. */
@@ -453,8 +455,8 @@ export function levelBack(level: HTMLElement, params: { label: string; onBack: (
     const at = document.activeElement;
     const live = at && at !== document.body && at.isConnected && !at.closest('[hidden]');
     if (live) return;
-    // beside an item this very read took away
-    keepFocus([]);
+    // this very read moved its item, or took it away
+    if (held) returnTo(held);
     if (document.activeElement === document.body) first?.focus({ preventScroll: true });
   };
   level.dataset.level = '';

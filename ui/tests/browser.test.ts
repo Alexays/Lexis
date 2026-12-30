@@ -29,6 +29,9 @@ const marks = new Map<number, { in_watchlist?: boolean; watched?: boolean; verdi
 let scanning: false | 'home' | 'find' | 'indexed' = false;
 let indexed = Promise.withResolvers<void>();
 
+// held while a test scrolls a list whose first page is being read again
+let listRead = Promise.resolve();
+
 async function library(url: URL, res: ServerResponse) {
   const offset = Number(url.searchParams.get('offset'));
   const limit = Number(url.searchParams.get('limit'));
@@ -37,7 +40,7 @@ async function library(url: URL, res: ServerResponse) {
   const whole = url.searchParams.get('genre') ? dramas : scanning === 'home' || scanning === 'find' ? [] : films;
   const all = url.searchParams.get('unwatched') ? whole.filter((f) => !marks.get(f.id)?.watched) : whole;
   // a later page answers slowly, so a filter can change while it is in flight
-  if (offset > 0) await sleep(400);
+  await (offset > 0 ? sleep(400) : listRead);
   res.setHeader('content-type', 'application/json');
   res.end(
     JSON.stringify({
@@ -126,6 +129,8 @@ let longName = false;
 let lettered = false;
 // what the host holds of the player's settings; none, no bootstrap is answered
 let playerPrefs: unknown = null;
+// the title just pressed on the Top Shelf, said once
+let shelfAsks: { title_id: number; play: boolean } | null = null;
 // held while a test looks at the app before its home is read
 let homeRead = Promise.resolve();
 // when the evening the home is read for is over, in unix seconds
@@ -172,7 +177,8 @@ before(async () => {
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
             const url = new URL(req.url ?? '/', 'http://test');
-            served[url.pathname] = (served[url.pathname] ?? 0) + 1;
+            const nth = (served[url.pathname] ?? 0) + 1;
+            served[url.pathname] = nth;
             const chunk = chunks[url.pathname];
             if (chunk instanceof Promise) await chunk;
             // a negative wait fails after that long
@@ -193,8 +199,11 @@ before(async () => {
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
             if (url.pathname === '/api/row-items') return void json(res, { items: rowFilms.filter((f) => marks.get(f.id)?.in_watchlist !== false) });
-            if (playerPrefs && url.pathname === '/api/bootstrap')
-              return void json(res, { language: 'en', sources: shownSources, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false } });
+            if (playerPrefs && url.pathname === '/api/bootstrap') {
+              const asked = shelfAsks;
+              shelfAsks = null;
+              return void json(res, { language: 'en', sources: shownSources, library: libraryAt, scan_progress: scanProgress, prefs: { player: playerPrefs }, capabilities: { jitless: false }, asked });
+            }
             if (scanning === 'home' && url.pathname === '/api/bootstrap')
               return void json(res, { language: 'en', sources: shownSources, library: libraryAt });
             if (url.pathname === '/api/home') {
@@ -209,7 +218,7 @@ before(async () => {
             // a play is answered after a while, so a second press lands while the first is in flight
             if (url.pathname === '/api/play') {
               // a session of its own per play, its stream named by it, as the host does
-              const id = `s${served[url.pathname]}`;
+              const id = `s${nth}`;
               const session = { url: `${stream || (queued ? '/tests/browser/clip.webm' : '/media/none.mkv')}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
               const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
               let body = '';
@@ -483,7 +492,9 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
     marks.clear();
-    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = null;
+    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = shelfAsks = null;
+    listRead = Promise.resolve();
+    rows[0].items = films.slice(10, 22);
     playing = {};
     seen = 4;
     leftDays = 35;
@@ -864,6 +875,38 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.match(await page.run(end), /^Ends at/);
     await page.press(' ');
     await page.until(`!${video}.paused && !document.querySelector('.status-pill')`);
+    await page.close();
+  });
+
+  it('goes on from where a key seeks under a drag of the bar, and stops there when its hour comes under one', async () => {
+    const page = await open('player&episode');
+    const video = `document.querySelector('video')`;
+    await page.until(`${video}?.currentTime > 0`);
+    const { left, width, y } = await page.run<Record<string, number>>(`(({ left, width, top, height }) => ({ left, width, y: top + height / 2 }))(document.querySelector('.scrubber').getBoundingClientRect())`);
+    const mouse = (type: string, at: number) => page.send('Input.dispatchMouseEvent', { type, x: left + width * at, y, button: 'left', buttons: 1, clickCount: 1 });
+    const grab = async () => {
+      await mouse('mousePressed', 0.25);
+      await mouse('mouseMoved', 0.4);
+      await page.until(`${video}.paused && !!document.querySelector('.preview')`);
+    };
+    await grab();
+    await page.press('l');
+    await page.until(`!${video}.paused && !document.querySelector('.preview')`);
+    await mouse('mouseReleased', 0.4);
+    await sleep(200);
+    assert.equal(await page.run(`${video}.paused`), false);
+
+    await page.run(`const real = window.setTimeout; window.setTimeout = (f, ms, ...rest) => ms === 1_800_000 ? ((window.stop = f), 0) : real(f, ms, ...rest)`);
+    await page.run(`document.querySelector('[data-opens="sleep"]').click()`);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.innerText.trim() === '30 min').click()`);
+    await page.until(`!document.querySelector('dialog[open]')`);
+    await grab();
+    await page.run(`stop()`);
+    await mouse('mouseReleased', 0.4);
+    await page.until(`!document.querySelector('.preview')`);
+    await sleep(200);
+    assert.deepEqual(await page.run(`[${video}.paused, document.querySelector('.status-pill')?.textContent.trim()]`), [true, 'Stopped by your timer']);
     await page.close();
   });
 
@@ -1659,6 +1702,28 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('reads again the pages scrolled to while the list is read again', async () => {
+    const page = await open('app');
+    await page.until(`!!document.querySelector('.bar .tab')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].find((t) => t.textContent.includes('Explore')).click()`);
+    await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length >= 24`);
+    const held = Promise.withResolvers<void>();
+    listRead = held.promise;
+    asks.length = 0;
+    libraryAt = ++hostChanges;
+    await page.run(comeBack);
+    for (let i = 0; i < 100 && !asks.length; i++) await sleep(50);
+    await page.run(`window.scrollTo(0, 3000)`);
+    const inView = `[...document.querySelectorAll('.title-grid .card')].filter((c) => { const r = c.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }).length`;
+    await page.until(`${inView} > 8`);
+    held.resolve();
+    listRead = Promise.resolve();
+    await page.run(answered);
+    await sleep(600);
+    assert.ok((await page.run<number>(inView)) > 8);
+    await page.close();
+  });
+
   it('takes a title just seen out of those not watched yet, and leaves the others where they are', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
@@ -1837,6 +1902,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!${waits}`);
     await late();
     assert.ok(await page.run(act('play')), 'the page is still there');
+
+    // the page left at once takes its film with it
+    late = await hold();
+    await page.run(`document.querySelector('.stage > .back').click()`);
+    await page.until(`!${act('play')}`);
+    await late();
+    await page.close();
+  });
+
+  it('plays a film pressed on the Top Shelf while another is awaited', async () => {
+    playerPrefs = {};
+    stream = '/tests/browser/clip.webm';
+    const page = await open('app');
+    await openFrom(page, 'Film 010');
+    const play = Promise.withResolvers<void>();
+    chunks['/api/play'] = play.promise;
+    const [before, plays] = [posted.length, served['/api/play'] ?? 0];
+    await page.press('Enter');
+    await page.until(`!!${waits}`);
+    shelfAsks = { title_id: 30, play: true };
+    await page.run(`void lexisAsked()`);
+    await reached('/api/play', plays + 2);
+    play.resolve();
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    assert.deepEqual(stopped(before), [`s${plays + 1}`]);
     await page.close();
   });
 
@@ -1887,17 +1977,19 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const giveUp = async () => {
       const play = Promise.withResolvers<void>();
       chunks['/api/play'] = play.promise;
+      const before = posted.length;
       await page.press('Enter');
       await page.until(`!!${waits}`);
-      const before = posted.length;
+      assert.ok(await page.run(`document.querySelector('video').paused`), 'nothing is heard under the wait');
       await page.press('Escape');
       await page.until(`!${waits}`);
       play.resolve();
       for (let i = 0; i < 40 && !stopped(before).length; i++) await sleep(50);
-      assert.equal(stopped(before).length, 1);
+      assert.deepEqual(stopped(before), [`s${served['/api/play']}`], 'the one that comes late, not the one on the screen');
       assert.ok(await page.run(`!!document.querySelector('.player-root')`), 'the player stays');
     };
-    await page.run(`(() => { const v = document.querySelector('video'); v.pause(); v.currentTime = 70; })()`);
+    const own = `s${served['/api/play']}`;
+    await page.run(`document.querySelector('video').currentTime = 70`);
     await page.until(`document.activeElement?.matches('.next .yes')`);
     await giveUp();
     assert.ok(await page.run(`document.activeElement.matches('.next .yes')`), 'back on the answer');
@@ -1920,6 +2012,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const gone = await page.run<number[]>(`(() => { const [a] = ${toast}.getAnimations(); const { delay } = a.effect.getTiming(); a.currentTime = delay - 200; return [delay, Number(getComputedStyle(${toast}).opacity)]; })()`);
     assert.deepEqual(gone, [8000, 1]);
     await page.until(`!${toast}`);
+
+    // answered, it takes the place of the one on the screen, which says where it was
+    delete chunks['/api/play'];
+    const before = posted.length;
+    await page.press('Enter');
+    for (let i = 0; i < 40 && !stopped(before).length; i++) await sleep(50);
+    const said = posted.slice(before).filter((p) => p.path === '/api/stop').map((p) => p.body as { session_id: string; position_secs: number });
+    assert.deepEqual(said.map((p) => [p.session_id, Math.floor(p.position_secs / 10)]), [[own, 7]]);
     await page.close();
   });
 
@@ -2045,6 +2145,45 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement === card`);
     await page.press(' ');
     await page.until(`!!document.querySelector('.player-root')`);
+    await page.close();
+  });
+
+  it('keeps the remote on a card that its menu had move in its row', async () => {
+    const page = await open('app');
+    const card = named('Film 011');
+    await page.until(`!!${card}`);
+    for (const to of [5, 11, 0]) {
+      await page.run(`${card}.focus()`);
+      await page.press('Enter', 700);
+      await page.until(`!!document.querySelector('dialog[open]')`);
+      const others = films.slice(10, 22).filter((f) => f.id !== 11);
+      rows[0].items = [...others.slice(0, to), films[11], ...others.slice(to)];
+      const home = served['/api/home'];
+      await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'I Liked It').click()`);
+      await reached('/api/home', home + 1);
+      await page.until(`!document.querySelector('dialog[open]') && [...${card}.closest('[data-lane]').querySelectorAll('.card')].indexOf(${card}) === ${to}`);
+      await page.run(answered);
+      assert.equal(await page.run(`document.activeElement.getAttribute('aria-label')`), 'Film 011', `at place ${to}`);
+    }
+    await page.close();
+  });
+
+  it('shows what a menu changed though the next one could not open', async () => {
+    const page = await open('app');
+    await page.until(`!!${named('Film 010')}`);
+    const write = Promise.withResolvers<void>();
+    chunks['/api/watch'] = write.promise;
+    await page.run(`${named('Film 010')}.focus()`);
+    await page.press('Enter', 700);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.run(`[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'Add to My List').click()`);
+    await page.until(`!document.querySelector('dialog[open]')`);
+    chunks['/api/detail/11'] = true;
+    await page.run(`${named('Film 011')}.focus()`);
+    await page.press('Enter', 700);
+    await page.run(answered);
+    write.resolve();
+    await page.until(`document.querySelector('[data-lane="0"] .t-row-title')?.textContent === 'My List'`);
     await page.close();
   });
 
@@ -2611,6 +2750,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await touch('touchEnd');
     await page.until(goesOn);
     assert.equal(await page.run(`sought.length`), 2, 'back where it came down, the finger moves nothing');
+    // another finger lands under the slide
+    const both = (type: string, ...touchPoints: { x: number; y: number; id: number }[]) => page.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await both('touchStart', { x: 600, y: 400, id: 0 });
+    for (const x of [640, 700, 760]) await both('touchMove', { x, y: 400, id: 0 });
+    await page.until(holds);
+    await both('touchStart', { x: 760, y: 400, id: 0 }, { x: 900, y: 500, id: 1 });
+    await both('touchEnd');
+    // the first one lands its slide
+    await page.until(`sought.length === 3 && ${goesOn}`);
     await page.close();
   });
 

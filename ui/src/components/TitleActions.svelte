@@ -36,7 +36,7 @@
     await write.catch(() => {});
     const read = await api.detail(of.item.id).catch(() => null);
     if (!read) return;
-    if (data.item.id === read.item.id) data = read;
+    if (data?.item.id === read.item.id) data = read;
     told = read.changes;
   }
 

@@ -176,6 +176,7 @@
   }
 
   function goBack(): boolean {
+    opened();
     if (stack.length > 1) {
       stack = stack.slice(0, -1);
       void land();

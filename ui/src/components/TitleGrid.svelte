@@ -60,6 +60,8 @@
         shown = words;
         onList?.({ ...res, total });
         next = Array.from({ length: Math.ceil(res.total / PAGE_SIZE) }, () => null);
+        // a page that answered first is of the list before
+        for (const p of asked) if (p < from || p >= from + count) asked.delete(p);
       }
       pages = next.map((p, i) => {
         if (i >= from && i < from + count) return res.items.slice((i - from) * PAGE_SIZE, (i - from + 1) * PAGE_SIZE);

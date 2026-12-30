@@ -272,9 +272,11 @@
 
   function press(e: PointerEvent) {
     onPointer(e);
+    // a second finger leaves the first one its slide
+    if (!e.isPrimary) return;
     grip = null;
     const onBar = e.target === barEl;
-    if (!e.isPrimary || !(onBar || (touch && e.target === videoEl && !upright.current && !asking && !playError))) return;
+    if (!(onBar || (touch && e.target === videoEl && !upright.current && !asking && !playError))) return;
     grip = { from: e.clientX, x: e.clientX, y: e.clientY, at: e.timeStamp, way: onBar ? 'bar' : null };
   }
 
@@ -422,7 +424,9 @@
     holdTimer = window.setInterval(tick, 250);
   }
 
+  // however it ends, a film held under it goes on, before any seek
   function cancelScrub() {
+    if (sliding && resumes) void videoEl?.play().catch(() => {});
     slides = null;
     if (settleTimer !== null) window.clearTimeout(settleTimer);
     if (holdTimer !== null) {
@@ -477,7 +481,6 @@
 
   // nothing was sought yet: the film goes on where it was
   function dropScrub() {
-    if (sliding && resumes) void videoEl?.play().catch(() => {});
     cancelScrub();
     mark = null;
   }
@@ -614,8 +617,8 @@
     void api.reportWatch(session.session_id, session.file_id, pos, dur, state).catch(() => {});
   }
 
-  // sent once, its answer kept: a player left after the next episode failed still says what the last one wrote
-  function sendStopOnce(): Promise<{ ticket?: number }> {
+  // sent once, its answer kept for the way out
+  function sendStopOnce(of = session): Promise<{ ticket?: number }> {
     if (stopped) return stopped;
     sendUnsaved();
     const v = videoEl;
@@ -623,11 +626,11 @@
     const dur =
       v && Number.isFinite(v.duration) && v.duration > 0
         ? v.duration
-        : session.duration_ms / 1000;
+        : of.duration_ms / 1000;
     stopped = api
       .stop({
-        sessionId: session.session_id,
-        fileId: session.file_id,
+        sessionId: of.session_id,
+        fileId: of.file_id,
         positionSecs: Number.isFinite(pos) ? pos : undefined,
         durationSecs: dur > 0 ? dur : undefined,
       })
@@ -795,7 +798,8 @@
     sleepTimer = window.setTimeout(() => {
       sleep = 0;
       sleepTimer = stopAt = null;
-      if (!playing) return;
+      if (!(sliding ? resumes : playing)) return;
+      resumes = false;
       videoEl?.pause();
       showStatus({ text: translate(lang, 'player.sleepDone') }, true);
     }, minutes * 60_000);
@@ -958,7 +962,7 @@
   }
 
   function playEpisode(episode: EpisodeRef) {
-    sendStopOnce();
+    videoEl?.pause();
     onPlayNext(episode.title_id, episode.file_id);
   }
 
@@ -1046,10 +1050,18 @@
     onRetry(videoEl && videoEl.readyState >= 1 ? Math.round(videoEl.currentTime * 1000) : session.start_ms);
   }
 
+  // a session is stopped once another takes its place, while its film still says where it was: given up, the next one
+  // leaves it whole
+  $effect.pre(() => {
+    const of = session;
+    return () => void sendStopOnce(of);
+  });
+
   // Reset per-session flags when switching episodes inside player
   $effect(() => {
     void session.session_id;
     resetHud();
+    cancelScrub();
     barOnly = false;
     stopped = null;
     autoAudioApplied = false;
@@ -1419,8 +1431,8 @@
   bind:this={containerEl}
   onpointermove={drag}
   onpointerdown={press}
-  onpointerup={() => release(true)}
-  onpointercancel={() => release(false)}
+  onpointerup={(e) => e.isPrimary && release(true)}
+  onpointercancel={(e) => e.isPrimary && release(false)}
   onwheel={wheel}
 >
   <!-- svelte-ignore a11y_media_has_caption -->
