@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1181,6 +1182,16 @@ fn handle_language(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
     ApiResponse::ok(&json!({ "ok": true }))
 }
 
+const DRAWING: &str = "image/svg+xml";
+
+/// Whether an image is an SVG one, by its first bytes.
+fn is_drawing(path: &Path) -> bool {
+    let mut head = Vec::new();
+    let read = fs::File::open(path).and_then(|file| file.take(64).read_to_end(&mut head));
+    let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&head);
+    read.is_ok() && head.trim_ascii_start().starts_with(b"<")
+}
+
 fn handle_artwork(
     ctx: &Arc<AppContext>,
     kind_str: &str,
@@ -1223,6 +1234,13 @@ fn handle_artwork(
         Ok(p) if p.starts_with(&cache_root) => p,
         _ => return ApiResponse::err(403, "invalid_path", "artwork path outside cache"),
     };
+    let content_type = match resolved.extension().and_then(|e| e.to_str()) {
+        // a page takes any other image for what its bytes are, but not a drawing
+        Some("png") if kind == ArtKind::Channel && is_drawing(&resolved) => DRAWING,
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        _ => "image/jpeg",
+    };
     // Artwork is rewritten in place on refresh, so the validator comes from the
     // file's length and mtime: a match costs one stat and no read.
     let etag = match fs::metadata(&resolved) {
@@ -1232,19 +1250,21 @@ fn handle_artwork(
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(0, |d| d.as_nanos());
-            format!("\"{:x}-{mtime:x}\"", meta.len())
+            // and from its type, which a page keeps with an answer it has
+            let drawing = if content_type == DRAWING { "-svg" } else { "" };
+            format!("\"{:x}-{mtime:x}{drawing}\"", meta.len())
         }
         Err(_) => return ApiResponse::err(404, "artwork_missing", "artwork unreadable"),
     };
-    let headers = vec![
+    let mut headers = vec![
         ("ETag", etag.clone()),
         ("Cache-Control", "no-cache".to_string()),
     ];
-    let content_type = match resolved.extension().and_then(|e| e.to_str()) {
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        _ => "image/jpeg",
-    };
+    if content_type == DRAWING {
+        // a drawing opened as a page could run its scripts as the app
+        let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+        headers.push(("Content-Security-Policy", policy.to_string()));
+    }
     if if_none_match.is_some_and(|v| {
         v.split(',')
             .any(|t| t.trim().trim_start_matches("W/") == etag)

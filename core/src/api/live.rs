@@ -12,11 +12,31 @@ use parking_lot::{Condvar, Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
+
+/// Whether a file is an image a page can draw, by its first bytes.
+fn is_image(path: &Path) -> bool {
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|file| file.take(4096).read_to_end(&mut head));
+    let has = |word: &[u8]| head.windows(word.len()).any(|at| at == word);
+    let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&head);
+    let drawing = text.trim_ascii_start().starts_with(b"<") && has(b"<svg") && !has(b"<html");
+    let known: [&[u8]; 6] = [
+        b"\x89PNG",
+        b"\xff\xd8\xff",
+        b"GIF8",
+        b"RIFF",
+        b"BM",
+        b"\0\0\x01\0",
+    ];
+    let avif = head.get(4..8) == Some(b"ftyp");
+    read.is_ok() && (drawing || avif || known.iter().any(|start| head.starts_with(start)))
+}
 
 /// How old the playlist and its guide may get, in seconds.
 const LIST_AGE: i64 = 24 * 3600;
@@ -32,6 +52,14 @@ const WAIT: Duration = Duration::from_secs(25);
 const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 5 * 60 });
 /// How long a logo may.
 const LOGO: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
+/// How long a host that did not answer for one is left alone.
+const SILENCE: Duration = Duration::from_secs(60);
+/// Hosts that give many logos turn away a program that does not say what it is.
+const NAME: &str = concat!(
+    "Lexis/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/Alexays/Lexis)"
+);
 /// How many bytes of all the guides are held.
 const MOST_HELD: usize = 32 << 20;
 
@@ -440,15 +468,19 @@ impl LexisCore {
             self.artwork_cache_dir().join(format!("{name}-{size}.png")),
             host(&logo),
         );
-        let pause = Duration::from_secs(PAUSE as u64);
-        let silent = || (self.live.silent.lock().get(&host)).is_some_and(|at| at.elapsed() < pause);
-        if !path.exists() && silent() {
+        if is_image(&path) {
+            return Ok(Some(path.to_string_lossy().into_owned()));
+        }
+        // a host in trouble may have answered with a page
+        let _ = std::fs::remove_file(&path);
+        if (self.live.silent.lock().get(&host)).is_some_and(|at| at.elapsed() < SILENCE) {
             return Ok(None);
         }
         let agent = self.live.logos.get_or_init(|| {
             ureq::AgentBuilder::new()
                 .timeout_connect(Duration::from_secs(3))
                 .timeout(LOGO)
+                .user_agent(NAME)
                 .build()
         });
         let file = CacheName {
@@ -458,7 +490,7 @@ impl LexisCore {
         };
         let begun = Instant::now();
         match artwork_file(agent, &self.cache_dir, file, &logo, None, None) {
-            Ok(path) => Ok(Some(path.to_string_lossy().into_owned())),
+            Ok(path) => Ok(is_image(&path).then(|| path.to_string_lossy().into_owned())),
             Err(e) => {
                 // one that answers may still stop halfway
                 if matches!(e, ArtworkError::Transport(_)) || begun.elapsed() >= LOGO {
@@ -1446,8 +1478,8 @@ mod tests {
     #[test]
     fn a_logo_comes_from_the_playlist_or_the_guide_with_no_credential() {
         let home = Home::new();
-        home.serve("/own.png", "own");
-        home.serve("/icon.png", "icon");
+        home.serve("/own.png", "<html>busy</html>");
+        home.serve("/icon.png", "GIF89a icon");
         home.serve(
             "/guide",
             guide(&format!(
@@ -1475,7 +1507,11 @@ mod tests {
             let id = list["channels"][n]["id"].as_str().unwrap().parse().unwrap();
             home.core.artwork_file(id, ArtKind::Channel)
         };
-        for (n, bytes) in [(0, "own"), (1, "icon"), (0, "own")] {
+        // a page in place of a logo is not kept as one
+        assert_eq!(logo(0).unwrap(), None);
+        let own = "<?xml version=\"1.0\"?><svg/>";
+        home.serve("/own.png", own);
+        for (n, bytes) in [(0, own), (1, "GIF89a icon"), (0, own)] {
             let path = logo(n).unwrap().unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
             assert!(std::path::Path::new(&path).starts_with(home.core.artwork_cache_dir()));
@@ -1491,7 +1527,7 @@ mod tests {
             .iter()
             .filter(|req| req.url.ends_with(".png"))
             .collect();
-        assert_eq!(logos.len(), 2);
+        assert_eq!(logos.len(), 3);
         for name in ["authorization", "cookie", "x-plex-token", "referer"] {
             assert!(logos.iter().all(|req| req.header(name).is_none()));
         }
