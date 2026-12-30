@@ -2089,6 +2089,42 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('goes back under a finger slid in from the left edge, which takes the page with it', async () => {
+    const page = await open('app');
+    await asIpad(page);
+    const card = named('Film 010');
+    await page.until(`!!${card}`);
+    await page.run(`${card}.click()`);
+    await page.until(`!!document.querySelector('.detail-screen .actions button')`);
+    const pages = `document.querySelectorAll('.level').length`;
+    const still = `(() => { const s = getComputedStyle(${level}); return s.transform === 'none' && s.willChange === 'auto' && ${level}.style.length === 0; })()`;
+    // how far the page went and came, frame by frame
+    const drawn = async (act: () => Promise<unknown>) => {
+      await page.run(`window.drawn = []; window.looking = true; (function look() { drawn.push(new DOMMatrix(getComputedStyle(${level}).transform).e); if (looking) requestAnimationFrame(look); })()`);
+      await act();
+      await sleep(400);
+      return page.run<number[]>(`(looking = false, drawn)`);
+    };
+    // too short, across a row, or taken by the system: it comes back
+    for (const [to, end] of [[[50, 400], 'touchEnd'], [[200, 700], 'touchEnd'], [[300, 400], 'touchCancel']] as const) {
+      const way = await drawn(() => page.swipe([4, 400], [...to], end));
+      const far = to[0] - 4;
+      assert.ok(Math.abs(Math.max(...way) - far) < 1, `with the finger: ${Math.max(...way)} for ${far}`);
+      const back = way.slice(way.lastIndexOf(Math.max(...way)) + 1);
+      assert.ok(back.some((x) => x > 0 && x < far) && back.at(-1) === 0, `eased back: ${back}`);
+      assert.ok(await page.run(still));
+      assert.equal(await page.run(pages), 2);
+    }
+    await page.swipe([20, 400], [400, 400]);
+    assert.deepEqual(await page.run(`[${pages}, ${still}]`), [2, true], 'not from the page itself');
+    for (const [type, x] of [['mousePressed', 4], ['mouseMoved', 300], ['mouseReleased', 300]] as const) await page.send('Input.dispatchMouseEvent', { type, x, y: 400, button: 'left', buttons: 1, clickCount: 1 });
+    assert.deepEqual(await page.run(`[${pages}, ${still}]`), [2, true], 'nor under a mouse');
+    await page.swipe([4, 400], [200, 420]);
+    await page.until(`${pages} === 1`);
+    assert.ok(await page.run(`${still} && !!document.querySelector('.home-screen') && !document.querySelector('.slide')`), 'and there is none on a tab');
+    await page.close();
+  });
+
   it('lands a sweep once, and opens the hero over the reason under the remote', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);

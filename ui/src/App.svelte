@@ -189,6 +189,28 @@
     return true;
   }
 
+  // A finger slid in from the left edge takes the page with it, and goes back once far enough.
+  let slid: { page: HTMLElement; x: number; y: number } | null = null;
+  function slideStart(e: PointerEvent) {
+    if (!e.isPrimary || e.pointerType === 'mouse') return;
+    const page = document.querySelector<HTMLElement>('.level:not([hidden])')!;
+    page.style.cssText = 'transition: none; will-change: transform';
+    slid = { page, x: e.clientX, y: e.clientY };
+    (e.target as Element).setPointerCapture(e.pointerId);
+  }
+
+  function slide(e: PointerEvent) {
+    if (slid) slid.page.style.transform = `translateX(${Math.max(0, e.clientX - slid.x)}px)`;
+  }
+
+  function slideEnd(e: PointerEvent) {
+    if (!slid) return;
+    const { page, x, y } = slid;
+    slid = null;
+    if (e.type === 'pointerup' && e.clientX - x > Math.max(60, Math.abs(e.clientY - y))) goBack();
+    else page.removeAttribute('style');
+  }
+
   function openTitle(titleId: number, surface?: LaunchSurface) {
     pushRoute({ name: 'detail', titleId, surface });
   }
@@ -343,6 +365,7 @@
       <!-- what scrolls under the button goes dark first -->
       <div class="edge"></div>
       {@render back(goBack)}
+      <div class="slide" role="none" onpointerdown={slideStart} onpointermove={slide} onpointerup={slideEnd} onpointercancel={slideEnd}></div>
     {/if}
     {#each stack as { id, route, behind }, i (id)}
       <div class="level" hidden={i !== stack.length - 1} use:levelBack={{ label: translate(lang, 'common.back'), onBack: i > 0 ? goBack : null, shown: i === stack.length - 1 }}>
@@ -452,6 +475,23 @@
   /* over the picture two screens share, the words of one give way to the other's */
   .level {
     animation: appear var(--dur-overlay-out) ease-out;
+    transition: transform var(--dur-overlay-out) var(--ease-calm);
+  }
+
+  /* in the gutter, over no control: the engine leaves it the finger */
+  .slide {
+    display: none;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 45;
+    width: 16px;
+    touch-action: none;
+  }
+
+  @media (any-pointer: coarse) {
+    .slide {
+      display: block;
+    }
   }
 
   .edge {
