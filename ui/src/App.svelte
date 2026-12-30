@@ -320,7 +320,7 @@
 
 <!-- for a finger or a pointer: a remote has its own Back, and never lands here -->
 {#snippet back(act: () => void)}
-  <button type="button" class="back glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={act}>
+  <button type="button" class="back round glass-raised" tabindex="-1" aria-label={translate(lang, 'common.back')} onclick={act}>
     <Icon name="back" />
   </button>
 {/snippet}

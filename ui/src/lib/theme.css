@@ -86,6 +86,7 @@
 
   /* Motion durations (Theme.Motion) */
   --dur-focus: 120ms;
+  --dur-ground: 0s;
   --dur-overlay-out: 250ms;
   --dur-backdrop: 400ms;
   --dur-open: 320ms;
@@ -101,6 +102,7 @@ html {
 @media (any-pointer: fine), (any-pointer: coarse) {
   :root {
     --level-top: calc(var(--nav-height) + var(--s40));
+    --dur-ground: var(--dur-focus);
   }
 }
 
@@ -170,6 +172,31 @@ button {
   border: none;
   padding: 0;
   cursor: pointer;
+  transition: scale var(--dur-focus) ease-out, background-color var(--dur-ground) ease-out;
+}
+
+/* What is pressed sinks, whatever the focus did to its transform, and comes back let go. */
+button:active,
+[data-pressed] {
+  scale: var(--press, 0.96);
+}
+
+/* a finger landing on a page may start a scroll, which nothing answers; in the player it never does */
+button:active:not(#_) {
+  transition-delay: 60ms;
+}
+
+.player-root button:active:not(#_) {
+  transition-delay: 0s;
+  transition-duration: 0s;
+}
+
+.round {
+  --press: 0.9;
+}
+
+.ringed {
+  --press: 0.98;
 }
 
 img {
@@ -348,7 +375,18 @@ img {
 .chip {
   outline: none;
   z-index: 0;
-  transition: transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus);
+  transition:
+    transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus), scale var(--dur-focus) ease-out,
+    background-color var(--dur-ground) ease-out;
+}
+
+/* a finger covers what sinks under it: glass lights up too, and white dims */
+:is(.lit, .option):active:not(#_) {
+  background-color: rgb(255 255 255 / 0.3);
+}
+
+.answer:active:not(#_) {
+  background-color: rgb(255 255 255 / 0.75);
 }
 
 /* the id in :not() outweighs any component's resting or current look */
@@ -376,7 +414,7 @@ img {
    component's own border */
 .ringed {
   outline: none;
-  transition: transform var(--dur-focus) ease-out;
+  transition: transform var(--dur-focus) ease-out, scale var(--dur-focus) ease-out;
 }
 
 .ringed:is(:focus-visible, :hover):not(#_) {

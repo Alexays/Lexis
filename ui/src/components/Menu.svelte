@@ -140,6 +140,7 @@
 
   .option {
     --icon: 1.625rem;
+    --press: 0.98;
     display: flex;
     align-items: center;
     justify-content: space-between;

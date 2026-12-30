@@ -277,12 +277,21 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   // Select on a title's card acts as it is let go: held, it asks for the title's menu, as a finger held on it does.
   const HELD = 500;
   let holding = 0;
+  // the card under Select, which theme.css draws pressed until it is let go or its menu takes the remote
+  let pressed: HTMLElement | null = null;
 
-  function onKeyUp(e: KeyboardEvent): void {
-    if (e.key !== 'Enter' || !holding) return;
+  function letUp(): void {
     clearTimeout(holding);
     holding = 0;
-    (document.activeElement as HTMLElement | null)?.click();
+    pressed?.removeAttribute('data-pressed');
+    pressed = null;
+  }
+
+  function onKeyUp(e: KeyboardEvent): void {
+    if (e.key !== 'Enter') return;
+    const acts = holding !== 0;
+    letUp();
+    if (acts) (document.activeElement as HTMLElement | null)?.click();
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -294,11 +303,14 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
       e.preventDefault();
       if (e.repeat) return;
       if (e.key === ' ') handlers.onPlay(Number(active.dataset.title));
-      else
+      else {
+        pressed = active;
+        active.dataset.pressed = '';
         holding = window.setTimeout(() => {
           holding = 0;
           active.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
         }, HELD);
+      }
       return;
     }
     // the press that opened a menu goes on over its first line
@@ -385,8 +397,7 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
 
   const onFocusIn = (e: FocusEvent) => {
     letGo();
-    clearTimeout(holding);
-    holding = 0;
+    letUp();
     held = placeOf(e.target as HTMLElement);
   };
   // a press on nothing lets go of the focus on purpose

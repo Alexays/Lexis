@@ -566,6 +566,7 @@
   }
 
   .overview {
+    --press: 0.98;
     margin: -0.5rem -1rem;
     padding: 0.5rem 1rem;
     max-width: 56rem;
@@ -575,7 +576,7 @@
     text-align: left;
     color: var(--text-secondary);
     outline: none;
-    transition: background-color var(--dur-focus) ease-out;
+    transition: background-color var(--dur-focus) ease-out, scale var(--dur-focus) ease-out;
   }
 
   .overview span {

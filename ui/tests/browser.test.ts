@@ -391,6 +391,13 @@ after(async () => {
   if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 });
 
+/** A finger's screen: touches, nothing hovers. */
+async function asIpad(page: Awaited<ReturnType<typeof open>>) {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1194, height: 834, deviceScaleFactor: 1, mobile: true });
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.until(`matchMedia('(any-pointer: coarse) and (hover: none)').matches`);
+}
+
 /** Opens a screen in a new tab; `press` sends a key as the remote does, `run` evaluates in the page. */
 async function open(screen: string) {
   const address = vite.httpServer?.address();
@@ -1969,6 +1976,56 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`${lane}.querySelector('.see-all').click()`);
     await page.until(`document.querySelectorAll('.row-screen .card').length === 2`);
     assert.deepEqual(await page.run(`[...document.querySelectorAll('.row-screen .card')].map((c) => !!c.querySelector('.bar'))`), [true, false], 'a title part way through says so wherever it is shown');
+    await page.close();
+  });
+
+  const scale = (el: string) => `getComputedStyle(${el}).scale`;
+  // Presses an element at its middle and answers what lets it go; Chrome's own touches press nothing until they lift.
+  const hold = async (page: Awaited<ReturnType<typeof open>>, el: string) => {
+    const [x, y] = await page.run<number[]>(`(() => { const r = ${el}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const at = { x, y, button: 'left', clickCount: 1 };
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+    return () => page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+  };
+
+  it('sinks a card under Select until it is let go or its menu opens, and what a finger holds', async () => {
+    const page = await open('app');
+    const card = named('Film 010');
+    await page.until(`!!${card}`);
+    await page.run(`${card}.focus()`);
+    let press = page.press('Enter', 300);
+    await page.until(`${scale(card)} === '0.96'`);
+    await press;
+    await page.until(`!!document.querySelector('.detail-screen')`);
+    await page.press('Escape');
+    await page.until(`document.activeElement === ${card} && ${scale(card)} === 'none'`);
+    press = page.press('Enter', 1000);
+    await page.until(`!!document.querySelector('dialog[open]')`);
+    await page.until(`${scale(card)} === 'none'`);
+    await press;
+    await page.press('Escape');
+
+    await asIpad(page);
+    await page.run(`${card}.scrollIntoView({ block: 'center' })`);
+    const lift = await hold(page, card);
+    await page.until(`${scale(card)} === '0.96'`);
+    assert.match(await page.run(`getComputedStyle(${card}).transitionDelay`), /^0\.06s(, 0\.06s)*$/, 'a finger starting a scroll moves nothing');
+    await lift();
+    await page.until(`!!document.querySelector('.detail-screen')`);
+    await page.close();
+  });
+
+  it('lights a round button of the player under a finger, at once', async () => {
+    const page = await open('player&clip');
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    await asIpad(page);
+    const button = `document.querySelector('.transport .round:not(.toggle)')`;
+    const look = `[${scale(button)}, getComputedStyle(${button}).backgroundColor]`;
+    assert.deepEqual(await page.run(look), ['none', 'rgba(0, 0, 0, 0)']);
+    const lift = await hold(page, button);
+    assert.deepEqual(await page.run(look), ['0.9', 'rgba(255, 255, 255, 0.3)']);
+    await lift();
+    await page.until(`${look}.join() === 'none,rgba(0, 0, 0, 0)'`);
     await page.close();
   });
 

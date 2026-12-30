@@ -167,7 +167,7 @@
   .opens {
     position: relative;
     height: var(--poster-h);
-    transition: transform var(--dur-open) var(--ease-calm);
+    transition: transform var(--dur-open) var(--ease-calm), scale var(--dur-focus) ease-out;
   }
 
   /* each card of the rail stacks by itself: the ring stays over the shadow of the next one, which lies over the glow
