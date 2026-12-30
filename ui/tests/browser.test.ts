@@ -1206,7 +1206,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
 
     page = await atCredits();
-    await page.press('ArrowUp');
+    const grows = await page.run<number[]>(`(async () => {
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', cancelable: true }));
+      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+      const [words, still, film] = ['.next .words', '.next .still', 'video'].map((c) => getComputedStyle(document.querySelector(c)));
+      return [Number(words.opacity), Number(still.opacity), new DOMMatrix(film.transform).a];
+    })()`);
+    assert.ok(grows[0] < grows[1] && grows[1] < 1 && grows[2] > 0.25, `the film grows over what fades: ${grows}`);
     await page.until(`!document.querySelector('.next')`);
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the credits have the screen, the remote its bar');
     await page.run(`Object.assign(document.querySelector('video'), { muted: true }).play()`);

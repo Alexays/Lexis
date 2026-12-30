@@ -1025,7 +1025,8 @@
     leap = null;
     bumpHud();
     await tick();
-    (containerEl?.querySelector<HTMLElement>('.ask .btn, .next .btn') ?? barEl)?.focus();
+    // the question that goes is still drawn as it fades
+    ((asking && containerEl?.querySelector<HTMLElement>('.ask .btn, .next .btn')) || barEl)?.focus();
   }
 
   // the credits begin at their marked roll, else 20 s before an episode's end and 5 % before a film's (40 s at
@@ -1696,6 +1697,7 @@
       elapsed={Math.min(1, (currentTime - nextAskedAt) / Math.max(1, duration - nextAskedAt))}
       pointed={pointed || upright.current}
       {clock}
+      fades={!calm && duration > 0}
       onYes={() => playEpisode(next)}
       onNo={exitPlayer}
       onCredits={ended ? null : seeCredits}

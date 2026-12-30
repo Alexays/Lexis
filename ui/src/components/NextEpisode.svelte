@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fade } from 'svelte/transition';
   import { api } from '../lib/api.ts';
   import { formatDuration, formatEpisodeLabel } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -22,13 +23,15 @@
     /** A finger or a mouse is in use: the credits are pressed rather than gone up to. */
     pointed: boolean;
     clock: (minute: number) => string;
+    /** It leaves in a fade: not to the next film, nor where motion is reduced. */
+    fades: boolean;
     onYes: () => void;
     onNo: () => void;
     /** Null once the credits are over. */
     onCredits: (() => void) | null;
   }
 
-  let { lang, episode, minute, speed, usualEnd, waits, elapsed, pointed, clock, onYes, onNo, onCredits }: Props = $props();
+  let { lang, episode, minute, speed, usualEnd, waits, elapsed, pointed, clock, fades, onYes, onNo, onCredits }: Props = $props();
 
   let usualMinute = $derived(usualEnd === null ? null : usualEnd / 60);
   let place = $derived(
@@ -58,13 +61,14 @@
 </script>
 
 <div class="next">
-  <div class="still">
+  <!-- until the film has grown over it -->
+  <div class="still" out:fade={{ duration: fades ? 500 : 0 }}>
     <img
       use:picture={pictures}
       alt=""
     />
   </div>
-  <div class="words">
+  <div class="words" out:fade={{ duration: fades ? 250 : 0 }}>
     <h2>{translate(lang, 'player.nextAsk')}</h2>
     <strong>{place}</strong>
     {#if ends}<p class="t-tabular">{ends}</p>{/if}
@@ -79,7 +83,7 @@
     <p class="rule t-tabular">{rule}</p>
   </div>
   <!-- over the film shrunk in its corner; the remote goes up to it (PlayerScreen's keys) -->
-  <button type="button" class="credits" tabindex="-1" disabled={!onCredits} onclick={() => onCredits?.()}>
+  <button type="button" class="credits" tabindex="-1" disabled={!onCredits} out:fade={{ duration: fades ? 250 : 0 }} onclick={() => onCredits?.()}>
     {#if onCredits}{translate(lang, pointed ? 'player.creditsSee' : 'player.creditsUp')}{/if}
   </button>
 </div>
@@ -123,11 +127,12 @@
     width: 25vw;
     padding-top: calc(25vh + 1.125rem);
     box-sizing: content-box;
-    height: 1.75rem;
-    font-size: 1.375rem;
+    height: 2rem;
+    font-size: 1.625rem;
     font-weight: 500;
     color: var(--text-secondary);
-    animation: rise 400ms var(--ease-calm);
+    /* once the film is in its corner */
+    animation: rise 400ms var(--ease-calm) 350ms backwards;
   }
 
   .credits:disabled {
