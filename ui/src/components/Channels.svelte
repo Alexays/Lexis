@@ -314,6 +314,8 @@
   .tile {
     flex: none;
     display: grid;
+    /* a row of its own height would be as tall as a square logo */
+    grid-template: 100% / 100%;
     place-items: center;
     --w: var(--tile, 7.5rem);
     width: var(--w);

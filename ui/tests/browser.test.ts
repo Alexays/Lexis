@@ -262,7 +262,9 @@ before(async () => {
             }
             if (playlist && url.pathname.startsWith('/api/artwork/channel/')) {
               res.setHeader('content-type', 'image/svg+xml');
-              return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect x="10" y="25" width="140" height="40" rx="8" fill="#5b8def"/></svg>');
+              // every other one square
+              const tall = Number(url.pathname.replace(/\D/g, '')) % 2 === 0;
+              return void res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="${tall ? 160 : 90}"><rect x="10" y="25" width="140" height="${tall ? 110 : 40}" rx="8" fill="#5b8def"/></svg>`);
             }
             if (url.pathname === '/api/library') return void library(url, res);
             if (url.pathname === '/api/evening') return void json(res, { ends_at: eveningEnd });
@@ -1335,6 +1337,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`!!${row(3)}.querySelector('.bar')`), false);
     const size = (n: number) => page.run<number>(`parseFloat(getComputedStyle(${row(n)}.querySelector('.name')).fontSize)`);
     assert.ok((await size(3)) > (await size(0)), 'its name is larger');
+    // a logo as tall as it is wide stays in its tile
+    const tile = (n: number) => `${row(n)}.querySelector('.tile')`;
+    await page.until(`${tile(0)}.querySelector('img')?.naturalHeight === 160`);
+    assert.ok(await page.run(`${tile(0)}.querySelector('img').offsetHeight < ${tile(0)}.offsetHeight`));
     // the long name is cut in its row, which is no wider for it
     assert.ok(await page.run(`(() => { const n = ${row(4)}.querySelector('.name'); return n.scrollWidth > n.clientWidth && document.documentElement.scrollWidth === innerWidth; })()`));
     await page.close();
