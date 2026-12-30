@@ -107,6 +107,8 @@ let systemSound: number | null = null;
 let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number } | null = null;
 // what the next play says of what it plays, over a film's
 let playing = {};
+// the verdict film 1 has
+let judged: string | null = null;
 // what the next play answers: its stream and the host's resume point
 let stream = '';
 // the stream a trailer is played from; null has the host refuse it
@@ -303,8 +305,8 @@ before(async () => {
             if (url.pathname.startsWith('/api/detail/1')) {
               res.setHeader('content-type', 'application/json');
               const rail = url.searchParams.get('rail') ?? '';
-              const judged = posted.some((p) => p.path === '/api/verdict');
-              const body = { ...detail, after_this: judged ? films[7] : null };
+              const answered = judged !== null || posted.some((p) => p.path === '/api/verdict');
+              const body = { ...detail, detail: { ...detail.detail, verdict: judged }, after_this: answered ? films[7] : null };
               return void res.end(JSON.stringify(url.pathname.endsWith('/more') ? { items: more[rail] ?? [] } : body));
             }
             // a director of five who acted in one of them and wrote two others
@@ -451,7 +453,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     indexed = Promise.withResolvers<void>();
     scanning = queued = reviewed = longName = lettered = false;
     rowFilms = [];
-    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = null;
+    queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = judged = null;
     playing = {};
     seen = 4;
     leftDays = 35;
@@ -2355,6 +2357,36 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!document.querySelector('.ask')`);
     assert.deepEqual(posted.at(-1), { path: '/api/tonight/queue', body: { title_id: 7 } });
     assert.ok(await page.run(`document.activeElement.classList.contains('scrubber')`), 'the remote goes back to the bar');
+    await page.close();
+  });
+
+  it('leaves a film at its end once nothing is left to ask of it', async () => {
+    const video = `document.querySelector('video')`;
+    const asked = `(document.querySelector('.ask span')?.textContent ?? null)`;
+    let page = await open('player&clip&long');
+    await page.until(`${video}?.currentTime > 0`);
+    await page.run(`${video}.currentTime = 119`);
+    await page.until(`${video}.ended && ${asked} === 'Did you like it?'`);
+    await sleep(300);
+    assert.equal(await page.run(`exits`), 0, 'a question keeps it');
+    await page.press('Enter');
+    await page.until(`${asked} === 'Keep for tomorrow night?'`);
+    await page.press('ArrowRight');
+    await page.press('Enter');
+    await page.until(`exits === 1`);
+    await page.close();
+    // judged before: its credits ask nothing, and its end proposes what to watch after it
+    judged = 'up';
+    page = await open('player&clip&long');
+    await page.until(`${video}?.currentTime > 0`);
+    await page.run(`${video}.currentTime = 118`);
+    await page.until(`${video}.currentTime > 118.5`);
+    assert.equal(await page.run(asked), null);
+    await page.until(`${asked} === 'Keep for tomorrow night?' && ${video}.ended`);
+    // gone back in, the film takes the question away and stays
+    await page.run(`${video}.currentTime = 0; ${video}.play()`);
+    await page.until(`!${video}.ended && ${asked} === null`);
+    assert.equal(await page.run(`exits`), 0);
     await page.close();
   });
 

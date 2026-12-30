@@ -940,7 +940,8 @@
       else if (nextWaits && !asking) void setAsking('next');
     } else {
       hudVisible = true;
-      if (!session.next_episode && !asked) void ask(true);
+      if (!session.next_episode && !asked) void ask();
+      else if (!asking) void setAsking(null);
     }
   }
 
@@ -965,12 +966,14 @@
   }
 
   // a film nobody judged is asked its verdict; one already judged, only at the end, what to watch after it
-  async function ask(atEnd: boolean) {
-    asked = true;
+  async function ask() {
     const r = await api.detail(session.title_id).catch(() => null);
-    if (!r) return;
-    if (r.detail.verdict === null) await setAsking('verdict');
-    else if (atEnd) await setAsking(r.after_this);
+    // the end came while its credits asked, or the viewer went back
+    if (asked || credits === 'before') return;
+    const judged = r?.detail.verdict !== null;
+    if (judged && !videoEl?.ended) return;
+    asked = true;
+    await setAsking(judged ? (r?.after_this ?? null) : 'verdict');
   }
 
   // back to the whole picture; at the end the next episode starts, or the question comes again past the usual hour
@@ -988,8 +991,10 @@
     await setAsking(r?.after_this ?? null);
   }
 
-  // the question takes the remote on its first answer; once it goes, the remote goes back to the bar
+  // the question takes the remote on its first answer; once it goes, the remote goes back to the bar, or a film at
+  // its end to its page
   async function setAsking(next: typeof asking) {
+    if (next === null && videoEl?.ended) return exitPlayer();
     asking = next;
     leap = null;
     bumpHud();
@@ -1006,7 +1011,7 @@
     return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
   });
   $effect(() => {
-    if (credits === 'in' && !asked) void (session.next_episode ? askNext() : ask(false));
+    if (credits === 'in' && !asked) void (session.next_episode ? askNext() : ask());
     else if (credits === 'before' && asked) {
       asked = false;
       if (asking) void setAsking(null);
