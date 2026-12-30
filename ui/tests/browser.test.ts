@@ -1267,7 +1267,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('.bar .tab:last-child').click()`);
     const state = `document.querySelector('[data-opens="live"] .end')?.firstElementChild.textContent`;
     await page.until(`${state} === 'The program guide is on its way'`);
-    assert.equal(await page.run(`document.querySelector('[data-opens="live"] .err-inline').textContent`), 'The playlist did not answer the last time.');
+    assert.equal(await page.run(`document.querySelector('[data-opens="live"] .err-inline').textContent`), 'The playlist could not be read the last time.');
     playlist = { ...kept, guide: 'failed' };
     guide.resolve();
     await page.until(`${state} === 'The program guide does not answer'`);
@@ -3753,6 +3753,248 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.ok(contrast(inks[0], glass) >= 4.5, `text on glass: ${contrast(inks[0], glass).toFixed(2)}`);
     assert.ok(contrast(inks[1], glass) >= 3, `secondary on glass: ${contrast(inks[1], glass).toFixed(2)}`);
     for (const ink of inks) assert.ok(contrast(ink, [r, g, b]) >= 4.5, `${ink} on the canvas`);
+    await page.close();
+  });
+
+  // The channel's session the picture on is from, once it has gone on alone and with its sound; and the banner's name.
+  const airs = (session: string) => `(() => { const [v, more] = document.querySelectorAll('video'); return !more && v?.src.endsWith('session=${session}') && v.currentTime > 0 && !v.paused && !v.muted; })()`;
+  const bannered = `document.querySelector('.hud:not(.hidden) .heading strong')?.textContent`;
+  const zapped = (from: number) => posted.slice(from).flatMap(({ path }) => /^\/api\/live\/(\w+)\/play$/.exec(path)?.[1] ?? []);
+
+  /** The live player alone, on channel c5; `leave` goes back out of it, each session it opened stopped once. */
+  async function openLive(query = '&remote') {
+    playlist = kept;
+    const from = posted.length;
+    const page = await open(`channel${query}`);
+    await page.until(airs('c5'));
+    const leave = async () => {
+      for (let i = 0; i < 3 && !(await page.run(`exits`)); i++) await page.press('Escape');
+      assert.equal(await page.run(`exits`), 1);
+      for (let i = 0; i < 40 && stopped(from).length < sessions.size; i++) await sleep(50);
+      assert.deepEqual(stopped(from).sort(), [...sessions].sort(), 'each session opened is stopped once');
+      await page.close();
+    };
+    return { page, from, leave };
+  }
+
+  it('shows a banner at each press up or down, and opens the channel of the last one alone', async () => {
+    const { page, from, leave } = await openLive();
+    const names = await page.run(`(async () => {
+      const names = [];
+      for (const key of ['ArrowUp', 'PageUp', 'ArrowUp', 'PageDown', 'ArrowUp']) {
+        dispatchEvent(new KeyboardEvent('keydown', { key }));
+        await new Promise(requestAnimationFrame);
+        names.push(${bannered});
+      }
+      return names;
+    })()`);
+    assert.deepEqual(names, ['7Channel 7', '8Channel 8', '9Channel 9', '8Channel 8', '9Channel 9']);
+    await page.until(airs('c8'));
+    assert.deepEqual(zapped(from), ['c5', 'c8']);
+    for (let i = 0; i < 9; i++) await page.press('ArrowDown');
+    assert.equal(await page.run(bannered), '30Channel 30', 'round the list');
+    await page.until(airs('c29'));
+    await leave();
+  });
+
+  it('stops a channel that answers once another was asked for', async () => {
+    const { page, from, leave } = await openLive();
+    const late = Promise.withResolvers<void>();
+    chunks['/api/live/c6/play'] = late.promise;
+    const before = served['/api/live/c6/play'] ?? 0;
+    await page.press('ArrowUp');
+    for (let i = 0; i < 100 && (served['/api/live/c6/play'] ?? 0) === before; i++) await sleep(50);
+    await page.press('ArrowUp');
+    await page.until(airs('c7'));
+    late.resolve();
+    for (let i = 0; i < 100 && !stopped(from).includes('c6'); i++) await sleep(50);
+    assert.ok(await page.run(airs('c7')), 'and shows nothing of it');
+    await leave();
+  });
+
+  it('keeps the channel on until the next one has a picture, which then takes the sound', async () => {
+    const { page, from, leave } = await openLive();
+    const media = Promise.withResolvers<void>();
+    streams = { c6: '/tests/browser/clip.webm' };
+    chunks['/tests/browser/clip.webm'] = media.promise;
+    await page.press('ArrowUp');
+    await page.until(`document.querySelectorAll('video').length === 2`);
+    const pair = `[...document.querySelectorAll('video')].map((v) => [v.paused || !v.currentTime, v.muted])`;
+    await sleep(500);
+    assert.deepEqual(await page.run(pair), [[false, false], [true, true]]);
+    assert.deepEqual(stopped(from), []);
+    media.resolve();
+    await page.until(airs('c6'));
+    assert.deepEqual(stopped(from), ['c5']);
+    await leave();
+  });
+
+  const SILENT = 'This channel is not answering.';
+  const told = `document.querySelector('.hud:not(.hidden) .heading > :last-child')?.textContent`;
+
+  it('says over black that a channel does not answer, which is tried again on a press and zapped past', async () => {
+    const { page, from, leave } = await openLive();
+    chunks['/api/live/c6/play'] = true;
+    await page.press('ArrowUp');
+    await page.until(`${told} === '${SILENT}' && !document.querySelector('video')`);
+    assert.equal(await page.run(bannered), '7Channel 7');
+    assert.deepEqual(stopped(from), ['c5']);
+    // one that opens and never shows a picture
+    const media = Promise.withResolvers<void>();
+    delete chunks['/api/live/c6/play'];
+    streams = { c6: '/tests/browser/clip.webm' };
+    chunks['/tests/browser/clip.webm'] = media.promise;
+    await page.run(`(() => { const real = setTimeout; window.setTimeout = (f, ms, ...rest) => real(f, ms === 12000 ? 600 : ms, ...rest); })()`);
+    await page.press('Enter');
+    await page.until(`document.querySelectorAll('video').length === 1`);
+    await page.until(`${told} === '${SILENT}' && !document.querySelector('video')`);
+    await page.press('ArrowUp');
+    assert.equal(await page.run(told), 'Programme 8');
+    await page.until(airs('c7'));
+    media.resolve();
+    await leave();
+  });
+
+  it('opens the list over the picture on the channel on, and plays the row pressed or closes', async () => {
+    const { page, from, leave } = await openLive();
+    const row = `document.activeElement.matches('.list .row') && document.activeElement.textContent`;
+    await page.press('ArrowLeft');
+    await page.until(`(${row} || '').includes('Channel 6')`);
+    assert.ok(await page.run(airs('c5')), 'the channel goes on');
+    await page.press('ArrowDown');
+    await page.press('ArrowDown');
+    await page.until(`(${row} || '').includes('Channel 8')`);
+    await page.press('Enter');
+    await page.until(airs('c7'));
+    assert.deepEqual(zapped(from), ['c5', 'c7']);
+    assert.ok(await page.run(`!document.querySelector('.list')`));
+    for (const key of ['ArrowLeft', 'Escape']) {
+      await page.press('ArrowLeft');
+      await page.until(`!!document.querySelector('.list')`);
+      await page.press(key);
+      await page.until(`!document.querySelector('.list')`);
+    }
+    assert.deepEqual([await page.run(`exits`), zapped(from).length], [0, 2]);
+    await leave();
+  });
+
+  it('goes to the channel watched before on right, and again to come back', async () => {
+    const { page, from, leave } = await openLive();
+    await page.press('ArrowRight');
+    for (const key of ['ArrowUp', 'ArrowUp']) await page.press(key);
+    await page.until(airs('c7'));
+    await page.press('ArrowRight');
+    await page.until(airs('c5.2'));
+    await page.press('ArrowRight');
+    await page.until(airs('c7.3'));
+    assert.deepEqual(zapped(from), ['c5', 'c7', 'c5', 'c7'], 'none before the first one, nor those passed by');
+    await leave();
+  });
+
+  it('freezes the picture on a pause, and comes back live from one or from the background', async () => {
+    const { page, leave } = await openLive();
+    const frozen = `document.querySelectorAll('video').length === 1 && document.querySelector('video').paused && !!document.querySelector('.hud:not(.hidden) .mark')`;
+    const back = `document.dispatchEvent(new Event('visibilitychange'))`;
+    await page.press(' ');
+    await page.until(frozen);
+    await page.run(back);
+    await sleep(300);
+    assert.ok(await page.run(frozen), 'a pause outlives the background');
+    await page.press(' ');
+    await page.until(airs('c5.1'));
+    // the engine pauses a page put aside
+    await page.run(`document.querySelector('video').pause()`);
+    await page.run(back);
+    await page.until(airs('c5.2'));
+    await leave();
+  });
+
+  it('opens a stream that ended once again, and says the channel is dead when that one ends as soon', async () => {
+    const { page, leave } = await openLive();
+    const end = `document.querySelector('video').dispatchEvent(new Event('ended'))`;
+    await page.run(end);
+    await page.until(airs('c5.1'));
+    await page.run(end);
+    await page.until(`${told} === '${SILENT}' && !document.querySelector('video')`);
+    await leave();
+  });
+
+  it('tells of the program on select, the star under the remote, and leaves on the second back', async () => {
+    const { page, from } = await openLive();
+    await page.press('Enter');
+    await page.until(`document.querySelector('.summary')?.textContent === 'What Programme 6 is about.' && document.activeElement.textContent.trim() === 'Add to Favorites'`);
+    await page.press('ArrowUp');
+    await page.until(`document.querySelector('.summary')?.textContent === 'What Programme 7 is about.'`);
+    lineup = channels();
+    await page.press('Enter');
+    await page.until(`document.activeElement.textContent.trim() === 'Remove from Favorites'`);
+    assert.deepEqual(posted.findLast((p) => p.path.endsWith('/favourite')), { path: '/api/live/c6/favourite', body: { on: true } });
+    await page.press('ArrowUp');
+    assert.equal(await page.run(bannered), '5The Very Long Channel Name That Goes On and On Past the End of Its Row', 'it stands among the favourites then');
+    await page.press('Escape');
+    assert.deepEqual(await page.run(`[document.querySelector('.hud').matches('.hidden'), exits]`), [true, 0]);
+    await page.press('Escape');
+    assert.equal(await page.run(`exits`), 1);
+    for (let i = 0; i < 40 && stopped(from).length < sessions.size; i++) await sleep(50);
+    assert.deepEqual(stopped(from).sort(), [...sessions].sort());
+    await page.close();
+  });
+
+  it('hides the banner by itself, and wakes for nothing while nothing is shown', async () => {
+    const { page, leave } = await openLive();
+    const hidden = `document.querySelector('.hud').matches('.hidden')`;
+    await page.until(hidden);
+    await page.run(`(() => {
+      window.ticks = new Set();
+      const [set, clear] = [setInterval, clearInterval];
+      window.setInterval = (...rest) => { const id = set(...rest); ticks.add(id); return id; };
+      window.clearInterval = (id) => { ticks.delete(id); clear(id); };
+    })()`);
+    await page.press('ArrowUp');
+    assert.deepEqual(await page.run(`[${hidden}, ticks.size]`), [false, 1]);
+    await page.until(airs('c6'));
+    await page.until(hidden);
+    assert.equal(await page.run(`ticks.size`), 0);
+    await leave();
+  });
+
+  it('changes nothing for a brush of the remote over the picture, and leaves it to the list', async () => {
+    const { page, leave } = await openLive();
+    await page.run(`${thumb}; document.documentElement.classList.add('remote')`);
+    assert.equal(await page.run(`thumb('touchstart'), thumb('touchmove', 0, 60)`), false, 'the arrow it would make is taken');
+    await page.press('ArrowLeft');
+    await page.until(`document.activeElement.matches('.list .row')`);
+    assert.equal(await page.run(`thumb('touchstart'), thumb('touchmove', 0, 60)`), true);
+    await leave();
+  });
+
+  it('changes channel under a finger slid across, and gives it buttons for a tap', async () => {
+    const { page, leave } = await openLive('');
+    await asIpad(page);
+    const video = `document.querySelector('video')`;
+    await page.swipe([800, 400], [500, 410]);
+    await page.until(airs('c6'));
+    await page.swipe([500, 400], [800, 410]);
+    await page.until(airs('c5.2'));
+    await page.swipe([1000, 300], [1000, 550]);
+    await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Volume 50%' && Math.round(${video}.volume * 100) === 50`);
+    await page.swipe([200, 300], [200, 550]);
+    await page.until(`document.querySelector('.status-pill')?.ariaLabel === 'Brightness 40%'`);
+    await page.swipe([800, 400], [500, 410]);
+    await page.until(airs('c6.3'));
+    assert.equal(await page.run(`${video}.volume.toFixed(1)`), '0.5', 'the sound set is the next channel\'s too');
+    const tap = (at: string) => page.run<{ x: number; y: number }>(`(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('${at}').getBoundingClientRect())`).then((point) =>
+      page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] }).then(() => page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })));
+    await tap('video');
+    await page.until(`['.exit', '.icons'].every((c) => getComputedStyle(document.querySelector(c)).opacity === '1')`);
+    await tap('.channels');
+    await page.until(`!!document.querySelector('.list .row')`);
+    await page.run(`document.querySelector('.player-root').click()`);
+    await page.until(`!document.querySelector('.list')`);
+    await tap('video');
+    await page.until(`getComputedStyle(document.querySelector('.exit')).pointerEvents === 'auto'`);
+    await tap('.exit');
+    await page.until(`exits === 1`);
     await page.close();
   });
 });
