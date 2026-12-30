@@ -1674,13 +1674,23 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     await page.until(`document.querySelectorAll('.line')[2].querySelectorAll('.cell').length === 3`);
     assert.deepEqual(await page.run(`[${onRow}, ${cell}]`), ['3', 'Programme 3, the Next One']);
+    await page.run(`(() => {
+      window.glides = [];
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (frames, how) { glides.push([this, frames[0].transform]); return animate.call(this, frames, how); };
+    })()`);
     await page.press('ArrowRight');
+    assert.equal(await page.run(`glides.length`), 0, 'nothing moves within the hours drawn');
     await page.press('ArrowRight');
     assert.equal(await page.run(cell), 'Programme 3 at 23');
-    assert.ok(await page.run(`(({ left, right }) => left > 0 && right <= innerWidth)(document.activeElement.getBoundingClientRect())`), 'on the screen');
+    const glided = `(() => { const all = glides.splice(0); const { top, bottom } = document.querySelector('.scroller').getBoundingClientRect(); const seen = [...document.querySelectorAll('.cells')].filter((c) => c.getBoundingClientRect().bottom >= top && c.getBoundingClientRect().top <= bottom); return [all[0]?.[0].matches('.hours'), all.length === seen.length + 1, [...new Set(all.map(([, by]) => by))].join()]; })()`;
+    assert.deepEqual(await page.run(glided), [true, true, 'translateX(1.75rem)'], 'the hours and the rows seen come from the side of the time');
+    await page.until(`(({ left, right }) => left > 0 && right <= innerWidth)(document.activeElement.getBoundingClientRect())`);
     assert.equal(await page.run(`${hours}[0]`), '10:00 PM');
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     for (let i = 0; i < 5; i++) await page.press('ArrowLeft');
     assert.deepEqual(await page.run(`[${cell}, ${hours}.length]`), ['Programme 3', 4], 'and back to the time');
+    assert.equal(await page.run(`glides.length`), 0, 'still where motion is reduced');
     await page.press('Enter');
     assert.deepEqual(await page.run(`watched`), ['c2']);
     // each channel is asked for once while its hours are held

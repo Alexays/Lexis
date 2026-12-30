@@ -143,8 +143,21 @@
     if (!next || next.stop <= now) return;
     hour = Math.max(next.start, now);
     // past the edge the hours follow, one of them kept behind
-    if (next.start < start || Math.min(next.stop, end) - next.start < Math.min(HALF, next.stop - next.start))
-      moved = next.start <= now ? 0 : halfOf(next.start) - 2 * HALF;
+    if (next.start >= start && Math.min(next.stop, end) - next.start >= Math.min(HALF, next.stop - next.start)) return;
+    const from = start;
+    moved = next.start <= now ? 0 : halfOf(next.start) - 2 * HALF;
+    if (start !== from) glide(way);
+  }
+
+  // the hours come from the side the time goes to, no further than the gap beside the logos, on the rows seen alone
+  function glide(way: 1 | -1) {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const seen = scroller!.getBoundingClientRect();
+    for (const e of scroller!.parentElement!.querySelectorAll('.hours, .cells')) {
+      const { top, bottom } = e.getBoundingClientRect();
+      if (e.matches('.cells') && (bottom < seen.top || top > seen.bottom)) continue;
+      e.animate([{ transform: `translateX(${way * 1.75}rem)`, opacity: 0.3 }, {}], { duration: 250, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    }
   }
 
   // what stood under the remote, for it to follow: the channel, whatever its place becomes
@@ -469,6 +482,7 @@
   }
 
   .cell {
+    --press: 0.98;
     position: absolute;
     top: 0;
     bottom: 0;
@@ -536,9 +550,9 @@
   }
 
   .words small {
-    font-size: var(--type-label);
+    font-size: var(--type-caption);
     line-height: 1.3;
-    opacity: 0.7;
+    opacity: 0.8;
   }
 
   .narrow {
