@@ -553,8 +553,9 @@
     gap: 1.75rem;
   }
 
-  /* over the glow of the one under the remote, whose lean stays within the gap */
+  /* over the glow of the one under the remote, whose lift and lean stay within the gap */
   .choice {
+    --lift: 1.03;
     z-index: 1;
     min-width: 0;
     display: grid;
@@ -564,6 +565,10 @@
     font-size: 1.5rem;
     font-weight: 500;
     color: var(--text-muted);
+  }
+
+  .choice.wide {
+    --lift: 1.015;
   }
 
   .choice:focus-visible {

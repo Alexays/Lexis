@@ -803,20 +803,22 @@
     display: flex;
     gap: 1.375rem;
     overflow-x: auto;
-    padding: 1.5rem var(--gutter);
+    /* it cuts what leaves it: room for a picture lifted, ringed and leaning */
+    margin-top: -0.25rem;
+    padding: 1.75rem var(--gutter) 1.5rem;
     scroll-padding-inline: var(--gutter);
     scrollbar-width: none;
   }
 
   .episodes {
     flex: none;
-    margin-top: 0.875rem;
+    margin-top: 0.625rem;
     padding-bottom: 0;
     animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .words + .episodes {
-    margin-top: 1.5rem;
+    margin-top: 1.25rem;
   }
 
   .episode {

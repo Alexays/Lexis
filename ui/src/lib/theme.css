@@ -354,16 +354,17 @@ img {
   box-shadow: 0 1.875rem 4.375rem rgb(0 0 0 / 0.6), 0 0 5.625rem rgb(var(--light) / 0.32);
 }
 
-/* the picture that follows a finger slid on the remote (focus.ts), over its neighbours until it is back: among them,
-   it would cut those after it into layers */
+/* the picture that comes up under the remote, by `--lift`, and follows a finger slid on it (focus.ts), over its
+   neighbours until it is back: among them, it would cut those after it into layers */
 .leans {
   position: relative;
   z-index: 0;
-  transition: transform var(--dur-open) var(--ease-calm), z-index 0s var(--dur-focus);
+  transition: scale var(--dur-open) var(--ease-calm), transform var(--dur-open) var(--ease-calm), z-index 0s var(--dur-focus);
 }
 
 :focus-visible > .leans {
   z-index: 1;
+  scale: var(--lift, var(--focus-wide));
   will-change: transform;
   transition-delay: 0s;
 }

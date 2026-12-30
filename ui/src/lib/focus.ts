@@ -393,7 +393,7 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
   let leaning: HTMLElement | null = null;
 
   function letGo(): void {
-    leaning?.style.removeProperty('transition');
+    leaning?.style.removeProperty('transition-property');
     leaning?.style.removeProperty('transform');
     leaning = null;
     from = finger && [finger.clientX, finger.clientY];
@@ -407,7 +407,7 @@ export function attachSpatialNavigation(handlers: GlobalKeyHandlers): () => void
       if (!at?.matches('.remote :focus-visible') || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       leaning = at.querySelector('.leans');
       if (!leaning) return;
-      leaning.style.transition = 'none';
+      leaning.style.transitionProperty = 'scale';
     }
     const at = [finger.clientX, finger.clientY];
     // never more than a step behind the finger, so that the lean turns back with it

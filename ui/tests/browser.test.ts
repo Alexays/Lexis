@@ -4014,7 +4014,15 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.activeElement?.matches('.choice')`);
     await page.run(`${thumb}; window.lean = (el) => { const m = new DOMMatrix(getComputedStyle(el.querySelector('.leans')).transform); return [m.e, m.f].map((v) => Math.round(v * 1000) / 1000 + 0); }`);
     const lean = () => page.run<number[]>(`lean(document.activeElement)`);
-    const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().map((a) => a.finished)).then((all) => all.length)`;
+    const back = `Promise.all(document.activeElement.querySelector('.leans').getAnimations().filter((a) => a.transitionProperty === 'transform').map((a) => a.finished)).then((all) => all.length)`;
+    const lift = scale(`document.activeElement.querySelector('.leans')`);
+    await page.until(`${lift} === '1.03'`);
+    await page.press('ArrowRight');
+    await page.run(`thumb('touchstart'); thumb('touchmove', 10); thumb('touchend')`);
+    assert.ok(await page.run(`Number(${lift}) < 1.015`), 'a finger already moving takes nothing off the way it comes up');
+    await page.until(`${lift} === '1.015'`);
+    await page.press('ArrowLeft');
+    await page.until(`${lift} === '1.03' && ${scale(`document.querySelector('.wide .leans')`)} === 'none'`);
     await page.run(`thumb('touchstart'); thumb('touchmove', 80, -130)`);
     assert.deepEqual(await lean(), [3, -6], 'a choice of the evening');
     assert.deepEqual(await page.run(`[...document.querySelectorAll('.choice')].map((c) => getComputedStyle(c).zIndex)`), ['0', '1', '1'], 'its glow under the others');
