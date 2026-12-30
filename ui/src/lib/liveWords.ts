@@ -13,6 +13,10 @@ export const WORDS = {
     'live.drop': 'Remove from Favorites',
     'live.guideLoading': 'The program guide is on its way',
     'live.channels': 'Channels',
+    'live.untold': 'No program information',
+    'live.dead': 'This channel is not answering.',
+    'live.deadPressed': 'Press to try again, or go up or down for another channel.',
+    'live.deadTouched': 'Tap to try again, or swipe for another channel.',
   },
   fr: {
     'live.favourites': 'Favoris',
@@ -24,6 +28,10 @@ export const WORDS = {
     'live.drop': 'Retirer des favoris',
     'live.guideLoading': 'Le guide des programmes arrive',
     'live.channels': 'Chaînes',
+    'live.untold': 'Programme non communiqué',
+    'live.dead': 'Cette chaîne ne répond pas.',
+    'live.deadPressed': 'Appuyez pour réessayer, ou allez en haut ou en bas pour une autre chaîne.',
+    'live.deadTouched': 'Touchez pour réessayer, ou balayez pour une autre chaîne.',
   },
 };
 

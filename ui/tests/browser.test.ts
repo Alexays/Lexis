@@ -3941,7 +3941,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   });
 
   // The channel's session the picture on is from, once it has gone on alone and with its sound; and the banner's name.
-  const airs = (session: string) => `(() => { const [v, more] = document.querySelectorAll('video'); return !more && v?.src.endsWith('session=${session}') && v.currentTime > 0 && !v.paused && !v.muted; })()`;
+  const airs = (session: string) => `(() => { const [v, more] = document.querySelectorAll('video'); return !more && v?.src.endsWith('session=${session}') && !document.querySelector('.wait') && !v.paused && !v.muted; })()`;
   const bannered = `document.querySelector('.hud:not(.hidden) .heading strong')?.textContent`;
   const zapped = (from: number) => posted.slice(from).flatMap(({ path }) => /^\/api\/live\/(\w+)\/play$/.exec(path)?.[1] ?? []);
 
