@@ -15,7 +15,7 @@
 
   const TABS: { id: TopTab; labelKey: string; icon: IconName }[] = [
     { id: 'home', labelKey: 'nav.home', icon: 'home' },
-    { id: 'live', labelKey: 'nav.live', icon: 'screen' },
+    { id: 'live', labelKey: 'nav.live', icon: 'live' },
     { id: 'find', labelKey: 'nav.find', icon: 'search' },
     { id: 'settings', labelKey: 'nav.settings', icon: 'sliders' },
   ];
