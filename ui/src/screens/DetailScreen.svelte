@@ -13,7 +13,6 @@
   import Icon, { type IconName } from '../components/Icon.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import PosterRow from '../components/PosterRow.svelte';
-  import Recap from '../components/Recap.svelte';
   import Scores from '../components/Scores.svelte';
 
   interface Props {
@@ -35,6 +34,7 @@
 
   let data = $state<DetailResponse | null>(null);
   let episodes = $state<EpisodeRef[]>([]);
+  let Recap = $state.raw<typeof import('../components/Recap.svelte').default>();
   let saga = $state<TitleItem[]>([]);
   // a film's same genre and same people, after its closest in kind
   let alike = $state<TitleItem[]>([]);
@@ -66,6 +66,8 @@
       if (res.item.kind === 'show' && episodes.length === 0) {
         episodes = (await api.episodes(id).catch(() => null))?.episodes ?? [];
       }
+      // here before the page is drawn, which may open on it
+      if (res.left_at && !Recap) Recap = await import('../components/Recap.svelte').then((m) => m.default, () => undefined);
       data = res;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -127,6 +129,8 @@
   let seasons = $derived(Array.from(new Set(episodes.map((e) => e.season ?? 0))).sort((a, b) => (a || 1e9) - (b || 1e9)));
   let shownSeason = $derived(pickedSeason ?? data?.up_next?.season ?? seasons[0] ?? 0);
   let seasonEpisodes = $derived(episodes.filter((e) => (e.season ?? 0) === shownSeason));
+  // where a season is taken up: the episode up next, else the first not seen
+  let seasonStart = $derived((seasonEpisodes.find((e) => e.file_id === data?.up_next?.file_id) ?? seasonEpisodes.find((e) => !e.watched))?.file_id);
 
   let upNext = $derived(data?.up_next ?? null);
   let startFile = $derived(
@@ -137,21 +141,39 @@
   let resuming = $derived(resumeAt > 0 && (upNext !== null || chosenFile === null || chosenFile === data?.detail.resume_file_id));
   let code = $derived(upNext ? formatEpisodeCode(upNext.season, upNext.episode, lang) : '');
 
-  // A series left for a while is taken up again on what was seen last, until its episodes are asked for.
-  const LEFT_FOR = 14 * 86_400;
-  let allEpisodes = $state(false);
+  // What was seen before the episode up next: the whole season before when it opens a new one, else the last three.
   let recap = $derived.by(() => {
     const leftAt = data?.left_at;
-    if (allEpisodes || !leftAt || !upNext?.episode || Date.now() / 1000 - leftAt < LEFT_FOR) return null;
+    if (!Recap || !leftAt || !upNext?.episode) return null;
     const at = episodes.findIndex((e) => e.file_id === upNext.file_id);
-    const seen = episodes.slice(0, Math.max(0, at)).filter((e) => e.watched && e.season && e.title && e.summary).slice(-3);
-    return seen.length > 0 ? { leftAt, seen, next: upNext } : null;
+    const told = episodes.slice(0, Math.max(0, at)).filter((e) => e.watched && e.season && e.title && e.summary);
+    const last = told.at(-1);
+    if (!last) return null;
+    const whole = episodes[at - 1].season !== upNext.season;
+    return { leftAt, whole, seen: whole ? told.filter((e) => e.season === last.season) : told.slice(-3), next: upNext };
   });
-  async function openEpisodes() {
-    allEpisodes = true;
+  // It shows by itself on a series left for a while, until it is closed (0), or once asked for. It is asked for by the
+  // time the series was left at: an episode played since moves that, and closes it.
+  const LEFT_FOR = 14 * 86_400;
+  let asked = $state<number | null>(null);
+  let recapping = $derived(!!recap && (asked === null ? Date.now() / 1000 - recap.leftAt >= LEFT_FOR : asked === recap.leftAt));
+  let screen = $state<HTMLElement>();
+  async function ask(at: number, focus: string) {
+    asked = at;
     await tick();
-    episodeRail?.querySelector<HTMLElement>('[aria-current="true"]')?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    screen?.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
   }
+  // back from a recap asked for is the title's page
+  $effect(() => {
+    if (!asked || !recapping) return;
+    const back = (e: Event) => {
+      e.preventDefault();
+      void ask(0, '[data-focus-key="detail:recap"]');
+    };
+    screen?.addEventListener('back', back);
+    return () => screen?.removeEventListener('back', back);
+  });
 
   const episodeName = (ep: EpisodeRef) => formatEpisodeHeading(ep, lang, spoilers.hide);
 
@@ -279,7 +301,7 @@
 
   let playSurface = $derived<LaunchSurface>(originSurface ?? { surface: 'detail' });
 
-  // A season opens on the episode up next, at the rail's start, its own name in sight.
+  // A season opens where it is taken up, that episode at the rail's start, its own name in sight.
   let seasonBar = $state<HTMLElement>();
   let episodeRail = $state<HTMLElement>();
   $effect(() => {
@@ -308,7 +330,7 @@
   });
 </script>
 
-<div class="detail-screen" use:screenRead={loading}>
+<div class="detail-screen" use:screenRead={loading} bind:this={screen}>
   {#if !data}
     <section class="head">
       <div class="words">
@@ -322,8 +344,14 @@
         {/if}
       </div>
     </section>
-  {:else if recap}
-    <Recap {lang} item={data.item} {...recap} onPlay={() => onPlay(titleId, recap.next.file_id, playSurface)} onAll={openEpisodes} />
+  {:else if Recap && recap && recapping}
+    <Recap
+      {lang}
+      item={data.item}
+      {...recap}
+      onPlay={() => onPlay(titleId, recap.next.file_id, playSurface)}
+      onAll={() => ask(0, '.episode[aria-current="true"]')}
+    />
   {:else}
     {@const film = data.item.kind === 'movie'}
     <section class="head" class:film>
@@ -367,6 +395,13 @@
                 <span class="played"><span style:width={`${Math.min(1, resumeAt / resumeOf) * 100}%`}></span></span>
                 <span class="left">{translate(lang, 'detail.remaining', { time: formatDuration(resumeOf - resumeAt, lang) })}</span>
               {/if}
+            </button>
+          {/if}
+          {#if recap?.whole}
+            {@const at = recap.leftAt}
+            <button type="button" class="act lit recall" data-focus-key="detail:recap" onclick={() => ask(at, '[data-focus-key="recap:play"]')}>
+              <Icon name="clock" />
+              <span class="name">{translate(lang, 'recap.title')}</span>
             </button>
           {/if}
           {#if data.trailer}
@@ -443,7 +478,7 @@
                 type="button"
                 class="episode"
                 class:watched={ep.watched}
-                aria-current={ep.file_id === upNext?.file_id}
+                aria-current={ep.file_id === seasonStart}
                 onfocus={() => (heldEpisode = ep)}
                 onclick={() => data && onPlay(data.item.id, ep.file_id, playSurface)}
               >
@@ -523,6 +558,7 @@
 
 <style>
   .detail-screen {
+    position: relative;
     min-height: 100vh;
     padding-bottom: var(--s64);
   }
@@ -985,6 +1021,10 @@
 
   /* one column under the picture, at the thumb's size */
   @media (max-width: 900px) {
+    .actions {
+      flex-wrap: wrap;
+    }
+
     .season {
       height: 4.5rem;
     }
@@ -1020,9 +1060,7 @@
     }
 
     .actions {
-      flex-wrap: wrap;
       justify-content: center;
-      gap: 1rem;
     }
 
     .play {
@@ -1039,6 +1077,16 @@
       padding: 0 0.5rem;
       border-radius: var(--radius-card);
       font-size: 1.25rem;
+    }
+
+    /* five names are wider than the screen: this one has a line of its own */
+    .actions .recall {
+      flex: 1 0 100%;
+      height: 4.875rem;
+      flex-direction: row;
+      gap: 1rem;
+      border-radius: var(--radius-pill);
+      font-size: 1.5rem;
     }
 
     .seasons {

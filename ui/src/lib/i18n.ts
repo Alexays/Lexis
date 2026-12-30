@@ -147,6 +147,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
     'find.nothingHint': 'Try changing a word of the sentence.',
 
     'search.placeholder': 'A title, an actor, a mood',
+    'search.placeholderLive': 'A program, a movie or a channel',
     'search.tonight': 'What Are We Watching Tonight?',
     'search.empty': 'No results for "{query}".',
     'search.relaxed': 'No exact match for "{query}". Here is what comes close.',
@@ -233,6 +234,7 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 
     'recap.left': 'You left season {season} {when}.',
     'recap.play': 'Play Episode {episode}',
+    'recap.start': 'Start Season {season}',
     'recap.resume': 'Resume Episode {episode}',
     'recap.all': 'All Episodes',
     'recap.title': 'Previously',

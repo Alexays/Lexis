@@ -140,6 +140,7 @@ export default {
   'find.nothingHint': 'Essayez en changeant un mot de la phrase.',
 
   'search.placeholder': 'Un titre, un acteur, une envie',
+  'search.placeholderLive': 'Un programme, un film ou une chaîne',
   'search.tonight': 'On regarde quoi ce soir ?',
   'search.empty': 'Aucun résultat pour « {query} ».',
   'search.relaxed': "Aucun résultat exact pour « {query} ». Voici ce qui s'en approche.",
@@ -226,6 +227,7 @@ export default {
 
   'recap.left': 'Dernier épisode de la saison {season} vu {when}.',
   'recap.play': "Lire l'épisode {episode}",
+  'recap.start': 'Commencer la saison {season}',
   'recap.resume': "Reprendre l'épisode {episode}",
   'recap.all': 'Tous les épisodes',
   'recap.title': 'Précédemment',
