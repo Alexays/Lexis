@@ -214,7 +214,8 @@ export function moveSpatialFocus(
 
   for (let i = 0; i < all.length; i++) {
     const item = all[i];
-    if (item === active) continue;
+    // what fades out is no place to go
+    if (item === active || item.closest('[inert]')) continue;
     const rect = item.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     candidates.push({ item, rect });

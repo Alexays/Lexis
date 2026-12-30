@@ -2363,6 +2363,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--s16);
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .failure p {

@@ -43,6 +43,7 @@
     dialog.style.setProperty('--x', `${r.left}px`);
     // where a modal dialog gives the focus back as it closes
     from.focus({ preventScroll: true });
+    dialog.inert = false;
     dialog.showModal();
     dialog.style.setProperty('--h', `${dialog.offsetHeight}px`);
     dialog.style.setProperty('--y', up ? `calc(${r.top}px - 1rem - var(--h))` : `calc(${r.bottom}px + 1rem)`);
@@ -66,6 +67,8 @@
     clearTimeout(closing);
     closing = 0;
     shown = dialog.open;
+    // still drawn as it fades
+    dialog.inert = !shown;
   }
 </script>
 
@@ -111,9 +114,11 @@
 </dialog>
 
 <style>
+  /* over the page by itself: closed, it is out of the top layer while it fades */
   dialog {
     --edge: var(--overscan);
     position: fixed;
+    z-index: 60;
     inset: clamp(var(--edge), var(--y), calc(100vh - var(--edge) - var(--h))) auto auto clamp(var(--gutter), var(--x), calc(100vw - var(--menu-w, 26.25rem) - var(--gutter)));
     margin: 0;
     width: var(--menu-w, 26.25rem);
@@ -127,7 +132,18 @@
     background: var(--glass), rgb(var(--ink) / 0.66);
     color: var(--text);
     scrollbar-width: none;
-    animation: appear var(--dur-focus) ease-out;
+    transition: opacity var(--dur-focus) ease-out, display var(--dur-focus) allow-discrete;
+  }
+
+  dialog:not([open]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @starting-style {
+    dialog[open] {
+      opacity: 0;
+    }
   }
 
   dialog::backdrop {
@@ -136,6 +152,7 @@
 
   .heading {
     margin: var(--s16) 1.5rem var(--s8);
+    font-size: var(--type-caption);
   }
 
   .option {

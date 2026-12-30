@@ -978,6 +978,18 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('Enter');
     await page.until(`!!document.querySelector('dialog[open]')`);
     assert.deepEqual(await page.run(lines), ['*Never', '30 min', '60 min', '90 min', 'At the End']);
+    await page.until(`getComputedStyle(document.querySelector('dialog[open]')).opacity === '1'`);
+    const place = await page.run(`JSON.stringify(document.querySelector('dialog').getBoundingClientRect())`);
+    const fading = await page.run<unknown[]>(`(async () => {
+      const bubble = document.querySelector('dialog');
+      bubble.close();
+      for (let i = 0; i < 100 && getComputedStyle(bubble).opacity === '1'; i++) await new Promise(requestAnimationFrame);
+      return [JSON.stringify(bubble.getBoundingClientRect()), Number(getComputedStyle(bubble).opacity) < 1, bubble.matches('[inert]'), document.activeElement.dataset.opens];
+    })()`);
+    assert.deepEqual(fading, [place, true, true, 'sleep'], 'it fades where it stands, out of the way of the remote');
+    await page.until(`getComputedStyle(document.querySelector('dialog')).display === 'none'`);
+    await page.press('Enter');
+    await page.until(`!!document.querySelector('dialog[open]')`);
     await page.press('Escape');
     await page.until(`!document.querySelector('dialog[open]')`);
     assert.ok(await page.run(`!!document.querySelector('video')`), 'back closes the bubble, not the film');
@@ -1003,7 +1015,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await sleep(2000);
     assert.equal(await page.run(`document.querySelector('.status-pill')?.textContent.trim()`), 'Stopped by your timer', 'said for as long as it lasts');
     assert.match(await page.run(end), /^Ends at/);
-    await page.press(' ');
+    const fades = await page.run(`(async () => {
+      const said = document.querySelector('.status-pill');
+      dispatchEvent(new KeyboardEvent('keydown', { key: ' ', cancelable: true }));
+      for (let i = 0; i < 100 && !(said.isConnected && Number(getComputedStyle(said).opacity) < 1); i++) await new Promise(requestAnimationFrame);
+      return said.isConnected;
+    })()`);
+    assert.ok(fades);
     await page.until(`!${video}.paused && !document.querySelector('.status-pill')`);
     await page.close();
   });

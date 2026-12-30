@@ -18,10 +18,18 @@
 </script>
 
 <script lang="ts">
+  import { fade } from 'svelte/transition';
+
   let { status }: { status: Said } = $props();
 </script>
 
-<div class="status-pill glass-raised" role="status" aria-live="polite" aria-label={status.text}>
+<div
+  class="status-pill glass-raised"
+  role="status"
+  aria-live="polite"
+  aria-label={status.text}
+  out:fade={{ duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 250 }}
+>
   {#if status.icon}
     <Icon name={status.icon} />
     <span class="gauge"><span style:width={`${(status.level ?? 0) * 100}%`}></span></span>
@@ -48,6 +56,7 @@
     white-space: nowrap;
     color: var(--white);
     pointer-events: none;
+    animation: appear var(--dur-overlay-out) ease-out;
   }
 
   .gauge {
