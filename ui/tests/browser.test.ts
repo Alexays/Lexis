@@ -1002,8 +1002,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await choose();
     assert.deepEqual(await page.run(lines), ['Spoken Language', '*English, original version', 'English, commentary', 'French', 'Subtitles', 'None', '*French', 'Display']);
     await page.press('Escape');
+    const told = served['/api/language'] ?? 0;
     await choose('None');
-    assert.deepEqual(posted.at(-1), { path: '/api/language', body: { title_id: 1, subtitle: 'off' } });
+    await reached('/api/language', told + 1);
+    assert.deepEqual(posted.findLast((p) => p.path === '/api/language')?.body, { title_id: 1, subtitle: 'off' });
     assert.deepEqual(await page.run(modes), ['disabled', 'disabled'], 'no foreign passages in the language heard');
     await page.run(`document.querySelector('[data-opens=language]').click()`);
     await page.until(`!!document.querySelector('dialog[open]')`);
