@@ -2114,6 +2114,31 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('has the sources in Settings from the first, and comes back to a row clear of the overscan inset', async () => {
+    playerPrefs = {};
+    const read = Promise.withResolvers<void>();
+    chunks['/api/sources'] = read.promise;
+    const page = await open('app&remote');
+    await page.until(`!!document.querySelector('[data-lane="0"] .card')`);
+    await page.run(`[...document.querySelectorAll('.bar .tab')].at(-1).click()`);
+    await page.until(`!!document.querySelector('.settings-screen .setting')`);
+    const stands = `document.querySelector('.setting-card').getBoundingClientRect().top`;
+    const top = await page.run(stands);
+    assert.ok(await page.run(`!!document.querySelector('.source:not(.door)')`));
+    read.resolve();
+    await sleep(200);
+    assert.equal(await page.run(stands), top, 'nothing moves once they are read again');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 900, deviceScaleFactor: 1, mobile: false });
+    await page.run(`document.querySelector('.door').focus()`);
+    await page.press('Enter');
+    await page.until(`document.querySelector('h1').textContent === 'Advanced'`);
+    assert.equal(await page.run(`scrollY`), 0, 'a level opens on its head');
+    await page.press('Escape');
+    await page.until(`document.activeElement.matches('.door')`);
+    assert.ok(await page.run(`document.activeElement.getBoundingClientRect().bottom <= innerHeight - 60`));
+    await page.close();
+  });
+
   it('keeps a focused source row on its own surface with a white ring', async () => {
     const page = await open('settings');
     await page.until(`!!document.querySelector('.source:not(.door)')`);
@@ -2123,7 +2148,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       const s = getComputedStyle(document.querySelector('.source:not(.door)'));
       return [s.backgroundColor === window.rest, s.borderTopColor, s.boxShadow, s.transform];
     })()`);
-    assert.deepEqual(got, [true, 'rgb(255, 255, 255)', 'rgb(255, 255, 255) 0px 0px 0px 3px inset', 'matrix(1.04, 0, 0, 1.04, 0, 0)']);
+    assert.deepEqual(got, [true, 'rgb(255, 255, 255)', 'rgb(255, 255, 255) 0px 0px 0px 3px inset', 'matrix(1.012, 0, 0, 1.012, 0, 0)']);
+    await page.run(`document.querySelector('.segmented .chip').focus()`);
+    await sleep(200);
+    assert.equal(await page.run(`getComputedStyle(document.querySelector('.segmented .chip')).transform`), 'none', 'a segment fills and does not grow');
     await page.close();
   });
 

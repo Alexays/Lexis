@@ -276,7 +276,8 @@
     }
   }
 
-  let openSource = $derived(sourcesData?.sources.find((s) => s.id === depth));
+  let sources = $derived(sourcesData?.sources ?? bootstrap?.sources ?? []);
+  let openSource = $derived(sources.find((s) => s.id === depth));
 
   function scanState(src: SourceInfo): string {
     return src.last_scan
@@ -295,9 +296,11 @@
     armedRemoveId = null;
     await tick();
     const controls = [...(pageEl?.querySelectorAll<HTMLElement>(':is(button, input):not(.back, :disabled)') ?? [])];
-    window.scrollTo({ top: 0, behavior: 'instant' });
     const opener = controls.find((c) => to === null && c.dataset.opens === from);
-    (opener ?? (controls[0] ? sectionEntry(controls[0], document.body) : pageEl?.querySelector<HTMLElement>('.back')))?.focus();
+    const entry = opener ?? (controls[0] ? sectionEntry(controls[0], document.body) : pageEl?.querySelector<HTMLElement>('.back'));
+    entry?.focus({ preventScroll: true });
+    // clear of the overscan inset; the head of a level stands at the top all the same
+    entry?.scrollIntoView({ block: 'center', behavior: 'instant' });
   }
 
   // Back closes a level before it leaves the screen.
@@ -658,7 +661,6 @@
       <p class="t-label">{bootstrap.tmdb_attribution}</p>
     {/if}
   {:else}
-    {@const sources = sourcesData?.sources ?? []}
     <h1 class="t-title">{say(lang, 'settings.title')}</h1>
 
     <section>
@@ -821,6 +823,8 @@
   }
 
   .source {
+    /* wide as the page: what it grows by stays in its margin */
+    --focus-wide: 1.012;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
@@ -946,6 +950,11 @@
     justify-content: center;
     white-space: nowrap;
     color: var(--text-secondary);
+  }
+
+  /* one segment of a control: it fills, and does not grow over its neighbours */
+  .segmented .chip:not(#_):not(#_) {
+    transform: none;
   }
 
   .segmented .chip:not(.active) {
