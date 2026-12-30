@@ -2328,7 +2328,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       const copies = await page.run<string[]>(`[...document.querySelectorAll('dialog[open] .option')].slice(0, 2).map((o) => o.textContent.trim())`);
       assert.equal(copies[0], '4K\u00a0· Dolby Vision\u00a0· Atmos\u00a0· HEVC\u00a0· 60\u00a0GB\u00a0· 2h\u00a013m');
       assert.equal(await page.run(`document.querySelector('dialog[open]').offsetWidth`), 640);
-      assert.notEqual(await page.run(`getComputedStyle(${more}).backgroundColor`), rest, 'the menu hangs from it');
+      // the menu hangs from it
+      await page.until(`getComputedStyle(${more}).backgroundColor !== ${JSON.stringify(rest)}`);
       await page.close();
     } finally {
       detail.detail = own;
