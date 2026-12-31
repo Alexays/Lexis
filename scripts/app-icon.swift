@@ -1,6 +1,6 @@
 // Draws the app icon from the centre square of the tvOS App Store icon's layers: into an .iconset
 // directory, in the macOS icon grid's rounded square with its shadow; into an .appiconset one, the
-// whole square, which iPadOS cuts itself.
+// whole square, which iOS cuts itself.
 // Usage: swift scripts/app-icon.swift <App Icon - App Store.imagestack> <out .iconset or .appiconset>
 import AppKit
 

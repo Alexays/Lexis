@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Lexis.app for the Apple TV or the iPad in <out dir>: the release host, the built UI and the
-# icon, signed for development with the team's profile. Installs nothing.
+# Builds Lexis.app for the Apple TV, or for the iPhone and the iPad, in <out dir>: the release host,
+# the built UI and the icon, signed for development with the team's profile. Installs nothing.
 # On tvOS its Top Shelf extension is signed with a profile of its own, for <bundle id>.topshelf;
 # both profiles hold the app group the two share.
 # Usage: scripts/bundle-uikit.sh tvos <out dir> <bundle id> <profile> <Top Shelf profile> [cargo arguments]
@@ -41,19 +41,19 @@ strip -S -x -o "$app/Lexis" "$(built lexis)"
 /bin/cp -R "$repo/ui/dist" "$app/ui"
 /bin/cp -f "$profile" "$app/embedded.mobileprovision"
 if [ "$system" = tvos ]; then
-  icons=$repo/tv/Sources/Images.xcassets platform=appletvos device=tv
+  icons=$repo/tv/Sources/Images.xcassets platform=appletvos devices=(--target-device tv)
   shelf=$app/PlugIns/LexisShelf.appex
   mkdir -p "$shelf"
   strip -S -x -o "$shelf/LexisShelf" "$(built lexis-shelf)"
   /bin/cp -f "$shelf_profile" "$shelf/embedded.mobileprovision"
 else
-  icons=$work/Images.xcassets platform=iphoneos device=ipad
+  icons=$work/Images.xcassets platform=iphoneos devices=(--target-device iphone --target-device ipad)
   swift "$repo/scripts/app-icon.swift" \
     "$repo/tv/Sources/Images.xcassets/AppIcon.brandassets/App Icon - App Store.imagestack" \
     "$icons/AppIcon.appiconset"
 fi
 xcrun actool --compile "$app" --platform "$platform" --minimum-deployment-target 17.0 \
-  --target-device "$device" --app-icon AppIcon --output-partial-info-plist "$work/icon.plist" \
+  "${devices[@]}" --app-icon AppIcon --output-partial-info-plist "$work/icon.plist" \
   "$icons" >"$work/actool.txt" || { cat "$work/actool.txt"; exit 1; }
 security cms -D -i "$profile" >"$work/profile.plist"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/app/Cargo.toml" | head -n 1)
@@ -82,7 +82,7 @@ common = {
     "CFBundleInfoDictionaryVersion": "6.0",
     "CFBundleSupportedPlatforms": ["AppleTVOS" if tv else "iPhoneOS"],
     "MinimumOSVersion": "17.0",
-    "UIDeviceFamily": [3 if tv else 2],
+    "UIDeviceFamily": [3] if tv else [1, 2],
 }
 info = plistlib.load(open(f"{work}/icon.plist", "rb")) | common | {
     "CFBundleIdentifier": bundle,
@@ -103,6 +103,9 @@ info |= {
     "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
 } if tv else {
     "LSRequiresIPhoneOS": True,
+    "UISupportedInterfaceOrientations": [
+        f"UIInterfaceOrientation{side}" for side in ["Portrait", "LandscapeLeft", "LandscapeRight"]
+    ],
     "UISupportedInterfaceOrientations~ipad": [
         f"UIInterfaceOrientation{side}"
         for side in ["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"]
