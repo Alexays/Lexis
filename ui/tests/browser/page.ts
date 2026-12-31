@@ -26,6 +26,13 @@ const screen = new URLSearchParams(location.search).get('screen');
 if (new URLSearchParams(location.search).has('remote')) {
   const real = window.matchMedia.bind(window);
   window.matchMedia = (q) => real(/hover|pointer/.test(q) ? 'not all' : q);
+  // its styles too, each as it is read
+  const unpoint = () => {
+    for (const { media } of [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((rule) => rule instanceof CSSMediaRule))
+      if (/hover|pointer/.test(media.mediaText)) media.mediaText = media.mediaText.replace(/\((any-)?(hover|pointer): \w+\)/g, '(width < 0)');
+  };
+  unpoint();
+  new MutationObserver(unpoint).observe(document.head, { childList: true });
 }
 spoilers.hide = !new URLSearchParams(location.search).has('spoilers');
 if (screen === 'app') {

@@ -5,6 +5,7 @@ import type { ServerResponse } from 'node:http';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
+import type { Insets } from './browser/insets.ts';
 
 // Screens mounted alone in headless Chrome, driven by key presses as the remote sends them.
 const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -471,7 +472,7 @@ before(async () => {
             }
             if (url.pathname !== '/test.html') return next();
             res.setHeader('content-type', 'text/html');
-            res.end('<!doctype html><html><body><script type="module" src="/tests/browser/page.ts"></script></body></html>');
+            res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body><script type="module" src="/tests/browser/page.ts"></script></body></html>');
           });
         },
       },
@@ -5497,5 +5498,170 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await tap('.exit');
     await page.until(`exits === 1`);
     await page.close();
+  });
+
+  // a phone upright, two on their side, a tablet both ways
+  const HELD: [number, number, Insets][] = [
+    [402, 874, { top: 62, right: 0, bottom: 34, left: 0 }],
+    [874, 402, { top: 0, right: 62, bottom: 21, left: 62 }],
+    [956, 440, { top: 0, right: 62, bottom: 21, left: 62 }],
+    [834, 1194, { top: 24, right: 0, bottom: 20, left: 0 }],
+    [1194, 834, { top: 24, right: 0, bottom: 20, left: 0 }],
+  ];
+
+  /** Opens every screen of the app with `start`, and what stands over it; `look` is given each one, nothing moving. */
+  async function visit(start: (screen: string) => ReturnType<typeof open>, look: (page: Awaited<ReturnType<typeof open>>, name: string) => Promise<void>) {
+    let page!: Awaited<ReturnType<typeof open>>;
+    const click = (at: string, n = 0) => page.run(`document.querySelectorAll('${at}')[${n}].click()`);
+    const has = (at: string) => `!!document.querySelector('${at}')`;
+    const show = async (name: string, until: string) => {
+      await page.until(until);
+      await look(page, name);
+    };
+    const go = async (screen: string, name: string, until: string) => {
+      await page?.close();
+      page = await start(screen);
+      await page.run(`document.head.insertAdjacentHTML('beforeend', '<style>*, *::before, *::after { transition: none !important; animation: none !important }</style>')`);
+      await show(name, until);
+    };
+    playerPrefs = {};
+    playlist = kept;
+    lineup = channels().map((c) => ({ ...c, now: c.now && { ...c.now, summary: 'What it is about, told at length. '.repeat(12) } }));
+    queued = reviewed = true;
+    tonight = { ...eveningOf(card(31, 'gamble'), card(30), card(32, 'familiar')), more: films.slice(40, 43), passes_left: 3 };
+    rowFilms = films.slice(0, 40);
+    trailer = '/tests/browser/long.webm';
+
+    const menu = has('dialog[open] .option');
+    await go('app', 'the home', `document.querySelectorAll('.choice').length === 3`);
+    await page.run(`document.querySelector('.choice').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await show('the menu of a card', menu);
+    await page.press('Escape');
+    await click('.pill .tab', 1);
+    await show('live television', has('.rows .card'));
+    await click('.live-screen nav button', 1);
+    await show('the guide', has('.guide .line'));
+    // said for good
+    await page.run(`(() => {
+      const { setTimeout } = window;
+      window.setTimeout = () => 0;
+      document.querySelector('.guide [data-channel]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      window.setTimeout = setTimeout;
+    })()`);
+    await show('a channel kept', has('.status-pill'));
+    await click('.pill .tab', 2);
+    await show('the films', has('.title-grid .card'));
+    await click('.word');
+    await show('a menu of the sentence', menu);
+    await page.press('Escape');
+    await click('.pill .tab', 3);
+    await show('the settings', has('.settings-screen .source'));
+    await click('.settings-screen .source');
+    await show('a source', has('.settings-screen .back'));
+    await click('.pill .tab');
+    await click('.see-all');
+    await show('a row', has('.row-screen .card'));
+    await click('.row-screen .card', 4);
+    await page.until(has('[data-focus-key="detail:trailer"]'));
+    await click('[data-focus-key="detail:trailer"]');
+    await page.until(`document.querySelector('dialog[open] video')?.currentTime > 0`);
+    await page.run(`document.querySelector('dialog[open] video').pause()`);
+    await show('a trailer', has('.place.told'));
+    await page.press('Escape');
+    const play = Promise.withResolvers<void>();
+    chunks['/api/play'] = play.promise;
+    await click('.detail-screen .play');
+    await show('a film awaited', has('dialog[open] .back'));
+    chunks['/api/play'] = true;
+    await page.press('Escape');
+    await click('.detail-screen .play');
+    await show('a film refused', has('.toast'));
+    play.resolve();
+
+    await go('search', 'the search', has('.search-screen .query'));
+    await page.run(`(() => { const q = document.querySelector('.query'); q.value = 'film'; q.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await show('what is found', has('.search-screen .card'));
+    await go('stats', 'the figures of the proposals', has('.stats-screen .line'));
+    await go('person', 'a person', has('.row-band .card'));
+    await go('detail&title=4', 'a film', has('.overview:enabled'));
+    await click('.overview');
+    await show('its summary', has('.reader[open]'));
+    aired = wholeSeason;
+    leftDays = 1;
+    await go('detail&title=60', 'the episodes', has('.episode'));
+    seen = 24;
+    leftDays = 35;
+    await go('detail&title=60', 'a recap', has('.recap'));
+
+    const video = `document.querySelector('.player-root video')`;
+    const paused = `(${video}?.readyState >= 2 && (${video}.pause(), true))`;
+    await go('player&episode', 'an episode', `${paused} && ${has('.hud:not(.hidden)')}`);
+    await page.press('i');
+    await show('its figures', has('.stats'));
+    await page.press('i');
+    await page.press('m');
+    await show('its sound', has('.status-pill'));
+    await click('.player-root [data-opens]');
+    await show('a menu of the player', menu);
+    await page.press('Escape');
+    await page.run(`${video}.currentTime = 70`);
+    await show('the next episode', has('.next .yes'));
+    await go('player&clip&intro', 'a film with an intro', `${paused} && ${has('.skip-pill')}`);
+    await page.run(`${video}.dispatchEvent(new Event('ended'))`);
+    await show('a question', has('.ask button'));
+    await go('player', 'a film that failed', has('.failure button'));
+
+    await go('channel', 'a channel', paused);
+    await click('.player-root');
+    await show('what a channel is on', has('.raised .summary'));
+    await click('.icons .channels');
+    await show('its zapper', `document.querySelectorAll('.zapper button').length > 4`);
+    await page.close();
+  }
+
+  it('keeps each control and each word at rest clear of what a phone and a tablet keep for themselves', async () => {
+    const faults: string[] = [];
+    const start = async (screen: string) => {
+      const page = await open(screen);
+      await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      await page.send('Emulation.setDeviceMetricsOverride', { width: HELD[0][0], height: HELD[0][1], deviceScaleFactor: 1, mobile: true });
+      await page.run(`void (window.old = true, location.reload())`);
+      await page.until(`!window.old && document.body?.childElementCount > 0 && matchMedia('(any-pointer: coarse)').matches`);
+      return page;
+    };
+    await visit(start, async (page, name) => {
+      for (const [width, height, insets] of HELD) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+        await page.send('Emulation.setSafeAreaInsetsOverride', { insets });
+        await page.until(`innerWidth === ${width} && innerHeight === ${height}`);
+        for (const end of [false, true]) {
+          const under = await page.run<string[]>(`import('/tests/browser/insets.ts').then(async ({ under, scrollAll }) => { scrollAll(${end}); await new Promise(requestAnimationFrame); return under(${JSON.stringify(insets)}); })`);
+          faults.push(...under.map((fault) => `${name}, ${width}x${height}: ${fault}`));
+        }
+      }
+    });
+    assert.deepEqual(faults, []);
+  });
+
+  it('is laid out on a television as if the system kept nothing of the screen', async () => {
+    const placed = async (page: Awaited<ReturnType<typeof open>>, side: number, end: number) => {
+      await page.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: end, right: side, bottom: end, left: side } });
+      return page.run<string[]>(`new Promise(requestAnimationFrame).then(() => [...document.body.querySelectorAll('*')].map((e) => {
+        const { x, y, width, height } = e.getBoundingClientRect();
+        return e.tagName + '.' + e.className + ' ' + [x, y, width, height].join();
+      }))`);
+    };
+    let count = 0;
+    await visit((screen) => open(`${screen}&remote`), async (page, name) => {
+      let moved: string[] = [];
+      // what is still being read may land between the two
+      for (let i = 0; i < 10 && (i === 0 || moved.length); i++) {
+        const before = await placed(page, 0, 0);
+        moved = (await placed(page, 80, 60)).filter((box, at) => box !== before[at]);
+      }
+      assert.deepEqual(moved.slice(0, 5), [], name);
+      count++;
+    });
+    assert.ok(count > 20);
   });
 });
