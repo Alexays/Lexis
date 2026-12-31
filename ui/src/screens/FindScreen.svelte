@@ -283,8 +283,6 @@
 
     .words {
       gap: 0.75rem;
-      /* the first line stops at the settings button */
-      padding-right: 6rem;
     }
 
     .words :global(.word) {

@@ -1062,6 +1062,13 @@
     }
   }
 
+  /* a phone held sideways: its words may fill the screen up to the way back */
+  @media (max-height: 500px) {
+    .head {
+      padding-top: var(--nav-height);
+    }
+  }
+
   @media (max-width: 600px) {
     .detail-screen {
       padding-bottom: var(--level-foot);

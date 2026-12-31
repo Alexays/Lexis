@@ -20,11 +20,13 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
 
-  let { status }: { status: Said } = $props();
+  /** `foot` where the head of the screen has controls of its own. */
+  let { status, foot = false }: { status: Said; foot?: boolean } = $props();
 </script>
 
 <div
   class="status-pill glass-raised"
+  class:foot
   role="status"
   aria-live="polite"
   aria-label={status.text}
@@ -41,7 +43,7 @@
 <style>
   .status-pill {
     --icon: 2.25rem;
-    position: absolute;
+    position: fixed;
     top: 3.5rem;
     left: 50%;
     transform: translateX(-50%);
@@ -57,6 +59,11 @@
     color: var(--white);
     pointer-events: none;
     animation: appear var(--dur-overlay-out) ease-out;
+  }
+
+  .status-pill.foot {
+    top: auto;
+    bottom: var(--overscan);
   }
 
   .gauge {
@@ -75,9 +82,12 @@
 
   @media (max-width: 600px) {
     .status-pill {
-      position: fixed;
       top: calc(var(--inset-top) + 1.8rem);
       font-size: 1.4rem;
+    }
+
+    .status-pill.foot {
+      bottom: var(--level-foot);
     }
   }
 </style>

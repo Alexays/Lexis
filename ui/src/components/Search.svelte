@@ -581,8 +581,6 @@
 
     .field-row {
       height: 5.8rem;
-      /* beside the settings button */
-      margin-right: 6rem;
       gap: 1rem;
       padding-left: 1.75rem;
     }

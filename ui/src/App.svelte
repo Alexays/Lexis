@@ -688,16 +688,6 @@
     --icon: 1.875rem;
   }
 
-  @media (any-pointer: fine), (any-pointer: coarse) {
-    .edge {
-      display: block;
-    }
-
-    .back {
-      display: grid;
-    }
-  }
-
   .toast {
     position: fixed;
     top: var(--overscan);
@@ -706,10 +696,26 @@
     z-index: 110;
     /* it goes by itself, once read */
     animation: leave var(--dur-overlay-out) 8s forwards, appear var(--dur-overlay-out) ease-out;
+    max-width: calc(100% - 2 * var(--gutter));
     padding: 1rem 1rem 1rem 1.75rem;
     display: flex;
     align-items: center;
     gap: 1.25rem;
     font-size: var(--type-caption);
+  }
+
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .edge {
+      display: block;
+    }
+
+    .back {
+      display: grid;
+    }
+
+    /* beside the Back */
+    .toast {
+      max-width: calc(100% - 2 * var(--gutter) - 5.75rem);
+    }
   }
 </style>

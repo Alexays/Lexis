@@ -2575,7 +2575,8 @@
 
     .scrim,
     .hour,
-    .offering .hud {
+    .offering .hud,
+    .failure ~ .hud {
       display: none;
     }
 

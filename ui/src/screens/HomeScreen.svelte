@@ -656,7 +656,7 @@
     gap: 0.5rem;
   }
 
-  @media (min-width: 901px) {
+  @media (min-width: 901px) and (min-height: 501px) {
     .wide .scene {
       --logo-w: 25rem;
       --logo-type: 4rem;
@@ -759,7 +759,7 @@
   }
 
   /* the wide choice first, the two others side by side under it */
-  @media (max-width: 900px) {
+  @media (max-width: 900px), (max-height: 500px) {
     .tonight {
       grid-template: 'title others' auto 'choices choices' auto 'review review' auto / 1fr auto;
       padding-top: calc(var(--nav-height) + 2rem);
@@ -792,6 +792,22 @@
 
     .verdicts .chip {
       min-height: 4.4rem;
+    }
+  }
+
+  /* a phone held sideways has the height of one line of them */
+  @media (min-width: 601px) and (max-height: 500px) {
+    .choices {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .wide {
+      grid-column: auto;
+      order: 0;
+    }
+
+    .choice .scene {
+      aspect-ratio: 408 / 356;
     }
   }
 

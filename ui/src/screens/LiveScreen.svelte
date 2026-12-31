@@ -373,7 +373,7 @@
   {/if}
 </div>
 
-{#if said}<div class="said"><Status status={{ text: said }} /></div>{/if}
+{#if said}<Status status={{ text: said }} foot />{/if}
 
 <style>
   .live-screen {
@@ -615,15 +615,6 @@
     opacity: 0;
   }
 
-  /* words in the bar's own place at the head of the screen would hide it */
-  .said {
-    position: fixed;
-    inset: auto 0 var(--overscan);
-    z-index: 41;
-    height: 8rem;
-    pointer-events: none;
-  }
-
   @media (max-width: 900px) {
     .live-screen {
       --rows: 56vh;
@@ -656,6 +647,10 @@
 
     .summary {
       display: none;
+    }
+
+    .card {
+      width: 18rem;
     }
   }
 
