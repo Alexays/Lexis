@@ -4331,6 +4331,26 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('draws the strip over the bar from key frames, then the second under a needle at rest', async () => {
+    const page = await open('player&episode');
+    await page.until(`document.querySelector('video')?.currentTime > 0`);
+    await page.run(`(() => {
+      window.reads = [];
+      const { get, set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+      const read = (video, at, how) => (reads.push(how + Math.round(at)), set.call(video, at));
+      HTMLMediaElement.prototype.fastSeek = function (at) { read(this, at, 'near '); };
+      Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { get, set(at) { read(this, at, 'at '); } });
+    })()`);
+    const { left, width, y } = await page.run<Record<string, number>>(`(({ left, width, top, height }) => ({ left, width, y: top + height / 2 }))(document.querySelector('.scrubber').getBoundingClientRect())`);
+    const touch = (type: string, x: number) => page.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x, y }] });
+    await touch('touchStart', left + width * 0.25);
+    await touch('touchMove', left + width * 0.4);
+    await page.until(`reads.at(-1) === 'at 48'`);
+    const reads = await page.run<string[]>(`reads`);
+    for (const at of [0, 60, 90, 120]) assert.ok(reads.includes(`near ${at}`) && !reads.includes(`at ${at}`), reads.join());
+    await page.close();
+  });
+
   it('opens with the way out and the ten-second buttons under a finger, on a tablet as wide as it is', async () => {
     const page = await open('player&episode');
     const shown = `['.exit', '.transport'].map((c) => { const { opacity, visibility } = getComputedStyle(document.querySelector(c)); return opacity === '1' && visibility === 'visible'; })`;

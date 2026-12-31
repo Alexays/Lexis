@@ -1,6 +1,6 @@
 export interface FrameReader {
-  /** Draws the frame shown at `at` seconds, `width` pixels wide; one read at a time. */
-  read(canvas: HTMLCanvasElement, at: number, width: number): Promise<void>;
+  /** Draws the frame shown at `at` seconds, or a key frame near it when `fast`, `width` pixels wide; one read at a time. */
+  read(canvas: HTMLCanvasElement, at: number, width: number, fast: boolean): Promise<void>;
   release(): void;
 }
 
@@ -24,10 +24,11 @@ export function frameReader(src: string): FrameReader {
     });
 
   return {
-    async read(canvas, at, width) {
+    async read(canvas, at, width, fast) {
       if (video.readyState < HTMLMediaElement.HAVE_METADATA) await when('loadedmetadata');
       const seeked = when('seeked');
-      video.currentTime = at;
+      if (fast && 'fastSeek' in video) video.fastSeek(at);
+      else video.currentTime = at;
       await seeked;
       canvas.width = width;
       canvas.height = Math.round((width * video.videoHeight) / video.videoWidth);

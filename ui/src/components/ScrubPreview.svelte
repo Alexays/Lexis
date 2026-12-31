@@ -20,8 +20,8 @@
   const SLOTS = 7;
 
   let canvases: HTMLCanvasElement[] = $state([]);
-  // which picture each slot holds, and the second it shows
-  let held = $state<({ k: number; at: number } | null)[]>(Array(SLOTS).fill(null));
+  // which picture each slot holds, and the second it shows once that is read exactly
+  let held = $state<({ k: number; at: number | null } | null)[]>(Array(SLOTS).fill(null));
   // a film the helper cannot read has the time alone
   let blind = $state(false);
 
@@ -57,11 +57,11 @@
 
     // under the needle first, to the second once it rests; then its neighbours, the nearest first
     function next() {
-      const exact = { ...middle, time: at };
+      const under = { ...middle, time: at, fast: !middle.drawn };
       const off = held[middle.slot]?.at !== at;
-      if (!middle.drawn || (off && at === seen)) return exact;
+      if (!middle.drawn || (off && at === seen)) return under;
       const bare = tiles.filter((t) => t.there && !t.drawn).sort((a, b) => Math.abs(a.off) - Math.abs(b.off))[0];
-      return bare ? { ...bare, time: Math.min(end, bare.k * EACH) } : off ? exact : null;
+      return bare ? { ...bare, time: Math.min(end, bare.k * EACH), fast: true } : off ? under : null;
     }
 
     // the needle outruns the decoder: each read takes where it is by then
@@ -71,8 +71,8 @@
       try {
         for (let tile = next(); tile; tile = next()) {
           seen = at;
-          await reader.read(canvases[tile.slot], tile.time, width(canvases[tile.slot]));
-          held[tile.slot] = { k: tile.k, at: tile.time };
+          await reader.read(canvases[tile.slot], tile.time, width(canvases[tile.slot]), tile.fast);
+          held[tile.slot] = { k: tile.k, at: tile.fast ? null : tile.time };
         }
         busy = false;
       } catch {
