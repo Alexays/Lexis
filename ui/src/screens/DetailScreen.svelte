@@ -1064,12 +1064,12 @@
 
   @media (max-width: 600px) {
     .detail-screen {
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
 
     .head {
       padding-top: 34vh;
-      padding-bottom: 3rem;
+      padding-bottom: max(3rem, var(--inset-bottom));
     }
 
     .head:not(.film) .story {

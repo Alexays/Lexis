@@ -76,7 +76,7 @@
   @media (max-width: 600px) {
     .status-pill {
       position: fixed;
-      top: calc(env(safe-area-inset-top) + 1.8rem);
+      top: calc(var(--inset-top) + 1.8rem);
       font-size: 1.4rem;
     }
   }

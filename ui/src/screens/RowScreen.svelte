@@ -160,8 +160,7 @@
 
   @media (max-width: 600px) {
     .row-screen {
-      padding-top: 7.5rem;
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
 
     .grid {

@@ -2450,12 +2450,8 @@
   /* tablets and phones on their side: everything within a finger's reach */
   @media (max-width: 1199px), (any-pointer: coarse) {
     .player-root {
-      --foot: max(2.5rem, env(safe-area-inset-bottom));
+      --foot: var(--overscan);
       --under: 18rem;
-    }
-
-    .top {
-      top: 2.5rem;
     }
 
     .top :is(.exit, .expand) {
@@ -2510,8 +2506,8 @@
   /* a phone held upright: the film at the top of the screen, all it needs under it, no glass to fade */
   @media (max-width: 600px) {
     .player-root {
-      --foot: calc(1.2rem + env(safe-area-inset-bottom));
-      --top: env(safe-area-inset-top);
+      --foot: calc(1.2rem + var(--inset-bottom));
+      --top: var(--inset-top);
       display: block;
       overflow: hidden auto;
       touch-action: manipulation;
@@ -2589,7 +2585,7 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
       align-items: center;
-      padding: 2.4rem 2rem calc(3rem + env(safe-area-inset-bottom));
+      padding: 2.4rem 2rem calc(3rem + var(--inset-bottom));
     }
 
     .top,
@@ -2820,14 +2816,6 @@
     /* above the pill that skips an intro */
     .leap {
       height: 60%;
-    }
-
-    .player-root {
-      --foot: max(1.6rem, env(safe-area-inset-bottom));
-    }
-
-    .top {
-      top: 1.6rem;
     }
   }
 </style>

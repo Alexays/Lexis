@@ -411,7 +411,7 @@
     flex: none;
     position: relative;
     height: 2rem;
-    margin: 0 0 0.625rem var(--lead);
+    margin: 0 var(--inset-side) 0.625rem var(--lead);
     font-size: 1.4375rem;
     line-height: 2rem;
     color: var(--text-muted);
@@ -434,7 +434,7 @@
     min-height: 0;
     /* room for a cell grown at its start */
     margin-left: -1rem;
-    padding-left: 1rem;
+    padding: 0 0 var(--inset-bottom) 1rem;
     overflow: hidden auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
@@ -478,7 +478,7 @@
     position: relative;
     flex: 1;
     align-self: stretch;
-    margin-left: 1.75rem;
+    margin: 0 var(--inset-side) 0 1.75rem;
   }
 
   .cell {
@@ -645,7 +645,7 @@
 
   @media (max-width: 600px) {
     .narrow {
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
   }
 </style>

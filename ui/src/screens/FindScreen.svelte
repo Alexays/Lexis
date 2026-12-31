@@ -187,7 +187,7 @@
 <style>
   .find-screen {
     /* the last row keeps the air its band owns, then the grid run-out */
-    padding: 12.25rem var(--gutter) calc(var(--s40) + var(--grid-run-out));
+    padding: calc(var(--nav-height) + 3.75rem) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
   .words {
@@ -264,7 +264,7 @@
 
   @media (max-width: 900px) {
     .find-screen {
-      padding-top: 10rem;
+      padding-top: calc(var(--nav-height) + 3rem);
     }
 
     .found {
@@ -274,8 +274,7 @@
 
   @media (max-width: 600px) {
     .find-screen {
-      /* level with the settings button, clear of the bar at the foot */
-      padding: var(--pill-top) var(--gutter) 10rem;
+      padding: var(--nav-height) var(--gutter) var(--level-foot);
     }
 
     .found {

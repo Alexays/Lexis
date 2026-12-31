@@ -115,7 +115,7 @@
   /* the title stands beside the round Back a finger or a pointer is given, on its middle */
   @media (any-pointer: fine), (any-pointer: coarse) {
     .stats-screen {
-      padding-top: calc(var(--pill-top) + 1.625rem - 0.51 * var(--type-display));
+      padding-top: max(var(--inset-top), var(--pill-top) + 1.625rem - 0.51 * var(--type-display));
     }
 
     .section-head {

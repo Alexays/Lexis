@@ -220,12 +220,12 @@
 
   @media (max-width: 600px) {
     .words {
-      bottom: calc(3rem + env(safe-area-inset-bottom));
+      bottom: calc(3rem + var(--inset-bottom));
     }
 
     /* the film keeps its place at the top of the screen */
     .credits {
-      top: env(safe-area-inset-top);
+      top: var(--inset-top);
       right: 0;
       width: 100%;
       padding-top: calc(56.25vw + 1.2rem);

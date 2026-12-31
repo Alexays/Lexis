@@ -187,7 +187,7 @@
 
   @media (max-width: 600px) {
     dialog {
-      inset: auto 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+      inset: auto 1.25rem var(--bar-bottom);
       width: auto;
       max-height: 70vh;
       animation: rise var(--dur-overlay-out) var(--ease-calm);

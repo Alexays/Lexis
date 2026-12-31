@@ -977,7 +977,7 @@
 
   @media (max-width: 600px) {
     .settings-screen {
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
 
     .source:not(.door) {

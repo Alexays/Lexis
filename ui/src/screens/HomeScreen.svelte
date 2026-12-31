@@ -506,7 +506,7 @@
 
   .tonight {
     min-height: 58.25rem;
-    padding: 10.75rem var(--gutter) 2rem;
+    padding: calc(var(--nav-height) + 2.25rem) var(--gutter) 2rem;
     display: grid;
     grid-template: 'title others review' auto 'choices choices choices' 1fr / auto auto 1fr;
     align-items: start;
@@ -762,7 +762,7 @@
   @media (max-width: 900px) {
     .tonight {
       grid-template: 'title others' auto 'choices choices' auto 'review review' auto / 1fr auto;
-      padding-top: 9rem;
+      padding-top: calc(var(--nav-height) + 2rem);
       gap: 2rem;
     }
 
@@ -798,7 +798,7 @@
   @media (max-width: 600px) {
     .tonight {
       grid-template: 'title' auto 'choices' auto 'others' auto 'review' auto / minmax(0, 1fr);
-      padding-top: 8.5rem;
+      padding-top: calc(var(--nav-height) + var(--s40));
     }
 
     h1 {
@@ -842,7 +842,7 @@
     }
 
     .lanes {
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
   }
 </style>

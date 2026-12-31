@@ -497,7 +497,6 @@
     opacity: 0;
     transition: opacity var(--dur-backdrop) ease-out, background-color var(--dur-overlay-out) ease-out;
     --disc: 6.25rem;
-    --head: var(--overscan);
     --foot: 4rem;
     /* what the summary takes at the foot: four lines and the space over them */
     --under: 11.5rem;
@@ -575,7 +574,7 @@
 
   .top {
     position: absolute;
-    top: var(--head);
+    top: var(--overscan);
     left: var(--gutter);
     right: var(--gutter);
     display: flex;
@@ -771,8 +770,7 @@
   /* tablets and phones: everything within a finger's reach */
   @media (max-width: 1199px), (any-pointer: coarse) {
     .player-root {
-      --head: max(2.5rem, env(safe-area-inset-top));
-      --foot: max(2.5rem, env(safe-area-inset-bottom));
+      --foot: var(--overscan);
     }
 
     .pointed {
@@ -794,7 +792,7 @@
   @media (max-width: 600px) {
     .player-root {
       --disc: 4.8rem;
-      --foot: calc(2.4rem + env(safe-area-inset-bottom));
+      --foot: calc(2.4rem + var(--inset-bottom));
       --under: 14.5rem;
       --beside: 0rem;
     }
@@ -838,7 +836,7 @@
     }
 
     .icons {
-      top: var(--head);
+      top: var(--overscan);
       bottom: auto;
     }
 

@@ -215,7 +215,7 @@
 
   @media (max-width: 900px) {
     .recap {
-      padding-top: 9rem;
+      padding-top: calc(var(--nav-height) + 2rem);
     }
 
     .told {

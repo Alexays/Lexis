@@ -75,8 +75,8 @@
 
 <style>
   .zapper {
-    /* five rows fit any height */
-    --unit: min(1rem, 1.9vh);
+    /* five rows fit any height, clear of the insets */
+    --unit: min(1rem, 0.018 * (100vh - var(--inset-top) - var(--inset-bottom)));
     --shot: calc(20.25 * var(--unit));
     --wide: min(48rem, 100% - 2 * var(--gutter));
     /* the others are drawn smaller, their words as much closer */
@@ -91,7 +91,7 @@
 
   button {
     position: absolute;
-    top: 50%;
+    top: calc(50% + (var(--inset-top) - var(--inset-bottom)) / 2);
     left: var(--gutter);
     display: flex;
     align-items: center;

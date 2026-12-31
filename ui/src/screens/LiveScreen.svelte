@@ -390,7 +390,7 @@
 
   .note {
     margin: 0;
-    padding: 12rem var(--gutter);
+    padding: calc(var(--nav-height) + 3.5rem) var(--gutter);
   }
 
   /* as wide as the bar over it: up and down go through it from anywhere */
@@ -678,11 +678,11 @@
 
   @media (max-width: 600px) {
     nav {
-      top: max(1.25rem, env(safe-area-inset-top));
+      top: calc(var(--pill-top) + 0.5rem);
     }
 
     .all {
-      padding-top: calc(max(1.25rem, env(safe-area-inset-top)) + 5rem);
+      padding-top: calc(var(--pill-top) + 5.5rem);
     }
 
     .card {
@@ -694,7 +694,7 @@
     }
 
     .rows {
-      padding-bottom: 10rem;
+      padding-bottom: var(--level-foot);
     }
   }
 </style>

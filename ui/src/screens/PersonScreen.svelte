@@ -153,7 +153,7 @@
 
   @media (max-width: 600px) {
     .person-screen {
-      padding: var(--s64) 0 10rem;
+      padding: var(--nav-height) 0 var(--level-foot);
     }
 
     .person-head {

@@ -124,7 +124,7 @@
     .pill {
       --icon: 2rem;
       position: fixed;
-      bottom: max(1.25rem, env(safe-area-inset-bottom));
+      bottom: var(--bar-bottom);
       height: 5.25rem;
       -webkit-backdrop-filter: var(--glass-blur);
       backdrop-filter: var(--glass-blur);

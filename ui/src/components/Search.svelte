@@ -576,7 +576,7 @@
 
   @media (max-width: 600px) {
     .search-screen {
-      padding: calc(var(--pill-top) - 0.65rem) 0 10rem;
+      padding: var(--nav-height) 0 var(--level-foot);
     }
 
     .field-row {
