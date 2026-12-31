@@ -1537,7 +1537,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 [[package]]
 name = "meega"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1556,12 +1556,12 @@ dependencies = [
 [[package]]
 name = "meega-bytes"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "meega-inspector"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "meega",
  "meega-regexp",
@@ -1570,7 +1570,7 @@ dependencies = [
 [[package]]
 name = "meega-intl"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "meega-temporal",
  "meega-time",
@@ -1580,12 +1580,12 @@ dependencies = [
 [[package]]
 name = "meega-num"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "meega-regexp"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "meega-bytes",
  "meega-unicode",
@@ -1595,12 +1595,12 @@ dependencies = [
 [[package]]
 name = "meega-rows"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "meega-syntax"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "bumpalo",
  "meega-bytes",
@@ -1611,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "meega-temporal"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 dependencies = [
  "meega-num",
  "meega-time",
@@ -1620,17 +1620,17 @@ dependencies = [
 [[package]]
 name = "meega-time"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "meega-unicode"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "meega-wasm"
 version = "0.1.0"
-source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e20c75fbf5a135a19ae52721c6792689af5bcc19#e20c75fbf5a135a19ae52721c6792689af5bcc19"
+source = "git+ssh://git@github.com/Alexays/Meega.git?rev=e96009d1af9557df2e3715189ec64255b57ea4f4#e96009d1af9557df2e3715189ec64255b57ea4f4"
 
 [[package]]
 name = "memchr"
@@ -3217,6 +3217,7 @@ dependencies = [
  "aws-lc-rs",
  "bytes",
  "foldhash",
+ "hashbrown 0.17.2",
  "mio",
  "quinn-proto",
  "rustls",

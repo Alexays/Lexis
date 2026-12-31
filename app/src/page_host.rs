@@ -25,6 +25,7 @@ pub fn run(ctx: Arc<AppContext>, ui_dir: Option<PathBuf>, devtools: bool) -> Res
         width: width as u32,
         height: height as u32,
         scale: window.backing_scale() as f32,
+        insets: window.safe_area(),
     };
     let languages = WindowApp::languages();
     let languages: Vec<&str> = languages.iter().map(String::as_str).collect();
