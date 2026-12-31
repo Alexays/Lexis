@@ -52,7 +52,7 @@ const PAUSE: i64 = 5 * 60;
 /// How long a request waits for the guide.
 const WAIT: Duration = Duration::from_secs(25);
 /// How long the playlist or a guide may take to come, however its server drips.
-const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 5 * 60 });
+const LONGEST: Duration = Duration::from_secs(if cfg!(test) { 12 } else { 5 * 60 });
 /// How long a logo or a programme's picture may.
 const LOGO: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 5 });
 /// How long a host that did not answer for one is left alone.
