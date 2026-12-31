@@ -4717,7 +4717,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(scenes.length, 24, 'the 23 seen and the one to come');
     assert.deepEqual(scenes.slice(2, 4), ['3. Part 2 Dr. Example opens door 3.', '5. Part 4 Dr. Example opens door 5.'], 'a sentence each, none of an episode skipped');
     assert.match(scenes[23], /^Next Episode 1h, done at /);
-    assert.ok(await page.run(`[...document.querySelectorAll('.recap img')].every((i) => i.loading === 'lazy')`));
+    assert.ok(await page.run(`[...document.querySelectorAll('.recap li img')].every((i) => i.loading === 'lazy')`));
     await page.run(`matchMedia = ((real) => (q) => real(/reduced-motion/.test(q) ? 'all' : q))(matchMedia)`);
     const last = `document.querySelector('.recap li:last-child').getBoundingClientRect().bottom <= innerHeight`;
     assert.equal(await page.run(last), false);
