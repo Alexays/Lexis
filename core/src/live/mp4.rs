@@ -348,6 +348,9 @@ struct Track {
 #[derive(Default)]
 pub struct Segments {
     tracks: Vec<Track>,
+    /// How many samples of the fragment being read were given, and whether its segment gave any.
+    given: usize,
+    some: bool,
 }
 
 impl Segments {
@@ -385,34 +388,68 @@ impl Segments {
         Ok(())
     }
 
-    /// Reads a segment.
-    pub fn read(&self, bytes: &[u8], out: &mut Vec<Unit>) -> io::Result<()> {
+    /// Leaves a segment.
+    pub fn leave(&mut self) {
+        (self.given, self.some) = (0, false);
+    }
+
+    /// Reads what came of a segment, `whole` once that is its end, and tells how many bytes are done
+    /// with. A sample is given once its bytes are there, in the order its fragment tells.
+    pub fn read(&mut self, bytes: &[u8], whole: bool, out: &mut Vec<Unit>) -> io::Result<usize> {
         let broken = || io::Error::other("the channel sends broken MP4 segments");
-        let mut left = bytes;
+        let (mut left, mut given, count) = (bytes, self.given, out.len());
         while !left.is_empty() {
-            let (kind, head, size) = header(left).ok_or_else(broken)?;
-            let (whole, rest) = left.split_at_checked(size as usize).ok_or_else(broken)?;
-            if kind == *b"moof" {
-                for (_, traf) in boxes(&whole[head..]) {
-                    self.samples(left, traf, out).ok_or_else(broken)?;
+            let Some((kind, head, size)) = header(left) else {
+                // the longest header is all there
+                if left.len() >= 16 {
+                    return Err(broken());
                 }
+                break;
+            };
+            let Some((body, rest)) = left.split_at_checked(size as usize) else {
+                break;
+            };
+            if kind == *b"moof" {
+                let mut skip = given;
+                let mut all = true;
+                for (_, traf) in boxes(&body[head..]) {
+                    let some = out.len();
+                    all = (self.samples(left, traf, &mut skip, out)).ok_or_else(broken)?;
+                    given += out.len() - some;
+                    if !all {
+                        break;
+                    }
+                }
+                if !all {
+                    break;
+                }
+                given = 0;
             }
             left = rest;
         }
-        if out.is_empty() {
+        let some = self.some || out.len() > count;
+        if whole && !(some && left.is_empty()) {
             return Err(broken());
         }
-        Ok(())
+        (self.given, self.some) = if whole { (0, false) } else { (given, some) };
+        Ok(bytes.len() - left.len())
     }
 
-    /// The samples of a track's part of the fragment `bytes` start with.
-    fn samples(&self, bytes: &[u8], traf: &[u8], out: &mut Vec<Unit>) -> Option<()> {
+    /// The samples past the first `skip` of a track's part of the fragment `bytes` start with, and
+    /// whether that is all of them: `None` for a part that is broken.
+    fn samples(
+        &self,
+        bytes: &[u8],
+        traf: &[u8],
+        skip: &mut usize,
+        out: &mut Vec<Unit>,
+    ) -> Option<bool> {
         let Some(tfhd) = child(traf, b"tfhd") else {
-            return Some(());
+            return Some(true);
         };
         let (flags, id) = (word(tfhd, 0)?, word(tfhd, 4)?);
         let Some(track) = self.tracks.iter().find(|track| track.id == id) else {
-            return Some(());
+            return Some(true);
         };
         // the bytes are found from the fragment, as segments have no place in a file
         if flags & 1 != 0 {
@@ -460,19 +497,25 @@ impl Segments {
                 let flags = field(0x400, first.take().unwrap_or(defaults[2]))?;
                 let shift = field(0x800, 0)?.cast_signed();
                 let end = data.checked_add(size)?;
-                let bytes = bytes.get(data..end)?.to_vec();
-                let shown = ticks(i128::from(decode) + i128::from(shift));
                 let next = decode.wrapping_add(lasts.into());
+                if *skip > 0 {
+                    *skip -= 1;
+                    (decode, data) = (next, end);
+                    continue;
+                }
+                let Some(bytes) = bytes.get(data..end) else {
+                    return Some(false);
+                };
+                let shown = ticks(i128::from(decode) + i128::from(shift));
                 let (decodes, lasts) = (ticks(decode.into()), ticks(next.into()));
                 let lasts = lasts.wrapping_sub(decodes);
                 let key = track.kind == SOUND || flags & NON_SYNC == 0;
-                let sample = Sample::new(decodes, shown, lasts, key, bytes);
+                let sample = Sample::new(decodes, shown, lasts, key, bytes.to_vec());
                 out.push(Unit::Sample(track.kind, sample));
-                decode = next;
-                data = end;
+                (decode, data) = (next, end);
             }
         }
-        Some(())
+        Some(true)
     }
 }
 

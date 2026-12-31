@@ -27,6 +27,9 @@ pub struct Ts {
     /// The start of a frame of sound whose end is in the next packet, and when it is heard.
     cut: Vec<u8>,
     heard: Option<i64>,
+    /// Whether the segment being read has packets of its streams that can be read, and that cannot.
+    clear: bool,
+    scrambled: bool,
 }
 
 #[derive(Clone, Default)]
@@ -37,25 +40,39 @@ struct Stream {
 }
 
 impl Ts {
-    /// Gives the last picture, whole as its segment was, and forgets what the next segment does not go
-    /// on from.
-    pub fn leave(&mut self, out: &mut Vec<Unit>) {
-        let _ = self.packet(PICTURE, out);
-        let _ = self.picture(out);
-        self.streams[SOUND].pes.clear();
+    /// Leaves a segment, and forgets what the next one does not go on from. The last picture is whole,
+    /// as its segment was, unless this one had `begun`.
+    pub fn leave(&mut self, begun: bool, out: &mut Vec<Unit>) {
+        if !begun {
+            let _ = self.packet(PICTURE, out);
+            let _ = self.picture(out);
+        }
+        for stream in &mut self.streams {
+            stream.pes.clear();
+        }
+        self.section.clear();
+        self.picture.clear();
+        self.times = None;
         self.cut.clear();
         self.heard = None;
+        (self.clear, self.scrambled) = (false, false);
     }
 
-    /// Reads a segment, the tracks of `kinds`. One that is not whole packets, or has some that cannot be
-    /// read, is damaged.
-    pub fn read(&mut self, bytes: &[u8], kinds: [bool; 2], out: &mut Vec<Unit>) -> io::Result<()> {
+    /// Reads what came of a segment, `whole` once that is its end, the tracks of `kinds`, and tells how
+    /// many bytes it took. A segment that is not whole packets, or has some that cannot be read, is
+    /// damaged.
+    pub fn read(
+        &mut self,
+        bytes: &[u8],
+        whole: bool,
+        kinds: [bool; 2],
+        out: &mut Vec<Unit>,
+    ) -> io::Result<usize> {
         let damaged = || io::Error::other("the channel sends damaged segments");
         let (packets, rest) = bytes.as_chunks::<PACKET>();
-        if !rest.is_empty() || packets.iter().any(|packet| packet[0] != SYNC) {
+        if whole && !rest.is_empty() || packets.iter().any(|packet| packet[0] != SYNC) {
             return Err(damaged());
         }
-        let (mut clear, mut scrambled) = (false, false);
         for packet in packets {
             let pid = u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff;
             let starts = packet[1] & 0x40 != 0;
@@ -71,11 +88,15 @@ impl Ts {
                 self.table(pid, starts, payload, kinds, out)
                     .ok_or_else(damaged)?;
             } else if let Some(kind) = self.streams.iter().position(|s| s.pid == Some(pid)) {
-                if packet[3] >> 6 != 0 {
-                    scrambled = true;
+                let scrambled = packet[3] >> 6 != 0;
+                self.scrambled |= scrambled;
+                self.clear |= !scrambled;
+                if self.scrambled && self.clear {
+                    return Err(damaged());
+                }
+                if scrambled {
                     continue;
                 }
-                clear = true;
                 if starts {
                     self.packet(kind, out).ok_or_else(damaged)?;
                 }
@@ -92,12 +113,15 @@ impl Ts {
                 }
             }
         }
-        if scrambled && !clear {
-            out.push(Unit::Unread("the channel is encrypted".into()));
-        } else if scrambled || !clear && out.is_empty() {
-            return Err(damaged());
+        if whole {
+            if self.scrambled {
+                out.push(Unit::Unread("the channel is encrypted".into()));
+            } else if !self.clear && out.is_empty() {
+                return Err(damaged());
+            }
+            (self.clear, self.scrambled) = (false, false);
         }
-        Ok(())
+        Ok(packets.len() * PACKET)
     }
 
     /// A part of the table of programs, or of the one of the first program's streams: `None` for one
