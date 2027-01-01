@@ -6,6 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 // A scoped class is written on every element and rule, so it is kept short: each component of src is
 // numbered in path order, which no two share; one from elsewhere (a test's) keeps four letters of its hash.
+// The underscore keeps them apart from the classes written by hand, none of which starts with one.
 const root = fileURLToPath(new URL('.', import.meta.url));
 const components = (readdirSync(resolve(root, 'src'), { recursive: true }) as string[])
   .filter((f) => f.endsWith('.svelte'))
@@ -18,7 +19,7 @@ export default defineConfig({
       compilerOptions: {
         cssHash: ({ hash, css, filename }) => {
           const n = filename ? components.indexOf(resolve(root, filename)) : -1;
-          return n < 0 ? `s${hash(css).slice(0, 4)}` : `s${n.toString(36)}`;
+          return n < 0 ? `_${hash(css).slice(0, 4)}` : `_${n.toString(36)}`;
         },
       },
     }),

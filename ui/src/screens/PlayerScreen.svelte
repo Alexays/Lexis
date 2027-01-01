@@ -1602,11 +1602,11 @@
 
       <div class="panel" bind:this={panelEl} bind:clientHeight={panelHeight}>
         <div class="heading">
-          <!-- a film's name is its logo -->
-          {#if session.subtitle === null && !upright.current}
-            <Logo titleId={session.title_id} name={session.title} />
-          {:else}
+          <!-- a film's name is its logo, which an upright screen has under the picture -->
+          {#if session.subtitle !== null}
             <strong>{heading.title}</strong>
+          {:else if !upright.current}
+            <Logo titleId={session.title_id} name={session.title} />
           {/if}
           {#if heading.place}<span>{heading.place}</span>{/if}
         </div>

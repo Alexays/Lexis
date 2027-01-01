@@ -756,9 +756,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(asks.at(-1)?.asked, 'kind,movie mood,light unwatched,true max_minutes,90');
     await say(1, 'drama');
     await page.until(`document.querySelectorAll('.title-grid [data-focus-key]').length === 3`);
+    const before = asks.length;
     await say(0, 'A series');
     await page.until(`document.querySelector('.count').textContent.trim() === '200 series in your library'`);
-    assert.equal(asks.at(-1)?.asked, 'kind,show unwatched,true');
+    const shows = asks.slice(before).filter((a) => a.asked.startsWith('kind,show'));
+    assert.deepEqual([...new Set(shows.map((a) => a.asked))], ['kind,show unwatched,true']);
     const words = await page.run(`[...document.querySelectorAll('.word')].map((w) => w.textContent.trim())`);
     assert.deepEqual(words, ['A series', 'for any mood', 'not watched yet', 'of any length']);
     await page.close();
@@ -2412,6 +2414,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`${trailerVideo}?.currentTime > 0`);
     assert.ok(await page.run(`document.activeElement.matches('.scrubber')`));
     assert.equal(await page.run(`document.querySelector('.player-root .heading > span').textContent`), 'Trailer');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 402, height: 874, deviceScaleFactor: 1, mobile: false });
+    await page.until(`document.querySelector('.player-root .heading').textContent.trim() === 'Trailer'`);
+    await page.send('Emulation.clearDeviceMetricsOverride');
+    await page.until(`document.querySelector('.player-root .heading').textContent.trim() !== 'Trailer'`);
     await page.press('Enter');
     await page.until(`${trailerVideo}.paused`);
     await page.press('ArrowRight');
@@ -5616,6 +5622,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     rowFilms = films.slice(0, 40);
     trailer = '/tests/browser/long.webm';
 
+    const video = `document.querySelector('.player-root video')`;
+    const paused = `(${video}?.readyState >= 2 && (${video}.pause(), true))`;
     const menu = has('dialog[open] .option');
     await go('app', 'the home', `document.querySelectorAll('.choice').length === 3`);
     await page.run(`document.querySelector('.choice').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
@@ -5662,10 +5670,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await click('.row-screen .card', 4);
     await page.until(has('[data-focus-key="detail:trailer"]'));
     await click('[data-focus-key="detail:trailer"]');
-    await page.until(`document.querySelector('dialog[open] video')?.currentTime > 0`);
-    await page.run(`document.querySelector('dialog[open] video').pause()`);
-    await show('a trailer', has('.place.told'));
-    await page.press('Escape');
+    await page.until(paused);
+    await show('a trailer', has('.hud:not(.hidden)'));
+    await click('.exit');
+    await page.until(`!${video}`);
     const play = Promise.withResolvers<void>();
     chunks['/api/play'] = play.promise;
     await click('.detail-screen .play');
@@ -5691,8 +5699,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     leftDays = 35;
     await go('detail&title=60', 'a recap', has('.recap'));
 
-    const video = `document.querySelector('.player-root video')`;
-    const paused = `(${video}?.readyState >= 2 && (${video}.pause(), true))`;
     await go('player&episode', 'an episode', `${paused} && ${has('.hud:not(.hidden)')}`);
     await page.press('i');
     await show('its figures', has('.stats'));
