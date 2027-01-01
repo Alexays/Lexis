@@ -10,7 +10,7 @@
   import { api, onIndexed } from '../lib/api.ts';
   import { enters } from '../lib/enters.ts';
   import { screenRead } from '../lib/focus.ts';
-  import { formatDuration, formatHomeReason } from '../lib/format.ts';
+  import { formatDuration, formatEvidence, formatHomeReason } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
   import { queue } from '../lib/queue.svelte.ts';
@@ -295,6 +295,7 @@
       wide && home?.tonight && !home.tonight.afternoon && night(end.getHours() * 60 + end.getMinutes()) <= night(home.tonight.bedtime_minutes);
     const tone = data?.detail.tones[0];
     const { season, episode } = q ?? next ?? {};
+    const reason = wide && !started ? formatEvidence(data?.evidence ?? null, lang) : '';
     // the time left says that it is started
     const why = q ? (started ? undefined : ({ icon: 'play', label: 'row.upNext' } as const)) : role && ROLE[role];
     return {
@@ -304,7 +305,7 @@
       line:
         season && episode
           ? translate(lang, 'home.episodeLong', { season, episode })
-          : [length, length && early ? translate(lang, 'tonight.early') : tone ? translate(lang, `tonight.tone.${tone}`) : ''].filter(Boolean).join(', '),
+          : reason || [length, length && early ? translate(lang, 'tonight.early') : tone ? translate(lang, `tonight.tone.${tone}`) : ''].filter(Boolean).join(', '),
     };
   }
 
@@ -785,6 +786,11 @@
 
     .wide .scene {
       aspect-ratio: 872 / 456;
+    }
+
+    /* the reason comes after its picture, on one line or two */
+    .wide .line {
+      min-height: 2lh;
     }
 
     .review {

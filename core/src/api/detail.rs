@@ -218,7 +218,6 @@ pub enum TitleEvidence {
     },
     Rewatch {
         plays: u32,
-        last_watched_at: i64,
     },
 }
 
@@ -533,13 +532,7 @@ impl LexisCore {
             Evidence::Actor { name, seen } => TitleEvidence::Actor { name, seen },
             Evidence::NewArrival => TitleEvidence::NewArrival,
             Evidence::Acclaimed { score } => TitleEvidence::Acclaimed { score },
-            Evidence::Rewatch {
-                plays,
-                last_watched_at,
-            } => TitleEvidence::Rewatch {
-                plays,
-                last_watched_at,
-            },
+            Evidence::Rewatch { plays } => TitleEvidence::Rewatch { plays },
         }))
     }
 

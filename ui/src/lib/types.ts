@@ -315,7 +315,7 @@ export type TitleEvidence =
   | { kind: 'actor'; name: string; seen: number }
   | { kind: 'new_arrival' }
   | { kind: 'acclaimed'; score: number }
-  | { kind: 'rewatch'; plays: number; last_watched_at: number };
+  | { kind: 'rewatch'; plays: number };
 
 export interface TitleTasteInfo {
   leader_id: number;

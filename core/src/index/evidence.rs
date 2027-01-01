@@ -12,7 +12,7 @@ use rusqlite::{params, OptionalExtension};
 /// Why this title, for this viewer. The app writes the sentence.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Evidence {
-    /// Part of a collection the viewer has already watched `done` titles of.
+    /// Part of a collection the viewer has watched `done` other titles of.
     Saga { name: String, done: u32 },
     /// Directed by someone the viewer has watched `seen` films of.
     Director { name: String, seen: u32 },
@@ -33,8 +33,8 @@ pub enum Evidence {
     NewArrival,
     /// Scored this well, out of ten, by whoever the metadata names.
     Acclaimed { score: f32 },
-    /// Already watched: `plays` times, the last at `last_watched_at`.
-    Rewatch { plays: u32, last_watched_at: i64 },
+    /// Already watched, `plays` times.
+    Rewatch { plays: u32 },
 }
 
 /// Which credit a `Crew` piece of evidence rests on.
@@ -98,19 +98,16 @@ const MOST_WATCHED_TAG: &str = "SELECT g.value,
 
 pub fn title_evidence(db: &Db, title_id: i64, now: i64) -> Result<Option<Evidence>, IndexError> {
     let conn = db.conn();
-    let watched: Option<(u32, i64)> = conn
+    let watched: Option<u32> = conn
         .prepare_cached(
-            "SELECT MAX(w.plays), MAX(w.updated_at) FROM files f
+            "SELECT MAX(w.plays) FROM files f
                JOIN watch_state w ON w.file_id = f.id
-              WHERE f.title_id = ?1 AND w.watched = 1
-             HAVING COUNT(*) > 0",
+              WHERE f.title_id = ?1 AND w.watched = 1",
         )?
-        .query_row(params![title_id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .ok();
-    if let Some((plays, last_watched_at)) = watched {
+        .query_row(params![title_id], |r| r.get(0))?;
+    if let Some(plays) = watched {
         return Ok(Some(Evidence::Rewatch {
             plays: plays.max(1),
-            last_watched_at,
         }));
     }
 
@@ -142,7 +139,8 @@ pub fn title_evidence(db: &Db, title_id: i64, now: i64) -> Result<Option<Evidenc
         if let Some(facet) = db
             .taste_facets()?
             .into_iter()
-            .find(|f| f.facet == row.facet)
+            // a title is no reason for itself
+            .find(|f| f.facet == row.facet && f.leader != title_id)
         {
             leader = db.title_key(facet.leader)?.map(|(_, name, _)| name);
         }
@@ -305,16 +303,13 @@ mod tests {
     }
 
     #[test]
-    fn a_title_already_watched_says_how_often_and_when() {
+    fn a_title_already_watched_says_how_often() {
         let db = Db::open_in_memory().unwrap();
         let heat = film(&db, "Heat");
         watched(&db, heat, 3, NOW - 400 * DAY);
         assert_eq!(
             title_evidence(&db, heat, NOW).unwrap(),
-            Some(Evidence::Rewatch {
-                plays: 3,
-                last_watched_at: NOW - 400 * DAY
-            })
+            Some(Evidence::Rewatch { plays: 3 })
         );
     }
 

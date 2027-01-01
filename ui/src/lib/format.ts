@@ -253,12 +253,8 @@ export function formatEvidence(ev: TitleEvidence | null, lang: Lang): string {
       return translate(lang, 'evidence.newArrival');
     case 'acclaimed':
       return translate(lang, 'evidence.acclaimed', { score: ev.score.toFixed(1) });
-    case 'rewatch': {
-      const year = new Date(ev.last_watched_at * 1000).getFullYear();
-      return ev.plays > 1
-        ? translate(lang, 'evidence.rewatch', { plays: ev.plays, year })
-        : translate(lang, 'evidence.rewatchOnce', { year });
-    }
+    case 'rewatch':
+      return ev.plays > 1 ? translate(lang, 'evidence.rewatch', { plays: ev.plays }) : translate(lang, 'evidence.rewatchOnce');
   }
 }
 

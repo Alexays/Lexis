@@ -2494,6 +2494,24 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('says why a title is proposed, and not the score already over it', async () => {
+    const said = async (evidence: unknown) => {
+      detail.evidence = evidence as never;
+      const page = await open('detail');
+      await page.until(`!!document.querySelector('.detail-screen .actions')`);
+      const why = await page.run(`document.querySelector('.detail-screen .why')?.textContent ?? null`);
+      await page.close();
+      return why;
+    };
+    try {
+      assert.equal(await said({ kind: 'vein', leader: 'Film 007' }), 'Similar to Film 007');
+      assert.equal(await said({ kind: 'acclaimed', score: 8.4 }), null);
+      assert.equal(await said(null), null);
+    } finally {
+      detail.evidence = null;
+    }
+  });
+
   it('plays a film left midway from its beginning when asked', async () => {
     const own = detail.detail;
     detail.detail = { ...own, resume_file_id: 10, resume_position_secs: 60, resume_duration_secs: 120 } as never;
@@ -5114,10 +5132,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     queued = true;
     tonight = { ...eveningOf(card(31, 'gamble'), card(30), card(32, 'familiar')), more: films.slice(40, 43), passes_left: 3 };
     chunks['/api/tonight/defer'] = true;
+    detail.evidence = { kind: 'vein', leader: 'Film 007' } as never;
     const page = await open('app');
     const names = () => page.run(`[...document.querySelectorAll('.choice')].map((c) => c.getAttribute('aria-label').split(', ').filter((w) => !/^Ends/.test(w)).join(', '))`);
     await page.until(`document.querySelectorAll('.choice').length === 3`);
     assert.deepEqual(await names(), ['Film 010, 2 min left', 'Film 030, Safe bet', 'Film 031, For a change'], 'what is started, the safe bet in the middle, the gamble');
+    await page.until(`document.querySelector('.choice.wide .line').textContent === 'Similar to Film 007'`);
+    detail.evidence = null;
     const deferred = served['/api/tonight/defer'] ?? 0;
     await page.run(`document.querySelector('[data-focus-key="home:others"]').focus()`);
     await page.press('Enter');

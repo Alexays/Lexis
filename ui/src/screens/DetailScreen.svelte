@@ -2,7 +2,7 @@
   import { tick, untrack } from 'svelte';
   import { api } from '../lib/api.ts';
   import { railStops, screenRead } from '../lib/focus.ts';
-  import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
+  import { formatDuration, formatEpisodeCode, formatEpisodeHeading, formatEvidence, formatFileSize, formatTimecode, mediaBadges } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import { picture } from '../lib/picture.ts';
   import { spoilers, still } from '../lib/spoilers.svelte.ts';
@@ -195,6 +195,13 @@
     return () => clearTimeout(timer);
   });
 
+  // Why it is proposed. Its score is on the line above, and one episode seen is not a series seen.
+  let why = $derived.by(() => {
+    const said = data?.evidence;
+    if (!said || said.kind === 'acclaimed' || (said.kind === 'rewatch' && data?.item.kind === 'show')) return '';
+    return formatEvidence(said, lang);
+  });
+
   const episodeName = (ep: EpisodeRef) => formatEpisodeHeading(ep, lang, spoilers.hide);
 
   let playLabel = $derived(
@@ -381,6 +388,7 @@
     <section class="head" class:film {@attach arrives}>
       <div class="words">
         <Hero {lang} item={data.item} {data} media={shownMedia} />
+        {#if why}<p class="why">{why}</p>{/if}
         <div class="story">
           {#if story}
             <!-- a few lines, and a press for the whole -->
@@ -616,6 +624,14 @@
 
   .words {
     padding: 0 var(--gutter);
+  }
+
+  .why {
+    margin: 1.125rem 0 0;
+    font-size: 1.625rem;
+    font-weight: 600;
+    color: var(--text);
+    text-wrap: pretty;
   }
 
   .story {
@@ -1103,6 +1119,7 @@
       height: 3lh;
     }
 
+    .why,
     .overview,
     .starring {
       text-align: center;
