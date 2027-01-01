@@ -103,6 +103,8 @@ info |= {
     "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
 } if tv else {
     "LSRequiresIPhoneOS": True,
+    # without it an iPhone holds the application to 60 frames a second
+    "CADisableMinimumFrameDurationOnPhone": True,
     "UISupportedInterfaceOrientations": [
         f"UIInterfaceOrientation{side}" for side in ["Portrait", "LandscapeLeft", "LandscapeRight"]
     ],
