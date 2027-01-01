@@ -253,6 +253,15 @@ img {
   }
 }
 
+@keyframes shrink {
+  from {
+    transform: none;
+  }
+  to {
+    transform: var(--from);
+  }
+}
+
 @keyframes arrive {
   from {
     opacity: 0;
@@ -261,15 +270,6 @@ img {
 }
 
 @keyframes melt {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes settle {
-  60% {
-    opacity: 1;
-  }
   to {
     opacity: 0;
   }

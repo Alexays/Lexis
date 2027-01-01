@@ -181,6 +181,8 @@ let longName = false;
 let lettered = false;
 /** Posters and backdrops are read too. */
 let upright = false;
+// the posters are read, on a screen that is not upright
+let pictured = false;
 // what the host holds of the player's settings; none, no bootstrap is answered
 let playerPrefs: unknown = null;
 // the title just pressed on the Top Shelf, said once
@@ -247,7 +249,7 @@ before(async () => {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
             }
-            if (upright && /^\/api\/artwork\/(poster|backdrop)\//.test(url.pathname)) {
+            if ((upright || pictured) && /^\/api\/artwork\/(poster|backdrop)\//.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               const size = url.pathname.includes('poster') ? 'width="200" height="300"' : 'width="1600" height="900"';
               return void res.end(`<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`);
@@ -3777,44 +3779,32 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       }
     });
 
-  it('grows a title out of its card and closes it back into it, the screen left fading, and moves nothing for who asked for less', async () => {
+  it('opens a title whose picture is behind its lane already without moving it: the lane sinks, and comes back up', async () => {
+    pictured = true;
     const page = await open('app&remote');
     const lane = `document.querySelector('[data-lane="0"] .card')`;
     await page.until(`!!${lane}?.querySelector('.frame img')?.naturalWidth`);
     await page.run(`${lane}.focus()`);
-    await page.until(`${lane}.matches('.open') && document.querySelector('.hero .logo')`);
-    const box = (of: string) => `(({ left, top, width, height }) => [left, top, width, height].map(Math.round))(${of}.getBoundingClientRect())`;
-    // where the picture is at one moment of its way, held there
-    const at = (ms: number) => page.run<number[]>(`(() => { for (const a of document.querySelector('.shot').getAnimations({ subtree: true })) { a.pause(); a.currentTime = ${ms}; } return ${box(`document.querySelector('.shot')`)}; })()`);
-    // a card is not quite of the screen's shape: its frame cuts the rest
-    const near = (a: number[], b: number[]) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 8), `${a} is not ${b}`);
-    const goesOn = `for (const a of document.querySelector('.shot').getAnimations({ subtree: true })) a.play()`;
-    const card = await page.run<number[]>(box(`${lane}.querySelector('.view')`));
-
-    await page.run(`window.said = document.querySelector('.hero'); ${lane}.click()`);
-    await page.until(`!!document.querySelector('.shot')`);
-    near(await at(0), card);
-    near(await at(599), [0, 0, 1920, 1080]);
-    assert.equal(await page.run(`document.querySelector('.level[hidden]').inert`), true, 'the remote stays out of the screen that fades');
-    await page.run(goesOn);
-    await page.until(`!document.querySelector('.shot') && getComputedStyle(document.querySelector('.level')).display === 'none'`);
-    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
+    await page.until(`document.querySelector('.hero .logo') && ${lane}.getAnimations({ subtree: true }).length === 0`);
+    await page.run(`window.said = document.querySelector('.hero'); window.shots = 0; window.sank = [];
+      new MutationObserver(() => document.querySelector('.shot') && shots++).observe(document.querySelector('main'), { childList: true, subtree: true });
+      document.addEventListener('animationstart', (e) => e.target.matches('.lane > *') && sank.push(e.animationName.match(/shrink|grow/)?.[0]));
+      ${lane}.click()`);
+    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play' && getComputedStyle(document.querySelector('.level')).display === 'none'`);
+    assert.equal(await page.run(`document.querySelector('.level[hidden]').inert`), true, 'the remote stays out of the screen left');
 
     await page.press('Escape');
-    await page.until(`!!document.querySelector('.shot')`);
-    near(await at(0), [0, 0, 1920, 1080]);
-    near(await at(429), card);
-    await page.run(goesOn);
-    await page.until(`!document.querySelector('.shot') && document.querySelectorAll('.level').length === 1`);
-    assert.equal(await page.run(`document.activeElement === ${lane} && ${lane}.matches('.open') && !document.querySelector('.level').style.isolation`), true);
+    await page.until(`document.querySelectorAll('.level').length === 1 && document.activeElement === ${lane} && sank.length === 2`);
+    assert.deepEqual(await page.run(`[sank.join(), shots]`), ['shrink,grow', 0]);
+    await page.until(`getComputedStyle(document.querySelector('.lane > *')).transform === 'none'`);
     assert.equal(await page.run(`said.isConnected && getComputedStyle(said.querySelector('.logo')).visibility`), 'visible', 'what the lane says of it stayed there');
 
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await page.run(`window.shots = 0; new MutationObserver(() => document.querySelector('.shot') && shots++).observe(document.querySelector('main'), { childList: true }); ${lane}.click()`);
+    await page.run(`${lane}.click()`);
     await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
     await page.press('Escape');
     await page.until(`document.querySelectorAll('.level').length === 1 && document.activeElement === ${lane}`);
-    assert.equal(await page.run(`shots`), 0);
+    assert.deepEqual(await page.run(`[sank.length, shots]`), [2, 0], 'nothing moves for who asked for less');
     await page.close();
   });
 
@@ -3839,15 +3829,17 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
         const there = await page.run<number[]>(`(() => { const there = ${box(`${card}.querySelector('.frame')`)}; ${card}.click(); return there; })()`);
         await page.until(`!!document.querySelector('.shot')`);
         near(await at(0), there);
-        const over = await at(599);
+        const over = await at(639);
         assert.ok(over[0] <= 1 && over[0] + over[2] >= width - 1, `${over} leaves the sides of the screen`);
         await page.run(goesOn);
         await page.until(`!document.querySelector('.shot') && !!document.querySelector('.detail-screen .words')`);
 
         await page.press('Escape');
         await page.until(`!!document.querySelector('.shot')`);
-        assert.equal(await page.run(`(() => { const shot = document.querySelector('.shot'); for (const a of shot.getAnimations()) { a.pause(); a.currentTime = 0; } return getComputedStyle(shot).opacity; })()`), '0', 'out of the page as it was');
-        near(await at(429), await page.run<number[]>(box(`${card}.querySelector('.frame')`)));
+        const whole = await at(0);
+        assert.ok(whole[0] <= 1 && whole[0] + whole[2] >= width - 1, `${whole} starts from the whole screen`);
+        assert.equal(await page.run(`getComputedStyle(${card}.querySelector('.leans')).opacity`), '0', 'the card is the picture that comes back');
+        near(await at(519), await page.run<number[]>(box(`${card}.querySelector('.frame')`)));
         await page.run(goesOn);
         await page.until(`!document.querySelector('.shot') && document.querySelectorAll('.level').length === 1`);
         await page.close();

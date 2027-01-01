@@ -202,7 +202,7 @@
       left = top;
       letGo();
       stack = stack.slice(0, -1);
-      void land().then(() => (titleId ? moves?.closing(titleId) : undefined));
+      void land().then(() => (titleId ? moves?.closing(titleId, top.behind.titleId) : undefined));
       return true;
     }
     // on a tab's own screen back goes up to the bar, on the same tab
@@ -592,6 +592,41 @@
   }
 
   .stage > :global(.shot),
+  :global(.shot > .dark) {
+    inset: 0;
+  }
+
+  :global(.shot > .dark) {
+    background: rgb(0 0 0 / 0.72);
+  }
+
+  /* the screen of the card stays under it, whole, and what is behind changes once covered, at once */
+  .stage:global(:not([data-flies='back'])[data-flies]) .level[hidden] {
+    transition-duration: 640ms;
+  }
+
+  .stage:global(:not([data-flies='back'])[data-flies]) .level[hidden] > :global(*) {
+    opacity: 1;
+  }
+
+  .stage:global([data-flies='back']) .level:not([hidden]) > :global(* > *) {
+    animation: none;
+  }
+
+  .stage:global([data-flies]) > :global(.backdrop),
+  .stage:global([data-flies]) > :global(.backdrop *) {
+    transition-property: none;
+  }
+
+  .stage:global([data-flies='bare']) > :global(.backdrop),
+  .stage:global([data-flies='over']) > :global(.backdrop > .picture:nth-last-child(2):not(:first-child)) {
+    opacity: 0;
+  }
+
+  .stage:global([data-flies='soft']) > :global(.backdrop canvas) {
+    opacity: 1;
+  }
+
   :global(.shot *) {
     transform-origin: 0 0;
     will-change: transform, opacity;
@@ -607,6 +642,7 @@
   }
 
   :global(.shot img) {
+    max-width: none;
     object-fit: cover;
     object-position: center 22%;
   }
