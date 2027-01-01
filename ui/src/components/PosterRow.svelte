@@ -34,6 +34,21 @@
     else settling = window.setTimeout(() => (on = idx), REST);
   }
 
+  // One card of a lane is wide: the one the remote was on last, its head before that (no title is -1). The remote, which
+  // sees about one lane at a time, so comes to a card already open. Under a pointer none is.
+  const remote = !matchMedia('(hover: hover) or (pointer: coarse)').matches;
+  let last = -1;
+  let wide = $state<number | null>(remote ? last : null);
+  let open = $derived(wide === null || items.some((item) => item.id === wide) ? wide : items[0]?.id);
+
+  function left(e: FocusEvent) {
+    const to = e.relatedTarget as Element | null;
+    if ((e.currentTarget as Element).contains(to)) wide = null;
+    else if (remote) wide ??= last;
+    // a card stays open under its own menu
+    else if (!to?.closest('dialog')) wide = null;
+  }
+
   function opens(idx: number, item: TitleItem) {
     const place = places[idx];
     const q = queue.of.get(item.id);
@@ -56,16 +71,19 @@
     {#if subtitle}<p class="row-sub">{subtitle}</p>{/if}
   </header>
 
-  <div class="rail" data-rail data-focus-section>
+  <div class="rail" data-rail data-focus-section={lane === undefined ? '' : 'open'} onfocusout={left}>
     {#each items as item, idx (item.id)}
       <PosterCard
         {item}
         {lang}
         opens={lane === undefined ? undefined : opens(idx, item)}
-        near={Math.abs(idx - on) < 3}
+        open={lane !== undefined && item.id === open}
+        near={item.id === open || Math.abs(idx - on) < 3}
         focusKey={focusPrefix ? `${focusPrefix}:${item.id}` : undefined}
         {onOpen}
+        onWide={() => (wide = item.id)}
         onFocusItem={(it) => {
+          last = item.id;
           reached(idx);
           onFocusItem?.(it);
         }}

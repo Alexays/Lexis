@@ -17,6 +17,9 @@
     lang: Lang;
     /** Opens into a wide picture under the remote, which says over its foot what the home does not over it. */
     opens?: { words: string[]; still?: string };
+    /** It is the wide one of its lane, which `onWide` asks for. */
+    open?: boolean;
+    onWide?: () => void;
     /** Close to the remote: its wide picture is read, for the steps to come. */
     near?: boolean;
     focusKey?: string;
@@ -24,7 +27,7 @@
     onFocusItem?: (item: TitleItem) => void;
   }
 
-  let { item, lang, opens, near = false, focusKey, onOpen, onFocusItem }: Props = $props();
+  let { item, lang, opens, open = false, onWide, near = false, focusKey, onOpen, onFocusItem }: Props = $props();
 
   let q = $derived(queue.of.get(item.id));
   let progress = $derived(q && q.duration_secs > 0 ? q.position_secs / q.duration_secs : 0);
@@ -53,7 +56,6 @@
   ]);
   // it opens on a picture alone, never on the dark before it
   let ready = $state(false);
-  let open = $state(false);
 
   // A card opens once the remote rests on it. Along a rail already open the wide place passes from card to card at
   // once: one opens as the other closes, and those after them only follow the rail. A held arrow passes over closed
@@ -71,22 +73,16 @@
     const from = e.relatedTarget as Element | null;
     const rail = card.parentElement!;
     if (from) {
-      if (!passing && from.matches('.open') && from.parentElement === rail) open = true;
-      else resting = window.setTimeout(() => (open = true), REST);
+      if (!passing && from.matches('.open') && from.parentElement === rail) onWide?.();
+      else resting = window.setTimeout(() => onWide?.(), REST);
       return;
     }
     rail.classList.add('found');
-    open = true;
+    onWide?.();
     await tick();
     // styled without its transitions before it has them again
     void card.offsetWidth;
     rail.classList.remove('found');
-  }
-
-  function blurred(e: FocusEvent) {
-    clearTimeout(resting);
-    // it stays open under its own menu
-    if (!(e.relatedTarget as Element | null)?.closest('dialog')) open = false;
   }
 
   async function decoded(img: HTMLImageElement) {
@@ -106,7 +102,7 @@
   aria-label={[item.name, left].filter(Boolean).join(', ')}
   onclick={() => onOpen(item)}
   onfocus={focused}
-  onblur={blurred}
+  onblur={() => clearTimeout(resting)}
 >
   <span class="leans">
     <span class="frame highlight">
@@ -193,6 +189,13 @@
     transition: none !important;
   }
 
+  /* a lane takes its wide card's shape before the remote comes */
+  @media not ((hover: hover) or (pointer: coarse)) {
+    :global([data-lane] .rail:not(:focus-within) *) {
+      transition: none !important;
+    }
+  }
+
   /* each card of the rail stacks by itself: the ring stays over the shadow of the next one, which lies over the glow
      until it steps aside */
   .open {
@@ -257,7 +260,7 @@
     transition: transform var(--dur-open) var(--ease-calm), opacity 160ms 120ms ease-out;
   }
 
-  .open :is(.end, .door) {
+  .open:focus-visible :is(.end, .door) {
     border-color: var(--white);
   }
 

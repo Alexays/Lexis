@@ -2747,6 +2747,28 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('leaves the system its search bar where it has one: a field of its size, left down and up', async () => {
+    const page = await open('search&remote&bar');
+    const field = `document.querySelector('.search-screen input')`;
+    await page.until(`document.activeElement === ${field}`);
+    assert.deepEqual(await page.run(`[${field}.type, ${field}.offsetWidth, ${field}.offsetHeight, !!document.querySelector('.key')]`), ['search', 1920, 320, false]);
+    assert.ok(await page.run(`${field}.getBoundingClientRect().top + 60 >= document.querySelector('.bar').getBoundingClientRect().bottom`), 'its words under the bar');
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement === document.querySelector('.found .chip')`), 'on the first idea');
+    await page.press('ArrowUp');
+    assert.ok(await page.run(`document.activeElement === ${field}`));
+    const drawn = `getComputedStyle(${field}).display`;
+    await page.run(`document.body.append(Object.assign(document.createElement('dialog'), { id: 'over' })); over.showModal()`);
+    assert.equal(await page.run(drawn), 'none', 'the system draws nothing over a menu');
+    await page.run(`over.remove(); ${field}.focus()`);
+    assert.notEqual(await page.run(drawn), 'none');
+    await page.run(`${field}.value = 'fi'; ${field}.dispatchEvent(new Event('input'))`);
+    await page.until(`document.querySelectorAll('.group-head').length === 2`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement === document.querySelector('.found .card')`), 'on the first title found');
+    await page.close();
+  });
+
   it('goes back from an empty search field', async () => {
     const page = await open('search&remote');
     await page.until(`!!document.querySelector('.key')`);
@@ -3726,7 +3748,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('grows a title out of its card and closes it back into it, the screen left fading, and moves nothing for who asked for less', async () => {
     const page = await open('app&remote');
     const lane = `document.querySelector('[data-lane="0"] .card')`;
-    await page.until(`!!${lane}?.querySelector('.scene img')?.naturalWidth || (${lane}?.focus(), false)`);
+    await page.until(`!!${lane}?.querySelector('.scene img')?.naturalWidth`);
+    await page.run(`${lane}.focus()`);
     await page.until(`${lane}.matches('.open') && document.querySelector('.hero .logo')`);
     const box = (of: string) => `(({ left, top, width, height }) => [left, top, width, height].map(Math.round))(${of}.getBoundingClientRect())`;
     // where the picture is at one moment of its way, held there
@@ -3791,6 +3814,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
 
         await page.press('Escape');
         await page.until(`!!document.querySelector('.shot')`);
+        assert.equal(await page.run(`(() => { const shot = document.querySelector('.shot'); for (const a of shot.getAnimations()) { a.pause(); a.currentTime = 0; } return getComputedStyle(shot).opacity; })()`), '0', 'out of the page as it was');
         near(await at(429), await page.run<number[]>(box(`${card}.querySelector('.frame')`)));
         await page.run(goesOn);
         await page.until(`!document.querySelector('.shot') && document.querySelectorAll('.level').length === 1`);
@@ -3845,6 +3869,34 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('has one card of each lane wide before the remote comes to it, the one left last, and comes to that one without a move', async () => {
+    const page = await open('app&remote');
+    const wide = `[0, 1].map((n) => [...document.querySelectorAll('[data-lane="' + n + '"] .card')].flatMap((c, i) => c.matches('.open') ? [i] : []).join()).join('|')`;
+    await page.until(`${wide} === '0|0'`);
+    const ring = (n: number) => `getComputedStyle(document.querySelector('[data-lane="${n}"] .card .door')).borderRightColor`;
+    assert.notEqual(await page.run(ring(0)), 'rgb(255, 255, 255)', 'wide, and not under the remote');
+    await page.run(`document.querySelector('.choice').focus()`);
+    await page.press('ArrowDown');
+    await page.until(`${ring(0)} === 'rgb(255, 255, 255)'`);
+    const here = (n: number) => `document.activeElement.matches('[data-lane="${n}"] .card.open') && !document.activeElement.parentElement.getAnimations({ subtree: true }).some((a) => a.transitionProperty === 'transform')`;
+    assert.ok(await page.run(here(0)), 'it stands open already');
+    await page.press('ArrowRight');
+    await page.press('ArrowRight');
+    await page.until(`${wide} === '2|0'`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(here(1)));
+    assert.equal(await page.run(wide), '2|0', 'the lane left keeps its own');
+    await page.press('ArrowUp');
+    assert.ok(await page.run(here(0)), 'and gives it back');
+    assert.equal(await page.run(wide), '2|0');
+    // from what ends the lane, the last card comes back wide behind the remote
+    await page.run(`document.querySelector('[data-lane="0"] .see-all').focus()`);
+    assert.equal(await page.run(wide), '|0');
+    await page.press('ArrowDown');
+    await page.until(`${wide} === '2|0'`);
+    await page.close();
+  });
+
   it('passes over closed cards under a held arrow, and opens the one it stops on', async () => {
     const page = await open('app&remote');
     await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
@@ -3871,9 +3923,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app&remote');
     await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
     const picture = Promise.withResolvers<void>();
-    chunks[`/api/artwork/thumb/${await page.run(`document.querySelector('[data-lane="0"] .card').dataset.title`)}`] = picture.promise;
+    chunks[`/api/artwork/thumb/${await page.run(`document.querySelectorAll('[data-lane="0"] .card')[3].dataset.title`)}`] = picture.promise;
     await page.run(`document.querySelector('.choice').focus()`);
     await page.press('ArrowDown');
+    for (let i = 0; i < 3; i++) await page.press('ArrowRight');
     await page.until(`!!document.activeElement.querySelector('.scene')`);
     await sleep(400);
     const shows = `[document.activeElement.matches('.open'), getComputedStyle(document.activeElement.querySelector('.view')).opacity, getComputedStyle(document.activeElement.querySelector('.frame')).outlineStyle].join()`;

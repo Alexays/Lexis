@@ -88,7 +88,7 @@ if (screen === 'app') {
   const watched: string[] = [];
   Object.assign(window, { watched });
   mount(TopNav, { target: document.body, props: { lang, live, activeTab: 'find', onSelectTab: () => {} } });
-  mount(Search, { target: document.body, props: { lang, onOpenTitle: () => {}, onPlayChannel: live ? ({ id }) => watched.push(id) : undefined, onClose: () => {} } });
+  mount(Search, { target: document.body, props: { lang, searchBar: query.has('bar'), onOpenTitle: () => {}, onPlayChannel: live ? ({ id }) => watched.push(id) : undefined, onClose: () => {} } });
 } else if (screen === 'stats') {
   const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
   mount(StatsScreen, { target: level(), props: { lang: 'en' } });
