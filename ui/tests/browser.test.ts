@@ -465,7 +465,7 @@ before(async () => {
                 json(res, { trio: tonight });
               });
             }
-            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local', '/api/open'].includes(url.pathname)) {
+            if (['/api/verdict', '/api/tonight/queue', '/api/stats/launch', '/api/stats/interest', '/api/prefs', '/api/language', '/api/watch', '/api/sources/local', '/api/open'].includes(url.pathname)) {
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -2456,6 +2456,41 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`${trailerVideo}?.src.includes('clip.webm')`);
     await page.until(trailerLeft);
     assert.equal(await page.run(`!!document.querySelector('[role="alert"]')`), false);
+    await page.close();
+  });
+
+  it('tells the host of a trailer watched, not of the page under it', async () => {
+    trailer = '/tests/browser/long.webm';
+    const before = posted.length;
+    const told = () => posted.slice(before).filter((p) => p.path === '/api/stats/interest').map((p) => p.body);
+    const page = await open('app');
+    // a page is read in a second and a half here
+    await page.run(`{ const wait = window.setTimeout; window.setTimeout = (f, ms, ...a) => wait(f, ms === 8000 ? 1500 : ms, ...a); }`);
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    await page.until(`!!document.querySelector('[data-focus-key="detail:trailer"]')`);
+    await page.run(`document.querySelector('[data-focus-key="detail:trailer"]').focus()`);
+    await page.press('Enter');
+    await page.until(`${trailerVideo}?.currentTime > 0`);
+    await sleep(2000);
+    assert.deepEqual(told(), [], 'the page is under its trailer, which has just begun');
+    await page.run(`${trailerVideo}.currentTime = 31`);
+    await page.until(`${trailerVideo}.currentTime > 32`);
+    assert.deepEqual(told(), [{ title_id: 1, kind: 'trailer' }]);
+    await page.close();
+  });
+
+  it('tells the host of a page read, once', async () => {
+    const before = posted.length;
+    const told = () => posted.slice(before).filter((p) => p.path === '/api/stats/interest').map((p) => p.body);
+    const page = await open('app');
+    await page.run(`{ const wait = window.setTimeout; window.setTimeout = (f, ms, ...a) => wait(f, ms === 8000 ? 300 : ms, ...a); }`);
+    await page.until(`!!document.querySelector('.row-band .card')`);
+    await page.run(`document.querySelector('.row-band .card').click()`);
+    await page.until(`!!document.querySelector('.detail-screen .actions')`);
+    await sleep(900);
+    assert.equal(told().length, 1);
+    assert.equal((told()[0] as { kind: string }).kind, 'detail_dwell');
     await page.close();
   });
 

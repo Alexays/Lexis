@@ -177,6 +177,24 @@
     return () => screen?.removeEventListener('back', back);
   });
 
+  // A page eight seconds on screen was read: not one under the player or another page, nor in an app left aside.
+  let shown = $state(false);
+  let aside = $state(document.hidden);
+  let told = false;
+  $effect(() => {
+    const seen = new IntersectionObserver(([e]) => (shown = e.isIntersecting));
+    seen.observe(screen!);
+    return () => seen.disconnect();
+  });
+  $effect(() => {
+    if (!shown || aside || told) return;
+    const timer = setTimeout(() => {
+      told = true;
+      void api.recordInterest(titleId, 'detail_dwell').catch(() => {});
+    }, 8000);
+    return () => clearTimeout(timer);
+  });
+
   const episodeName = (ep: EpisodeRef) => formatEpisodeHeading(ep, lang, spoilers.hide);
 
   let playLabel = $derived(
@@ -333,6 +351,8 @@
     return () => seen.disconnect();
   });
 </script>
+
+<svelte:document onvisibilitychange={() => (aside = document.hidden)} />
 
 <div class="detail-screen" use:screenRead={loading} bind:this={screen}>
   {#if !data}

@@ -804,7 +804,7 @@ pub fn browse_rows(
     // evening is neither.
     //
     // A recommendation also drops what the viewer has already answered: a
-    // title read twice on its page and never started, and one a taste row
+    // title whose page was read again another day and never started, and one a taste row
     // has shown twice as long as it takes to sink to the back of it.
     let exposure = db.row_exposure(epoch - super::tonight::FATIGUE_EVENINGS)?;
     let worn = |id: i64| {
@@ -5239,8 +5239,8 @@ mod tests {
         assert!(back);
     }
 
-    /// A page read on two days and never started leaves the rows that
-    /// recommend it; read once, it is still an interest.
+    /// A page read again another day and never started leaves the rows that
+    /// recommend it; read in one evening, it is still an interest.
     #[test]
     fn a_title_read_twice_and_never_started_leaves_the_recommendations() {
         let db = Db::open_in_memory().unwrap();
@@ -5253,8 +5253,11 @@ mod tests {
             db.record_interest(twice, crate::index::db::TASTE_DWELL, NOW - day * DAY)
                 .unwrap();
         }
-        db.record_interest(once, crate::index::db::TASTE_DWELL, NOW - DAY)
-            .unwrap();
+        // opened again within its evening
+        for at in [NOW - DAY, NOW - DAY + 3_600] {
+            db.record_interest(once, crate::index::db::TASTE_DWELL, at)
+                .unwrap();
+        }
         let rows = browse_rows(&db, Some(MediaKind::Movie), NOW, 0, &HashSet::new()).unwrap();
         let row = find(&rows, "director").expect("a director row");
         assert!(row.items.iter().all(|t| t.id != twice), "{row:?}");

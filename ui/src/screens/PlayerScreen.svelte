@@ -181,6 +181,7 @@
   let lastReportedWall = 0;
   let stopped: Promise<{ ticket?: number }> | null = null;
   let autoAudioApplied = false;
+  let trailerTold = false;
 
   let trailer = $derived(session.file_id === null);
   let mediaSrc = $derived(api.mediaUrl(session));
@@ -986,6 +987,10 @@
     }
     if (!v.paused && !v.ended) {
       reportProgress('playing', false);
+    }
+    if (trailer && !trailerTold && currentTime > 30) {
+      trailerTold = true;
+      void api.recordInterest(session.title_id, 'trailer').catch(() => {});
     }
   }
 

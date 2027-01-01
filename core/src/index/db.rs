@@ -4179,14 +4179,14 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Titles whose page was read on two days or more since `since` and that
-    /// nothing has played since the first of them: considered, and declined.
+    /// Titles whose page was read again since `since`, half a day later or more,
+    /// and that nothing has played since the first time: considered, and declined.
     pub fn passed_over(&self, since: i64) -> Result<HashSet<i64>, IndexError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT d.title_id FROM (
-               SELECT title_id, MIN(at) AS first, COUNT(DISTINCT at / 86400) AS days
+               SELECT title_id, MIN(at) AS first, MAX(at) AS last
                FROM taste_event WHERE kind = ?1 AND at >= ?2 GROUP BY title_id) d
-             WHERE d.days >= 2
+             WHERE d.last - d.first >= 43200
                AND NOT EXISTS (SELECT 1 FROM files f CROSS JOIN watch_state w ON w.file_id = f.id
                                WHERE f.title_id = d.title_id AND w.updated_at >= d.first)",
         )?;

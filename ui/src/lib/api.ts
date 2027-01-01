@@ -316,6 +316,9 @@ export function createApiClient(config: ApiClientConfig) {
       request<RecoStats>('GET', `/api/stats?days=${days}&tz=${localTzOffsetSecs()}`),
     recordLaunch: (titleId: number, surface: LaunchSurface) =>
       request<{ ok: boolean }>('POST', '/api/stats/launch', { title_id: titleId, surface }),
+    /** Its page was read, or its trailer watched: what the recommendations learn from besides what is played. */
+    recordInterest: (titleId: number, kind: 'detail_dwell' | 'trailer') =>
+      request<{ ok: boolean }>('POST', '/api/stats/interest', { title_id: titleId, kind }),
 
     sources: () => request<SourcesResponse>('GET', '/api/sources'),
     addLocalSource: (root: string, scan = true) =>
