@@ -101,7 +101,7 @@ export interface BootstrapResponse {
   counts: { movies: number; shows: number };
   tmdb_attribution: string;
   health: { ok: boolean; active_playback: boolean };
-  capabilities: { stitch: boolean; jitless: boolean; app_source: boolean; browser: boolean };
+  capabilities: { stitch: boolean; jitless: boolean; app_source: boolean; browser: boolean; search_bar: boolean };
 }
 
 export interface TitleItem {

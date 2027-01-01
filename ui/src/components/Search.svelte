@@ -13,6 +13,8 @@
 
   interface Props {
     lang: Lang;
+    /** The system stands its own over the field. */
+    searchBar?: boolean;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     /** Given with a playlist alone, whose channels and programmes are then searched too. */
     /** Plays it, or tells of a programme of it to come. */
@@ -20,7 +22,7 @@
     onClose: () => void;
   }
 
-  let { lang, onOpenTitle, onPlayChannel, onClose }: Props = $props();
+  let { lang, searchBar = false, onOpenTitle, onPlayChannel, onClose }: Props = $props();
 
   // a mouse or a finger comes with a keyboard of its own; a remote types on the one drawn here
   const pointer = matchMedia('(hover: hover) or (pointer: coarse)').matches;
@@ -97,7 +99,7 @@
 
   let entry: HTMLElement;
   let list: HTMLElement;
-  $effect(() => entry.querySelector<HTMLElement>(pointer ? 'input' : '.key')?.focus({ preventScroll: true }));
+  $effect(() => entry.querySelector<HTMLElement>(pointer || searchBar ? 'input' : '.key')?.focus({ preventScroll: true }));
 
   queue.read();
 
@@ -171,7 +173,9 @@
   async function land() {
     if (!picked) return;
     await tick();
-    const card = document.querySelector<HTMLElement>('.found .card');
+    // back among the letters meanwhile, the remote stays there
+    if (searchBar && entry.contains(document.activeElement)) picked = false;
+    const card = picked && document.querySelector<HTMLElement>('.found .card');
     if (!card) return;
     picked = false;
     card.focus();
@@ -288,43 +292,53 @@
 </script>
 
 <div class="search-screen">
-  <div class="entry" bind:this={entry}>
-    <label class="field-row glass-panel">
-      <Icon name="search" />
-      <!-- out of the arrows' reach where the remote types on the keys below -->
+  <div class="entry" class:system={searchBar} bind:this={entry}>
+    {#if searchBar}
       <input
-        class="query"
-        type="text"
-        tabindex={pointer ? 0 : -1}
-        enterkeyhint="search"
-        spellcheck="false"
-        autocomplete="off"
+        type="search"
         bind:value={query}
         oninput={() => (picked = false)}
-        onkeydown={go}
         placeholder={translate(lang, onPlayChannel ? 'search.placeholderLive' : 'search.placeholder')}
         aria-label={translate(lang, 'find.title')}
       />
-      {#if pointer}
-        <!-- empties the field, then leaves it -->
-        <button type="button" class="clear lit" aria-label={translate(lang, query ? 'search.erase' : 'common.close')} onclick={() => (query ? (query = '') : onClose())}>
-          <Icon name="close" />
-        </button>
-      {/if}
-    </label>
-    {#if !pointer}
-      <div class="keys" role="toolbar" tabindex="-1" aria-label={translate(lang, 'search.keyboard')} onkeydown={onKeysDown}>
-        <button type="button" class="mod lit" onclick={() => (symbols = !symbols)}>{symbols ? 'abc' : '123'}</button>
-        <button type="button" class="mod lit" onclick={() => type(' ')}>{translate(lang, 'search.space')}</button>
-        <div class="letters">
-          {#each symbols ? SYMBOLS : LETTERS as k (k)}
-            <button type="button" class="key lit" onclick={() => type(k)}>{k}</button>
-          {/each}
+    {:else}
+      <label class="field-row glass-panel">
+        <Icon name="search" />
+        <!-- out of the arrows' reach where the remote types on the keys below -->
+        <input
+          class="query"
+          type="text"
+          tabindex={pointer ? 0 : -1}
+          enterkeyhint="search"
+          spellcheck="false"
+          autocomplete="off"
+          bind:value={query}
+          oninput={() => (picked = false)}
+          onkeydown={go}
+          placeholder={translate(lang, onPlayChannel ? 'search.placeholderLive' : 'search.placeholder')}
+          aria-label={translate(lang, 'find.title')}
+        />
+        {#if pointer}
+          <!-- empties the field, then leaves it -->
+          <button type="button" class="clear lit" aria-label={translate(lang, query ? 'search.erase' : 'common.close')} onclick={() => (query ? (query = '') : onClose())}>
+            <Icon name="close" />
+          </button>
+        {/if}
+      </label>
+      {#if !pointer}
+        <div class="keys" role="toolbar" tabindex="-1" aria-label={translate(lang, 'search.keyboard')} onkeydown={onKeysDown}>
+          <button type="button" class="mod lit" onclick={() => (symbols = !symbols)}>{symbols ? 'abc' : '123'}</button>
+          <button type="button" class="mod lit" onclick={() => type(' ')}>{translate(lang, 'search.space')}</button>
+          <div class="letters">
+            {#each symbols ? SYMBOLS : LETTERS as k (k)}
+              <button type="button" class="key lit" onclick={() => type(k)}>{k}</button>
+            {/each}
+          </div>
+          <button type="button" class="mod lit" aria-label={translate(lang, 'search.erase')} onclick={() => (query = query.slice(0, -1))}>
+            <Icon name="erase" />
+          </button>
         </div>
-        <button type="button" class="mod lit" aria-label={translate(lang, 'search.erase')} onclick={() => (query = query.slice(0, -1))}>
-          <Icon name="erase" />
-        </button>
-      </div>
+      {/if}
     {/if}
   </div>
 
@@ -376,7 +390,9 @@
         </div>
       {/if}
     {:else if askPending || guessing}
-      <p class="note">{translate(lang, 'search.pending')}</p>
+      <!-- the remote waits here for what it picked, not among the letters -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <p class="note reads" tabindex={searchBar ? 0 : undefined}>{translate(lang, 'search.pending')}</p>
     {:else if !live}
       <h2 class="t-title empty">{translate(lang, 'search.empty', { query: ran })}</h2>
       <p class="note">{translate(lang, 'search.hint')}</p>
@@ -424,6 +440,35 @@
 
   .entry {
     padding: 0 var(--gutter);
+  }
+
+  /* the system's search bar takes its place: 320 points, the first 60 of them empty */
+  .entry.system {
+    height: 20rem;
+    margin-top: -3.75rem;
+    padding: 0;
+  }
+
+  .system input {
+    width: 100%;
+    height: 100%;
+    border: none;
+    outline: none;
+    background: none;
+    color: transparent;
+  }
+
+  .system input::placeholder {
+    color: transparent;
+  }
+
+  /* the system's bar would stay over what covers the page: the title opened, the player, a menu */
+  :global(:is(.level[hidden], .stage[hidden], :root:has(dialog[open]))) .system input {
+    display: none;
+  }
+
+  .system + .found {
+    padding-top: var(--s24);
   }
 
   .field-row {

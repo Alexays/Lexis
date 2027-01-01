@@ -18,13 +18,15 @@
   interface Props {
     lang: Lang;
     changes?: number;
+    /** The system has a search bar of its own. */
+    searchBar?: boolean;
     onOpenTitle: (titleId: number, surface?: LaunchSurface) => void;
     /** Given with a playlist alone. */
     /** Plays it, or tells of a programme of it to come. */
     onPlayChannel?: (channel: Channel, to?: Programme) => void;
   }
 
-  let { lang, changes, onOpenTitle, onPlayChannel }: Props = $props();
+  let { lang, changes, searchBar, onOpenTitle, onPlayChannel }: Props = $props();
 
   let find = $state.raw(kept.find);
   let until = $state(kept.until);
@@ -147,7 +149,7 @@
 {#if searching}
   <div bind:this={search}>
     {#await import('../components/Search.svelte') then { default: Search }}
-      <Search {lang} {onOpenTitle} {onPlayChannel} onClose={leaveSearch} />
+      <Search {lang} {searchBar} {onOpenTitle} {onPlayChannel} onClose={leaveSearch} />
     {:catch}
       <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
     {/await}

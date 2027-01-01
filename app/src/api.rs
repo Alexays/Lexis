@@ -355,6 +355,8 @@ fn handle_bootstrap(ctx: &Arc<AppContext>) -> ApiResponse {
             "jitless": ctx.jitless,
             "app_source": cfg!(feature = "stitch"),
             "browser": cfg!(all(feature = "stitch", any(target_os = "macos", target_os = "ios"))),
+            // the system's own, which the engine stands over a search field
+            "search_bar": cfg!(target_os = "tvos"),
         }
     }))
 }

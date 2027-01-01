@@ -475,7 +475,7 @@
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'find'}
           {#await later.find() then { default: FindScreen }}
-            <FindScreen {lang} {changes} onOpenTitle={openTitle} onPlayChannel={live ? playChannel : undefined} />
+            <FindScreen {lang} {changes} searchBar={bootstrap?.capabilities.search_bar} onOpenTitle={openTitle} onPlayChannel={live ? playChannel : undefined} />
           {:catch}{@render notLoaded()}{/await}
         {:else if route.name === 'stats' && StatsScreen}
           <StatsScreen {lang} />
