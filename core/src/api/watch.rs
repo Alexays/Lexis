@@ -2,7 +2,7 @@ use super::{
     unix_now, CoreError, HostStore, LexisCore, LIVE_WATCH_KEY, MAX_QUEUE_ENTRIES,
     MAX_WATCH_ENTRIES, QUEUE_KEY, QUEUE_MAX_AGE_SECS, WATCH_KEY,
 };
-use crate::index::db::{in_progress, FileRef, WatchAuthority, WatchRecord};
+use crate::index::db::{in_progress, FileRef, IndexError, WatchAuthority, WatchRecord};
 use crate::source::{PlaybackState, SkipKind, Source, SourceError, WatchSync};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -356,6 +356,7 @@ impl LexisCore {
         let in_credits = self.skip_marks.lock().get(&file_id).is_some_and(|marks| {
             (marks.iter()).any(|m| m.kind == SkipKind::Credits && position_secs >= m.start_secs)
         });
+        let reached = position_secs;
         let position_secs = if in_credits {
             position_secs.max(duration_secs)
         } else {
@@ -364,6 +365,10 @@ impl LexisCore {
         let now = unix_now();
         let (watched, plays, finished_now, crossed) = {
             let db = self.db.lock();
+            let tx = db
+                .conn()
+                .unchecked_transaction()
+                .map_err(IndexError::from)?;
             let before = db.watch_state(file_id)?;
             let was_watched = before.as_ref().is_some_and(|w| w.watched);
             let was_plays = before.map_or(0, |w| w.plays);
@@ -379,6 +384,9 @@ impl LexisCore {
                 },
                 WatchAuthority::Report,
             )?;
+            let playing = state == PlaybackState::Playing;
+            db.journal_viewing(file_id, reached, duration_secs, playing, now)?;
+            tx.commit().map_err(IndexError::from)?;
             // the 90% rule lives in the write itself, so this reads back what
             // was stored instead of deciding the same thing a second time
             let row = db.watch_state(file_id)?;
@@ -2595,6 +2603,19 @@ mod tests {
         for at_its_end in [&sent[0], &sent[2]] {
             assert!(at_its_end.contains("time=3000000"), "{sent:?}");
         }
+
+        // the journal holds one viewing, and where it really stopped
+        let viewings: Vec<(f64, f64)> = core
+            .read_db
+            .lock()
+            .conn()
+            .prepare("SELECT from_secs, to_secs FROM viewing")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(viewings, [(2390.0, 2450.0)]);
 
         // credits over an opening end nothing
         let opened = named("Home").file_id;

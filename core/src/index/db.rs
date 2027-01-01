@@ -1859,7 +1859,28 @@ ALTER TABLE metadata ADD COLUMN extra_key TEXT;
 DELETE FROM dirs;
 ";
 
-const SCHEMA_VERSION: i64 = 56;
+// v57 keeps a journal of viewings, where watch_state only knows how each file
+// stands. The episode is kept beside the file, which may be gone by the time it is read.
+const MIGRATE_V57: &str = "
+CREATE TABLE viewing (
+  id INTEGER PRIMARY KEY,
+  title_id INTEGER NOT NULL REFERENCES titles(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL,
+  season INTEGER,
+  episode INTEGER,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL,
+  from_secs REAL NOT NULL,
+  to_secs REAL NOT NULL,
+  duration_secs REAL NOT NULL
+);
+CREATE INDEX idx_viewing_title ON viewing(title_id);
+";
+
+/// How long a pause may last before what follows it is another viewing.
+const VIEWING_GAP_SECS: i64 = 30 * 60;
+
+const SCHEMA_VERSION: i64 = 57;
 
 /// Puts one title back in `stage_show` if it is one, after anything the test
 /// reads moved; `STAGE_CLEAR` runs first.
@@ -2318,6 +2339,9 @@ impl Db {
             }
             if version < 56 {
                 conn.execute_batch(MIGRATE_V56)?;
+            }
+            if version < 57 {
+                conn.execute_batch(MIGRATE_V57)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
@@ -4856,11 +4880,54 @@ impl Db {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// When viewing ended, one stamp per touched file: the raw material the
-    /// bedtime estimate is quantiled from.
+    /// Writes where a playback stands in the journal: in the last viewing when
+    /// it is the same file's and recent, else in a new one. Time spent on
+    /// pause does not move its end.
+    pub fn journal_viewing(
+        &self,
+        file_id: i64,
+        position_secs: f64,
+        duration_secs: f64,
+        playing: bool,
+        now: i64,
+    ) -> Result<(), IndexError> {
+        let same = self
+            .conn
+            .prepare_cached(
+                "UPDATE viewing SET
+                   ended_at = CASE WHEN to_secs = ?2 THEN ended_at ELSE ?4 END,
+                   to_secs = ?2, duration_secs = ?3
+                 WHERE id = (SELECT MAX(id) FROM viewing) AND file_id = ?1
+                   AND ended_at >= ?4 - ?5",
+            )?
+            .execute(params![
+                file_id,
+                position_secs,
+                duration_secs,
+                now,
+                VIEWING_GAP_SECS
+            ])?;
+        if same == 0 && playing {
+            self.conn
+                .prepare_cached(
+                    "INSERT INTO viewing (title_id, file_id, season, episode, started_at,
+                                          ended_at, from_secs, to_secs, duration_secs)
+                     SELECT title_id, id, season, episode, ?4, ?4, ?2, ?2, ?3
+                     FROM files WHERE id = ?1",
+                )?
+                .execute(params![file_id, position_secs, duration_secs, now])?;
+        }
+        Ok(())
+    }
+
+    /// When viewing ended: every viewing of the journal, and the last stamp of
+    /// each file, which is all there is of what was played elsewhere or before
+    /// it. The raw material of the bedtime estimate.
     pub fn watch_ends(&self) -> Result<Vec<i64>, IndexError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT updated_at FROM watch_state WHERE watched = 1 OR position_secs > 0",
+            "SELECT ended_at FROM viewing
+             UNION ALL
+             SELECT updated_at FROM watch_state WHERE watched = 1 OR position_secs > 0",
         )?;
         let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -6024,7 +6091,8 @@ mod tests {
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 21).unwrap();
@@ -6321,7 +6389,8 @@ mod tests {
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 30).unwrap();
@@ -6383,7 +6452,8 @@ mod tests {
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 37).unwrap();
@@ -6486,7 +6556,8 @@ mod tests {
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 22).unwrap();
@@ -7476,7 +7547,8 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 47).unwrap();
@@ -7500,6 +7572,7 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                 .execute_batch(
                     "ALTER TABLE metadata DROP COLUMN extra_source;
                      ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;
                      INSERT INTO titles (id, kind, name) VALUES (1, 'movie', 'Film');
                      INSERT INTO metadata (title_id, genres, source, fetched_at)
                        VALUES (1, '', 'plex', 5);
@@ -7530,6 +7603,66 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
         );
         db.set_source_trailer(1, "plex1", None).unwrap();
         assert_eq!(db.source_trailer(1).unwrap(), None);
+    }
+
+    #[test]
+    fn a_viewing_is_one_row_until_a_long_pause_or_another_file() {
+        let db = Db::open_in_memory().unwrap();
+        let file = |name: &str| {
+            let title = db.upsert_title(MediaKind::Movie, name, None).unwrap();
+            let id = db
+                .upsert_file(&record_for(&format!("{name}.mkv"), title))
+                .unwrap();
+            (title, id)
+        };
+        let ((a, film), (b, other), (_, marked)) = (file("A"), file("B"), file("C"));
+        let play = |id, at: f64, now| db.journal_viewing(id, at, 6000.0, true, now).unwrap();
+        let stop = |id, at: f64, now| db.journal_viewing(id, at, 6000.0, false, now).unwrap();
+        play(film, 0.0, 1_000);
+        play(film, 600.0, 1_600);
+        // a pause, its stop, and the film taken up again
+        stop(film, 600.0, 2_200);
+        play(film, 900.0, 2_500);
+        // left on pause for the night, then closed
+        stop(film, 900.0, 30_000);
+        play(film, 900.0, 90_000);
+        play(other, 0.0, 90_100);
+        play(film, 950.0, 90_200);
+
+        let rows: Vec<(i64, i64, i64, f64, f64)> = db
+            .conn()
+            .prepare("SELECT title_id, started_at, ended_at, from_secs, to_secs FROM viewing")
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (a, 1_000, 2_500, 0.0, 900.0),
+                (a, 90_000, 90_000, 900.0, 900.0),
+                (b, 90_100, 90_100, 0.0, 0.0),
+                (a, 90_200, 90_200, 950.0, 950.0),
+            ]
+        );
+
+        // played again elsewhere, and one the journal never saw
+        db.set_watched(film, true, 95_000).unwrap();
+        db.set_watched(marked, true, 96_000).unwrap();
+        let mut ends = db.watch_ends().unwrap();
+        ends.sort_unstable();
+        assert_eq!(ends, [2_500, 90_000, 90_100, 90_200, 95_000, 96_000]);
+
+        db.conn()
+            .execute("DELETE FROM viewing WHERE title_id <> ?1", [b])
+            .unwrap();
+        db.conn()
+            .execute_batch("DELETE FROM files; DELETE FROM titles;")
+            .unwrap();
+        assert!(db.watch_ends().unwrap().is_empty());
     }
 
     #[test]
@@ -7678,7 +7811,8 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 28).unwrap();
@@ -7768,7 +7902,8 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 24).unwrap();
@@ -10467,7 +10602,8 @@ CREATE INDEX idx_semantic_similar ON similar_semantic(similar_title_id);
                     "DROP INDEX idx_people_last_word; ALTER TABLE people DROP COLUMN last_word;
                      ALTER TABLE metadata DROP COLUMN scores;
                      ALTER TABLE metadata DROP COLUMN extra_source;
-                     ALTER TABLE metadata DROP COLUMN extra_key;",
+                     ALTER TABLE metadata DROP COLUMN extra_key;
+                     DROP TABLE viewing;",
                 )
                 .unwrap();
             db.conn().pragma_update(None, "user_version", 39).unwrap();

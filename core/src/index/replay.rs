@@ -75,8 +75,9 @@ const NOT_YET_SHELVED: [&str; 2] = [
 
 /// What happened from the cutoff on, removed so the copy is the database as
 /// it stood when the evening began.
-const AFTER_CUTOFF: [&str; 8] = [
+const AFTER_CUTOFF: [&str; 9] = [
     "DELETE FROM watch_state WHERE updated_at >= ?1",
+    "DELETE FROM viewing WHERE ended_at >= ?1",
     "DELETE FROM title_verdict WHERE stated_at >= ?1",
     "DELETE FROM taste_event WHERE at >= ?1",
     "DELETE FROM watchlist WHERE added_at >= ?1",
