@@ -588,8 +588,8 @@
     if (!videoEl || !panelEl) return 'auto';
     const video = videoEl.getBoundingClientRect();
     const covered = video.bottom - panelEl.getBoundingClientRect().top;
-    // a cue's em is a twentieth of the picture's height, and its lines are 1.35 of its size (::cue)
-    const lineHeight = (video.height / 20) * parseFloat(getComputedStyle(videoEl).getPropertyValue('--cue-size')) * 1.35;
+    // its lines are 1.35 of its size (::cue)
+    const lineHeight = parseFloat(getComputedStyle(videoEl).fontSize) * 1.35;
     return covered > 0 ? -1 - Math.ceil(covered / lineHeight) : 'auto';
   }
 
@@ -1799,7 +1799,10 @@
     width: 100%;
     height: 100%;
     background: #000;
-    --cue-size: 1.05em;
+    /* of the height of a 16:9 picture however the screen is held, and no smaller than what the system writes */
+    --cue-scale: 1;
+    --cue-size: calc(var(--cue-scale) * max(17px, min(4.2vh, 2.3625vw)));
+    font-size: var(--cue-size);
     --cue-bg: transparent;
     --cue-shadow:
       0 2px 0.375rem rgba(0, 0, 0, 0.95),
@@ -1835,11 +1838,11 @@
 
 
   .video-el.sub-size-small {
-    --cue-size: 0.85em;
+    --cue-scale: 0.85;
   }
 
   .video-el.sub-size-large {
-    --cue-size: 1.32em;
+    --cue-scale: 1.25;
   }
 
   .video-el.sub-style-outline {

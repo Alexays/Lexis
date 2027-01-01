@@ -969,10 +969,14 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       [...document.querySelector('video').textTracks[0].cues].find((c) => c.line < 0).line,
       innerHeight - document.querySelector('.panel').getBoundingClientRect().top,
     ]`);
-    // a line is 1.05 of a twentieth of the picture, by 1.35
-    assert.ok(-(line + 1) * 54 * 1.05 * 1.35 >= controls, `${line} lines clear ${controls} px`);
+    assert.ok(-(line + 1) * 45.36 * 1.35 >= controls, `${line} lines clear ${controls} px`);
     await page.until(`document.querySelector('.hud').classList.contains('hidden')`);
     await page.until(`${cueLines} === '[0,"auto"]'`);
+    for (const [width, height, size] of [[402, 874, 17], [874, 402, 17], [1180, 820, 27.9], [1920, 1080, 45.4]]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await page.until(`innerWidth === ${width}`);
+      assert.equal(await page.run(`Math.round(parseFloat(getComputedStyle(document.querySelector('video')).fontSize) * 10) / 10`), size, `on ${width} by ${height}`);
+    }
     await page.close();
   });
 
