@@ -261,6 +261,7 @@ impl LexisCore {
             return Ok(false);
         }
         self.built_sources.lock().remove(&id);
+        *self.ready_trailer.lock() = None;
         self.forget_queue(&id);
         self.db.lock().purge_source(&id)?;
         // the index is cleared first: a failed persist leaves the source still
@@ -536,6 +537,7 @@ impl LexisCore {
         });
         configs.retain(|c| c.id() != config.id());
         self.built_sources.lock().remove(config.id());
+        *self.ready_trailer.lock() = None;
         let dropped = if moved {
             let forgotten = self.forget_queue(config.id());
             self.db.lock().clear_rating_keys(config.id())?;

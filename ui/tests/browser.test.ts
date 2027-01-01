@@ -354,7 +354,8 @@ before(async () => {
             if (url.pathname.startsWith('/api/trailer/')) {
               posted.push({ path: url.pathname, body: null });
               if (trailer === null) res.statusCode = 502;
-              return void json(res, { url: trailer, session_id: 'trailer', is_stitch_source: false });
+              const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
+              return void json(res, { url: trailer, session_id: 'trailer', file_size: 0, is_stitch_source: false, title_id: 1, file_id: null, title: 'Film 001', ...marks, duration_ms: 0, resume_ms: 0 });
             }
             if (url.pathname === '/api/stop') {
               let body = '';
@@ -2399,47 +2400,32 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.run(`document.querySelector('[data-focus-key="detail:trailer"]').focus()`);
     return page;
   };
-  const trailerLeft = `!document.querySelector('dialog[open]') && document.activeElement.dataset.focusKey === 'detail:trailer'`;
-  const trailerVideo = `document.querySelector('dialog[open] video')`;
+  const trailerLeft = `!document.querySelector('.player-root') && document.activeElement.dataset.focusKey === 'detail:trailer'`;
+  const trailerVideo = `document.querySelector('.player-root video')`;
 
-  it('plays the trailer over its page, the remote on it, and comes back to its button', async () => {
+  it('plays a trailer as a film, writes nothing of it, and comes back to its button', async () => {
     trailer = '/tests/browser/long.webm';
     const before = posted.length;
     const asked = served['/api/sources/catch-up'] ?? 0;
     const page = await openTrailer();
     await page.press('Enter');
     await page.until(`${trailerVideo}?.currentTime > 0`);
-    assert.equal(await page.run(`${trailerVideo}.getBoundingClientRect().width === innerWidth && document.activeElement.tagName`), 'DIALOG');
-    // where it is, told while it is paused and a while after a skip
-    const told = `+getComputedStyle(document.querySelector('.place')).opacity`;
-    const full = `new DOMMatrix(getComputedStyle(document.querySelector('.place .fill')).transform).a`;
-    assert.equal(await page.run(told), 0);
-    await page.press(' ');
-    await page.until(`${trailerVideo}.paused && ${told} === 1`);
-    const paused = await page.run<number>(full);
-    await page.press('ArrowRight');
-    await page.until(`${trailerVideo}.currentTime > 10`);
-    await page.until(`Math.abs(${full} - ${trailerVideo}.currentTime / ${trailerVideo}.duration) < 0.001`);
-    assert.ok((await page.run<number>(full)) > paused);
-    await page.press('ArrowLeft');
-    await page.until(`${trailerVideo}.currentTime < 10`);
-    await sleep(1700);
-    assert.equal(await page.run(told), 1, 'for as long as it is paused');
+    assert.ok(await page.run(`document.activeElement.matches('.scrubber')`));
+    assert.equal(await page.run(`document.querySelector('.player-root .heading > span').textContent`), 'Trailer');
     await page.press('Enter');
-    await page.until(`!${trailerVideo}.paused && ${told} === 0`);
+    await page.until(`${trailerVideo}.paused`);
     await page.press('ArrowRight');
-    await page.until(`${told} === 1`);
-    await page.until(`${told} === 0`);
-    assert.equal(await page.run(`${trailerVideo}.paused`), false);
-    await page.run(`window.left = ${trailerVideo}; true`);
+    await page.until(`${trailerVideo}.currentTime >= 10`);
+    await page.press('Enter');
+    await page.until(`!${trailerVideo}.paused`);
+    // the controls go first
+    await page.press('Escape');
     await page.press('Escape');
     await page.until(trailerLeft);
-    // the decoder goes with it
-    await page.until(`!window.left.hasAttribute('src')`);
     const sent = () => posted.slice(before).filter((p) => p.path !== '/api/stats/launch');
-    for (let i = 0; i < 40 && sent().length < 2; i++) await sleep(50);
-    assert.deepEqual(sent().map((p) => [p.path.replace(/\d+$/, ''), p.body]), [['/api/trailer/', null], ['/api/stop', { session_id: 'trailer' }]], 'nothing is written of it');
     await reached('/api/sources/catch-up', asked + 1);
+    assert.deepEqual(sent().map((p) => p.path.replace(/\d+$/, '')), ['/api/trailer/', '/api/stop']);
+    assert.equal('file_id' in (sent()[1].body as object), false);
 
     // at its end it leaves by itself
     trailer = '/tests/browser/clip.webm';
@@ -2450,26 +2436,27 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('says a trailer is awaited, before its first picture and when it stalls, but not while it is paused', async () => {
-    trailer = '/tests/browser/long.webm';
-    const media = Promise.withResolvers<void>();
-    chunks[trailer] = media.promise;
-    const page = await openTrailer();
-    await page.press('Enter');
-    await page.until(`!!${trailerVideo}`);
-    const waits = `!!document.querySelector('dialog[open] .wait')`;
-    assert.ok(await page.run(waits), 'the stream has its address and no picture');
-    media.resolve();
-    await page.until(`${trailerVideo}.currentTime > 0 && !${waits}`);
-    await page.run(`${trailerVideo}.dispatchEvent(new Event('waiting')); true`);
-    await page.until(waits);
-    await page.press(' ');
-    await page.until(`${trailerVideo}.paused && !${waits}`);
-    await page.press(' ');
-    await page.until(waits);
-    await page.run(`${trailerVideo}.dispatchEvent(new Event('canplay')); true`);
-    await page.until(`!${waits}`);
-    await page.close();
+  it('plays a film left midway from its beginning when asked', async () => {
+    const own = detail.detail;
+    detail.detail = { ...own, resume_file_id: 10, resume_position_secs: 60, resume_duration_secs: 120 } as never;
+    stream = '/tests/browser/long.webm';
+    resumeMs = 60_000;
+    try {
+      const page = await open('app');
+      await page.until(`!!document.querySelector('.row-band .card')`);
+      await page.run(`document.querySelector('.row-band .card').click()`);
+      const more = `document.querySelector('[data-focus-key="detail:more"]')`;
+      await page.until(`!!${more}`);
+      await page.run(`${more}.click()`);
+      const first = `[...document.querySelectorAll('dialog[open] .option')].find((o) => o.textContent.trim() === 'Play from the Beginning')`;
+      await page.until(`!!${first}`);
+      await page.run(`${first}.click()`);
+      await page.until(`${trailerVideo}?.currentTime > 0`);
+      assert.ok((await page.run<number>(`${trailerVideo}.currentTime`)) < 30);
+      await page.close();
+    } finally {
+      detail.detail = own;
+    }
   });
 
   it('leaves the screen to a film being opened', async () => {
@@ -2478,33 +2465,25 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await openTrailer();
     await page.run(`document.querySelector('.detail-screen .actions button').click(); document.activeElement.click()`);
     await page.until(`!!document.querySelector('.scrubber')`);
-    assert.equal(await page.run(`!!document.querySelector('dialog[open]')`), false);
     assert.ok(!posted.slice(before).some((p) => p.path.startsWith('/api/trailer/')), 'its session is not replaced');
     await page.close();
   });
 
-  it('keeps its page under it when Settings are asked for from the menu', async () => {
-    trailer = '/tests/browser/long.webm';
+  it('says a trailer cannot be played as it says it of a film, and asks for it again', async () => {
+    const refused = await openTrailer();
+    await refused.press('Enter');
+    await refused.until(`document.querySelector('[role="alert"] span')?.textContent === 'This title could not be played. Check that your server or folder is reachable.'`);
+    assert.ok(await refused.run(trailerLeft));
+    await refused.close();
+
+    trailer = '/media/none.mkv';
     const page = await openTrailer();
     await page.press('Enter');
+    await page.until(`document.activeElement.closest('.failure')`);
+    trailer = '/tests/browser/long.webm';
+    await page.press('Enter');
     await page.until(`${trailerVideo}?.currentTime > 0`);
-    await page.run(`location.hash = '#settings'`);
-    await page.until(`location.hash === ''`);
-    await sleep(300);
-    await page.press('Escape');
-    await page.until(trailerLeft);
     await page.close();
-  });
-
-  it('says a trailer cannot be played as it says it of a film, refused or unreadable', async () => {
-    for (const answer of [null, '/media/none.mkv']) {
-      trailer = answer;
-      const page = await openTrailer();
-      await page.press('Enter');
-      await page.until(`document.querySelector('[role="alert"] span')?.textContent === 'This title could not be played. Check that your server or folder is reachable.'`);
-      assert.ok(await page.run(trailerLeft));
-      await page.close();
-    }
   });
 
   it('waits for the scores being fetched and reads the title again then, never on a timer', async () => {

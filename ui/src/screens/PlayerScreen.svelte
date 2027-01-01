@@ -181,12 +181,14 @@
   let stopped: Promise<{ ticket?: number }> | null = null;
   let autoAudioApplied = false;
 
+  let trailer = $derived(session.file_id === null);
   let mediaSrc = $derived(api.mediaUrl(session));
   let sidecarSubtitles = $derived(session.subtitles ?? []);
   // an episode reads "S02E05 - Its name" from the host: its name heads the bar, its place under it
   let heading = $derived.by(() => {
     const [, season, episode, name] = /^S(\d+)E(\d+)(?: - (.+))?$/.exec(session.subtitle ?? '') ?? [];
-    if (!season) return { title: session.subtitle || session.title, place: '', season: null };
+    const kind = trailer ? translate(lang, 'detail.trailer') : '';
+    if (!season) return { title: session.subtitle || session.title, place: kind, season: null };
     const place = translate(lang, 'home.episodeLong', { season: Number(season), episode: Number(episode) });
     return { ...(name ? { title: name, place } : { title: place, place: '' }), season: Number(season) };
   });
@@ -624,6 +626,7 @@
   }
 
   function reportProgress(state: 'playing' | 'paused' | 'stopped', force = false) {
+    if (session.file_id === null) return;
     const v = videoEl;
     // a stream that never opened reached no position: the host keeps the one it has
     if (!v || v.readyState < 1) return;
@@ -653,7 +656,7 @@
     stopped = api
       .stop({
         sessionId: of.session_id,
-        fileId: of.file_id,
+        fileId: of.file_id ?? undefined,
         positionSecs: Number.isFinite(pos) ? pos : undefined,
         durationSecs: dur > 0 ? dur : undefined,
       })
@@ -781,6 +784,7 @@
   // One it did not take waits here for the next report of the playback
   let unsaved: { audio?: string; subtitle?: string } | null = null;
   function remember(choice: { audio?: string; subtitle?: string }) {
+    if (trailer) return;
     unsaved = { ...unsaved, ...choice };
     sendUnsaved();
   }
@@ -977,6 +981,7 @@
   function handleEnded() {
     playing = false;
     ended = true;
+    if (trailer) return exitPlayer();
     reportProgress('stopped', true);
     if (session.next_episode && sleep !== -1) {
       if (!asked) void askNext();
@@ -1050,7 +1055,7 @@
   // most); a rewind well before them takes the question back
   let credits = $derived.by(() => {
     const next = session.next_episode !== null;
-    if (next ? sleep === -1 || duration <= 30 : session.subtitle !== null || !(duration > 0)) return 'none';
+    if (next ? sleep === -1 || duration <= 30 : trailer || session.subtitle !== null || !(duration > 0)) return 'none';
     const at = session.credits?.start_secs ?? duration - (next ? NEXT_WAIT * playbackSpeed : Math.min(40, duration * 0.05));
     return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
   });
@@ -1602,8 +1607,8 @@
             <Logo titleId={session.title_id} name={session.title} />
           {:else}
             <strong>{heading.title}</strong>
-            {#if heading.place}<span>{heading.place}</span>{/if}
           {/if}
+          {#if heading.place}<span>{heading.place}</span>{/if}
         </div>
 
         <div class="transport">

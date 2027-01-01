@@ -256,6 +256,7 @@ pub struct LexisCore {
     /// this rather than the network, the same way `poster_now` reads the one
     /// above.
     trailers: Mutex<artwork::TrailerWork>,
+    ready_trailer: Mutex<Option<stream::ReadyTrailer>>,
     /// The one agent every TMDB image goes through. An agent per fetch is a
     /// connection per fetch, and a connection to that CDN is a TLS handshake.
     tmdb_art_agent: OnceLock<ureq::Agent>,
@@ -484,6 +485,7 @@ impl LexisCore {
             built_sources: Mutex::new(HashMap::new()),
             artwork: ArtworkQueue::new(Path::new(&cache_dir).join("artwork")),
             trailers: Mutex::default(),
+            ready_trailer: Mutex::default(),
             tmdb_art_agent: OnceLock::new(),
             tmdb_api_agent: OnceLock::new(),
             passes: PassQueue::default(),

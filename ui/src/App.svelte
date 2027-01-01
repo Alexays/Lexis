@@ -35,8 +35,6 @@
   let channel = $state.raw<Channel | null>(null);
   let channelFull = $state(false);
   let playErrorToast = $state('');
-  // the trailer over its title's page, from the press that asks the host for it
-  let trailer = $state.raw<ReturnType<typeof api.trailer> | null>(null);
   // a screen's chunk that did not load (a host updated under the page, a dropped link): said in words,
   // and asked for again on the next press
   let chunkFailed = $state(false);
@@ -50,7 +48,6 @@
   let PlayerScreen = $state.raw<typeof import('./screens/PlayerScreen.svelte').default>();
   let Opening = $state.raw<typeof import('./components/Opening.svelte').default>();
   let TitleActions = $state.raw<typeof import('./components/TitleActions.svelte').default>();
-  let Trailer = $state.raw<typeof import('./components/Trailer.svelte').default>();
   let LivePlayer = $state.raw<typeof import('./screens/LivePlayer.svelte').default>();
   // how a title's page opens out of its card: a plain fade until it is there
   let moves = $state.raw<typeof import('./lib/opening.ts')>();
@@ -65,7 +62,6 @@
     PlayerScreen = player.default;
   }
   const loadActions = () => import('./components/TitleActions.svelte').then((m) => (TitleActions = m.default));
-  const loadTrailer = () => import('./components/Trailer.svelte').then((m) => (Trailer = m.default));
   const loadMoves = () => import('./lib/opening.ts').then((m) => (moves = m));
   const loadLive = () => import('./screens/LiveScreen.svelte');
   const loadLivePlayer = () => import('./screens/LivePlayer.svelte').then((m) => (LivePlayer = m.default));
@@ -130,7 +126,7 @@
   // a title pressed on the Top Shelf of an Apple TV takes the place of what was on the screen
   async function openAsked({ title_id, play }: { title_id: number; play: boolean }) {
     opened();
-    playSession = trailer = channel = null;
+    playSession = channel = null;
     channelFull = false;
     await selectTab('home');
     openTitle(title_id);
@@ -272,7 +268,20 @@
   let covered = $state(false);
   let wait = $state<{ close: () => void }>();
 
-  async function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) {
+  function startPlayback(titleId: number, fileId?: number, surface?: LaunchSurface, startMs?: number) {
+    return start(() => {
+      if (surface) void api.recordLaunch(titleId, surface).catch(() => {});
+      return api.play({ titleId, fileId });
+    }, startMs);
+  }
+
+  const onTrailer = (titleId: number) => void start(() => api.trailer(titleId));
+
+  function retry({ title_id, file_id }: PlayResponse, at: number | undefined) {
+    void start(() => (file_id === null ? api.trailer(title_id) : api.play({ titleId: title_id, fileId: file_id })), at);
+  }
+
+  async function start(ask: () => Promise<PlayResponse>, startMs?: number) {
     if (starting) return;
     const own = (starting = {});
     waited = false;
@@ -283,8 +292,7 @@
       if (!PlayerScreen) await loadPlayer();
       if (starting !== own) return;
       chunkFailed = false;
-      if (surface) void api.recordLaunch(titleId, surface).catch(() => {});
-      const res = await api.play({ titleId, fileId });
+      const res = await ask();
       if (starting !== own) return void api.stop({ sessionId: res.session_id }).then(catchUp, catchUp);
       opened();
       if (!playSession) covered = waited;
@@ -302,20 +310,6 @@
   function opened() {
     wait?.close();
     starting = null;
-  }
-
-  async function onTrailer(titleId: number) {
-    try {
-      if (!Trailer) await loadTrailer();
-      chunkFailed = false;
-    } catch {
-      chunkFailed = true;
-      return;
-    }
-    // a film being opened has the screen, and the host's one session
-    if (starting || trailer) return;
-    playErrorToast = '';
-    trailer = api.trailer(titleId);
   }
 
   async function playChannel(picked: Channel, to?: Programme) {
@@ -385,18 +379,18 @@
 
   $effect(() => {
     void refreshBootstrap();
-    return atIdle([loadMoves, ...Object.values(later), loadPlayer, loadActions, loadTrailer]);
+    return atIdle([loadMoves, ...Object.values(later), loadPlayer, loadActions]);
   });
   $effect(() => {
     if (live) return atIdle([loadLive, loadLivePlayer]);
   });
 
   // the app menu's Settings (Cmd+,) comes as #settings: a move to it, or a load on it (asked during
-  // the launch, or a reload); a film, a channel or a trailer playing keeps the screen
+  // the launch, or a reload); a film or a channel playing keeps the screen
   function onHashChange() {
     if (location.hash !== '#settings') return;
     history.replaceState(history.state, '', location.pathname + location.search);
-    if (!playing && !trailer && !starting) void selectTab('settings');
+    if (!playing && !starting) void selectTab('settings');
   }
   onHashChange();
 
@@ -519,18 +513,6 @@
     <TitleActions {lang} onOpenTitle={openTitle} onPlay={startPlayback} onChanged={changed} />
   {/if}
 
-  {#if trailer && Trailer}
-    <Trailer
-      {lang}
-      session={trailer}
-      onStopped={catchUp}
-      onClose={(failed) => {
-        trailer = null;
-        if (failed) playErrorToast = translate(lang, 'player.failed');
-      }}
-    />
-  {/if}
-
   <!-- before the player, whose ring goes on from this one -->
   {#if starting && Opening}
     <Opening {lang} {back} bind:this={wait} bind:shown={waited} onGiveUp={opened} />
@@ -542,7 +524,7 @@
       session={playSession}
       jitless={bootstrap?.capabilities.jitless ?? false}
       onPlayNext={(tid, fid) => void startPlayback(tid, fid, { surface: 'queue' })}
-      onRetry={(at) => playSession && void startPlayback(playSession.title_id, playSession.file_id, undefined, at)}
+      onRetry={(at) => playSession && retry(playSession, at)}
       onStopped={catchUp}
       onClose={closePlayer}
     />

@@ -1010,6 +1010,13 @@ fn a_trailer_plays_and_writes_nothing() {
     let file = &before[1]["resume_file_id"];
 
     let play = h.post_json(&format!("/api/trailer/{film}"), json!({}));
+    assert_eq!(
+        [&play["title"], &play["file_id"]],
+        [&json!("Orbit Drift"), &Value::Null]
+    );
+    let opened = |path: &str| log.lock().unwrap().iter().filter(|url| *url == path).count();
+    let part = "/library/parts/9/1/t.mp4";
+    assert_eq!(opened(part), 1, "once for its page, read twice, and its press");
     let session = &play["session_id"];
     let bytes = h
         .agent

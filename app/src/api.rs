@@ -517,6 +517,10 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     let similar = ctx.core.similar_titles(title_id).unwrap_or_default();
     let taste = ctx.core.title_taste(title_id).ok().flatten();
     let learning = ctx.core.learn_title(title_id);
+    let trailer = ctx.core.has_trailer(title_id).unwrap_or(false);
+    if trailer && !ctx.media.has_active() {
+        ctx.core.prepare_trailer(title_id);
+    }
 
     ApiResponse::ok(&json!({
         "changes": changes,
@@ -531,7 +535,7 @@ fn handle_detail(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         "taste": taste,
         // more is on its way: the page reads the title again once the count moves
         "pending": learning,
-        "trailer": ctx.core.has_trailer(title_id).unwrap_or(false),
+        "trailer": trailer,
     }))
 }
 
@@ -1381,14 +1385,29 @@ fn handle_trailer(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
     ctx.media.supersede(None);
     let _transition = ctx.media.transition.lock();
     let stream = || ctx.core.open_trailer(title_id);
-    unfiled(start_session(
-        ctx,
-        title_id,
-        None,
-        stream,
-        Vec::new(),
-        false,
-    ))
+    let opened = match start_session(ctx, title_id, None, stream, Vec::new(), false) {
+        Ok(opened) => opened,
+        Err(resp) => return resp,
+    };
+    let item = ctx.core.title_item(title_id).ok().flatten();
+    ApiResponse::ok(&json!({
+        "url": opened.url,
+        "session_id": opened.session_id,
+        "file_size": opened.file_size,
+        "is_stitch_source": opened.is_stitch_source,
+        "title_id": title_id,
+        "file_id": null,
+        "title": item.map(|i| i.name),
+        "subtitle": null,
+        "duration_ms": 0,
+        "resume_ms": 0,
+        "intro": null,
+        "recap": null,
+        "credits": null,
+        "skip_marks": [],
+        "next_episode": null,
+        "media": null,
+    }))
 }
 
 /// The answer for a session of no file: nothing is reported on it.

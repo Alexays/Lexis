@@ -22,6 +22,12 @@ impl Drop for Opened {
     }
 }
 
+/// A title, and its trailer being opened.
+pub(super) type ReadyTrailer = (i64, std::thread::JoinHandle<Result<LexisStream, CoreError>>);
+
+/// What is read of a trailer before it is asked for: a source's first request, whole.
+const TRAILER_START: usize = 256 * 1024;
+
 #[uniffi::export]
 impl LexisCore {
     /// Opens a file for playback and hands back the raw `LexisStream *` as an
@@ -143,8 +149,41 @@ impl LexisCore {
         Ok(self.read_db.lock().source_trailer(title_id)?.is_some())
     }
 
-    /// Opens the trailer a source lists of the title.
+    /// Opens the title's trailer, and reads its start, ahead of the press that plays it: it is four
+    /// requests away, two of them on the Internet. The last one prepared alone is kept.
+    pub fn prepare_trailer(&self, title_id: i64) {
+        let mut ready = self.ready_trailer.lock();
+        let Some(this) = self.self_ref.upgrade() else {
+            return;
+        };
+        if ready.as_ref().is_some_and(|(title, _)| *title == title_id) {
+            return;
+        }
+        let opening = std::thread::spawn(move || {
+            let mut stream = this.reach_trailer(title_id)?;
+            // what fails here is asked again as it plays
+            let _ = stream.read_at(0, &mut vec![0; TRAILER_START]);
+            Ok(stream)
+        });
+        *ready = Some((title_id, opening));
+    }
+
+    /// Opens the trailer a source lists of the title, or takes the one being prepared.
     pub fn open_trailer(&self, title_id: i64) -> Result<LexisStream, CoreError> {
+        let ready = (self.ready_trailer.lock()).take_if(|(title, _)| *title == title_id);
+        let Some((_, opening)) = ready else {
+            return self.reach_trailer(title_id);
+        };
+        // one that fails as it is waited for has just been tried
+        let waited = !opening.is_finished();
+        match opening.join() {
+            Ok(Ok(stream)) => Ok(stream),
+            Ok(Err(e)) if waited => Err(e),
+            _ => self.reach_trailer(title_id),
+        }
+    }
+
+    fn reach_trailer(&self, title_id: i64) -> Result<LexisStream, CoreError> {
         let listed = self.read_db.lock().source_trailer(title_id)?;
         let (source_id, key) = listed.ok_or_else(|| CoreError::NotFound {
             msg: format!("no trailer of title {title_id}"),
@@ -327,7 +366,20 @@ mod stream_tests {
         }
         let asked = |url: &str| server.requests().iter().filter(|r| r.url == url).count();
         assert_eq!(asked("/library/metadata/901"), 2);
-        assert_eq!(asked("/library/parts/901/1/trailer.mp4?fmt=4"), 2);
+        let part = "/library/parts/901/1/trailer.mp4?fmt=4";
+        assert_eq!(asked(part), 2);
+
+        // prepared once, it is what plays
+        core.prepare_trailer(film);
+        core.prepare_trailer(film);
+        let (mut read, mut trailer) = ([0; 9], core.open_trailer(film).unwrap());
+        trailer.read_at(0, &mut read).unwrap();
+        assert_eq!((&read, asked(part)), (b"a trailer", 3));
+
+        // and it goes with the account it was opened by
+        core.prepare_trailer(film);
+        configure_plex(&core, &server);
+        assert!(core.ready_trailer.lock().is_none());
     }
 
     fn configure_plex(core: &LexisCore, server: &FakeServer) {

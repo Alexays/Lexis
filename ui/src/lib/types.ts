@@ -481,7 +481,8 @@ export interface PlayResponse {
   file_size: number;
   is_stitch_source: boolean;
   title_id: number;
-  file_id: number;
+  /** None for a trailer: nothing is reported on it. */
+  file_id: number | null;
   title: string;
   subtitle: string | null;
   duration_ms: number;
