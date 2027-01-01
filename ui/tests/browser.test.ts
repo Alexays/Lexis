@@ -1208,8 +1208,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.match(await page.run(`document.querySelector('.next').innerText`), /One More\?[^]*Season 1, episode 3[^]*before your usual bedtime[^]*starts by itself/);
     await page.press('ArrowRight');
     assert.equal(await page.run(`document.activeElement.textContent.trim()`), "That's It for Tonight");
-    await page.run(end);
-    assert.deepEqual(await page.run(`played`), [3]);
+    const at = (secs: number) => page.run(`new Promise((done) => { const v = document.querySelector('video'); v.addEventListener('timeupdate', () => done(played), { once: true }); v.currentTime = ${secs}; })`);
+    assert.deepEqual(await at(79), []);
+    assert.deepEqual(await at(80), [3], 'ten seconds after the question');
+    assert.deepEqual(await at(81), [3], 'asked for once');
     await page.close();
 
     page = await atCredits();

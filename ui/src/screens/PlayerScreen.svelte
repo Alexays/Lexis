@@ -93,10 +93,12 @@
   // tvOS's question over the credits: another episode, else the verdict on a film nobody judged, then the proposal
   // for after it. Asked once, as the credits begin; an episode sent back to its credits goes on from its end.
   let asking = $state<'next' | 'verdict' | TitleItem | null>(null);
-  // the next episode starts without an answer, until the hour the evenings usually end; null while that is read
+  // the next episode starts without an answer after a wait, until the hour the evenings usually end; null while that is read
   let nextWaits = $state<boolean | null>(null);
   let usualEnd = $state<number | null>(null);
   let nextAskedAt = $state(0);
+  // how long it is waited for, in seconds
+  const NEXT_WAIT = 10;
   let asked = false;
   const VERDICTS = [
     ['up', 'detail.like'],
@@ -149,6 +151,8 @@
   const level = levels(() => videoEl, (way, at) => showStatus(sayLevel(lang, way, at)));
 
   let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
+  // how far the wait for the next episode has gone, 1 at its end
+  let nextGone = $derived(Math.max(0, (currentTime - nextAskedAt) / (NEXT_WAIT * playbackSpeed)));
   // upright they are a part of the page, which does not move as the controls leave
   let figuresShown = $derived(figures && !playError && (hudVisible || upright.current));
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
@@ -940,6 +944,11 @@
     if (figuresShown) {
       sampleQuality();
     }
+    if (asking === 'next' && nextWaits === false && nextGone >= 1) {
+      // once: its pause tells the time again
+      nextWaits = null;
+      return playEpisode(session.next_episode!);
+    }
     if (!v.paused && !v.ended) {
       reportProgress('playing', false);
     }
@@ -994,8 +1003,7 @@
     if (!asked || session.session_id !== id) return;
     usualEnd = end;
     nextAskedAt = currentTime;
-    const startsAt = Date.now() / 1000 + (duration - currentTime) / playbackSpeed;
-    nextWaits = end !== null && startsAt >= end;
+    nextWaits = end !== null && Date.now() / 1000 + NEXT_WAIT >= end;
     if (ended && !nextWaits) return playEpisode(session.next_episode!);
     await setAsking('next');
   }
@@ -1038,12 +1046,12 @@
     ((asking && containerEl?.querySelector<HTMLElement>('.ask .btn, .next .btn')) || barEl)?.focus();
   }
 
-  // the credits begin at their marked roll, else 20 s before an episode's end and 5 % before a film's (40 s at
+  // the credits begin at their marked roll, else a wait before an episode's end and 5 % before a film's (40 s at
   // most); a rewind well before them takes the question back
   let credits = $derived.by(() => {
     const next = session.next_episode !== null;
     if (next ? sleep === -1 || duration <= 30 : session.subtitle !== null || !(duration > 0)) return 'none';
-    const at = session.credits?.start_secs ?? duration - (next ? 20 : Math.min(40, duration * 0.05));
+    const at = session.credits?.start_secs ?? duration - (next ? NEXT_WAIT * playbackSpeed : Math.min(40, duration * 0.05));
     return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
   });
   $effect(() => {
@@ -1703,7 +1711,7 @@
       speed={playbackSpeed}
       {usualEnd}
       waits={nextWaits === true}
-      elapsed={Math.min(1, (currentTime - nextAskedAt) / Math.max(1, duration - nextAskedAt))}
+      elapsed={Math.min(1, nextGone)}
       pointed={pointed || upright.current}
       {clock}
       fades={!calm && duration > 0}
