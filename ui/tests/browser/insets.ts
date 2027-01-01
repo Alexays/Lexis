@@ -4,7 +4,8 @@ const CONTROL = 'button, input, a[href], [tabindex]:not([tabindex="-1"], dialog)
 const say = (e: Element) => (e.getAttribute('aria-label') ?? e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) || e.className;
 
 /** What is drawn under an inset that no scroll takes any further from it (controls with all they show, focus rings, lines
- *  of text), the controls that stand on each other, and those of the head under a message. */
+ *  of text), the controls that stand on each other, those of the head under a message, and
+ *  those of the player under a panel. */
 export function under(insets: Insets): string[] {
   const faults = new Set<string>();
   const page = document.documentElement;
@@ -72,6 +73,18 @@ export function under(insets: Insets): string[] {
     for (const e of document.querySelectorAll('.app-shell .back, .pill .tab, .live-screen nav button')) {
       const { left, top, right, bottom } = e.getBoundingClientRect();
       if (e.checkVisibility() && left < over.right && right > over.left && top < over.bottom && bottom > over.top) faults.add(`"${say(e)}" is under "${say(message)}"`);
+    }
+  }
+  for (const panel of document.querySelectorAll('.player-root > .ask, .player-root .stats')) {
+    const over = panel.getBoundingClientRect();
+    const player = panel.closest('.player-root')!;
+    const scrolls = getComputedStyle(player).overflowY === 'auto' && player.scrollTop + player.clientHeight < player.scrollHeight - 1;
+    for (const e of player.querySelectorAll('button, input, .heading *')) {
+      if (panel.contains(e) || !e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      // what scrolls comes out from under it
+      if (scrolls && getComputedStyle(e).position !== 'fixed') continue;
+      const { left, top, right, bottom } = e.getBoundingClientRect();
+      if (left < over.right && right > over.left && top < over.bottom && bottom > over.top) faults.add(`"${say(e)}" is under "${say(panel)}"`);
     }
   }
   return [...faults];

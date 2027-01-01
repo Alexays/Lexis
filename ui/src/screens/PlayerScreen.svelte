@@ -149,6 +149,8 @@
   const level = levels(() => videoEl, (way, at) => showStatus(sayLevel(lang, way, at)));
 
   let { subtitleSize, subtitleStyle, zoomMode, playbackSpeed, figures } = $derived(playerPrefs);
+  // upright they are a part of the page, which does not move as the controls leave
+  let figuresShown = $derived(figures && !playError && (hudVisible || upright.current));
   let preferredAudioLang = $derived(session.preferred_audio_lang ?? '');
   // the subtitles the host remembers, until others are chosen here; empty, the file's own default shows
   let wantedSubtitle = $derived(session.preferred_subtitle_lang ?? '');
@@ -935,7 +937,7 @@
     if (Number.isFinite(v.duration) && v.duration > 0) {
       duration = v.duration;
     }
-    if (figures && hudVisible) {
+    if (figuresShown) {
       sampleQuality();
     }
     if (!v.paused && !v.ended) {
@@ -1110,7 +1112,7 @@
 
   // Samples the bytes served once a second, only while the figures are shown.
   $effect(() => {
-    if (!figures || !hudVisible || playError) return;
+    if (!figuresShown) return;
     const sid = session.session_id;
     let cancelled = false;
     let last: { bytes: number; at: number } | null = null;
@@ -1564,6 +1566,8 @@
       </div>
     </div>
 
+    {#if figuresShown}{@render stats()}{/if}
+
     <div class="foot">
       {#if activeSkip}
         <button
@@ -1687,8 +1691,6 @@
       {/if}
     </div>
   </div>
-
-  {#if figures && hudVisible && !playError}{@render stats()}{/if}
 
   <Menu bind:this={menu} bind:shown={menuShown} label={translate(lang, MENU_NAMES[menuName])} items={menuItems} />
 
@@ -2353,6 +2355,13 @@
     white-space: nowrap;
   }
 
+  /* under the buttons of the head */
+  @media (any-pointer: fine), (any-pointer: coarse) {
+    .stats {
+      top: calc(var(--overscan) + 6rem);
+    }
+  }
+
   .skip-pill {
     flex: none;
     background: var(--glass), rgb(var(--ink) / 0.66);
@@ -2589,6 +2598,10 @@
       padding: 2.4rem 2rem calc(3rem + var(--inset-bottom));
     }
 
+    .asking .hud {
+      padding-bottom: 1.2rem;
+    }
+
     .top,
     .foot {
       display: contents;
@@ -2787,16 +2800,24 @@
       color: var(--text-secondary);
     }
 
+    /* between the controls and the rows */
     .stats {
-      position: fixed;
-      z-index: 2;
+      position: static;
+      grid-column: 1 / -1;
+      margin-top: 2.2rem;
     }
 
+    .stats,
+    .rows {
+      order: 1;
+    }
+
+    /* at the foot of the screen, and under the last row once it is reached */
     .ask {
-      position: fixed;
+      position: sticky;
       z-index: 4;
-      left: 1.2rem;
-      right: 1.2rem;
+      inset: auto auto var(--foot);
+      margin: 0 1.2rem var(--foot);
       min-height: 0;
       flex-wrap: wrap;
       justify-content: flex-end;
@@ -2817,6 +2838,13 @@
     /* above the pill that skips an intro */
     .leap {
       height: 60%;
+    }
+
+    /* above the controls */
+    .stats {
+      grid-template-columns: repeat(2, auto);
+      gap: 0.4rem 3rem;
+      padding: 1rem 2rem;
     }
   }
 </style>
