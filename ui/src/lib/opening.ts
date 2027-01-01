@@ -1,10 +1,13 @@
 import { tick } from 'svelte';
+import { api } from './api.ts';
 
 const OPEN = 600;
 const CLOSE = 430;
 /** How long the screen left fades (App.svelte). */
 const FADE = 180;
 const OUT = 'cubic-bezier(0.25, 1, 0.5, 1)';
+/** A picture leaves its card as a hand would lift it: slower at first than the words come. */
+const LIFT = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 /** The picture on its way between a card and the whole screen. */
 let shot: HTMLElement | undefined;
@@ -50,10 +53,11 @@ function pictureOf(card: HTMLElement | undefined) {
 }
 
 /**
- * Moves a copy of a card's picture between its card and the backdrop, whose shade it takes on. Its frame is cut by two
- * boxes sliding against each other: transforms and opacity alone move, and nothing is drawn on the way.
+ * Opens a card's frame onto the backdrop, or closes it back. The picture of the card is there as the card shows it, grows
+ * with the frame and melts into the backdrop, whose shade comes with it. The frame is cut by two boxes sliding against
+ * each other: transforms and opacity alone move, and nothing is drawn on the way.
  */
-function travel({ img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, back: boolean) {
+function travel(titleId: number, { img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, back: boolean) {
   shot?.remove();
   const page = level();
   const fall = document.querySelector<HTMLElement>('.backdrop > .fall');
@@ -64,35 +68,54 @@ function travel({ img, box, round }: NonNullable<ReturnType<typeof pictureOf>>, 
   const x = (w - box.width / s) / 2;
   const y = (h - box.height / s) / 2;
 
-  const copy = new Image();
-  copy.crossOrigin = 'anonymous';
-  // larger than on its card, it is decoded again: with its first frame, not after
-  copy.decoding = 'sync';
-  copy.src = img.src;
+  const picture = (src: string) => {
+    const copy = new Image();
+    copy.crossOrigin = 'anonymous';
+    // drawn with its first frame, not after
+    copy.decoding = 'sync';
+    copy.src = src;
+    return copy;
+  };
+  const wide = picture(api.artworkUrl('backdrop', titleId));
+  const own = picture(img.src);
+  // whole, for the frame cuts it: it covers the card at one end, and the screen as the backdrop does at the other
+  const [nw, nh] = [img.naturalWidth, img.naturalHeight];
+  const over = Math.max(w / nw, h / nh);
+  const on = Math.max(box.width / nw, box.height / nh) / s;
+  const [ow, oh] = [nw * over, nh * over];
+  const [ox, oy] = [(w - ow) / 2, (h - oh) * 0.22];
+  own.style.cssText = `left: ${ox}px; top: ${oy}px; width: ${ow}px; height: ${oh}px`;
+
   const moved = Array.from({ length: 4 }, () => document.createElement('div'));
   moved.reduce((inner, outer) => (outer.append(inner), outer));
   const shade = fall.cloneNode() as HTMLElement;
-  moved[0].append(copy, shade);
+  const held = document.createElement('div');
+  held.append(own);
+  moved[0].append(wide, held, shade);
   const [, right, left, whole] = moved;
   right.style.borderRadius = left.style.borderRadius = `${round / s}px`;
   whole.className = 'shot';
   whole.style.cssText = `left: 0; top: 0; width: ${w}px; height: ${h}px`;
 
-  const timing = back ? `${CLOSE}ms cubic-bezier(0.35, 0, 0.35, 1) reverse both` : `${OPEN}ms ${OUT} both`;
+  const time = back ? CLOSE : OPEN;
+  const timing = back ? `${CLOSE}ms cubic-bezier(0.35, 0, 0.35, 1) reverse both` : `${OPEN}ms ${LIFT} both`;
   play(right, `grow ${timing}`, `translate(${2 * x}px, ${2 * y}px)`);
   play(moved[0], `grow ${timing}`, `translate(${-x}px, ${-y}px)`);
   play(left, `grow ${timing}`, `translate(${-x}px, ${-y}px)`);
+  play(own, `grow ${timing}`, `translate(${(w - nw * on) / 2 - ox}px, ${(h - nh * on) / 2 - oy}px) scale(${on / over})`);
   play(shade, `appear ${timing}`);
-  // the backdrop's own picture ends as the backdrop, but for its corners; a poster gives way to it on the way
-  const melt = img.naturalWidth <= img.naturalHeight ? 'melt-early' : back ? '' : 'melt';
-  const fades = melt && `, ${melt} ${back ? `${CLOSE}ms linear reverse` : `${OPEN}ms linear`} both`;
+  // only once there is what it melts into
+  const melt = () => (held.style.animation = `melt ${time * 0.3}ms linear ${back ? `${time * 0.5}ms reverse` : ''} both`);
+  if (back && [...document.querySelectorAll<HTMLImageElement>('.backdrop .in img')].some((shown) => shown.src === wide.src)) melt();
+  else if (!back) void wide.decode().then(melt, () => {});
   whole.onanimationend = (e) => {
     if (e.target !== whole || e.animationName !== 'grow') return;
     whole.remove();
     if (shot === whole) page.style.removeProperty('isolation');
   };
   whole.style.setProperty('--from', `translate(${box.left - x * s}px, ${box.top - y * s}px) scale(${s})`);
-  whole.style.animation = `grow ${timing}${fades}`;
+  // on the screen it is the backdrop, but for what its page makes of that one
+  whole.style.animation = `grow ${timing}, settle ${time}ms linear ${back ? 'reverse ' : ''}both`;
   shot = whole;
   // over the screen of the cards, whatever that one stacks, and under the words of the title's page
   if (back) {
@@ -112,7 +135,7 @@ export async function opening(titleId: number, behindId: number | null): Promise
   const ratio = drawn ? drawn.naturalWidth / drawn.naturalHeight : 1;
   coming = { at: performance.now(), ratio, ...(logo && ratio > 0 && { logo, was: lettering(logo, ratio) }) };
   await tick();
-  if (from) return travel(from, false);
+  if (from) return travel(titleId, from, false);
   // no card to grow from: the picture comes forward by itself
   const backdrop = document.querySelector<HTMLElement>('.backdrop');
   if (backdrop) play(backdrop, `grow ${OPEN}ms ${OUT}`, 'scale(1.1)');
@@ -127,7 +150,7 @@ export async function closing(titleId: number): Promise<void> {
   // the card opens under the remote first
   await tick();
   const to = pictureOf(cardOf(titleId));
-  if (to) travel(to, true);
+  if (to) travel(titleId, to, true);
 }
 
 function giveBack() {

@@ -175,6 +175,8 @@ let tonight: unknown = null;
 let longName = false;
 // set while every title has a lettering of its own, drawn in black
 let lettered = false;
+/** Posters and backdrops are read too. */
+let upright = false;
 // what the host holds of the player's settings; none, no bootstrap is answered
 let playerPrefs: unknown = null;
 // the title just pressed on the Top Shelf, said once
@@ -240,6 +242,11 @@ before(async () => {
             if (/^\/api\/artwork\/((thumb|still|programme)\/|backdrop\/1$)/.test(url.pathname)) {
               res.setHeader('content-type', 'image/svg+xml');
               return void res.end('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>');
+            }
+            if (upright && /^\/api\/artwork\/(poster|backdrop)\//.test(url.pathname)) {
+              res.setHeader('content-type', 'image/svg+xml');
+              const size = url.pathname.includes('poster') ? 'width="200" height="300"' : 'width="1600" height="900"';
+              return void res.end(`<svg xmlns="http://www.w3.org/2000/svg" ${size}/>`);
             }
             if (lettered && url.pathname.startsWith('/api/artwork/logo/')) {
               res.setHeader('content-type', 'image/svg+xml');
@@ -3755,6 +3762,43 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`shots`), 0);
     await page.close();
   });
+
+  for (const [where, width, height] of [['a phone', 402, 874], ['a television', 1920, 1080]] as const)
+    it(`lifts a poster off a grid as its card shows it, and lays it back there, on ${where}`, async () => {
+      upright = true;
+      try {
+        const page = await open('app');
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await page.until(`document.querySelectorAll('.pill .tab').length >= 3`);
+        await page.run(`[...document.querySelectorAll('.pill .tab')].at(-2).click()`);
+        const card = `document.querySelectorAll('.title-grid .card')[1]`;
+        await page.until(`innerWidth === ${width} && !!${card}?.querySelector('.frame img')?.naturalWidth`);
+        await page.run(`${card}.focus({ preventScroll: true })`);
+        const box = (of: string) => `(({ left, top, width, height }) => [left, top, width, height])(${of}.getBoundingClientRect())`;
+        const near = (a: number[], b: number[]) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 1), `${a} is not ${b}`);
+        // the poster on its way, held at one moment of it
+        const own = `[...document.querySelectorAll('.shot img')].at(-1)`;
+        const at = (ms: number) => page.run<number[]>(`(() => { for (const a of document.querySelector('.shot').getAnimations({ subtree: true })) { a.pause(); a.currentTime = ${ms}; } return ${box(own)}; })()`);
+        const goesOn = `for (const a of document.querySelector('.shot').getAnimations({ subtree: true })) a.play()`;
+        // as it stands when pressed: the focus may still be growing it
+        const there = await page.run<number[]>(`(() => { const there = ${box(`${card}.querySelector('.frame')`)}; ${card}.click(); return there; })()`);
+        await page.until(`!!document.querySelector('.shot')`);
+        near(await at(0), there);
+        const over = await at(599);
+        assert.ok(over[0] <= 1 && over[0] + over[2] >= width - 1, `${over} leaves the sides of the screen`);
+        await page.run(goesOn);
+        await page.until(`!document.querySelector('.shot') && !!document.querySelector('.detail-screen .words')`);
+
+        await page.press('Escape');
+        await page.until(`!!document.querySelector('.shot')`);
+        near(await at(429), await page.run<number[]>(box(`${card}.querySelector('.frame')`)));
+        await page.run(goesOn);
+        await page.until(`!document.querySelector('.shot') && document.querySelectorAll('.level').length === 1`);
+        await page.close();
+      } finally {
+        upright = false;
+      }
+    });
 
   it('goes from the bar to the left choice, then to the head of the first lane, and comes back to the card left', async () => {
     const page = await open('app');

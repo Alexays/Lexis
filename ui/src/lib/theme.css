@@ -263,19 +263,15 @@ img {
 }
 
 @keyframes melt {
-  60% {
-    opacity: 1;
-  }
   to {
     opacity: 0;
   }
 }
 
-@keyframes melt-early {
-  10% {
+@keyframes settle {
+  60% {
     opacity: 1;
   }
-  50%,
   to {
     opacity: 0;
   }

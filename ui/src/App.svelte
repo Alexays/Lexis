@@ -615,15 +615,16 @@
     will-change: transform, opacity;
   }
 
-  :global(.shot div) {
+  :global(.shot :is(div, img)) {
+    position: absolute;
+    left: 0;
+    top: 0;
     width: 100%;
     height: 100%;
     overflow: hidden;
   }
 
   :global(.shot img) {
-    height: 100%;
-    width: 100%;
     object-fit: cover;
     object-position: center 22%;
   }
