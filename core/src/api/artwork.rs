@@ -47,7 +47,7 @@ impl LexisCore {
 }
 
 impl LexisCore {
-    /// Resolves any artwork kind (`Poster`, `Thumb`, `Backdrop`, `Logo`, `Face`,
+    /// Resolves any artwork kind (`Poster`, `Backdrop`, `Logo`, `Face`,
     /// `Still`, `Channel`) to its local cached path, fetching on demand when absent.
     pub fn artwork_file(&self, id: i64, kind: ArtKind) -> Result<Option<String>, CoreError> {
         let path = self.artwork(id, kind)?;
@@ -224,13 +224,6 @@ impl LexisCore {
     /// `poster_file` is the blocking one, for callers drawing nothing.
     pub fn poster_now(&self, title_id: i64) -> ArtworkState {
         self.artwork_now(title_id, ArtKind::Poster)
-    }
-
-    /// The wide image at the size a rail's landscape card draws it, under the
-    /// same rules as `poster_now`. A card that took `backdrop_now` would pull
-    /// the hero's 3840x2160 file for a 400x225pt tile.
-    pub fn thumb_now(&self, title_id: i64) -> ArtworkState {
-        self.artwork_now(title_id, ArtKind::Thumb)
     }
 
     /// The wide image at the size a full-bleed hero draws it, under the same
@@ -537,7 +530,11 @@ impl LexisCore {
             (paths, db.title_source_ids(title_id).ok()?)
         };
         // a title nothing stored a path for holds no file at any size
-        let path = if kind.wide() { backdrop } else { poster }?;
+        let path = if kind == ArtKind::Backdrop {
+            backdrop
+        } else {
+            poster
+        }?;
         let size = match source {
             MetadataSource::Tmdb => tmdb_size(tmdb_base(kind)).to_string(),
             MetadataSource::Plex => source_ids.iter().find_map(|sid| {
@@ -559,9 +556,6 @@ impl LexisCore {
     fn asked_sizes(&self) -> Option<Asked> {
         let mut asked = Asked::default();
         asked.poster.insert(tmdb_size(TMDB_POSTER_BASE).to_string());
-        asked
-            .backdrop
-            .insert(tmdb_size(TMDB_THUMB_BASE).to_string());
         asked
             .backdrop
             .insert(tmdb_size(TMDB_BACKDROP_BASE).to_string());
@@ -590,9 +584,9 @@ impl LexisCore {
             asked
                 .poster
                 .insert(catalogue.art_width(ArtKind::Poster).to_string());
-            for kind in [ArtKind::Thumb, ArtKind::Backdrop] {
-                asked.backdrop.insert(catalogue.art_width(kind).to_string());
-            }
+            asked
+                .backdrop
+                .insert(catalogue.art_width(ArtKind::Backdrop).to_string());
             // no TMDB entry beside this one: a still is the catalogue's alone
             asked
                 .still
@@ -744,9 +738,7 @@ enum Job {
 /// from overwriting each other.
 pub(super) fn artwork_name(title_id: i64, kind: ArtKind) -> String {
     match kind {
-        // the thumb and the hero share this: the size segment `artwork_file`
-        // appends is what keeps them two files
-        ArtKind::Thumb | ArtKind::Backdrop => format!("{title_id}-backdrop"),
+        ArtKind::Backdrop => format!("{title_id}-backdrop"),
         ArtKind::Poster => format!("{title_id}-poster"),
         ArtKind::Logo => format!("{title_id}-logo"),
         // the number here is a person's, not a title's: see `ArtKind::Face`
@@ -992,7 +984,6 @@ impl LexisCore {
 fn tmdb_base(kind: ArtKind) -> &'static str {
     match kind {
         ArtKind::Poster => TMDB_POSTER_BASE,
-        ArtKind::Thumb => TMDB_THUMB_BASE,
         ArtKind::Backdrop => TMDB_BACKDROP_BASE,
         ArtKind::Logo => TMDB_LOGO_BASE,
         ArtKind::Face => TMDB_PROFILE_BASE,
@@ -1037,7 +1028,7 @@ impl LexisCore {
             };
             (row, db.title_source_ids(title_id)?)
         };
-        let stored = if kind.wide() {
+        let stored = if kind == ArtKind::Backdrop {
             row.backdrop_path
         } else {
             row.poster_path
@@ -1249,68 +1240,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_rail_thumbnail_is_a_second_file_at_the_size_a_card_draws_it() {
-        use crate::plex::fake::library;
-
-        let server = library();
-        let cache = tempfile::tempdir().unwrap();
-        let store = Arc::new(MemStore::default());
-        let core = LexisCore::new(cache.path().to_string_lossy().into_owned(), store).unwrap();
-        core.add_or_replace(
-            PlexModule.id(),
-            "plex1".into(),
-            std::collections::BTreeMap::from([
-                ("base_url".to_string(), server.base_url.clone()),
-                ("token".to_string(), "tok".into()),
-            ]),
-        )
-        .unwrap();
-        core.scan_all(false).unwrap();
-        let title_id = core.list_titles(ApiMediaKind::Movie, 0, 10).unwrap()[0].id;
-
-        let thumb = ready(&core, title_id, ArtKind::Thumb);
-        let backdrop = ready(&core, title_id, ArtKind::Backdrop);
-        assert!(
-            thumb.contains(&format!("artwork/{title_id}-backdrop-800_")),
-            "{thumb}"
-        );
-        assert!(
-            backdrop.contains(&format!("artwork/{title_id}-backdrop-3840_")),
-            "{backdrop}"
-        );
-
-        // each was asked of the server at its own size: the card's file is not
-        // the hero's, which is the whole point of there being two
-        let sized: Vec<String> = server
-            .requests()
-            .iter()
-            .filter(|r| r.url.starts_with("/photo/:/transcode") && r.url.contains("%2Fart%2F"))
-            .map(|r| r.url.clone())
-            .collect();
-        assert!(
-            sized
-                .iter()
-                .any(|u| u.contains("width=800") && u.contains("height=450")),
-            "{sized:?}"
-        );
-        assert!(
-            sized
-                .iter()
-                .any(|u| u.contains("width=3840") && u.contains("height=2160")),
-            "{sized:?}"
-        );
-
-        // and a sweep keeps both: the card's size is one this build asks for,
-        // not an older build's leftover
-        core.sweep_artwork();
-        assert!(
-            std::path::Path::new(&thumb).exists(),
-            "the sweep took the card's own file"
-        );
-        assert!(std::path::Path::new(&backdrop).exists());
-    }
-
     /// Plex's own lettering is drawn before TMDB is asked: fetched from the
     /// server with its token, unconverted, and measured from the file. A
     /// title Plex has none for is left to TMDB, which here has no key.
@@ -1363,20 +1292,6 @@ mod tests {
         assert_eq!(asked.url, "/library/metadata/101/clearLogo/1");
         assert_eq!(asked.header("X-Plex-Token"), Some("tok"));
         assert!(matches!(answer(show), LogoState::Missing));
-    }
-
-    /// Waits for an image the queue fetches on a thread of its own, and
-    /// answers its path. `poster_now` and friends never block, so a test that
-    /// wants the file has to ask again until it is there.
-    fn ready(core: &Arc<LexisCore>, title_id: i64, kind: ArtKind) -> String {
-        for _ in 0..600 {
-            match core.artwork_now(title_id, kind) {
-                ArtworkState::Ready { path } => return path,
-                ArtworkState::Fetching => std::thread::sleep(Duration::from_millis(20)),
-                other => panic!("{other:?}"),
-            }
-        }
-        panic!("the image never arrived")
     }
 
     /// A Plex whose artwork takes `delay_ms` to answer, holding the one movie

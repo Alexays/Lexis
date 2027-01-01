@@ -156,7 +156,7 @@ let queued = false;
 // the system's sound, on a host that sets it
 let systemSound: number | null = null;
 // set while the home holds an episode of film 60 part way through: whether it was seen before
-let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number; position_secs?: number; seen_file_id?: number } | null = null;
+let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number; position_secs?: number } | null = null;
 // what the next play says of what it plays, over a film's
 let playing = {};
 const CREDITS = { kind: 'credits', start_secs: 60, end_secs: 120 };
@@ -3009,6 +3009,8 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       if (still) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       await page.run(`${deep}.focus(); ${deep}.scrollIntoView({ block: 'center', behavior: 'instant' })`);
       assert.ok(await page.run(`scrollY > innerHeight`));
+      // the scroll made here is told before the page's own is listened to
+      await page.run(`new Promise(requestAnimationFrame)`);
       await page.run(`window.path = new Set(); addEventListener('scroll', () => path.add(Math.round(scrollY)))`);
       await page.press('Escape');
       assert.equal(await page.run(`document.activeElement.getAttribute('aria-current')`), 'page');
@@ -3373,12 +3375,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(`${lane}.querySelector('.t-row-title').textContent`), 'Up Next');
     assert.ok(await page.run(`${lane}.contains(document.activeElement) && document.activeElement.textContent.includes('Film 010')`), 'on the card it left, now in the first lane');
     assert.equal(await page.run(`${lane}.querySelectorAll('.landscape').length`), 0, 'a poster, not a landscape card');
-    await page.until(`/left$/.test(${lane}.querySelector('.left')?.textContent ?? '')`);
+    await page.until(`/left$/.test(${lane}.querySelector('.card').getAttribute('aria-label'))`);
     assert.ok(await page.run(`!!${lane}.querySelector('.see-all')`), 'with its See All tile');
     rowFilms = [films[10], films[11]];
     await page.run(`${lane}.querySelector('.see-all').click()`);
     await page.until(`document.querySelectorAll('.row-screen .card').length === 2`);
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('.row-screen .card')].map((c) => !!c.querySelector('.bar'))`), [true, false], 'a title part way through says so wherever it is shown');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.row-screen .card')].map((c) => !!c.querySelector('.track'))`), [true, false], 'a title part way through says so wherever it is shown');
     await page.close();
   });
 
@@ -3778,7 +3780,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('grows a title out of its card and closes it back into it, the screen left fading, and moves nothing for who asked for less', async () => {
     const page = await open('app&remote');
     const lane = `document.querySelector('[data-lane="0"] .card')`;
-    await page.until(`!!${lane}?.querySelector('.scene img')?.naturalWidth`);
+    await page.until(`!!${lane}?.querySelector('.frame img')?.naturalWidth`);
     await page.run(`${lane}.focus()`);
     await page.until(`${lane}.matches('.open') && document.querySelector('.hero .logo')`);
     const box = (of: string) => `(({ left, top, width, height }) => [left, top, width, height].map(Math.round))(${of}.getBoundingClientRect())`;
@@ -3865,23 +3867,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowDown');
     const column = (n: number) => `[...document.querySelectorAll('[data-lane="${n}"] [data-focus-key]')].indexOf(document.activeElement)`;
     assert.equal(await page.run(column(0)), 0, 'on the head of the first lane');
-    assert.equal(await page.run(stood), before, 'a card opens without laying its rail out again');
-    await page.until(`document.querySelectorAll('[data-lane="0"] .card')[1].getBoundingClientRect().left === 88 + 516 + 22`);
+    assert.equal(await page.run(stood), before, 'the cards stay where they are');
     // the lane comes to its place, and the choices are gone from under the hero
     await page.until(`Math.round(document.querySelector('[data-lane="0"]').getBoundingClientRect().top) === 626`);
     await page.until(`getComputedStyle(document.querySelector('.tonight')).opacity === '0'`);
-    // the wide place passes to the next card: those after it follow the rail one way, never pushed back
-    await page.run(`(() => {
-      const after = document.querySelectorAll('[data-lane="0"] .card')[3];
-      window.path = [];
-      const look = () => { path.push(after.getBoundingClientRect().left); path.length < 60 && requestAnimationFrame(look); };
-      look();
-    })()`);
-    await page.press('ArrowRight');
-    await page.until(`document.activeElement.matches('.open') && path.length === 60`);
-    assert.equal(await page.run(`path[0] - path.at(-1)`), 64, 'the card before it whole');
-    assert.ok(await page.run(`path.every((left, i) => !i || left <= path[i - 1])`), 'and one way only');
-    for (let i = 0; i < 2; i++) await page.press('ArrowRight');
+    for (let i = 0; i < 3; i++) await page.press('ArrowRight');
     await page.until(`Math.round(document.activeElement.getBoundingClientRect().left) === 242`);
     assert.equal(await page.run(`document.activeElement.previousElementSibling.getBoundingClientRect().left`), 24, 'the one before it whole, its ring too');
     await page.press('ArrowLeft');
@@ -3896,108 +3886,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement === document.querySelector('.choice')`), 'and up again on the left choice');
     await page.until(`window.scrollY === 0`);
-    await page.close();
-  });
-
-  it('has one card of each lane wide before the remote comes to it, the one left last, and comes to that one without a move', async () => {
-    const page = await open('app&remote');
-    const wide = `[0, 1].map((n) => [...document.querySelectorAll('[data-lane="' + n + '"] .card')].flatMap((c, i) => c.matches('.open') ? [i] : []).join()).join('|')`;
-    await page.until(`${wide} === '0|0'`);
-    const ring = (n: number) => `getComputedStyle(document.querySelector('[data-lane="${n}"] .card .door')).borderRightColor`;
-    assert.notEqual(await page.run(ring(0)), 'rgb(255, 255, 255)', 'wide, and not under the remote');
-    await page.run(`document.querySelector('.choice').focus()`);
-    await page.press('ArrowDown');
-    await page.until(`${ring(0)} === 'rgb(255, 255, 255)'`);
-    const here = (n: number) => `document.activeElement.matches('[data-lane="${n}"] .card.open') && !document.activeElement.parentElement.getAnimations({ subtree: true }).some((a) => a.transitionProperty === 'transform')`;
-    assert.ok(await page.run(here(0)), 'it stands open already');
-    await page.press('ArrowRight');
-    await page.press('ArrowRight');
-    await page.until(`${wide} === '2|0'`);
-    await page.press('ArrowDown');
-    assert.ok(await page.run(here(1)));
-    assert.equal(await page.run(wide), '2|0', 'the lane left keeps its own');
-    await page.press('ArrowUp');
-    assert.ok(await page.run(here(0)), 'and gives it back');
-    assert.equal(await page.run(wide), '2|0');
-    // from what ends the lane, the last card comes back wide behind the remote
-    await page.run(`document.querySelector('[data-lane="0"] .see-all').focus()`);
-    assert.equal(await page.run(wide), '|0');
-    await page.press('ArrowDown');
-    await page.until(`${wide} === '2|0'`);
-    await page.close();
-  });
-
-  it('passes over closed cards under a held arrow, and opens the one it stops on', async () => {
-    const page = await open('app&remote');
-    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
-    await page.run(`document.querySelector('.choice').focus()`);
-    await page.press('ArrowDown');
-    await page.until(`document.activeElement.matches('[data-lane="0"] .card.open')`);
-    await sleep(400);
-    const opened = await page.run(`(async () => {
-      const cards = [...document.querySelectorAll('[data-lane="0"] .card')];
-      const opened = [];
-      new MutationObserver((all) => all.forEach(({ target }) => target.matches('.card.open') && opened.push(cards.indexOf(target)))).observe(cards[0].parentElement, { subtree: true, attributeFilter: ['class'] });
-      for (let i = 0; i < 6; i++) {
-        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, repeat: i > 0 }));
-        await new Promise((r) => setTimeout(r, 110));
-      }
-      await new Promise((r) => setTimeout(r, 600));
-      return [...new Set(opened)];
-    })()`);
-    assert.deepEqual(opened, [1, 6], 'the first step, and the last');
-    await page.close();
-  });
-
-  it('opens a card on its wide picture once that is read, and keeps its poster until then', async () => {
-    const page = await open('app&remote');
-    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
-    const picture = Promise.withResolvers<void>();
-    chunks[`/api/artwork/thumb/${await page.run(`document.querySelectorAll('[data-lane="0"] .card')[3].dataset.title`)}`] = picture.promise;
-    await page.run(`document.querySelector('.choice').focus()`);
-    await page.press('ArrowDown');
-    for (let i = 0; i < 3; i++) await page.press('ArrowRight');
-    await page.until(`!!document.activeElement.querySelector('.scene')`);
-    await sleep(400);
-    const shows = `[document.activeElement.matches('.open'), getComputedStyle(document.activeElement.querySelector('.view')).opacity, getComputedStyle(document.activeElement.querySelector('.frame')).outlineStyle].join()`;
-    assert.equal(await page.run(shows), 'false,0,solid');
-    picture.resolve();
-    await page.until(`${shows} === 'true,1,none'`);
-    await page.close();
-  });
-
-  it('finds a card open on the way back from its page, and leaves it open under its menu', async () => {
-    const page = await open('app&remote');
-    await page.until(`!!document.querySelector('[data-lane="0"] .see-all')`);
-    await page.run(`document.querySelector('.choice').focus()`);
-    await page.press('ArrowDown');
-    await page.press('ArrowRight');
-    const card = `document.querySelectorAll('main > div:not([hidden]) [data-lane="0"] .card')`;
-    const stands = `(() => {
-      const [, at, next] = ${card};
-      return [at.matches('.open'), next.getBoundingClientRect().left - at.getBoundingClientRect().left, getComputedStyle(at.querySelector('.door')).transform, getComputedStyle(at.querySelector('.view')).opacity].join();
-    })()`;
-    const open_ = 'true,538,none,1';
-    await page.until(`${stands} === '${open_}'`);
-    await page.press('Enter');
-    await page.until(`document.activeElement?.dataset.focusKey === 'detail:play'`);
-    // every picture drawn of the home from its first
-    await page.run(`(() => {
-      window.drawn = [];
-      const look = () => { ${card}.length && drawn.push(${stands}); drawn.length < 20 && requestAnimationFrame(look); };
-      look();
-    })()`);
-    await page.press('Escape');
-    await page.until(`drawn.length === 20`);
-    assert.deepEqual(await page.run(`[...new Set(drawn)]`), [open_]);
-    await page.press('Enter', 700);
-    await page.until(`!!document.querySelector('dialog[open]')`);
-    assert.equal(await page.run(stands), open_, 'under its menu');
-    await page.press('Escape');
-    await page.until(`!document.querySelector('dialog[open]')`);
-    assert.equal(await page.run(stands), open_);
-    await page.press('ArrowRight');
-    await page.until(`!${card}[1].matches('.open') && ${card}[2].matches('.open')`);
     await page.close();
   });
 
@@ -4686,10 +4574,10 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     assert.equal(await page.run(back), 1, 'it comes back by a transition of its own');
     assert.deepEqual(await lean(), [0, 0]);
     await page.press('ArrowDown');
-    await page.until(`document.activeElement.matches('[data-lane="0"] .card.open')`);
+    await page.until(`document.activeElement.matches('[data-lane="0"] .card')`);
     await page.run(`window.left = document.activeElement; thumb('touchstart'); thumb('touchmove', 160); thumb('touchmove', 900)`);
     assert.deepEqual(await lean(), [12, 0], 'no further than 12 points');
-    assert.equal(await page.run(`getComputedStyle(left).zIndex`), '1', 'over the shadow of the card beside it');
+    assert.equal(await page.run(`getComputedStyle(left.querySelector('.leans')).zIndex`), '1', 'over the shadow of the card beside it');
     await page.press('ArrowRight');
     assert.ok(await page.run(`document.activeElement !== left`));
     assert.deepEqual(await lean(), [0, 0], 'the next card starts from where the finger is');
@@ -4951,7 +4839,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   })()`;
   const onSeries = async (ready = third) => {
     leftDays = 2;
-    queuedEpisode = { watched: false, position_secs: 0, seen_file_id: 6003 };
+    queuedEpisode = { watched: false, position_secs: 0 };
     stream = '/tests/browser/long.webm';
     playing = { title_id: 60, file_id: 6004, subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), marks: [CREDITS] };
     const page = await open('app');
@@ -4964,7 +4852,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     return page;
   };
 
-  it('shows an episode just seen in clear, though its still could not be read before, and on the home over the next one', async () => {
+  it('shows an episode just seen in clear, though its still could not be read before', async () => {
     chunks['/api/artwork/still/6004'] = true;
     const page = await onSeries();
     await page.until(`${third}.querySelector('img').getClientRects().length === 0`);
@@ -4973,15 +4861,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`document.querySelector('video')?.currentTime > 0`);
     delete chunks['/api/artwork/still/6004'];
     seen = 5;
-    queuedEpisode = { watched: false, resume_file_id: 6005, episode: 4, position_secs: 0, seen_file_id: 6004 };
+    queuedEpisode = { watched: false, resume_file_id: 6005, episode: 4, position_secs: 0 };
     for (let i = 0; i < 3 && (await page.run<boolean>(`!!document.querySelector('.scrubber')`)); i++) await page.press('Escape');
     await page.until(`${third}?.classList.contains('watched')`);
     await page.until(clear(`${third}.querySelector('.still img')`));
     assert.match(await page.run(`${third}.textContent`), /3\. Part 4/);
     await page.press('Escape');
-    await page.until(`document.querySelector('[data-lane="0"] .scene .words')?.textContent.includes('S02E04')`);
-    await page.until(clear(`document.querySelector('[data-lane="0"] .scene img')`));
-    assert.match(await page.run(`document.querySelector('[data-lane="0"] .scene img').src`), /\/still\/6004$/);
     await page.close();
   });
 
@@ -5004,25 +4889,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
       await page.until(`${third}?.classList.contains('watched')`);
       await page.close();
       delete chunks[failing];
-    }
-  });
-
-  it('never blurs a card of the home: an episode seen or started is itself, the next one is the one seen last, else the series', async () => {
-    for (const [episode, picture] of [
-      [{ watched: true, position_secs: 0 }, 'still/6004'],
-      [{ watched: false }, 'still/6004'],
-      [{ watched: false, position_secs: 0, seen_file_id: 6003 }, 'still/6003'],
-      [{ watched: false, position_secs: 0 }, 'thumb/60'],
-    ] as const) {
-      queuedEpisode = episode;
-      const page = await open('app');
-      const card = `document.querySelector('[data-lane="0"] .card')`;
-      await page.until(`!!${card}`);
-      await page.run(`${card}.focus()`);
-      await page.until(`${card}.querySelector('.scene img')?.naturalWidth > 0`);
-      assert.equal(await page.run(`${card}.querySelector('.scene img').src.split('/artwork/')[1]`), picture);
-      assert.equal(await page.run(`${card}.querySelector('.scene .words').textContent.includes('Part 4')`), episode.watched, 'its name is told once seen');
-      await page.close();
     }
   });
 

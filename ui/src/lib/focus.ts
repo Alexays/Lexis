@@ -96,15 +96,13 @@ function isEditable(el: Element | null): boolean {
 /**
  * Where a move landing on `next` really goes. A `data-focus-section` is entered from outside as its value
  * says, as a tvOS section's default focus: "current" on the item it marks current (the open tab, the season
- * shown, else its head), "head" on its first item, "open" on its open card, and by geometry (the item nearest the move)
- * when it has none or says nothing.
+ * shown, else its head), "head" on its first item, and by geometry (the item nearest the move) when it has none or says nothing.
  */
 export function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
   const section = next.closest('[data-focus-section]');
   if (!section || section.contains(active)) return next;
   const entry = section.getAttribute('data-focus-section');
   if (!entry) return next;
-  if (entry === 'open') return section.querySelector<HTMLElement>('.open') ?? next;
   const current = entry === 'current' && section.querySelector<HTMLElement>('[aria-current]:not([aria-current="false"]), [aria-selected="true"]');
   return current || (section.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? next);
 }

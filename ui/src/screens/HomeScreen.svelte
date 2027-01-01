@@ -267,10 +267,13 @@
   });
 
   let shown = $derived((heroItem && details.get(heroItem.id)) ?? null);
-  // the episode a series carries on with
+  // the episode a series carries on with, or where a film stands in the saga its lane is
   let lead = $derived.by(() => {
     const next = shown?.up_next;
-    return next?.season && next.episode ? translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode }) : '';
+    if (next?.season && next.episode) return translate(lang, 'home.episodeLong', { season: next.season, episode: next.episode });
+    const { items, places } = laid[lane] ?? {};
+    const place = places?.[items!.findIndex((item) => item.id === heroItem?.id)];
+    return place ? `${place.name}, ${place.position}/${place.size}` : '';
   });
   // the hour the ends are counted from: the last read, the last return, or the remote's last move among the choices
   let now = $state(Date.now());
@@ -463,7 +466,6 @@
             title={l.title}
             subtitle={l.subtitle}
             items={l.items}
-            places={l.places}
             {lang}
             focusPrefix={l.key}
             onOpen={l.open}

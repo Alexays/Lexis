@@ -82,7 +82,7 @@ export function extractBootAuth(href: string): BootAuth {
   }
 }
 
-export type ArtworkKind = 'poster' | 'backdrop' | 'thumb' | 'logo' | 'face' | 'still' | 'channel' | 'programme';
+export type ArtworkKind = 'poster' | 'backdrop' | 'logo' | 'face' | 'still' | 'channel' | 'programme';
 
 export function buildArtworkUrl(
   kind: ArtworkKind,

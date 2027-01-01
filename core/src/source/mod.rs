@@ -196,15 +196,10 @@ pub struct ArtUrl {
     pub width: u32,
 }
 
-/// Which of a title's images is wanted. `Thumb` and `Backdrop` are the same
-/// picture at two sizes, and they are two sizes because they are drawn at two:
-/// a backdrop fills a 3840x2160 hero, a thumb a 400x225pt card in a rail.
-/// Serving the hero's file to the card costs twenty times the bytes and a 4K
-/// resize on the server for a twentieth of the pixels ever drawn.
+/// Which of a title's images is wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ArtKind {
     Poster,
-    Thumb,
     Backdrop,
     /// The title's own lettering. The one kind no catalogue serves: it is
     /// TMDB's whatever described the title, so it never reaches `art_url`.
@@ -224,14 +219,6 @@ pub enum ArtKind {
     /// The logo of a live channel, whose id is the number beside it. Never a catalogue's nor TMDB's:
     /// the viewer's playlist or its guide gives its whole address.
     Channel,
-}
-
-impl ArtKind {
-    /// Whether this is the wide image. The two wide sizes share a cache name
-    /// and a stored path; only the size segment tells them apart.
-    pub fn wide(self) -> bool {
-        matches!(self, ArtKind::Thumb | ArtKind::Backdrop)
-    }
 }
 
 /// A source that enumerates its own titles, and serves the poster or

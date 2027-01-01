@@ -30,15 +30,8 @@ const POSTER_HEIGHT: u32 = 612;
 const BACKDROP_WIDTH: u32 = 3840;
 const BACKDROP_HEIGHT: u32 = 2160;
 
-/// The same wide image for a rail's landscape card, which is 400x225pt: 2x
-/// that and no more. The hero's file drawn here would be twenty times the
-/// bytes and a 4K resize on the server, for an image scaled down to this.
-const THUMB_WIDTH: u32 = 800;
-const THUMB_HEIGHT: u32 = 450;
-
 /// An episode's own frame, drawn beside its own words at 320x180pt
-/// (`tv/Sources/App/Theme.swift`) and asked for at 2x. Half the thumbnail's pixels, and
-/// a season of Friends is twenty-four of these against one backdrop: a list
+/// (`tv/Sources/App/Theme.swift`) and asked for at 2x. A season of Friends is twenty-four of these against one backdrop: a list
 /// asks for as many at once as a rail does and each one is seen once.
 const STILL_WIDTH: u32 = 640;
 const STILL_HEIGHT: u32 = 360;
@@ -143,7 +136,6 @@ impl Catalogue for PlexSource {
     fn art_url(&self, art_path: &str, kind: ArtKind) -> ArtUrl {
         let (width, height) = match kind {
             ArtKind::Poster => (POSTER_WIDTH, POSTER_HEIGHT),
-            ArtKind::Thumb => (THUMB_WIDTH, THUMB_HEIGHT),
             ArtKind::Backdrop => (BACKDROP_WIDTH, BACKDROP_HEIGHT),
             ArtKind::Still => (STILL_WIDTH, STILL_HEIGHT),
             // the lettering as the server holds it: the transcoder answers
@@ -172,7 +164,6 @@ impl Catalogue for PlexSource {
     fn art_width(&self, kind: ArtKind) -> u32 {
         match kind {
             ArtKind::Poster => POSTER_WIDTH,
-            ArtKind::Thumb => THUMB_WIDTH,
             ArtKind::Backdrop => BACKDROP_WIDTH,
             ArtKind::Still => STILL_WIDTH,
             // never in `asked_sizes`, which lists the logo's own TMDB size

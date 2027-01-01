@@ -1223,7 +1223,6 @@ fn handle_artwork(
     let kind = match kind_str {
         "poster" => ArtKind::Poster,
         "backdrop" => ArtKind::Backdrop,
-        "thumb" => ArtKind::Thumb,
         "logo" => ArtKind::Logo,
         "face" => ArtKind::Face,
         "still" => ArtKind::Still,

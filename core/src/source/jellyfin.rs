@@ -39,7 +39,6 @@ const TICKS_PER_SECOND: f64 = 10_000_000.0;
 /// Image sizing requested from Jellyfin's `/Items/{id}/Images/{type}` endpoint.
 const POSTER_WIDTH: u32 = 600;
 const BACKDROP_WIDTH: u32 = 1920;
-const THUMB_WIDTH: u32 = 800;
 const STILL_WIDTH: u32 = 640;
 const IMAGE_QUALITY: u32 = 90;
 
@@ -626,7 +625,6 @@ impl Catalogue for JellyfinSource {
         let width = match kind {
             ArtKind::Poster => POSTER_WIDTH,
             ArtKind::Backdrop => BACKDROP_WIDTH,
-            ArtKind::Thumb => THUMB_WIDTH,
             ArtKind::Still => STILL_WIDTH,
             ArtKind::Logo => {
                 return ArtUrl {
@@ -655,7 +653,6 @@ impl Catalogue for JellyfinSource {
         match kind {
             ArtKind::Poster => POSTER_WIDTH,
             ArtKind::Backdrop => BACKDROP_WIDTH,
-            ArtKind::Thumb => THUMB_WIDTH,
             ArtKind::Still => STILL_WIDTH,
             ArtKind::Logo | ArtKind::Face | ArtKind::Channel => 0,
         }

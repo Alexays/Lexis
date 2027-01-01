@@ -82,8 +82,6 @@
   --poster-w: 12.25rem;
   --poster-h: 18.375rem;
   --grid-run-out: 5.125rem;
-  /* a rail's card opened under the remote: its height at 16:9 */
-  --open-w: 32.25rem;
 
   /* Depth & focus (Theme.Focus / Theme.Depth) */
   --focus-lift: 1.08;
@@ -283,8 +281,8 @@ img {
   animation: appear var(--dur-overlay-out) ease-out;
 }
 
-/* a picture that was waited for (lib/picture.ts); a card's wide one has its own fade */
-img.enters:where(:not(.view > *)) {
+/* a picture that was waited for (lib/picture.ts) */
+img.enters {
   animation: appear 160ms ease-out;
 }
 
