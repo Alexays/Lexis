@@ -128,6 +128,8 @@
       height: 5.25rem;
       -webkit-backdrop-filter: var(--glass-blur);
       backdrop-filter: var(--glass-blur);
+      /* each frame of a scroll draws what it blurs again, as far as its shadow goes */
+      box-shadow: 0 1px 4px rgb(0 0 0 / 0.34), var(--glass-edge);
     }
 
     .tab {

@@ -185,7 +185,7 @@
     background: var(--glass), rgb(var(--ink) / 0.55);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
-    box-shadow: var(--glass-edge);
+    box-shadow: var(--glass-drop), var(--glass-edge);
   }
 
   .yes {

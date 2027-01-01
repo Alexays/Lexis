@@ -200,7 +200,7 @@
   .words :global(.word),
   .title {
     background: var(--glass);
-    box-shadow: var(--glass-edge);
+    box-shadow: var(--glass-drop), var(--glass-edge);
     white-space: nowrap;
   }
 

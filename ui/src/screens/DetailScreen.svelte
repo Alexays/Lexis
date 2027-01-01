@@ -723,7 +723,7 @@
     padding: 0 2.25rem;
     border-radius: var(--radius-pill);
     background: var(--glass);
-    box-shadow: var(--glass-edge);
+    box-shadow: var(--glass-drop), var(--glass-edge);
     font-size: 1.6875rem;
     font-weight: 600;
     letter-spacing: -0.018em;

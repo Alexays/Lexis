@@ -2373,7 +2373,7 @@
   .skip-pill {
     flex: none;
     background: var(--glass), rgb(var(--ink) / 0.66);
-    box-shadow: var(--glass-edge);
+    box-shadow: var(--glass-drop), var(--glass-edge);
     animation: rise var(--dur-open) var(--ease-calm);
     transition:
       translate 350ms var(--ease-calm), transform var(--dur-focus) ease-out, z-index 0s var(--dur-focus),
@@ -2626,7 +2626,7 @@
       background: var(--glass), rgb(var(--ink) / 0.55);
       backdrop-filter: var(--glass-blur);
       -webkit-backdrop-filter: var(--glass-blur);
-      box-shadow: var(--glass-edge);
+      box-shadow: var(--glass-drop), var(--glass-edge);
       transition: opacity 400ms var(--ease-calm);
     }
 
