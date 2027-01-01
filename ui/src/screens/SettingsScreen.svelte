@@ -205,7 +205,7 @@
   }
 
   async function choosePlexServer(choice: PlexChoice) {
-    if (!plexLink) return;
+    if (!plexLink || busy) return;
     busy = true;
     actionError = '';
     try {
@@ -538,9 +538,7 @@
           {:else}
             <p class="muted">{say(lang, 'settings.plexChoose')}</p>
             {#each plexChoices as choice (choice.id)}
-              <button type="button" class="btn" disabled={busy} onclick={() => choosePlexServer(choice)}>
-                {choice.name} · {choice.detail} · {say(lang, choice.nearby ? 'settings.nearby' : 'settings.remote')}
-              </button>
+              {@render door(choice.name, say(lang, choice.nearby ? 'settings.nearby' : 'settings.remote'), undefined, () => choosePlexServer(choice))}
             {/each}
           {/if}
         {:else if plexLink}

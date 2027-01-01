@@ -168,6 +168,8 @@ let resumeMs = 0;
 let detailMs = 0;
 // set while a test shows the review of last night
 let reviewed = false;
+// the Plex account whose code is on screen has been linked
+let plexLinked = false;
 // the evening the home deals, none unless a test sets one; a long name heading the first row while set
 let tonight: unknown = null;
 let longName = false;
@@ -388,6 +390,10 @@ before(async () => {
             }
             if (url.pathname === '/api/sources/plex/pin')
               return void json(res, { code: 'ABCD', page: 'https://plex.tv/link/?pin=ABCD', handle: 'h', qr: { size: 25, path: 'M0 0h7v1h-7zM18 0h7v1h-7z' } });
+            if (url.pathname === '/api/sources/plex/poll' && plexLinked) {
+              const choices = ['Attic', 'The server of the whole house, its films and its series'].map((name, i) => ({ id: `${i}`, name, detail: `https://192-0-2-${i}.${'0'.repeat(32)}.plex.direct:32400`, reachable: true, nearby: !i }));
+              return void json(res, { state: 'linked', choices_ready: true, choices });
+            }
             if (url.pathname === '/api/sources/catch-up') return void caughtUp.then(() => json(res, { library: libraryAt }));
             // title 2's scores are still being asked for: they land once a held wait for changes is answered
             if (url.pathname === '/api/changes') {
@@ -603,7 +609,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   afterEach(() => {
     indexed.resolve();
     indexed = Promise.withResolvers<void>();
-    scanning = queued = reviewed = longName = lettered = false;
+    scanning = queued = reviewed = plexLinked = longName = lettered = false;
     rowFilms = [];
     marks.clear();
     queuedEpisode = tonight = playerPrefs = scanProgress = systemSound = shelfAsks = null;
@@ -5558,6 +5564,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await show('the settings', has('.settings-screen .source'));
     await click('.settings-screen .source');
     await show('a source', has('.settings-screen .back'));
+    await click('.settings-screen .back');
+    await click('.settings-screen .door');
+    await show('the advanced settings', has('.settings-screen .back'));
+    await click('.settings-screen .back');
+    await click('[data-opens="add"]');
+    for (const [n, kind] of ['Plex', 'Jellyfin', 'a folder', 'a playlist'].entries()) {
+      await click('.kinds .chip', n);
+      await show(`what adds ${kind}`, has('.settings-screen .setting-card'));
+    }
+    await click('.kinds .chip');
+    await click('.setting-card .btn');
+    await show('a code to type', has('.plex-code'));
+    plexLinked = true;
+    await show('the servers of an account', `document.querySelectorAll('.setting-card .door').length === 2`);
     await click('.pill .tab');
     await click('.see-all');
     await show('a row', has('.row-screen .card'));

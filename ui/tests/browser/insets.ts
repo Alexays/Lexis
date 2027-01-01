@@ -30,6 +30,7 @@ export function under(insets: Insets): string[] {
       }
       if (position === 'fixed') break;
     }
+    if (bottom > 0 && top < innerHeight && left < innerWidth && right > innerWidth + 0.5 && !free.right) faults.add(`"${say(e)}" is ${Math.round(right - innerWidth)} past the edge of the screen`);
     [left, top, right, bottom] = [Math.max(left, 0), Math.max(top, 0), Math.min(right, innerWidth), Math.min(bottom, innerHeight)];
     if (right - left < 1 || bottom - top < 1) return;
     const over = { left: insets.left - left, top: insets.top - top, right: right - innerWidth + insets.right, bottom: bottom - innerHeight + insets.bottom };
