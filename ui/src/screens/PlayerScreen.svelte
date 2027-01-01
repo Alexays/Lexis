@@ -2540,6 +2540,8 @@
       display: block;
       height: auto;
       aspect-ratio: 16 / 9;
+      /* nothing scrolls by above it */
+      box-shadow: 0 calc(-1 * var(--top)) rgb(var(--ink));
     }
 
     /* over the film, its line above the ring and between the two buttons: the foot is a skip's */
@@ -2715,7 +2717,7 @@
 
     /* over the foot of the film */
     .skip-pill {
-      position: absolute;
+      position: fixed;
       z-index: 2;
       top: calc(var(--top) + 56.25vw - 5.6rem);
       right: 1.2rem;
