@@ -7,7 +7,7 @@ use crate::media_bridge::{
 };
 use crate::store::{FileHostStore, HostPrefs};
 use lexis_core::api::ask::AskFilters;
-use lexis_core::api::episodes::{EpisodeRef, SkipKind, SkipMark, TitleLanguage};
+use lexis_core::api::episodes::{EpisodeRef, TitleLanguage};
 use lexis_core::api::library::{ApiMediaKind, Find, LibraryFilter, initial};
 use lexis_core::api::live::LiveError;
 use lexis_core::api::passes::tmdb_attribution;
@@ -243,6 +243,13 @@ pub fn dispatch(
 
         ("POST", ["api", "play"]) => handle_play(ctx, body),
         ("POST", ["api", "trailer", id]) => handle_trailer(ctx, id),
+        ("GET", ["api", "skip", file]) => handle_skip(ctx, file),
+        ("POST", ["api", "skip", file]) => handle_credits_seen(ctx, file, body),
+        // a picture of a film, as a JPEG: how many lines of text it shows above its subtitles
+        #[cfg(target_vendor = "apple")]
+        ("POST", ["api", "text-lines"]) => {
+            ApiResponse::ok(&json!({ "lines": crate::text::raised_lines(body) }))
+        }
         ("GET", ["api", "play", session_id, "stats"]) => handle_play_stats(ctx, session_id),
         #[cfg(target_os = "ios")]
         ("POST", ["api", "brightness"]) => handle_brightness(body),
@@ -1336,20 +1343,34 @@ struct PlayRequest {
     media_part_index: Option<usize>,
 }
 
-#[derive(Serialize)]
-struct SkipWindow {
-    start_ms: u64,
-    end_ms: u64,
-    start_secs: f64,
-    end_secs: f64,
+/// Where a file's intro, recap and credits run. The player asks as it opens the file, and its film waits for none of it.
+fn handle_skip(ctx: &Arc<AppContext>, file: &str) -> ApiResponse {
+    match parse_i64(file, "file_id").map(|file| ctx.core.skip_marks(file)) {
+        Ok(Ok(marks)) => ApiResponse::ok(&marks),
+        Ok(Err(e)) => ApiResponse::core_err(e),
+        Err(resp) => resp,
+    }
 }
 
-fn to_skip_window(mark: &SkipMark) -> SkipWindow {
-    SkipWindow {
-        start_ms: (mark.start_secs.max(0.0) * 1000.0).round() as u64,
-        end_ms: (mark.end_secs.max(0.0) * 1000.0).round() as u64,
-        start_secs: mark.start_secs,
-        end_secs: mark.end_secs,
+/// The player saw a file's credits begin: `skip_marks` has them from here on.
+fn handle_credits_seen(ctx: &Arc<AppContext>, file: &str, body: &[u8]) -> ApiResponse {
+    #[derive(Deserialize)]
+    struct Seen {
+        start_secs: f64,
+        end_secs: f64,
+    }
+    match (parse_i64(file, "file_id"), parse_body(body)) {
+        (
+            Ok(file),
+            Ok(Seen {
+                start_secs,
+                end_secs,
+            }),
+        ) => {
+            ctx.core.credits_seen(file, start_secs, end_secs);
+            ApiResponse::ok(&json!({}))
+        }
+        (Err(resp), _) | (_, Err(resp)) => resp,
     }
 }
 
@@ -1401,10 +1422,6 @@ fn handle_trailer(ctx: &Arc<AppContext>, id_str: &str) -> ApiResponse {
         "subtitle": null,
         "duration_ms": 0,
         "resume_ms": 0,
-        "intro": null,
-        "recap": null,
-        "credits": null,
-        "skip_marks": [],
         "next_episode": null,
         "media": null,
     }))
@@ -1667,19 +1684,6 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         (0.0, 0.0)
     };
 
-    let skip_marks = ctx.core.skip_marks(file_id).unwrap_or_default();
-    let intro = skip_marks
-        .iter()
-        .find(|m| m.kind == SkipKind::Intro)
-        .map(to_skip_window);
-    let recap = skip_marks
-        .iter()
-        .find(|m| m.kind == SkipKind::Recap)
-        .map(to_skip_window);
-    let credits = skip_marks
-        .iter()
-        .find(|m| m.kind == SkipKind::Credits)
-        .map(to_skip_window);
     let next_episode = ctx.core.next_episode(file_id).ok().flatten();
 
     ApiResponse::ok(&json!({
@@ -1693,10 +1697,6 @@ fn handle_play(ctx: &Arc<AppContext>, body: &[u8]) -> ApiResponse {
         "subtitle": subtitle,
         "duration_ms": (duration_secs.max(0.0) * 1000.0).round() as u64,
         "resume_ms": (resume_secs.max(0.0) * 1000.0).round() as u64,
-        "intro": intro,
-        "recap": recap,
-        "credits": credits,
-        "skip_marks": skip_marks,
         "next_episode": next_episode,
         "subtitles": opened.subtitles,
         "preferred_audio_lang": chosen.audio.unwrap_or(prefs.preferred_audio_lang),

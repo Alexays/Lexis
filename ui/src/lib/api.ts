@@ -26,6 +26,7 @@ import type {
   QueueItem,
   RecoStats,
   SearchResults,
+  SkipMark,
   SourceInfo,
   SourcesResponse,
   StepAsideReach,
@@ -128,10 +129,11 @@ export function createApiClient(config: ApiClientConfig) {
   const apiBase = (config.apiBase ?? '').replace(/\/+$/, '');
   const fetchFn = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
-  function headers(hasBody: boolean): Record<string, string> {
+  function headers(body: unknown): Record<string, string> {
     const h: Record<string, string> = {};
     if (token) h['Authorization'] = `Bearer ${token}`;
-    if (hasBody) h['Content-Type'] = 'application/json';
+    // a picture says its own type
+    if (body !== undefined && !(body instanceof Blob)) h['Content-Type'] = 'application/json';
     return h;
   }
 
@@ -140,11 +142,10 @@ export function createApiClient(config: ApiClientConfig) {
     path: string,
     body?: unknown,
   ): Promise<T> {
-    const hasBody = body !== undefined;
     const res = await fetchFn(`${apiBase}${path}`, {
       method,
-      headers: headers(hasBody),
-      body: hasBody ? JSON.stringify(body) : undefined,
+      headers: headers(body),
+      body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
     });
 
     const text = await res.text();
@@ -380,6 +381,13 @@ export function createApiClient(config: ApiClientConfig) {
         file_id: params.fileId,
         media_part_index: params.mediaPartIndex,
       }),
+    /** Where a file's intro, recap and credits run; a host may ask others over the network first. */
+    skipMarks: (fileId: number) => request<SkipMark[]>('GET', `/api/skip/${fileId}`),
+    /** The player saw the credits of a file nothing had timed. */
+    creditsSeen: (fileId: number, from: number, to: number) =>
+      request<unknown>('POST', `/api/skip/${fileId}`, { start_secs: from, end_secs: to }),
+    /** How many lines of text a picture shows above its subtitles; fails on a host that reads none. */
+    textLines: (picture: Blob) => request<{ lines: number }>('POST', '/api/text-lines', picture),
     trailer: (titleId: number) => request<PlayResponse>('POST', `/api/trailer/${titleId}`),
     playStats: (sessionId: string) =>
       request<PlayStatsResponse>('GET', `/api/play/${encodeURIComponent(sessionId)}/stats`),

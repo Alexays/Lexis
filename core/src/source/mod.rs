@@ -275,10 +275,15 @@ pub trait Catalogue: Send + Sync {
         Ok(Vec::new())
     }
     /// Where the item a file's `rating_key` names has its intro and its
-    /// credits, as the catalogue's own analysis found them. Empty where it
-    /// keeps none.
-    fn markers(&self, _rating_key: &str) -> Result<Vec<Marker>, SourceError> {
+    /// credits: as the catalogue's own analysis found them, then as its
+    /// chapters are named. Empty where it keeps none.
+    fn markers(&self, _rating_key: &str) -> Result<Vec<SkipMark>, SourceError> {
         Ok(Vec::new())
+    }
+    /// What TMDB knows the film, or the show of the episode, a file's
+    /// `rating_key` names as. None where the catalogue does not say.
+    fn tmdb_id(&self, _rating_key: &str) -> Result<Option<i64>, SourceError> {
+        Ok(None)
     }
     /// The path `Source::open` reads a trailer at, from the key the pull stored for it.
     fn trailer(&self, key: &str) -> Result<String, SourceError> {
@@ -302,12 +307,63 @@ pub struct KindScore {
     pub kind: ScoreKind,
 }
 
-/// A stretch of a file a catalogue has marked, in seconds from its start.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Marker {
-    pub credits: bool,
+/// What a stretch of a file is, for the player to offer passing it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SkipKind {
+    Intro,
+    Recap,
+    Credits,
+}
+
+/// One stretch of a file, in seconds from its start. Credits nobody timed the
+/// end of run to the file's own end.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+pub struct SkipMark {
+    pub kind: SkipKind,
     pub start_secs: f64,
     pub end_secs: f64,
+}
+
+/// `marks`, then those of `more` that are of a kind it has none of.
+pub(crate) fn completed(mut marks: Vec<SkipMark>, more: Vec<SkipMark>) -> Vec<SkipMark> {
+    let known: Vec<SkipKind> = marks.iter().map(|m| m.kind).collect();
+    marks.extend(more.into_iter().filter(|m| !known.contains(&m.kind)));
+    marks
+}
+
+/// The stretches the names of a file's chapters give, each a name and where it
+/// runs, in order. A name has to say so and nothing else: a film's scenes have
+/// names of their own.
+pub(crate) fn chapter_marks(chapters: Vec<(String, f64, f64)>) -> Vec<SkipMark> {
+    let middle = chapters.last().map_or(0.0, |last| last.2) / 2.0;
+    chapters
+        .into_iter()
+        .filter_map(|(name, start_secs, end_secs)| {
+            let name = crate::metadata::enrich::normalize(&name);
+            let words = name
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let kind = match words.as_str() {
+                "recap" | "previously" | "previously on" | "precedemment" => SkipKind::Recap,
+                "intro" | "op" | "opening" | "opening credits" | "opening theme"
+                | "opening titles" | "main title" | "main titles" | "title sequence"
+                | "generique de debut" => SkipKind::Intro,
+                "outro" | "ed" | "ending" | "ending credits" | "ending theme" | "end credits"
+                | "end titles" | "closing credits" | "generique de fin" => SkipKind::Credits,
+                "credits" | "titles" | "generique" if start_secs < middle => SkipKind::Intro,
+                "credits" | "titles" | "generique" => SkipKind::Credits,
+                _ => return None,
+            };
+            Some(SkipMark {
+                kind,
+                start_secs,
+                end_secs,
+            })
+        })
+        .collect()
 }
 
 /// What a timeline report says the player is doing.

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api.ts';
+  import { findCredits } from '../lib/credits.ts';
   import { moveSpatialFocus, type Direction } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeHeading, formatTimecode, languageName, trackNames } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
@@ -27,7 +28,7 @@
     type PlayerPrefs,
     type ZoomMode,
   } from '../lib/prefs.ts';
-  import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipWindow, TitleItem } from '../lib/types.ts';
+  import type { ApiVerdict, EpisodeRef, Lang, PlayResponse, SkipMark, TitleItem } from '../lib/types.ts';
   import { tick, untrack } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
@@ -220,18 +221,48 @@
     return () => (live = false);
   });
 
-  let activeSkip = $derived.by((): { kind: 'intro' | 'recap' | 'credits'; win: SkipWindow } | null => {
-    const t = currentTime;
-    if (session.intro && t >= session.intro.start_secs && t < session.intro.end_secs) {
-      return { kind: 'intro', win: session.intro };
+  // the file's intro, recap and credits; null until the host has answered
+  let marks = $state.raw<SkipMark[] | null>(null);
+  $effect.pre(() => {
+    const file = session.file_id;
+    marks = null;
+    if (file === null) return;
+    let live = true;
+    const know = (found: SkipMark[]) => live && (marks = found);
+    api.skipMarks(file).then(know, () => know([]));
+    return () => (live = false);
+  });
+  let activeSkip = $derived(marks?.find((m) => currentTime >= m.start_secs && currentTime < m.end_secs) ?? null);
+  let creditsAt = $derived(marks?.find((m) => m.kind === 'credits')?.start_secs);
+
+  // credits nothing has timed are looked for in the pictures, once half of the film has played
+  let late = $derived(duration >= 120 && currentTime > duration / 2);
+  let sought: number | null = null;
+  $effect(() => {
+    const [file, v, src] = [session.file_id, videoEl, mediaSrc];
+    if (!late || !marks || creditsAt !== undefined || file === null || file === sought || !v) return;
+    const stop = new AbortController();
+    // the film's own reads come first
+    async function turn() {
+      while (!stop.signal.aborted && computeBufferedAhead(v!.buffered, v!.currentTime) < Math.min(10, v!.duration - v!.currentTime - 1))
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      stop.signal.throwIfAborted();
     }
-    if (session.recap && t >= session.recap.start_secs && t < session.recap.end_secs) {
-      return { kind: 'recap', win: session.recap };
-    }
-    if (session.credits && t >= session.credits.start_secs && t < session.credits.end_secs) {
-      return { kind: 'credits', win: session.credits };
-    }
-    return null;
+    const end = untrack(() => duration);
+    // a film's roll runs minutes, an episode's rarely more than one
+    const span = session.subtitle !== null ? Math.min(end * 0.2, 360) : Math.min(end * 0.25, 900);
+    const lines = async (picture: Blob) => (await api.textLines(picture)).lines;
+    findCredits(src, end - span, end - 1, { lines, turn }).then(
+      (start) => {
+        if (stop.signal.aborted) return;
+        sought = file;
+        if (start === null) return;
+        marks = [...(marks ?? []), { kind: 'credits', start_secs: start, end_secs: end }];
+        void api.creditsSeen(file, start, end).catch(() => {});
+      },
+      () => {},
+    );
+    return () => stop.abort();
   });
 
   function zoomLabel(mode: ZoomMode): string {
@@ -1056,7 +1087,7 @@
   let credits = $derived.by(() => {
     const next = session.next_episode !== null;
     if (next ? sleep === -1 || duration <= 30 : trailer || session.subtitle !== null || !(duration > 0)) return 'none';
-    const at = session.credits?.start_secs ?? duration - (next ? NEXT_WAIT * playbackSpeed : Math.min(40, duration * 0.05));
+    const at = creditsAt ?? duration - (next ? NEXT_WAIT * playbackSpeed : Math.min(40, duration * 0.05));
     return currentTime >= at ? 'in' : currentTime < at - 5 ? 'before' : 'near';
   });
   $effect(() => {
@@ -1319,7 +1350,7 @@
         case 'S':
           if (activeSkip) {
             e.preventDefault();
-            seekTo(activeSkip.win.end_secs);
+            seekTo(activeSkip.end_secs);
           }
           break;
         case 'f':
@@ -1395,12 +1426,11 @@
   let shownTime = $derived(scrub ?? reached);
   // a ten-second skip needs no picture
   let previewing = $derived(scrub !== null && mark?.speed !== 0);
+  const PLACE_NAMES = { recap: 'player.afterRecap', intro: 'player.afterIntro', credits: 'player.atCredits' } as const;
   // where a coasting needle rather stops, and what it says there
   let places = $derived([
     { at: currentTime, name: 'player.whereYouWere' },
-    ...(session.recap ? [{ at: session.recap.end_secs, name: 'player.afterRecap' }] : []),
-    ...(session.intro ? [{ at: session.intro.end_secs, name: 'player.afterIntro' }] : []),
-    ...(session.credits ? [{ at: session.credits.start_secs, name: 'player.atCredits' }] : []),
+    ...(marks ?? []).map((m) => ({ at: m.kind === 'credits' ? m.start_secs : m.end_secs, name: PLACE_NAMES[m.kind] })),
   ]);
   let place = $derived(places.find(({ at }) => Math.abs(at - shownTime) < 0.5)?.name);
   let played = $derived(length > 0 ? Math.min(1, shownTime / length) : 0);
@@ -1587,7 +1617,7 @@
           type="button"
           class="skip-pill btn btn-primary"
           style:--panel={`${panelHeight}px`}
-          onclick={() => activeSkip && seekTo(activeSkip.win.end_secs)}
+          onclick={() => activeSkip && seekTo(activeSkip.end_secs)}
         >
           {translate(
             lang,

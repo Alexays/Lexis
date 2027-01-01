@@ -1,7 +1,8 @@
 use super::module::{Choice, ChoicesState, LinkStart, LinkState, Setup, SourceModule, Values};
 use super::{
     ArtKind, ArtUrl, Catalogue, Entry, KindScore, Outlook, Pause, PlaybackState, ReadSeek,
-    ScoreKind, Source, SourceError, WatchSync, sought,
+    ScoreKind, SkipKind, SkipMark, Source, SourceError, WatchSync, chapter_marks, completed,
+    sought,
 };
 use crate::api::CoreError;
 use crate::index::db::Writer;
@@ -239,35 +240,49 @@ impl Catalogue for PlexSource {
         Ok(scores)
     }
     /// Plex's own intro and credits detection, where the server was set to
-    /// run it: offsets in milliseconds, on the item itself.
-    fn markers(&self, rating_key: &str) -> Result<Vec<super::Marker>, SourceError> {
+    /// run it, then its chapters: offsets in milliseconds, on the item itself.
+    fn markers(&self, rating_key: &str) -> Result<Vec<SkipMark>, SourceError> {
+        let asked = ["includeMarkers", "includeChapters"].map(|what| (what, "1".to_string()));
         let answer = self
             .client
-            .get_json_value(
-                &format!("/library/metadata/{rating_key}"),
-                &[("includeMarkers", "1".to_string())],
-            )
+            .get_json_value(&format!("/library/metadata/{rating_key}"), &asked)
             .map_err(convert)?;
-        let found = &answer["MediaContainer"]["Metadata"][0]["Marker"];
-        Ok(found
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|marker| {
-                let credits = match marker["type"].as_str()? {
-                    "intro" => false,
-                    "credits" => true,
-                    _ => return None,
-                };
-                let start = marker["startTimeOffset"].as_f64()? / 1000.0;
-                let end = marker["endTimeOffset"].as_f64()? / 1000.0;
-                Some(super::Marker {
-                    credits,
-                    start_secs: start,
-                    end_secs: end.max(start),
-                })
+        let item = &answer["MediaContainer"]["Metadata"][0];
+        let stretches = |of: &str| {
+            let found = item[of].as_array().cloned().unwrap_or_default();
+            found.into_iter().filter_map(|entry| {
+                let start = entry["startTimeOffset"].as_f64()? / 1000.0;
+                let end = entry["endTimeOffset"].as_f64()? / 1000.0;
+                Some((entry, start, end.max(start)))
             })
-            .collect())
+        };
+        let detected = stretches("Marker").filter_map(|(marker, start_secs, end_secs)| {
+            let kind = match marker["type"].as_str()? {
+                "intro" => SkipKind::Intro,
+                "credits" => SkipKind::Credits,
+                _ => return None,
+            };
+            Some(SkipMark {
+                kind,
+                start_secs,
+                end_secs,
+            })
+        });
+        let chapters = stretches("Chapter")
+            .map(|(chapter, start, end)| {
+                (
+                    chapter["tag"].as_str().unwrap_or("").to_string(),
+                    start,
+                    end,
+                )
+            })
+            .collect();
+        Ok(completed(detected.collect(), chapter_marks(chapters)))
+    }
+    fn tmdb_id(&self, rating_key: &str) -> Result<Option<i64>, SourceError> {
+        let title = self.title_item(rating_key)?;
+        Ok((title["Guid"].as_array().into_iter().flatten())
+            .find_map(|guid| guid["id"].as_str()?.strip_prefix("tmdb://")?.parse().ok()))
     }
     /// The address its part redirects to expires, so it is asked for at each play.
     fn trailer(&self, key: &str) -> Result<String, SourceError> {

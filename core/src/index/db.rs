@@ -351,7 +351,7 @@ pub struct TrailerState {
 /// What `Db::skip_lookup` answers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkipLookup {
-    pub tmdb_id: i64,
+    pub tmdb_id: Option<i64>,
     pub kind: MediaKind,
     pub season_episode: Option<(u16, u16)>,
     pub duration_secs: f64,
@@ -4671,12 +4671,12 @@ impl Db {
 
     /// What TheIntroDB needs to find a file's intro and credits: its title's
     /// TMDB id and kind, the file's season and episode, and how long it runs.
-    /// None for a file the index does not hold or whose title TMDB never matched.
+    /// None for a file the index does not hold.
     pub fn skip_lookup(&self, file_id: i64) -> Result<Option<SkipLookup>, IndexError> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT m.tmdb_id, t.kind, f.season, f.episode, f.duration_secs
-             FROM files f JOIN titles t ON t.id = f.title_id JOIN metadata m ON m.title_id = t.id
-             WHERE f.id = ?1 AND m.tmdb_id IS NOT NULL",
+             FROM files f JOIN titles t ON t.id = f.title_id LEFT JOIN metadata m ON m.title_id = t.id
+             WHERE f.id = ?1",
         )?;
         let mut rows = stmt.query(params![file_id])?;
         let Some(row) = rows.next()? else {

@@ -3,25 +3,10 @@
 //! learns them, whatever source the file comes from.
 
 use crate::index::MediaKind;
+use crate::source::{SkipKind, SkipMark};
 use serde::Deserialize;
 
 pub const API_BASE: &str = "https://api.theintrodb.org/v3";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SegmentKind {
-    Intro,
-    Recap,
-    Credits,
-}
-
-/// One stretch, in seconds. An end of None runs to the end of the file, which
-/// is how credits usually come.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Segment {
-    pub kind: SegmentKind,
-    pub start_secs: f64,
-    pub end_secs: Option<f64>,
-}
 
 #[derive(Deserialize)]
 struct Media {
@@ -42,7 +27,8 @@ struct Stamp {
 /// The segments TheIntroDB holds for a film, or for one episode of a show,
 /// for the release closest to `duration_secs`: the same episode cut for
 /// broadcast and for disc runs a different length, and its marks with it.
-/// Empty where nobody has timed it. An error is the service not answering,
+/// Credits with no end run to the end of the file. Empty where nobody has timed
+/// it. An error is the service not answering,
 /// which is worth asking again; a 404 is an answer.
 pub fn segments(
     agent: &ureq::Agent,
@@ -51,7 +37,7 @@ pub fn segments(
     kind: MediaKind,
     season_episode: Option<(u16, u16)>,
     duration_secs: f64,
-) -> Result<Vec<Segment>, String> {
+) -> Result<Vec<SkipMark>, String> {
     let mut request = agent
         .get(&format!("{base}/media"))
         .set("Accept", "application/json")
@@ -77,29 +63,27 @@ pub fn segments(
         Err(ureq::Error::Status(code, _)) => return Err(format!("status {code}")),
         Err(ureq::Error::Transport(t)) => return Err(t.kind().to_string()),
     };
-    let stretch = |stamps: Vec<Stamp>, kind: SegmentKind| {
+    let stretch = |stamps: Vec<Stamp>, kind: SkipKind| {
         stamps.into_iter().filter_map(move |stamp| {
-            let end_secs = stamp.end_ms.map(|ms| ms as f64 / 1000.0);
+            let secs = |ms: i64| ms as f64 / 1000.0;
             // an intro or a recap with no start opens the file; credits with
             // no start are no stretch at all
             let start_secs = match (stamp.start_ms, kind) {
-                (Some(ms), _) => ms as f64 / 1000.0,
-                (None, SegmentKind::Credits) => return None,
+                (Some(ms), _) => secs(ms),
+                (None, SkipKind::Credits) => return None,
                 (None, _) => 0.0,
             };
-            if end_secs.is_some_and(|end| end <= start_secs) {
-                return None;
-            }
-            Some(Segment {
+            let end_secs = stamp.end_ms.map_or(duration_secs.max(start_secs), secs);
+            (stamp.end_ms.is_none() || end_secs > start_secs).then_some(SkipMark {
                 kind,
                 start_secs,
                 end_secs,
             })
         })
     };
-    Ok(stretch(media.recap, SegmentKind::Recap)
-        .chain(stretch(media.intro, SegmentKind::Intro))
-        .chain(stretch(media.credits, SegmentKind::Credits))
+    Ok(stretch(media.recap, SkipKind::Recap)
+        .chain(stretch(media.intro, SkipKind::Intro))
+        .chain(stretch(media.credits, SkipKind::Credits))
         .collect())
 }
 
@@ -148,20 +132,20 @@ mod tests {
         assert_eq!(
             found,
             [
-                Segment {
-                    kind: SegmentKind::Recap,
+                SkipMark {
+                    kind: SkipKind::Recap,
                     start_secs: 0.0,
-                    end_secs: Some(58.0)
+                    end_secs: 58.0
                 },
-                Segment {
-                    kind: SegmentKind::Intro,
+                SkipMark {
+                    kind: SkipKind::Intro,
                     start_secs: 62.0,
-                    end_secs: Some(151.0)
+                    end_secs: 151.0
                 },
-                Segment {
-                    kind: SegmentKind::Credits,
+                SkipMark {
+                    kind: SkipKind::Credits,
                     start_secs: 3302.0,
-                    end_secs: None
+                    end_secs: 3350.5
                 },
             ]
         );

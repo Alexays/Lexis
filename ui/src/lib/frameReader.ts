@@ -1,6 +1,7 @@
 export interface FrameReader {
-  /** Draws the frame shown at `at` seconds, or a key frame near it when `fast`, `width` pixels wide; one read at a time. */
-  read(canvas: HTMLCanvasElement, at: number, width: number, fast: boolean): Promise<void>;
+  /** Draws the frame shown at `at` seconds, or a key frame near it when `fast`, `width` pixels wide, and answers its
+   *  time; one read at a time. */
+  read(canvas: HTMLCanvasElement, at: number, width: number, fast: boolean): Promise<number>;
   release(): void;
 }
 
@@ -33,6 +34,7 @@ export function frameReader(src: string): FrameReader {
       canvas.width = width;
       canvas.height = Math.round((width * video.videoHeight) / video.videoWidth);
       canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return video.currentTime;
     },
     release() {
       video.removeAttribute('src');

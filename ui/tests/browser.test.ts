@@ -159,6 +159,10 @@ let systemSound: number | null = null;
 let queuedEpisode: { watched: boolean; resume_file_id?: number; episode?: number; position_secs?: number; seen_file_id?: number } | null = null;
 // what the next play says of what it plays, over a film's
 let playing = {};
+const CREDITS = { kind: 'credits', start_secs: 60, end_secs: 120 };
+// what the host knows of a file, and the lines of text it reads in a picture, in turn
+const MARKS = { 2: [CREDITS], 9: [{ kind: 'intro', start_secs: 0, end_secs: 2 }] };
+let textLines = null;
 // what the next play answers: its stream and the host's resume point
 let stream = '';
 // the stream a trailer is played from; null has the host refuse it
@@ -343,7 +347,7 @@ before(async () => {
               // a session of its own per play, its stream named by it, as the host does
               const id = `s${nth}`;
               const session = { url: `${stream || (queued ? '/tests/browser/clip.webm' : '/media/none.mkv')}?session=${id}`, session_id: id, file_size: 0, is_stitch_source: false, title_id: 10, file_id: 10, title: 'Film 010' };
-              const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
+              const marks = { subtitle: null, next_episode: null, media: null };
               let body = '';
               req.on('data', (c) => (body += c));
               return void req.on('end', () => {
@@ -351,10 +355,22 @@ before(async () => {
                 setTimeout(() => json(res, { ...session, ...marks, duration_ms: 120_000, resume_ms: resumeMs, ...playing }), 200);
               });
             }
+            if (url.pathname.startsWith('/api/skip/')) {
+              if (req.method === 'GET') return void json(res, playing.marks ?? MARKS[url.pathname.slice(10)] ?? []);
+              let body = '';
+              for await (const c of req) body += c;
+              posted.push({ path: url.pathname, body: JSON.parse(body) });
+              return void json(res, {});
+            }
+            if (textLines && url.pathname === '/api/text-lines') {
+              const bytes = [];
+              for await (const c of req) bytes.push(c);
+              return void json(res, { lines: textLines(Buffer.concat(bytes)) });
+            }
             if (url.pathname.startsWith('/api/trailer/')) {
               posted.push({ path: url.pathname, body: null });
               if (trailer === null) res.statusCode = 502;
-              const marks = { subtitle: null, intro: null, recap: null, credits: null, skip_marks: [], next_episode: null, media: null };
+              const marks = { subtitle: null, next_episode: null, media: null };
               return void json(res, { url: trailer, session_id: 'trailer', file_size: 0, is_stitch_source: false, title_id: 1, file_id: null, title: 'Film 001', ...marks, duration_ms: 0, resume_ms: 0 });
             }
             if (url.pathname === '/api/stop') {
@@ -3252,7 +3268,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
     stream = '/tests/browser/long.webm';
-    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), marks: [CREDITS] };
     await openFrom(page, 'Film 010');
     await page.press('Enter');
     await page.until(`document.querySelector('video')?.readyState >= 2`);
@@ -4136,10 +4152,41 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
+  it('finds the credits nothing has timed in the pictures, tells the host, and offers the next episode there', async () => {
+    stream = '/tests/browser/long.webm';
+    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), marks: [] };
+    // 24 pictures over the last fifth, a second apart: a sign in a scene, then a roll from the fifteenth
+    let pictures = 0;
+    textLines = (picture) => {
+      assert.equal(picture.subarray(0, 2).toString('hex'), 'ffd8', 'a JPEG');
+      return ++pictures === 5 || (pictures >= 15 && pictures <= 24) ? 4 : 0;
+    };
+    try {
+      const page = await open('app');
+      await page.until(`!!document.querySelector('.row-band .card')`);
+      await openFrom(page, 'Film 010');
+      await page.press('Enter');
+      await page.until(`document.querySelector('video')?.currentTime > 0`);
+      await sleep(300);
+      assert.equal(pictures, 0, 'nothing is read before half of it has played');
+      const before = posted.length;
+      await page.run(`document.querySelector('video').currentTime = 62`);
+      const seen = () => posted.slice(before).find((p) => p.path.startsWith('/api/skip/'));
+      for (let i = 0; i < 200 && !seen(); i++) await sleep(50);
+      assert.deepEqual(seen(), { path: '/api/skip/10', body: { start_secs: 110, end_secs: 120 } });
+      assert.equal(await page.run(`!!document.querySelector('.next')`), false);
+      await page.run(`document.querySelector('video').currentTime = 111`);
+      await page.until(`document.activeElement?.matches('.next .yes')`);
+      await page.close();
+    } finally {
+      textLines = null;
+    }
+  });
+
   it('says from its first picture where a film goes on from and when it ends, over a wait that is no pause', async () => {
     stream = '/tests/browser/long.webm';
     resumeMs = 42_000;
-    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    playing = { subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), marks: [CREDITS] };
     const page = await open('app');
     await page.until(`!!document.querySelector('.row-band .card')`);
     await openFrom(page, 'Film 010');
@@ -4902,7 +4949,7 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     leftDays = 2;
     queuedEpisode = { watched: false, position_secs: 0, seen_file_id: 6003 };
     stream = '/tests/browser/long.webm';
-    playing = { title_id: 60, file_id: 6004, subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), credits: { start_secs: 60, end_secs: 120 } };
+    playing = { title_id: 60, file_id: 6004, subtitle: 'S02E03 - Part 4', next_episode: episode(5, 2, 4), marks: [CREDITS] };
     const page = await open('app');
     await page.until(`!!document.querySelector('[data-lane="0"] .card')`);
     await page.run(`document.querySelector('[data-lane="0"] .card').focus()`);

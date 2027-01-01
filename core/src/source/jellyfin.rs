@@ -1,8 +1,8 @@
 use super::module::{Field, FieldKind, Setup, SourceModule, Values};
 use super::plex::RangeReader;
 use super::{
-    ArtKind, ArtUrl, Catalogue, Entry, Pause, PlaybackState, ReadSeek, Source, SourceError,
-    WatchSync,
+    chapter_marks, completed, ArtKind, ArtUrl, Catalogue, Entry, Pause, PlaybackState, ReadSeek,
+    SkipKind, SkipMark, Source, SourceError, WatchSync,
 };
 use crate::api::CoreError;
 use crate::index::db::{
@@ -671,6 +671,41 @@ impl Catalogue for JellyfinSource {
 
     fn token_header(&self) -> &'static str {
         "X-Emby-Token"
+    }
+
+    fn markers(&self, rating_key: &str) -> Result<Vec<SkipMark>, SourceError> {
+        // a server older than 10.10 has no segments, its chapters all the same
+        let segments: serde_json::Value = (self.client)
+            .get_json(&format!("/MediaSegments/{rating_key}"), &[])
+            .unwrap_or_default();
+        let path = format!("/Users/{}/Items/{rating_key}", self.client.user_id);
+        let item: serde_json::Value = self.client.get_json(&path, &[])?;
+        let secs = |ticks: &serde_json::Value| Some(ticks.as_f64()? / TICKS_PER_SECOND);
+        let segments = segments["Items"].as_array().into_iter().flatten();
+        let detected = segments.filter_map(|segment| {
+            let kind = match segment["Type"].as_str()? {
+                "Intro" => SkipKind::Intro,
+                "Recap" => SkipKind::Recap,
+                "Outro" => SkipKind::Credits,
+                _ => return None,
+            };
+            Some(SkipMark {
+                kind,
+                start_secs: secs(&segment["StartTicks"])?,
+                end_secs: secs(&segment["EndTicks"])?,
+            })
+        });
+        let chapters = item["Chapters"].as_array().into_iter().flatten();
+        let starts: Vec<_> = chapters
+            .filter_map(|c| Some((c["Name"].as_str()?, secs(&c["StartPositionTicks"])?)))
+            .collect();
+        // each runs to the next, the last to the end
+        let ends =
+            (starts.iter().skip(1).map(|&(_, start)| start)).chain(secs(&item["RunTimeTicks"]));
+        let chapters = (starts.iter().zip(ends))
+            .map(|(&(name, start), end)| (name.to_string(), start, end))
+            .collect();
+        Ok(completed(detected.collect(), chapter_marks(chapters)))
     }
 }
 
@@ -2047,6 +2082,34 @@ mod tests {
             .header("Range")
             .unwrap()
             .starts_with("bytes=500000-"));
+    }
+
+    #[test]
+    fn a_files_marks_are_its_segments_completed_by_its_chapters() {
+        let segments = std::sync::atomic::AtomicBool::new(true);
+        let server = FakeServer::start(move |req| match req.url.as_str() {
+            "/MediaSegments/ep-1" if segments.swap(false, Ordering::SeqCst) => Reply::json(
+                r#"{"Items":[{"Type":"Intro","StartTicks":300000000,"EndTicks":900000000},
+                    {"Type":"Preview","StartTicks":0,"EndTicks":100000000}]}"#,
+            ),
+            "/Users/u1/Items/ep-1" => Reply::json(
+                r#"{"RunTimeTicks":24000000000,"Chapters":[
+                    {"Name":"Intro","StartPositionTicks":310000000},
+                    {"Name":"Chapter 2","StartPositionTicks":910000000},
+                    {"Name":"End Credits","StartPositionTicks":23000000000}]}"#,
+            ),
+            _ => Reply::status(404),
+        });
+        let source = JellyfinSource::new("jf1", &server.base_url, "tok", "u1", "dev-1");
+        let marks = || {
+            let marks = source.markers("ep-1").unwrap();
+            let marks = marks.iter().map(|m| (m.kind, m.start_secs, m.end_secs));
+            marks.collect::<Vec<_>>()
+        };
+        let credits = (SkipKind::Credits, 2300.0, 2400.0);
+        assert_eq!(marks(), [(SkipKind::Intro, 30.0, 90.0), credits]);
+        // an older server has no segments
+        assert_eq!(marks(), [(SkipKind::Intro, 31.0, 91.0), credits]);
     }
 
     #[test]

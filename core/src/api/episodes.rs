@@ -2,24 +2,7 @@ use super::{CoreError, LexisCore, LANGUAGES_KEY};
 use crate::index::db::{in_progress, EpisodeRow};
 use crate::index::MediaKind;
 use crate::metadata::introdb;
-
-/// What a stretch of a file is, for the player to offer passing it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum SkipKind {
-    Intro,
-    Recap,
-    Credits,
-}
-
-/// One stretch of a file, in seconds from its start. Credits nobody timed the
-/// end of run to the file's own end.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
-pub struct SkipMark {
-    pub kind: SkipKind,
-    pub start_secs: f64,
-    pub end_secs: f64,
-}
+use crate::source::{completed, SkipKind, SkipMark};
 
 /// One episode as the continuity queries answer it. `name` is the show's and
 /// `title` is this episode's own; a screen draws both, and neither stands in
@@ -102,6 +85,16 @@ fn language_key((kind, name, year): (MediaKind, String, u16)) -> String {
 }
 
 impl LexisCore {
+    /// Where the player saw a file's credits begin, when nothing had them.
+    pub fn credits_seen(&self, file_id: i64, start_secs: f64, end_secs: f64) {
+        let mut marks = self.skip_marks.lock();
+        marks.entry(file_id).or_default().push(SkipMark {
+            kind: SkipKind::Credits,
+            start_secs,
+            end_secs,
+        });
+    }
+
     pub fn title_language(&self, title_id: i64) -> Result<TitleLanguage, CoreError> {
         let db = self.read_db.lock();
         let Some(key) = db.title_key(title_id)?.map(language_key) else {
@@ -158,12 +151,12 @@ impl LexisCore {
         Ok(db.episodes(title_id)?.into_iter().map(to_episode).collect())
     }
 
-    /// Where a file's intro, recap and credits run, as TheIntroDB has them
-    /// timed, and what it has not timed as the file's own catalogue marked it
-    /// (Plex's intro and credits detection): empty where nobody has. The
-    /// first ask about a file goes to the network, so a caller runs it off
-    /// the main thread; the answer is kept for the process, an empty one
-    /// included, and a service that did not answer is asked again next time.
+    /// Where a file's intro, recap and credits run: as its own catalogue has
+    /// them, detected by the server or named by the file's chapters, and what
+    /// that lacks as TheIntroDB has it timed, perhaps on another cut. Empty
+    /// where nobody has. The first ask about a file goes to the network, so a
+    /// caller runs it off the main thread; the answer is kept for the process,
+    /// an empty one included, unless one of the two did not answer.
     pub fn skip_marks(&self, file_id: i64) -> Result<Vec<SkipMark>, CoreError> {
         if let Some(known) = self.skip_marks.lock().get(&file_id) {
             return Ok(known.clone());
@@ -172,65 +165,39 @@ impl LexisCore {
             let db = self.read_db.lock();
             (db.skip_lookup(file_id)?, db.file_ref(file_id)?)
         };
-        let mut marks = match lookup {
-            None => Vec::new(),
-            Some(lookup) => {
-                let agent = self
-                    .tmdb_api_agent
-                    .get_or_init(crate::metadata::client::TmdbClient::api_agent)
-                    .clone();
-                let base = self.introdb_base.lock().clone();
-                introdb::segments(
-                    &agent,
-                    &base,
-                    lookup.tmdb_id,
-                    lookup.kind,
-                    lookup.season_episode,
-                    lookup.duration_secs,
-                )
-                .map_err(|msg| CoreError::SourceUnavailable {
-                    source_id: "theintrodb".to_string(),
-                    msg,
-                })?
-                .into_iter()
-                .map(|segment| SkipMark {
-                    kind: match segment.kind {
-                        introdb::SegmentKind::Intro => SkipKind::Intro,
-                        introdb::SegmentKind::Recap => SkipKind::Recap,
-                        introdb::SegmentKind::Credits => SkipKind::Credits,
-                    },
-                    start_secs: segment.start_secs,
-                    end_secs: segment
-                        .end_secs
-                        .unwrap_or(lookup.duration_secs)
-                        .max(segment.start_secs),
-                })
-                .collect()
-            }
+        let (Some(lookup), Some(file)) = (lookup, file) else {
+            return Ok(Vec::new());
         };
-        let timed = |kind: SkipKind, marks: &[SkipMark]| marks.iter().any(|m| m.kind == kind);
-        if !timed(SkipKind::Intro, &marks) || !timed(SkipKind::Credits, &marks) {
-            // a catalogue that did not answer leaves the marks as they are
-            let catalogued = file
-                .and_then(|f| Some((self.built_source(&f.source_id)?, f.rating_key?)))
-                .and_then(|(source, key)| source.catalogue()?.markers(&key).ok())
-                .unwrap_or_default();
-            for marker in catalogued {
-                let kind = if marker.credits {
-                    SkipKind::Credits
-                } else {
-                    SkipKind::Intro
-                };
-                if !timed(kind, &marks) {
-                    marks.push(SkipMark {
-                        kind,
-                        start_secs: marker.start_secs,
-                        end_secs: marker.end_secs,
-                    });
-                }
-            }
+        let source = self.built_source(&file.source_id);
+        let catalogue = (source.as_ref().and_then(|s| s.catalogue())).zip(file.rating_key.as_ref());
+        let own = catalogue.map_or(Ok(Vec::new()), |(c, key)| c.markers(key));
+        let tmdb_id = match (lookup.tmdb_id, catalogue) {
+            (None, Some((c, key))) => c.tmdb_id(key).unwrap_or_default(),
+            (known, _) => known,
+        };
+        let timed = tmdb_id.map_or(Ok(Vec::new()), |tmdb_id| {
+            let agent = (self.tmdb_api_agent)
+                .get_or_init(crate::metadata::client::TmdbClient::api_agent)
+                .clone();
+            let base = self.introdb_base.lock().clone();
+            introdb::segments(
+                &agent,
+                &base,
+                tmdb_id,
+                lookup.kind,
+                lookup.season_episode,
+                lookup.duration_secs,
+            )
+        });
+        let answered = own.is_ok() && timed.is_ok();
+        let mut marks = completed(own.unwrap_or_default(), timed.unwrap_or_default());
+        // credits before the last third are an opening's, or those of another cut
+        marks.retain(|m| {
+            m.kind != SkipKind::Credits || m.start_secs >= lookup.duration_secs * 2.0 / 3.0
+        });
+        if answered {
+            self.skip_marks.lock().insert(file_id, marks.clone());
         }
-        self.skip_marks.lock().insert(file_id, marks.clone());
         Ok(marks)
     }
 
@@ -366,20 +333,46 @@ mod tests {
         }
     }
 
-    /// What TheIntroDB has not timed comes from the server's own intro and
-    /// credits detection, for an episode TMDB never matched.
+    /// The server's own detection comes first, its chapters next, and
+    /// TheIntroDB for the rest: asked by the id the server knows the show by,
+    /// for one TMDB never matched. Until all answered they are asked again.
     #[test]
-    fn plex_markers_stand_in_where_theintrodb_has_nothing() {
+    fn a_files_own_marks_come_first_and_theintrodb_completes_them() {
         use crate::plex::fake::{library_reply, FakeServer, Reply};
         use crate::source::plex::PlexModule;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
-        let server = FakeServer::start(|req| {
-            if req.url.starts_with("/library/metadata/201?") {
+        let away = Arc::new(AtomicBool::new(true));
+        let refuses = away.clone();
+        let server = FakeServer::start(move |req| {
+            if req.url.starts_with("/library/metadata/201") {
                 return Reply::json(
-                    r#"{"MediaContainer":{"Metadata":[{"type":"episode","Marker":[
+                    r#"{"MediaContainer":{"Metadata":[{"type":"episode","grandparentRatingKey":"200",
+                        "Guid":[{"id":"tmdb://7"}],
+                        "Marker":[
                         {"type":"intro","startTimeOffset":12000,"endTimeOffset":71500},
-                        {"type":"commercial","startTimeOffset":500000,"endTimeOffset":530000},
-                        {"type":"credits","startTimeOffset":2940000,"endTimeOffset":3084000}]}]}}"#,
+                        {"type":"commercial","startTimeOffset":500000,"endTimeOffset":530000}],
+                        "Chapter":[
+                        {"tag":"Opening","startTimeOffset":0,"endTimeOffset":80000},
+                        {"tag":"The End Credits Job","startTimeOffset":80000,"endTimeOffset":2540000},
+                        {"tag":"G\u00e9n\u00e9rique","startTimeOffset":2540000,"endTimeOffset":2600000}]}]}}"#,
+                );
+            }
+            if req.url.starts_with("/library/metadata/200") {
+                return Reply::json(
+                    r#"{"MediaContainer":{"Metadata":[{"type":"show",
+                        "Guid":[{"id":"imdb://tt7"},{"id":"tmdb://63639"}]}]}}"#,
+                );
+            }
+            if req.url.starts_with("/media?") {
+                if refuses.load(Ordering::Relaxed) {
+                    return Reply::status(503);
+                }
+                assert!(req.url.contains("tmdb_id=63639"), "{}", req.url);
+                return Reply::json(
+                    r#"{"recap":[{"start_ms":0,"end_ms":11000}],
+                        "intro":[{"start_ms":1000,"end_ms":2000}],
+                        "credits":[{"start_ms":2500000,"end_ms":null}]}"#,
                 );
             }
             library_reply(req, false)
@@ -390,6 +383,7 @@ mod tests {
             Arc::new(MemStore::default()),
         )
         .unwrap();
+        server.base_url.clone_into(&mut core.introdb_base.lock());
         core.add_or_replace(
             PlexModule.id(),
             "plex1".into(),
@@ -409,20 +403,21 @@ mod tests {
             .unwrap()
             .file_id;
 
+        let mark = |kind, start_secs, end_secs| SkipMark {
+            kind,
+            start_secs,
+            end_secs,
+        };
+        let own = [
+            mark(SkipKind::Intro, 12.0, 71.5),
+            mark(SkipKind::Credits, 2540.0, 2600.0),
+        ];
+        assert_eq!(core.skip_marks(file).unwrap(), own);
+        away.store(false, Ordering::Relaxed);
+        let recap = mark(SkipKind::Recap, 0.0, 11.0);
         assert_eq!(
             core.skip_marks(file).unwrap(),
-            [
-                SkipMark {
-                    kind: SkipKind::Intro,
-                    start_secs: 12.0,
-                    end_secs: 71.5
-                },
-                SkipMark {
-                    kind: SkipKind::Credits,
-                    start_secs: 2940.0,
-                    end_secs: 3084.0
-                },
-            ]
+            [own.as_slice(), &[recap]].concat()
         );
     }
 

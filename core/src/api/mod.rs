@@ -301,7 +301,7 @@ pub struct LexisCore {
     /// Where TheIntroDB is asked, the same way.
     introdb_base: Mutex<String>,
     /// What `skip_marks` found for each file this process asked about.
-    skip_marks: Mutex<HashMap<i64, Vec<episodes::SkipMark>>>,
+    skip_marks: Mutex<HashMap<i64, Vec<crate::source::SkipMark>>>,
     /// The titles whose Plex server was asked for faces this launch.
     faces_asked: Mutex<HashSet<i64>>,
     /// The titles whose catalogue was asked for more this launch, true while

@@ -1,10 +1,9 @@
-use super::episodes::SkipKind;
 use super::{
     unix_now, CoreError, HostStore, LexisCore, LIVE_WATCH_KEY, MAX_QUEUE_ENTRIES,
     MAX_WATCH_ENTRIES, QUEUE_KEY, QUEUE_MAX_AGE_SECS, WATCH_KEY,
 };
 use crate::index::db::{in_progress, FileRef, WatchAuthority, WatchRecord};
-use crate::source::{PlaybackState, Source, SourceError, WatchSync};
+use crate::source::{PlaybackState, SkipKind, Source, SourceError, WatchSync};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -354,10 +353,8 @@ impl LexisCore {
                 msg: format!("no file with id {file_id} in the index"),
             });
         };
-        // credits marked before the last third are an opening's, or those of another cut
         let in_credits = self.skip_marks.lock().get(&file_id).is_some_and(|marks| {
-            (marks.iter().filter(|m| m.kind == SkipKind::Credits))
-                .any(|m| m.start_secs >= duration_secs * 2.0 / 3.0 && position_secs >= m.start_secs)
+            (marks.iter()).any(|m| m.kind == SkipKind::Credits && position_secs >= m.start_secs)
         });
         let position_secs = if in_credits {
             position_secs.max(duration_secs)

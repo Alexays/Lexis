@@ -451,13 +451,6 @@ export interface AddJellyfinParams {
   apiKey?: string;
 }
 
-export interface SkipWindow {
-  start_ms: number;
-  end_ms: number;
-  start_secs: number;
-  end_secs: number;
-}
-
 export interface SkipMark {
   kind: 'intro' | 'recap' | 'credits';
   start_secs: number;
@@ -489,10 +482,6 @@ export interface PlayResponse {
   resume_ms: number;
   /** Set by the app, not the host: where to start, exactly (0 from the start, a retry where it failed). */
   start_ms?: number;
-  intro: SkipWindow | null;
-  recap: SkipWindow | null;
-  credits: SkipWindow | null;
-  skip_marks: SkipMark[];
   next_episode: EpisodeRef | null;
   subtitles?: SubtitleTrackInfo[];
   preferred_audio_lang?: string;

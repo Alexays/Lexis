@@ -115,23 +115,20 @@ if (screen === 'app') {
     subtitle: null,
     duration_ms: 120_000,
     resume_ms: 0,
-    intro: null,
-    recap: null,
-    credits: null,
-    skip_marks: [],
     next_episode: null,
     media: null,
     // a red, green, blue then white second, or two minutes
     ...(new URLSearchParams(location.search).has('clip') && {
       url: `/tests/browser/${new URLSearchParams(location.search).has('long') ? 'long' : 'clip'}.webm`,
-      intro: new URLSearchParams(location.search).has('intro') ? { start_secs: 0, end_secs: 2 } : null,
+      // the test server has an intro for the file 9, credits for the 2
+      file_id: new URLSearchParams(location.search).has('intro') ? 9 : 1,
     }),
   };
   const query = new URLSearchParams(location.search);
   const next = { file_id: 3, title_id: 1, name: 'Show', title: 'Third', summary: '', season: 1, episode: 3, year: null, watched: false, resume_position_secs: 0, resume_duration_secs: 0, runtime_secs: 2940 };
   // an episode of a series with another after it, its credits from the first minute
   if (query.has('episode')) {
-    Object.assign(session, { url: '/tests/browser/long.webm', title: 'Show', subtitle: 'S01E02 - Second', file_id: 2, next_episode: next, credits: { start_secs: 60, end_secs: 120 } });
+    Object.assign(session, { url: '/tests/browser/long.webm', title: 'Show', subtitle: 'S01E02 - Second', file_id: 2, next_episode: next });
     Object.assign(session, { preferred_audio_lang: 'en', preferred_subtitle_lang: query.get('read') ?? 'fr' });
     const tracks = [['fr', 'VF'], ['en', 'VO'], ['en', 'Commentary']].map(([language, label], i) => ({ language, label, enabled: i === 0 }));
     Object.defineProperty(HTMLVideoElement.prototype, 'audioTracks', { get: () => tracks });
