@@ -766,22 +766,22 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('opens the search under the sentence, lists a letter by name, and closes on back', async () => {
+  it('searches over the sentence, lists a letter by name, and gives the sentence back on back', async () => {
     const page = await open('find&remote');
-    await page.until(`!!document.querySelector('.title-grid')`);
-    await page.run(`document.querySelectorAll('.word')[0].focus()`);
-    await page.press('ArrowDown');
-    assert.ok(await page.run(`document.activeElement.matches('.title')`), 'down from any word');
-    await page.press('Enter');
-    await page.until(`document.activeElement?.classList.contains('key')`);
+    await page.until(`document.querySelectorAll('.find-screen .card').length === 24`);
+    assert.ok(await page.run(`document.activeElement === document.body`), 'nothing is typed into unasked');
+    await page.run(`document.querySelector('.word').focus()`);
+    await page.press('ArrowUp');
+    assert.ok(await page.run(`document.activeElement.matches('.key, .mod')`), 'up from a word');
     await page.run(`window.sentence = document.querySelector('.find-screen .title-grid'); true`);
     await page.press('f');
-    await page.until(`document.querySelectorAll('.search-screen .title-grid [data-focus-key]').length === 24`);
+    await page.until(`document.querySelectorAll('.search-screen > .found .title-grid [data-focus-key]').length === 24`);
+    assert.equal(await page.run(`sentence.getClientRects().length`), 0);
     assert.equal(asks.at(-1)?.asked, 'initial,f');
     const read = () => asks.filter((a) => a.asked === 'kind,movie').length;
     const before = read();
     await page.press('Escape');
-    await page.until(`document.activeElement?.matches('.title')`);
+    await page.until(`document.activeElement?.matches('.key') && document.querySelector('.query').value === ''`);
     assert.ok(await page.run(`sentence.isConnected && sentence.getClientRects().length > 0 && sentence.querySelectorAll('.card').length === 24`), 'the titles of the sentence are there at once');
     await sleep(300);
     assert.equal(read(), before, 'and are not read again');
@@ -1318,8 +1318,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.source .state')`);
     assert.equal(await page.run(`document.querySelectorAll('.source:not(.door)').length`), 1);
     await page.run(`document.querySelectorAll('.bar .tab')[1].click()`);
-    await page.until(`!!document.querySelector('.find-screen .title')`);
-    await page.run(`document.querySelector('.find-screen .title').click()`);
     await page.until(`!!document.querySelector('.query')`);
     await page.run(typed('channel'));
     await page.until(`document.querySelectorAll('.found .card').length === 4`);
@@ -1583,8 +1581,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app&remote');
     await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
     await page.run(`document.querySelectorAll('.bar .tab')[2].click()`);
-    await page.until(`!!document.querySelector('.find-screen .title')`);
-    await page.run(`document.querySelector('.find-screen .title').click()`);
     await page.until(`!!document.querySelector('.key')`);
     await page.run(typed('harbour'));
     await page.until(`!!document.querySelector('.hits')`);
@@ -1607,8 +1603,6 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const page = await open('app&remote');
     await page.until(`document.querySelectorAll('.bar .tab').length === 4`);
     await page.run(`document.querySelectorAll('.bar .tab')[2].click()`);
-    await page.until(`!!document.querySelector('.find-screen .title')`);
-    await page.run(`document.querySelector('.find-screen .title').click()`);
     await page.until(`!!document.querySelector('.key')`);
     await page.run(typed('programme 2, the'));
     await page.until(`!!document.querySelector('.hits .card')`);
@@ -2363,19 +2357,20 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     const answer = Promise.withResolvers<void>();
     chunks['/api/search'] = answer.promise;
     const page = await open('search&remote');
-    await page.until(`document.activeElement?.classList.contains('key')`);
+    await page.until(`!!document.querySelector('.find-screen .card')`);
+    await page.run(`document.querySelector('.key').focus()`);
     await page.press('f');
-    await page.until(`document.querySelectorAll('.title-grid .card').length === 24`);
-    await page.run(`window.grid = document.querySelector('.title-grid'); true`);
+    await page.until(`document.querySelectorAll('.found .title-grid .card').length === 24`);
+    await page.run(`window.grid = document.querySelector('.found .title-grid'); true`);
     await page.press('i');
     await sleep(400);
-    assert.ok(await page.run(`grid.isConnected && !document.querySelector('.chip-row')`));
+    assert.ok(await page.run(`grid.isConnected && !document.querySelector('.find-screen').getClientRects().length`));
     answer.resolve();
     await page.until(`!grid.isConnected && document.querySelector('.group-head')?.textContent === 'Titles'`);
     await page.press('Backspace');
-    await page.until(`document.querySelectorAll('.title-grid .card').length === 24`);
+    await page.until(`document.querySelectorAll('.found .title-grid .card').length === 24`);
     await page.press('Backspace');
-    await page.until(`!document.querySelector('.title-grid') && !!document.querySelector('.chip-row')`);
+    await page.until(`!document.querySelector('.found .title-grid') && !!document.querySelector('.find-screen').getClientRects().length`);
     await page.close();
   });
 
@@ -2735,11 +2730,12 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
   it('leaves the system its search bar where it has one: a field of its size, left down and up', async () => {
     const page = await open('search&remote&bar');
     const field = `document.querySelector('.search-screen input')`;
-    await page.until(`document.activeElement === ${field}`);
+    await page.until(`!!document.querySelector('.find-screen .card')`);
+    await page.run(`${field}.focus()`);
     assert.deepEqual(await page.run(`[${field}.type, ${field}.offsetWidth, ${field}.offsetHeight, !!document.querySelector('.key')]`), ['search', 1920, 320, false]);
     assert.ok(await page.run(`${field}.getBoundingClientRect().top + 60 >= document.querySelector('.bar').getBoundingClientRect().bottom`), 'its words under the bar');
     await page.press('ArrowDown');
-    assert.ok(await page.run(`document.activeElement === document.querySelector('.found .chip')`), 'on the first idea');
+    assert.ok(await page.run(`document.activeElement === document.querySelector('.word')`), 'on the sentence');
     await page.press('ArrowUp');
     assert.ok(await page.run(`document.activeElement === ${field}`));
     const drawn = `getComputedStyle(${field}).display`;
@@ -3612,11 +3608,13 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.close();
   });
 
-  it('goes down from the open tab into the sentence', async () => {
+  it('goes down from the open tab into the search, then the sentence', async () => {
     const page = await open('app');
     await page.until(`!!document.querySelector('.bar .tab')`);
     await page.run(`document.querySelectorAll('.bar .tab')[1].focus(); document.activeElement.click()`);
     await page.until(`!!document.querySelector('[data-focus-key="library:movie-0"]')`);
+    await page.press('ArrowDown');
+    assert.ok(await page.run(`document.activeElement.matches('.query')`));
     await page.press('ArrowDown');
     assert.ok(await page.run(`document.activeElement.matches('.word')`));
     await page.close();
@@ -3681,25 +3679,52 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     }
   });
 
-  it('goes to the first card an idea finds', async () => {
+  it('goes to the first card a recent search finds', async () => {
     const page = await open('search&remote');
-    await page.until(`!!document.querySelector('.found .chip')`);
-    await page.run(`document.querySelector('.found .chip').focus()`);
+    await page.run(`localStorage.setItem('search.recent.v1', 'film'); window.old = true; location.reload()`);
+    await page.until(`!window.old && !!document.querySelector('.recent .chip')`);
+    await page.run(`document.querySelector('.recent .chip').focus()`);
     await page.press('Enter');
     await page.until(`document.activeElement === document.querySelector('.found .card')`);
     await page.close();
   });
 
+  it('keeps the remote in the search when what it picked finds nothing, and back empties the field', async () => {
+    chunks['/api/search'] = true;
+    chunks['/api/ask'] = true;
+    const page = await open('search&remote');
+    await page.run(`localStorage.setItem('search.recent.v1', 'gone'); window.old = true; location.reload()`);
+    await page.until(`!window.old && !!document.querySelector('.recent .chip')`);
+    await page.run(`document.querySelector('.recent .chip').focus()`);
+    await page.press('Enter');
+    await page.until(`document.activeElement.matches('.found .btn')`);
+    await page.press('Escape');
+    await page.until(`document.querySelector('.query').value === '' && document.activeElement.matches('.key')`);
+    assert.equal(await page.run(`window.backs ?? 0`), 0);
+    delete chunks['/api/search'];
+    delete chunks['/api/ask'];
+
+    // what was picked and left takes the remote from no letter typed since, and what was found is kept
+    const letter = (k: string) => page.run(`[...document.querySelectorAll('.key')].find((e) => e.textContent === '${k}').click()`);
+    await letter('f');
+    await letter('i');
+    await page.until(`!!document.querySelector('.found > .grid .card')`);
+    await sleep(100);
+    assert.ok(await page.run(`document.activeElement.matches('.key')`));
+    await page.press('Escape');
+    await page.until(`document.querySelector('.recent .chip')?.textContent === 'fi'`);
+    await page.close();
+  });
+
   it('stays beside an item removed under the remote', async () => {
     const page = await open('search&remote');
-    await page.until(`!!document.querySelector('.found .chip')`);
     await page.run(`localStorage.setItem('search.recent.v1', encodeURIComponent('one\\ntwo')); location.reload()`);
     const clear = `[...document.querySelectorAll('.chip')].find((c) => c.textContent === 'Clear All')`;
     await page.until(`!!${clear}`);
     await page.run(`${clear}.focus()`);
     await page.press('Enter');
     await page.until(`!${clear}`);
-    assert.equal(await page.run(`document.activeElement.matches('.found .chip')`), true);
+    assert.ok(await page.run(`document.activeElement.matches('.word, .key')`));
     await page.close();
   });
 

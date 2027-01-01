@@ -6,12 +6,12 @@
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
   import { api } from '../lib/api.ts';
   import { formatDuration, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
   import type { Channel, Lang, LaunchSurface, Programme } from '../lib/types.ts';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import Search from '../components/Search.svelte';
   import TitleGrid from '../components/TitleGrid.svelte';
   import Icon from '../components/Icon.svelte';
 
@@ -31,11 +31,8 @@
   let find = $state.raw(kept.find);
   let until = $state(kept.until);
   let endsAt = $state<number | null>(null);
-  let first = $state.raw<LibraryResponse | null>(null);
   // what can be asked for comes with a first page, and stays while the next one is read
-  let searching = $state(false);
-  let button = $state<HTMLButtonElement>();
-  let search = $state<HTMLElement>();
+  let first = $state.raw<LibraryResponse | null>(null);
 
   // Lengths worth a choice, in minutes: of a film, or of a series' episode.
   const LENGTHS = { movie: [90, 120], show: [30, 60] };
@@ -131,65 +128,37 @@
   });
 
   let narrowed = $derived(!!(find.genre || find.mood || find.unwatched || find.max_minutes));
-
-  async function leaveSearch() {
-    searching = false;
-    await tick();
-    button?.focus();
-  }
-
-  // back closes the search before it leaves the screen
-  $effect(() => {
-    const back = (event: Event) => (event.preventDefault(), void leaveSearch());
-    search?.addEventListener('back', back);
-    return () => search?.removeEventListener('back', back);
-  });
 </script>
 
-{#if searching}
-  <div bind:this={search}>
-    {#await import('../components/Search.svelte') then { default: Search }}
-      <Search {lang} {searchBar} {onOpenTitle} {onPlayChannel} onClose={leaveSearch} />
-    {:catch}
-      <p class="t-label">{translate(lang, 'common.notLoaded')}</p>
-    {/await}
-  </div>
-{/if}
-<!-- kept under the search, which gives it back as it was -->
-<div class="find-screen" hidden={searching}>
-  <div class="words" data-focus-section="head">
-    {#each parts as part, i (i)}
-      <Menu label={part.label} trigger="word lit" items={part.items}>
-        {part.label}
-        <Icon name="open" />
-      </Menu>
-    {/each}
-  </div>
-  <!-- a section across the screen: down from any word finds the search -->
-  <div class="found" data-focus-section>
+<Search {lang} {searchBar} {onOpenTitle} {onPlayChannel}>
+  <div class="find-screen">
+    <div class="words" data-focus-section="head">
+      {#each parts as part, i (i)}
+        <Menu label={part.label} trigger="word lit" items={part.items}>
+          {part.label}
+          <Icon name="open" />
+        </Menu>
+      {/each}
+    </div>
     <p class="count t-tabular">
       {#if first}{translate(lang, `find.count.${kind}`, { n: first.total.toLocaleString(lang) })}{/if}
     </p>
-    <button type="button" class="title lit" bind:this={button} onclick={() => (searching = true)}>
-      <Icon name="search" />
-      {translate(lang, 'find.title')}
-    </button>
-  </div>
 
-  <TitleGrid {lang} {find} {changes} {onOpenTitle} onList={(page) => (first = { ...first, ...page })}>
-    {#snippet empty()}
-      <div class="empty">
-        <h2 class="t-headline">{translate(lang, narrowed ? 'find.nothing' : 'library.emptyTitle')}</h2>
-        <p>{translate(lang, narrowed ? 'find.nothingHint' : 'library.emptyBody')}</p>
-      </div>
-    {/snippet}
-  </TitleGrid>
-</div>
+    <TitleGrid {lang} {find} {changes} {onOpenTitle} onList={(page) => (first = { ...first, ...page })}>
+      {#snippet empty()}
+        <div class="empty">
+          <h2 class="t-headline">{translate(lang, narrowed ? 'find.nothing' : 'library.emptyTitle')}</h2>
+          <p>{translate(lang, narrowed ? 'find.nothingHint' : 'library.emptyBody')}</p>
+        </div>
+      {/snippet}
+    </TitleGrid>
+  </div>
+</Search>
 
 <style>
   .find-screen {
     /* the last row keeps the air its band owns, then the grid run-out */
-    padding: calc(var(--nav-height) + 3.75rem) var(--gutter) calc(var(--s40) + var(--grid-run-out));
+    padding: var(--s40) var(--gutter) calc(var(--s40) + var(--grid-run-out));
   }
 
   .words {
@@ -199,14 +168,10 @@
   }
 
   /* glass over a plain ground: its light without its blur, which would have nothing to blur */
-  .words :global(.word),
-  .title {
+  .words :global(.word) {
     background: var(--glass);
     box-shadow: var(--glass-drop), var(--glass-edge);
     white-space: nowrap;
-  }
-
-  .words :global(.word) {
     display: inline-flex;
     align-items: center;
     gap: 0.875rem;
@@ -224,30 +189,12 @@
     background: rgb(255 255 255 / 0.26);
   }
 
-  .found {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--s16);
-    margin: 2rem 0 4rem;
-  }
-
   .count {
-    margin: 0;
+    min-height: 1.2em;
+    margin: 1.5rem 0 2.5rem;
     padding-left: 0.25rem;
     font-size: 1.75rem;
     color: var(--text-secondary);
-  }
-
-  .title {
-    display: flex;
-    align-items: center;
-    gap: 0.875rem;
-    height: 4.75rem;
-    padding: 0 2.25rem;
-    border-radius: var(--radius-pill);
-    font-size: 1.625rem;
-    font-weight: 600;
   }
 
   .empty {
@@ -264,23 +211,9 @@
     margin: var(--s8) 0 0;
   }
 
-  @media (max-width: 900px) {
-    .find-screen {
-      padding-top: calc(var(--nav-height) + 3rem);
-    }
-
-    .found {
-      margin-bottom: 2.5rem;
-    }
-  }
-
   @media (max-width: 600px) {
     .find-screen {
-      padding: var(--nav-height) var(--gutter) var(--level-foot);
-    }
-
-    .found {
-      margin: 1rem 0 1.5rem;
+      padding: var(--s24) var(--gutter) 0;
     }
 
     .words {
@@ -296,11 +229,7 @@
     }
 
     .count {
-      font-size: 1.5rem;
-    }
-
-    .title {
-      padding: 0 1.75rem;
+      margin: 1rem 0 1.5rem;
       font-size: 1.5rem;
     }
   }

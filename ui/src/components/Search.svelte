@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, type Snippet } from 'svelte';
   import { api } from '../lib/api.ts';
+  import { firstIn } from '../lib/focus.ts';
   import { formatDuration, formatEpisodeCode, genreName } from '../lib/format.ts';
   import { translate } from '../lib/i18n.ts';
-  import { queue } from '../lib/queue.svelte.ts';
   import type { AskFilters, AskResult, Channel, Lang, LaunchSurface, LiveFound, Programme, SearchHit, SearchResults } from '../lib/types.ts';
 
   import PosterCard from './PosterCard.svelte';
-  import PosterRow from './PosterRow.svelte';
   import TitleGrid from './TitleGrid.svelte';
   import Icon from './Icon.svelte';
 
@@ -19,10 +18,11 @@
     /** Given with a playlist alone, whose channels and programmes are then searched too. */
     /** Plays it, or tells of a programme of it to come. */
     onPlayChannel?: (channel: Channel, to?: Programme) => void;
-    onClose: () => void;
+    /** What stands under the field while nothing is asked, kept as it was under an answer. */
+    children?: Snippet;
   }
 
-  let { lang, searchBar = false, onOpenTitle, onPlayChannel, onClose }: Props = $props();
+  let { lang, searchBar = false, onOpenTitle, onPlayChannel, children }: Props = $props();
 
   // a mouse or a finger comes with a keyboard of its own; a remote types on the one drawn here
   const pointer = matchMedia('(hover: hover) or (pointer: coarse)').matches;
@@ -30,16 +30,6 @@
   const SYMBOLS = "1234567890-'&.,:!?".split('');
   // stored as the tvOS app writes them: joined by newline, percent-encoded
   const RECENT_KEY = 'search.recent.v1';
-  const ASK_CHIPS = {
-    en: ['Unseen film under 100 min', 'Gripping 90s thriller', 'Light comedy for tonight', 'Comforting rewatch', 'Sci-fi series'],
-    fr: [
-      'Film non vu de moins de 100 min',
-      'Thriller haletant des années 90',
-      'Comédie légère pour ce soir',
-      'Déjà vu réconfortant',
-      'Série science-fiction',
-    ],
-  };
   // one-value heading, several-values heading, and the value's name in the one-value string
   const HEADINGS: Record<SearchHit['reason']['kind'], [string, string, string]> = {
     name: ['', 'search.titles', ''],
@@ -64,8 +54,8 @@
   let ask = $state<AskResult | null>(null);
   let askPending = $state(false);
   let recent = $state<string[]>(loadRecent());
-  // an idea or a recent query was picked, or Enter pressed: the focus goes to the first card it finds
-  let picked = false;
+  // the recent query picked, or the one Enter was pressed on: the focus goes to the first card it finds
+  let picked = '';
   // the query on screen matched whole and found something: worth offering again
   let keepable = false;
 
@@ -97,11 +87,24 @@
 
   onDestroy(remember);
 
+  let screen: HTMLElement;
   let entry: HTMLElement;
   let list: HTMLElement;
-  $effect(() => entry.querySelector<HTMLElement>(pointer || searchBar ? 'input' : '.key')?.focus({ preventScroll: true }));
+  let browse: HTMLElement;
 
-  queue.read();
+  function clear() {
+    remember();
+    query = picked = '';
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    entry.querySelector<HTMLElement>(pointer || searchBar ? 'input' : '.key')?.focus({ preventScroll: true });
+  }
+
+  // back empties the field before it leaves the screen
+  $effect(() => {
+    const back = (event: Event) => query && (event.preventDefault(), clear());
+    screen.addEventListener('back', back);
+    return () => screen.removeEventListener('back', back);
+  });
 
   // One search per pause in the typing and a longer one for the same words read as a wish.
   $effect(() => {
@@ -157,6 +160,7 @@
     live = late;
     await tick();
     if (still) window.scrollBy({ top: still.getBoundingClientRect().top - top, behavior: 'instant' });
+    void land();
   }
 
   async function findLive(words: string): Promise<LiveFound | null> {
@@ -171,13 +175,12 @@
   }
 
   async function land() {
-    if (!picked) return;
     await tick();
     // back among the letters meanwhile, the remote stays there
-    if (searchBar && entry.contains(document.activeElement)) picked = false;
-    const card = picked && document.querySelector<HTMLElement>('.found .card');
+    if (searchBar && entry.contains(document.activeElement)) picked = '';
+    const card = picked && picked === query && document.querySelector<HTMLElement>('.found .card');
     if (!card) return;
-    picked = false;
+    picked = '';
     card.focus();
   }
 
@@ -196,8 +199,7 @@
   }
 
   function pick(text: string) {
-    picked = true;
-    query = text;
+    query = picked = text;
   }
 
   function type(text: string) {
@@ -223,11 +225,11 @@
   function go(e: KeyboardEvent) {
     if (e.key !== 'Enter' || query.trim().length < 2) return;
     e.preventDefault();
-    picked = true;
+    picked = query;
     if (!pending) void land();
   }
 
-  function open(id: number, surface: 'search' | 'ask' | 'queue') {
+  function open(id: number, surface: 'search' | 'ask') {
     remember();
     onOpenTitle(id, { surface });
   }
@@ -284,20 +286,25 @@
     return list;
   });
 
+  // what the remote stood on goes out of sight under the answer, which has it then
+  $effect(() => {
+    if (answered && browse.contains(document.activeElement)) (firstIn(list) ?? firstIn(entry))?.focus({ preventScroll: true });
+  });
+
   let lettered = $derived({ initial: letter });
   let asked = $derived(ran !== '');
+  let answered = $derived(asked || letter !== '');
   let ideas = $derived(ask?.items.slice(0, 16) ?? []);
   // words that match no title whole read as a wish: its answer comes first, the loose matches wait for it
   let guessing = $derived(askPending && !!results?.relaxed);
 </script>
 
-<div class="search-screen">
+<div class="search-screen" bind:this={screen}>
   <div class="entry" class:system={searchBar} bind:this={entry}>
     {#if searchBar}
       <input
         type="search"
         bind:value={query}
-        oninput={() => (picked = false)}
         placeholder={translate(lang, onPlayChannel ? 'search.placeholderLive' : 'search.placeholder')}
         aria-label={translate(lang, 'find.title')}
       />
@@ -313,14 +320,12 @@
           spellcheck="false"
           autocomplete="off"
           bind:value={query}
-          oninput={() => (picked = false)}
-          onkeydown={go}
+            onkeydown={go}
           placeholder={translate(lang, onPlayChannel ? 'search.placeholderLive' : 'search.placeholder')}
           aria-label={translate(lang, 'find.title')}
         />
-        {#if pointer}
-          <!-- empties the field, then leaves it -->
-          <button type="button" class="clear lit" aria-label={translate(lang, query ? 'search.erase' : 'common.close')} onclick={() => (query ? (query = '') : onClose())}>
+        {#if pointer && query}
+          <button type="button" class="clear lit" aria-label={translate(lang, 'search.erase')} onclick={clear}>
             <Icon name="close" />
           </button>
         {/if}
@@ -342,7 +347,26 @@
     {/if}
   </div>
 
-  <div class="found" bind:this={list}>
+  <div bind:this={browse} hidden={answered}>
+    {#if recent.length}
+      <div class="chip-row recent" role="group" aria-label={translate(lang, 'search.recent')} data-focus-section>
+        {#each recent as r (r)}
+          <button type="button" class="chip" onclick={() => pick(r)}>{r}</button>
+        {/each}
+        <button
+          type="button"
+          class="chip"
+          onclick={() => {
+            recent = [];
+            saveRecent();
+          }}>{translate(lang, 'search.clearRecent')}</button
+        >
+      </div>
+    {/if}
+    {@render children?.()}
+  </div>
+
+  <div class="found" bind:this={list} hidden={!answered}>
     {#if live && LiveHits}<LiveHits {lang} found={live} onPick={watch} />{/if}
     {#if error}
       <p class="note error">{error}</p>
@@ -366,29 +390,6 @@
       <TitleGrid {lang} find={lettered} {onOpenTitle}>
         {#snippet empty()}<p class="note">{translate(lang, 'find.nothing')}</p>{/snippet}
       </TitleGrid>
-    {:else if !asked}
-      <h2 class="t-title group-head">{translate(lang, 'search.tonight')}</h2>
-      <div class="chip-row" data-focus-section>
-        {#each ASK_CHIPS[lang] as idea (idea)}
-          <button type="button" class="chip" onclick={() => pick(idea)}>{idea}</button>
-        {/each}
-      </div>
-      {#if recent.length}
-        <h2 class="t-row-title group-head">{translate(lang, 'search.recent')}</h2>
-        <div class="chip-row" data-focus-section>
-          {#each recent as r (r)}
-            <button type="button" class="chip" onclick={() => pick(r)}>{r}</button>
-          {/each}
-          <button
-            type="button"
-            class="chip"
-            onclick={() => {
-              recent = [];
-              saveRecent();
-            }}>{translate(lang, 'search.clearRecent')}</button
-          >
-        </div>
-      {/if}
     {:else if askPending || guessing}
       <!-- the remote waits here for what it picked, not among the letters -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -398,14 +399,6 @@
       <p class="note">{translate(lang, 'search.hint')}</p>
     {/if}
   </div>
-  {#if !asked && !letter && queue.items.length}
-    <PosterRow
-      title={translate(lang, 'row.upNext')}
-      items={queue.items.map((q) => q.item)}
-      {lang}
-      onOpen={(it) => open(it.id, 'queue')}
-    />
-  {/if}
 </div>
 
 <!-- what the words ask for, as the host read them, each reading there to take away -->
@@ -467,7 +460,7 @@
     display: none;
   }
 
-  .system + .found {
+  .system ~ .found {
     padding-top: var(--s24);
   }
 
@@ -514,15 +507,12 @@
   }
 
   .clear {
+    --icon: 1.75rem;
     display: grid;
     place-items: center;
     width: 4.4rem;
     height: 4.4rem;
     border-radius: 50%;
-  }
-
-  .clear {
-    --icon: 1.75rem;
   }
 
   .keys {
@@ -568,8 +558,7 @@
   }
 
   .grid + .note,
-  .grid + .group-head,
-  .chip-row + .group-head {
+  .grid + .group-head {
     margin-top: var(--s64);
   }
 
@@ -584,6 +573,20 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.75rem;
+  }
+
+  /* one line, whose room over and under is the focused chip's */
+  .recent {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: var(--s24) var(--gutter);
+    margin-bottom: calc(-1 * var(--s24));
+    scroll-padding: 0 var(--gutter);
+    scrollbar-width: none;
+  }
+
+  .recent .chip {
+    flex: none;
   }
 
   .chip-row + .grid {

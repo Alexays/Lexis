@@ -8,7 +8,6 @@ export default {
 
   'common.retry': 'Réessayer',
   'common.back': 'Retour',
-  'common.close': 'Fermer',
   'common.notLoaded': "Cet écran n'a pas pu s'afficher.",
   'common.loading': 'Chargement',
   'common.goesOn': 'La lecture reprendra dès que possible.',
@@ -118,7 +117,6 @@ export default {
 
   'search.placeholder': 'Un titre, un acteur, une envie',
   'search.placeholderLive': 'Un programme, un film ou une chaîne',
-  'search.tonight': 'On regarde quoi ce soir ?',
   'search.empty': 'Aucun résultat pour « {query} ».',
   'search.relaxed': "Aucun résultat exact pour « {query} ». Voici ce qui s'en approche.",
   'search.hint': 'Essayez un titre, un acteur, un réalisateur ou un genre.',

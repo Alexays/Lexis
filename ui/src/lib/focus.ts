@@ -112,7 +112,7 @@ export function sectionEntry(next: HTMLElement, active: Element): HTMLElement {
 const drawn = (el: Element) => el.getClientRects().length > 0;
 
 /** The first item in `area` the remote can stand on, `area` itself included. */
-function firstIn(area: Element): HTMLElement | undefined {
+export function firstIn(area: Element): HTMLElement | undefined {
   return [area, ...area.querySelectorAll(FOCUSABLE_SELECTOR)].find((el) => el.matches(FOCUSABLE_SELECTOR) && drawn(el)) as HTMLElement | undefined;
 }
 
@@ -137,7 +137,7 @@ export function placeOf(item: HTMLElement): Place {
 
 /** Puts the remote back on an item, on the same one made anew in a row that moved, or along its trail. */
 export function returnTo({ item, trail }: Place): void {
-  if (item.isConnected) return item.focus({ preventScroll: true });
+  if (item.isConnected && drawn(item)) return item.focus({ preventScroll: true });
   // its whole screen went with it
   if (!trail.some((el) => el.isConnected)) return;
   const key = item.dataset.focusKey;

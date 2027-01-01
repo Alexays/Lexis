@@ -7,7 +7,6 @@ import { attachSpatialNavigation, levelBack } from '../../src/lib/focus.ts';
 import { loadCatalog } from '../../src/lib/i18n.ts';
 import { spoilers } from '../../src/lib/spoilers.svelte.ts';
 import App from '../../src/App.svelte';
-import Search from '../../src/components/Search.svelte';
 import TopNav from '../../src/components/TopNav.svelte';
 import DetailScreen from '../../src/screens/DetailScreen.svelte';
 import FindScreen from '../../src/screens/FindScreen.svelte';
@@ -88,7 +87,7 @@ if (screen === 'app') {
   const watched: string[] = [];
   Object.assign(window, { watched });
   mount(TopNav, { target: document.body, props: { lang, live, activeTab: 'find', onSelectTab: () => {} } });
-  mount(Search, { target: document.body, props: { lang, searchBar: query.has('bar'), onOpenTitle: () => {}, onPlayChannel: live ? ({ id }) => watched.push(id) : undefined, onClose: () => {} } });
+  mount(FindScreen, { target: level(), props: { lang, searchBar: query.has('bar'), onOpenTitle: () => {}, onPlayChannel: live ? ({ id }) => watched.push(id) : undefined } });
 } else if (screen === 'stats') {
   const { default: StatsScreen } = await import('../../src/screens/StatsScreen.svelte');
   mount(StatsScreen, { target: level(), props: { lang: 'en' } });

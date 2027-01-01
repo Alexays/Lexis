@@ -15,7 +15,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 
     'common.retry': 'Try Again',
     'common.back': 'Back',
-    'common.close': 'Close',
     'common.notLoaded': 'This screen could not be loaded.',
     'common.loading': 'Loading',
     'common.goesOn': 'Playback will resume when it can.',
@@ -125,7 +124,6 @@ export const CATALOG: { en: Record<string, string>; fr?: Record<string, string> 
 
     'search.placeholder': 'A title, an actor, a mood',
     'search.placeholderLive': 'A program, a movie or a channel',
-    'search.tonight': 'What Are We Watching Tonight?',
     'search.empty': 'No results for "{query}".',
     'search.relaxed': 'No exact match for "{query}". Here is what comes close.',
     'search.hint': 'Try a title, an actor, a director or a genre.',
