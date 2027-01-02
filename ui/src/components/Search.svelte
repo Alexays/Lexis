@@ -435,10 +435,11 @@
     padding: 0 var(--gutter);
   }
 
-  /* the system's search bar takes its place: 320 points, the first 60 of them empty */
+  /* the system's search bar takes its place, 320 points with two lines of letters: its words have 16 over them, the
+     rule that ends it 28 under it */
   .entry.system {
     height: 20rem;
-    margin-top: -3.75rem;
+    margin: -1rem 0 -1.75rem;
     padding: 0;
   }
 

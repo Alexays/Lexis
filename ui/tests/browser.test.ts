@@ -2808,7 +2808,11 @@ describe('in a browser', { skip: !existsSync(CHROME) && 'no Chrome' }, () => {
     await page.until(`!!document.querySelector('.find-screen .card')`);
     await page.run(`${field}.focus()`);
     assert.deepEqual(await page.run(`[${field}.type, ${field}.offsetWidth, ${field}.offsetHeight, !!document.querySelector('.key')]`), ['search', 1920, 320, false]);
-    assert.ok(await page.run(`${field}.getBoundingClientRect().top + 60 >= document.querySelector('.bar').getBoundingClientRect().bottom`), 'its words under the bar');
+    const air = await page.run(`(() => {
+      const [field, pill, word] = ['.search-screen input', '.pill', '.word'].map((s) => document.querySelector(s).getBoundingClientRect());
+      return [field.top + 16 - pill.bottom, word.top - (field.bottom - 28)];
+    })()`);
+    assert.deepEqual(air, [52, 40], 'its words clear of the tabs, and the sentence of its rule');
     await page.press('ArrowDown');
     assert.ok(await page.run(`document.activeElement === document.querySelector('.word')`), 'on the sentence');
     await page.press('ArrowUp');
